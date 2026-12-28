@@ -3456,12 +3456,9 @@ import json, runpy, sys
 try:
     owner = runpy.run_path(sys.argv[1])
     plan = json.load(sys.stdin)
-    if sys.argv[2] == "after":
-        print(json.dumps(owner["reef_handoff"](plan)))
-    else:
-        owner["reef_stage_plan"](plan)
+    print(json.dumps(owner["reef_switch_plan"](plan, empty=sys.argv[2] == "after")))
 except Exception:
-    sys.exit("Reef saved plan differs from the reviewed stage")
+    sys.exit("Reef saved plan differs from the reviewed switch")
 ' "$TOOLS/sbin/platform-role-direct" "$1"
 }
 
@@ -3481,10 +3478,16 @@ for part in directory.parents:
 directory.mkdir(mode=0o700, exist_ok=True)
 role = types.SimpleNamespace(load=runpy.run_path(root + "/sbin/platform-role-self")["load"])
 journals = owner["JournalOwner"](role, owner["trusted_file"], account).journal_owner()
-handoff = None
+handoff = json.loads((Path(scratch) / "reef-binding").read_bytes())
 if action == "end" and status == "0":
-    handoff = json.loads((Path(scratch) / "reef-binding").read_bytes())
-owner["reef_stage_receipt"](journals, action, sha, digest, int(status), handoff)
+    if json.loads((Path(scratch) / "reef-confirmed").read_bytes()) != handoff:
+        sys.exit("Reef changed during promotion")
+if action == "review":
+    rows = journals.journal_entries(account, strict=True)
+    if owner["reef_preview"](rows, handoff):
+        print("preview")
+        sys.exit(0)
+owner["reef_switch_receipt"](journals, action, sha, digest, int(status), handoff)
 PYTHON
 }
 
@@ -3680,30 +3683,32 @@ PY
     esac
   elif [ "$stack" = tofu/customers ] && [ "$workspace" = box-cw42km ] && [ -f reef-move.tf ]; then
     [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ -z "$check" ] ||
-      die "Reef staging requires the attended hardware operator"
+      die "Reef promotion requires the attended hardware operator"
     trusted "$TOOLS/sbin/platform-role-direct"
     trusted "$TOOLS/sbin/platform-role-self"
     # Pin the reviewed references, including IDs not yet known to OpenTofu.
-    [ "$(sha256sum <reef-move.tf)" = "b6d6f1280064b9723305223a889c191a392cd7b09cbee1dd5438ab78581e0065  -" ] ||
-      die "Reef staging source changed"
-    # The unrelated support pilot has no shared Access group yet. The two
-    # disks pull in both hosts, firewalls and the build connection. Neither
-    # callers nor the support roster choose these targets.
-    target=('-target=module.team_cloud["cw42km"].vultr_block_storage.worktrees'
-            '-target=vultr_block_storage.reef_move["cw42km"]')
-    tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >"$tmp/reef-plan.log" 2>&1 || {
-      if grep -qi 'permission denied' "$tmp/reef-plan.log"; then
-        die "Reef staging provider denied access"
-      fi
-      die "Reef staging plan unavailable"
-    }
-    tofu show -json "$tmp/tfplan" 2>/dev/null | reef_stage_check before || die "Reef staging refused"
+    [ "$(sha256sum <reef-move.tf)" = "19cb52eb16ff38d7cd91f65c19a74299532a8824526e59b548bb4ffdcffd6b20  -" ] ||
+      die "Reef promotion source changed"
+    # This box predates the uncommissioned pilot. Require unchanged SSH
+    # resources in the plan. Never alter the shared Access group or roster.
+    printf '%s\n' '{"boxes":[]}' >"$tmp/reef-existing-support.json"
+    target=("-var=support_ssh_roster_file=$tmp/reef-existing-support.json"
+            '-target=module.team_cloud["cw42km"].vultr_block_storage.worktrees'
+            '-target=vultr_block_storage.reef_move["cw42km"]'
+            '-target=module.team_cloud["cw42km"].module.edge.cloudflare_dns_record.gateway')
+    tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 || die "Reef promotion plan unavailable"
+    tofu show -json "$tmp/tfplan" 2>/dev/null | reef_stage_check before >"$tmp/reef-binding" || die "Reef promotion refused"
     reef_digest="$(sha256sum <"$tmp/tfplan")"
     reef_digest="${reef_digest%% *}"
-    reef_stage_record review "$sha" "$reef_digest" 0 || die "Reef journal unavailable or requires reconciliation"
-    echo "reef-2779-stage $sha: 10 additions, 0 changes, 0 deletions. No customer route changes."
-    echo "prod-gw-cw42km-02 in syd, vx1-g-2c-8g-120s, firewall, 40 GB high_perf disk."
-    echo "Separate build-only SSH tunnel, connector secret, configuration, Access app, policy and DNS."
+    verified="$(reef_stage_record review "$sha" "$reef_digest" 0)" || die "Reef journal unavailable or requires reconciliation"
+    if [ "$verified" = preview ]; then
+      echo "Preview only. Verified Reef switch: 3 service names and tunnel ingress, no other changes."
+      echo "Source $sha, plan SHA256 $reef_digest. No copy recorded. No apply."
+      return
+    fi
+    [ -z "$verified" ] || die "Unexpected Reef receipt"
+    echo "reef-2779-switch $sha: 0 additions, 4 updates, 0 deletions."
+    echo "Reef main, widgets and hooks to 02 and matching tunnel ingress. Both SSH names retained."
     echo "Plan SHA256 $reef_digest"
   elif [ "$stack" = tofu/console ] &&
       [ "$(sha256sum <bundle/dist-worker/index.js)" = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61  -" ]; then
@@ -3823,11 +3828,11 @@ for row in json.load(sys.stdin)["resource_changes"]:
     set -e
     if [ "$reef_exit" = 0 ]; then
       tofu plan -input=false "${target[@]}" -detailed-exitcode -out="$tmp/reef-after" >/dev/null 2>&1 &&
-        tofu show -json "$tmp/reef-after" 2>/dev/null | reef_stage_check after >"$tmp/reef-binding" || reef_exit=1
+        tofu show -json "$tmp/reef-after" 2>/dev/null | reef_stage_check after >"$tmp/reef-confirmed" || reef_exit=1
     fi
     reef_stage_record end "$sha" "$reef_digest" "$reef_exit" || die "Reef receipt missing; reconcile"
-    [ "$reef_exit" = 0 ] || die "Reef staging incomplete; reconcile without replay"
-    echo "reef-2779-stage complete. Empty scoped follow-up plan. Original host retained."
+    [ "$reef_exit" = 0 ] || die "Reef switch incomplete; reconcile without replay"
+    echo "reef-2779-switch complete. Empty scoped follow-up plan. Original host retained."
     return
   fi
   if [ -n "$console_digest" ]; then

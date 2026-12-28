@@ -1309,9 +1309,16 @@ class RoleSelfTests(unittest.TestCase):
         with self.assertRaises((ValueError, KeyError)):
             record("review")
         for op in ("prepare", "copy"):
+            if op == "copy":
+                self.assertTrue(direct.reef_preview(entries, handoff))
+                with self.assertRaises(ValueError):
+                    direct.reef_preview(entries, {})
+                with self.assertRaises((KeyError, ValueError)):
+                    record("review")
             event = dict(target=direct.TARGET, operation="reef-" + op, job=op,
                          journal="reef-2779-" + op, source=sha)
             entries.extend([dict(event, event="start"), dict(event, event="end", result="done", exit=0)])
+        self.assertFalse(direct.reef_preview(entries, handoff))
         with mock.patch.dict(entries[-1], dict(exit=1)), self.assertRaises(ValueError):
             record("review")
         record("review")

@@ -1101,6 +1101,14 @@ def reef_switch_plan(plan, *, empty=False):
     return handoff
 
 
+def reef_preview(entries, handoff):
+    if not entries or entries[-1].get("journal") != "reef-2779-prepare":
+        return False
+    if prepared_reef(entries) != handoff:
+        raise ValueError("Reef preview host mismatch")
+    return True
+
+
 def reef_switch_receipt(journals, action, sha, digest, status, handoff):
     account = REEF_STAGE_ACCOUNT
     entries = journals.journal_entries(account, strict=True)
