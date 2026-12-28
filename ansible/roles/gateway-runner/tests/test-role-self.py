@@ -1181,6 +1181,21 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         ssh, deny = before["config"]["ingress"]
         config.update(actions=["update"], before=before, after=dict(before, config=dict(ingress=[ssh, *services, deny])))
         self.assertEqual(direct.reef_switch_plan(plan), binding)
+        with mock.patch.dict(new, allowed_bandwidth=7):
+            observation = dict(address='vultr_instance.reef_move["cw42km"]', mode="managed",
+                               change=dict(actions=["update"], before=dict(new, allowed_bandwidth=0), after=dict(new)))
+            with mock.patch.dict(plan, resource_drift=[observation]), mock.patch.object(
+                    direct, "reef_vultr", return_value=dict(new)) as provider:
+                self.assertEqual(direct.reef_switch_plan(plan), binding)
+                provider.assert_called_once_with("instance", new["id"])
+                for mutation in (dict(allowed_bandwidth=8), dict(id=old["id"]), dict(plan=old["plan"])):
+                    provider.return_value = dict(new, **mutation)
+                    with self.assertRaises(ValueError):
+                        direct.reef_switch_plan(plan)
+                provider.return_value = dict(new)
+                with mock.patch.dict(observation["change"]["before"], plan="different"), self.assertRaises(ValueError):
+                    direct.reef_switch_plan(plan)
+
         for subject, mutation in ((rows[-2]["change"]["after"], dict(content="different")),
                                   (config, dict(actions=["delete", "create"])),
                                   (rows[0]["change"], dict(actions=["delete"])),
