@@ -9,12 +9,14 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import tarfile
 import time
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+FOLLOW_SECONDS = 300
 ENVIRONMENT = "clawhub-release"
 API = "https://api.github.com/repos/arcforgelabs/platform"
 PACKAGE_NAMES = {
@@ -235,7 +237,7 @@ def observe(key, token, submission=None):
             previous = record
 
     checkpoint(key)
-    deadline = time.monotonic() + (7200 if submission else 120)
+    deadline = time.monotonic() + (FOLLOW_SECONDS if submission else 120)
     delay = 5
     while time.monotonic() < deadline:
         data = fetch_attempt(key['attemptId'], token)
@@ -287,7 +289,20 @@ def follow(current):
     if result.get('publicationStatus') != 'published':
         require(result.get('publicationStatus') == 'pending', 'unknown submission status')
         key = attempt_key(current['name'], current['version'], result.get('attemptId'))
-        result = observe(key, read_json(os.environ['CLAWHUB_CONFIG_PATH'])['token'], result)
+        token = read_json(os.environ['CLAWHUB_CONFIG_PATH'])['token']
+
+        def expired(*_):
+            raise ValueError('Publication unconfirmed. Use dry_run with resume=' +
+                             key['version'] + '@' + key['attemptId'] + ' to check it. Do not upload again.')
+
+        # On the Linux release runner, interrupt even a stalled response body.
+        previous = signal.signal(signal.SIGALRM, expired)
+        try:
+            signal.alarm(FOLLOW_SECONDS)
+            result = observe(key, token, result)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
     (temp / 'package-publish.json').write_text(json.dumps(result) + '\n')
 
 
