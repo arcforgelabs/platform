@@ -356,6 +356,13 @@
   when: inventory_hostname == 'prod-forge-gateway' and item.stat.exists
   changed_when: true
 
+- name: Show each sender link pending removal in check mode
+  ansible.builtin.debug:
+    msg: "Would unlink the verified {{ item.item }} link"
+  loop: "{{ sender2059_links.results }}"
+  when: inventory_hostname == 'prod-forge-gateway' and ansible_check_mode and item.stat.exists
+  changed_when: true
+
 - name: Confirm both sender paths are absent including dangling links
   ansible.builtin.stat:
     path: "{{ platform_libexec_dir }}/{{ item }}"
