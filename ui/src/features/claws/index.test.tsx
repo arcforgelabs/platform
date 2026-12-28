@@ -84,13 +84,16 @@ describe('Agents page', () => {
       .toHaveAttribute('href', '/agents?tool=import')
     await userEvent.keyboard('{Escape}')
     await s.getByRole('button', { name: 'More for studio-box' }).click()
-    await s.getByRole('menuitem', { name: 'Disconnect' }).click()
+    await s.getByRole('menuitem', { name: 'Remove from Console' }).click()
     await expect
       .element(
-        s.getByRole('alertdialog', { name: 'Disconnect studio-box from Acme?' })
+        s.getByRole('alertdialog', { name: 'Remove studio-box from Acme?' })
       )
       .toBeVisible()
     await s.getByRole('button', { name: 'Cancel' }).click()
+    expect(
+      vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'DELETE')
+    ).toBe(false)
   })
 
   it('scopes cloud, Local and backup links on switching organisations', async () => {

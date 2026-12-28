@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Ellipsis, Unplug, Power } from 'lucide-react'
+import { Ellipsis, Trash2, Power } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   localGatewayRequest,
@@ -83,8 +83,8 @@ export function SelfHostedCard({
             </DropdownMenuItem>
           )}
           <DropdownMenuItem onSelect={() => setConfirm(true)}>
-            <Unplug />
-            Disconnect
+            <Trash2 />
+            Remove from Console
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -113,18 +113,18 @@ export function SelfHostedCard({
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>
-                Disconnect {name} from {gateway.accountName}?
+                Remove {name} from {gateway.accountName}?
               </AlertDialogTitle>
               <AlertDialogDescription>
-                This removes the agent from this account and revokes remote
-                access. The Gateway keeps running and its data stays on your
-                computer. You’ll need to pair it again to reconnect.
+                This ends remote access and removes the pairing. The agent and
+                its data stay on your computer. You’ll need to pair it again to
+                add it back.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction onClick={() => change.mutate('disconnect')}>
-                Disconnect
+                Remove from Console
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
