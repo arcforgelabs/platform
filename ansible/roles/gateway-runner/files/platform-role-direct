@@ -948,7 +948,7 @@ def reef_view(events, display, state, *, empty, original=None, computed=None):
     if (version.get("type"), version.get("tofu"), version.get("ui")) != ("version", "1.13.1", "1.2"):
         reef_stop("unknown")
     created, refreshed, summary = set(), {}, None
-    drift = set()
+    drift, skipped, started = set(), set(), set()
     for event in stream:
         kind = event["type"]
         if kind == "diagnostic":
@@ -958,8 +958,40 @@ def reef_view(events, display, state, *, empty, original=None, computed=None):
                 and warning.get("address") == 'cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]'
                 and warning.get("detail") == "This resource cannot be destroyed from Terraform. If you create this "
                 "resource, it will be present in the API until manually deleted.")
+            # OpenTofu 1.13.1 drift reporting decodes even untargeted prior
+            # objects (internal/tofu/context_plan.go). Never excuse a warning
+            # for the build, any refreshed dependency or a changing plan.
+            if warning["summary"] == "Failed to decode resource from state":
+                detail = re.fullmatch(
+                    r'Error decoding ("(?:[^"\\]|\\.)+") from prior state: unsupported attribute "[a-z_0-9]+"',
+                    warning.get("detail", ""))
+                if (empty and computed is not None and warning["severity"] == "warning"
+                        and detail and not warning.get("address")):
+                    address = json.loads(detail[1])
+                    if address.startswith('module.team_cloud["cw42km"].'):
+                        kind_label = next((name for name in (
+                            "cloudflare_dns_record", "cloudflare_zero_trust_access_application",
+                            "cloudflare_zero_trust_access_policy", "cloudflare_zero_trust_tunnel_cloudflared",
+                            "cloudflare_zero_trust_tunnel_cloudflared_config", "cloudflare_r2_bucket",
+                            "vultr_instance", "vultr_block_storage", "vultr_firewall_group", "vultr_firewall_rule")
+                            if "." + name + "." in address), "other")
+                        print("Reef 01 prior schema:", kind_label, file=sys.stderr)
+                        skipped.add(address)
+                        continue
+                print("Reef prior schema mismatch. Check the provider version and target before preparation.",
+                      file=sys.stderr)
+                reef_stop("unknown")
             if warning["severity"] != "warning" or not (
                     warning["summary"] == "Resource targeting is in effect" or config_notice):
+                category = {"Resource Destruction Considerations": "tunnel configuration",
+                            "Missing resource schema from provider": "missing schema",
+                            "Deprecated attribute": "deprecated attribute",
+                            "Invalid Attribute Combination": "attribute combination",
+                            "Invalid Attribute Value": "attribute value",
+                            "Redundant ignore_changes element": "lifecycle",
+                            "Reference to undefined provider": "provider reference"}.get(warning["summary"], "unclassified")
+                print("Reef diagnostic:", category, "Check pinned provider and configuration before preparation.",
+                      file=sys.stderr)
                 reef_stop("unknown")
         elif kind == "change_summary":
             if summary is not None:
@@ -982,6 +1014,8 @@ def reef_view(events, display, state, *, empty, original=None, computed=None):
             hook = event["hook"]
             if hook["action"] != "read" or not hook["resource"]["addr"].startswith("data."):
                 reef_stop("scope")
+        elif kind in ("refresh_start", "refresh_progress"):
+            started.add(event["hook"]["resource"]["addr"])
         elif kind == "refresh_complete":
             hook = event["hook"]
             addr = hook["resource"]["addr"]
@@ -995,7 +1029,7 @@ def reef_view(events, display, state, *, empty, original=None, computed=None):
                     or addr not in computed or addr in drift):
                 reef_stop("refresh")
             drift.add(addr)
-        elif kind not in ("refresh_start", "refresh_progress"):
+        else:
             reef_stop("refresh" if kind == "resource_drift" else "unknown")
     if computed is not None and (not empty or drift != computed or not drift.issubset(refreshed)):
         reef_stop("refresh")
@@ -1034,6 +1068,11 @@ def reef_view(events, display, state, *, empty, original=None, computed=None):
                 reef_stop("identity")
             rows.append(dict(address=addr, mode="managed", change=dict(actions=["no-op"], after=attrs)))
 
+    if skipped:
+        if not skipped <= seen or skipped.intersection(started | refreshed.keys()):
+            print("Reef schema conflict. Check the affected refresh dependency before preparation.", file=sys.stderr)
+            reef_stop("unknown")
+        print("Reef 01 prior schema outside refresh. No changes permitted. Resolve before switching.", file=sys.stderr)
     if empty and "No changes." not in display:
         reef_stop("count")
     sections, section = {}, None
