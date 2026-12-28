@@ -1851,6 +1851,7 @@ jobs:
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-settings.py
+        node --test ansible/roles/openclaw-gateway/tests/agent-maintenance.test.mjs
         python3 -I ansible/roles/openclaw-gateway/tests/test-plugin-drift.py
     - name: Customer checks for internal
       if: matrix.part == 'internal'

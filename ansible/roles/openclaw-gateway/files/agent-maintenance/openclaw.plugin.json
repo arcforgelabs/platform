@@ -1,0 +1,8 @@
+{
+  "id": "agent-maintenance",
+  "name": "Approved plugin maintenance",
+  "version": "1.0.0",
+  "contracts": {"tools":["agent_maintenance"]},
+  "activation": {"onStartup": true},
+  "configSchema": {"type":"object","additionalProperties":false,"properties":{}}
+}
