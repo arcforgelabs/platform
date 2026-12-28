@@ -26,6 +26,10 @@ on:
     - release/*
   workflow_dispatch:
     inputs:
+      fallback_sha:
+        description: Protected main SHA for a quota recovery run from the workstation
+        type: string
+        required: false
       hybrid_slots:
         description: Connected workstation slots reserved by the launcher (leave at 0 for normal CI)
         type: number
@@ -46,13 +50,26 @@ jobs:
   preflight:
     # A draft pull request starts no lane: each lane needs preflight.
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ubuntu-slim
+    # Recovery has to start before any hosted job can run. Only the
+    # operator can request it, on this exact main revision. No writes.
+    runs-on: >-
+      ${{ (github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+           github.ref == 'refs/heads/main' && github.ref_protected &&
+           github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda' &&
+           inputs.fallback_sha == github.sha && inputs.hybrid_slots == 0 &&
+           (vars.PLATFORM_CI_BOX == 'off' || vars.PLATFORM_CI_BOX == '')) &&
+          (vars.PLATFORM_CI_RUNNER == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' ||
+           (vars.PLATFORM_CI_RUNNER == 'off' || vars.PLATFORM_CI_RUNNER == '') &&
+           fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}')) ||
+          'ubuntu-slim' }}
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read  # list lane-pass cache entries (unchanged-input reuse)
       pull-requests: read  # a main push finds the pull request it merged (reuse of its passes)
     outputs:
+      recovery: ${{ steps.runner.outputs.recovery }}
       box: ${{ steps.runner.outputs.box }}
       blacksmith: ${{ steps.runner.outputs.blacksmith }}
       boat: ${{ steps.runner.outputs.boat }}
@@ -132,6 +149,7 @@ jobs:
       # (docs/ci-runners.md). Boat runs Ubuntu 24.04. If Boat refuses a job it
       # stays queued: set the variable to off, cancel and re-run all jobs.
       env:
+        RECOVERY: ${{ inputs.fallback_sha == github.sha && inputs.hybrid_slots == 0 && github.event_name == 'workflow_dispatch' && runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-slot-') }}
         BOX: ${{ vars.PLATFORM_CI_BOX }}
         RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
         ATTEMPT: ${{ github.run_attempt }}
@@ -152,6 +170,7 @@ jobs:
         elif [ "$first" = true ] && { [ "$RUNNER" = boat-small ] || [ "$RUNNER" = boat ]; }; then boat=$RUNNER
         fi
         {
+          echo "recovery=$RECOVERY"
           echo "box=$box"
           echo "blacksmith=$blacksmith"
           echo "boat=$boat"
@@ -212,7 +231,8 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
+           vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
@@ -363,7 +383,8 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
+           vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
@@ -509,7 +530,8 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
+           vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
@@ -630,7 +652,8 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
+           vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
@@ -681,7 +704,8 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
+           vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
@@ -748,7 +772,8 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
+           vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
@@ -1103,7 +1128,8 @@ jobs:
             (matrix.part == 'contracts' && inputs.hybrid_slots >= 3) ||
             (matrix.part == 'snapshots' && inputs.hybrid_slots == 4))) &&
           fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
+           vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            contains(fromJSON('["contracts","reset","plans","snapshots","openbao-server","openbao-agent","openbao-runner"]'), matrix.part) &&
@@ -1485,7 +1511,8 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
+           vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            contains(fromJSON('["build","browser"]'), matrix.part) &&
@@ -1563,7 +1590,8 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
+           vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
@@ -1732,7 +1760,8 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
+           vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            contains(fromJSON('["setup","profiles","config","settings","internal","sandbox","beta"]'), matrix.part) &&

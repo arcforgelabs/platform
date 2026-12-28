@@ -128,7 +128,7 @@ Run the empty-group check after all jobs finish.
   OpenBao cases. Install their system dependencies in the clean image.
   Gateway, deployment, guards and tool shelf require sudo or Docker.
 - Keep sign-in, monitoring, workstation tests, Bitwarden E2E, security
-  checks, native packaging, workflow control and reporting on hosted runners.
+  checks, native packaging, the final gate and reporting on hosted runners.
 
 An offline runner can leave work queued.
 There is no automatic provider switch. Run `native`, cancel only the affected run and choose **Re-run all
@@ -157,3 +157,17 @@ The selector requires a successful, current manual check on main for that
 slot. A skipped job fails this check. Use `native` after assignment. Shut
 down and discard the VM before using the controller's `remove` operation
 for an abandoned offline slot. Never remove a busy runner.
+
+## Recover a blocked main run
+
+The workstation can dispatch CI with `fallback_sha` set to the exact protected
+main commit and zero hybrid slots. Only IAMSamuelRodda's first manual attempt
+qualifies. With both switches off, the isolated runner starts the read-only
+preflight. The existing local job list and its matrix filters still apply.
+The dispatch leaves the provider settings alone. Reruns stay hosted.
+
+Use this only after a GitHub billing stop or for an operator test. When
+Blacksmith has been separately approved and selected, the same dispatch uses
+Blacksmith for preflight and its usual eligible jobs. A quota error never
+authorizes a purchase. Hosted-only checks and the required gate can remain
+blocked while GitHub has no allowance. A partial run cannot certify a change.
