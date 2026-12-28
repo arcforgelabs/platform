@@ -7,7 +7,8 @@ const data={api:'ollama',baseUrl:'http://localhost:11434',models:[model,'next','
 const providers={workstation:data,openrouter:data,remote:{...data,baseUrl:'https://example.org'},other:{...data,api:'other'}}
 const profiles=[{provider,instructions:'common'},{provider,model,instructions:'extra'}]
 let hook
-plugin.register({config:{models:{providers}},pluginConfig:{agentId,profiles},on(name,fn){assert.equal(name,'before_prompt_build');hook=fn}})
+const current = {models:{providers},plugins:{entries:{'model-instructions':{enabled:true,config:{agentId,profiles}}}}}
+plugin.register({runtime:{config:{current:()=>current}},on(name,fn){assert.equal(name,'before_prompt_build');hook=fn}})
 const run=(modelId=model,modelProviderId=provider,id=agentId)=>hook({},{agentId:id,modelProviderId,modelId})?.appendSystemContext
 test('discovery intersects live and configured models',async()=>{
  let count=0
@@ -45,4 +46,13 @@ test('ignore conversation text and remove profiles',()=>{
  assert.equal(hook(poison,ctx).appendSystemContext,'common\n\nextra')
  const removed=profiles.splice(0)
  try{assert.equal(hook(poison,ctx),undefined)}finally{profiles.push(...removed)}
+})
+
+test('a provider moved off the host immediately loses guidance',()=>{
+ providers.workstation={...data,baseUrl:'https://example.org'}
+ try {assert.equal(run(),undefined)} finally {providers.workstation=data}
+})
+test('inventory latest tag preserves the configured bare ID',async()=>{
+ const rows=await discover({workstation:data},async()=>({ok:true,json:async()=>({models:[{name:'next:latest'}]})}))
+ assert.deepEqual(rows,[{provider},{provider,model:'next'}])
 })

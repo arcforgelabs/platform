@@ -13,7 +13,7 @@ export async function discover(providers, get = fetch) {
       if (!res.ok) continue
       const live = new Set((await res.json()).models.filter(m => !m.remote_host && !m.remote_model).map(m => m.name))
       const models = [...new Set(data.models.map(m => m.id))].filter(id =>
-        typeof id === 'string' && /^[a-zA-Z0-9_./:-]{1,256}$/.test(id) && live.has(id) && !/(^|[:-])cloud($|[:-])/i.test(id))
+        typeof id === 'string' && /^[a-zA-Z0-9_./:-]{1,256}$/.test(id) && (live.has(id) || (!id.split('/').at(-1).includes(':') && live.has(id + ':latest'))) && !/(^|[:-])cloud($|[:-])/i.test(id))
       if (models.length) options.push({provider}, ...models.map(model => ({provider, model})))
     } catch { /* Offline providers do not produce choices. */ }
   }
@@ -27,9 +27,12 @@ function read(path) {
 async function main() {
   const agentId = process.argv[2]
   if (!agentId || !/^[a-zA-Z0-9_-]+$/.test(agentId)) throw Error('agent')
-  const providers = read('models.providers')
+  let providers
+  try { providers = read('models.providers') } catch {
+    throw Error('Configure an explicit local Ollama provider and model list.')
+  }
   const options = await discover(providers)
-  if (!options.length) throw Error('offline')
+  if (!options.length) throw Error('No explicit configured local Ollama models matched live inventory.')
   const path = 'plugins.entries.model-instructions.config'
   const config = read(path)
   if (config.agentId && config.agentId !== agentId) throw Error('agent mismatch')
@@ -63,4 +66,6 @@ async function main() {
   } finally { ui.close() }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main().catch(() => { console.error('Check agent ID, OpenClaw config access and local Ollama availability. Check saved rules before retrying.'); process.exitCode=1 })
+  main().catch(error => {
+    if (/^(Configure an explicit|No explicit configured)/.test(error.message)) console.error(error.message)
+    console.error('Check agent ID, OpenClaw config access and local Ollama availability. Check saved rules before retrying.'); process.exitCode=1 })

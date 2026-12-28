@@ -32,11 +32,13 @@ export default {
   name: 'Model Instructions',
   register(api) {
     api.on('before_prompt_build', (_event, ctx) => {
-      if (!api.pluginConfig?.profiles?.length) return
-      const data = api.config?.models?.providers?.[ctx.modelProviderId]
+      const current = api.runtime.config.current()
+      const entry = current?.plugins?.entries?.['model-instructions']
+      if (!entry?.enabled || !entry.config?.profiles?.length) return
+      const data = current.models?.providers?.[ctx.modelProviderId]
       if (!endpoint(ctx.modelProviderId, data) || !data.models.some(m => m.id === ctx.modelId)
           || /(^|[:-])cloud($|[:-])/i.test(ctx.modelId)) return
-      return guidance(api.pluginConfig, ctx)
+      return guidance(entry.config, ctx)
     })
   }
 }
