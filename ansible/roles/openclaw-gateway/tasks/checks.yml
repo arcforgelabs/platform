@@ -596,12 +596,20 @@
     quiet: true
   tags: [checks]
 
-# Back up now: one stock, verified offsite backup.
-# It writes to R2, so it runs only when asked: platform-customer-gateway
-# backup-now. The list afterwards shows the archive is in the box's folder.
+- name: Install the restore gate script
+  ansible.builtin.copy:
+    src: restore-test.py
+    dest: /usr/local/bin/openclaw-restore-test
+    owner: root
+    group: root
+    mode: "0755"
+  when: openclaw_gateway_restore_test | bool or openclaw_gateway_backup_now | bool
+  tags: [checks]
+
 - name: Make a verified offsite backup now
   ansible.builtin.command:
-    argv: "{{ openclaw_gateway_cli + ['backup', 'create', '--verify', '--to', 'offsite', '--namespace', inventory_hostname] }}"
+    argv: [/usr/local/bin/openclaw-restore-test, --namespace, "{{ inventory_hostname }}",
+           --history, now, --cli-json, "{{ openclaw_gateway_cli | to_json }}"]
     chdir: "{{ openclaw_gateway_home }}"
   become: true
   become_user: "{{ openclaw_gateway_user }}"
@@ -662,16 +670,6 @@
 # The restore gate: a fresh offsite backup restores and
 # runs as a throwaway Gateway on this host, then is removed. It writes to R2,
 # so it runs only when asked: platform-customer-gateway restore-test.
-- name: Install the restore gate script
-  ansible.builtin.copy:
-    src: restore-test.py
-    dest: /usr/local/bin/openclaw-restore-test
-    owner: root
-    group: root
-    mode: "0755"
-  when: openclaw_gateway_restore_test | bool
-  tags: [checks]
-
 - name: Restore the newest backup into a throwaway Gateway and check it
   ansible.builtin.command:
     argv: [/usr/local/bin/openclaw-restore-test, --namespace, "{{ inventory_hostname }}",

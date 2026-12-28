@@ -220,3 +220,12 @@
     mode: "0600"
   delegate_to: localhost
   become: false
+
+- name: Verify new offsite points on customer boxes
+  ansible.builtin.include_tasks:
+    file: backup-history.yml
+    apply:
+      tags: [backup-jobs]
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - openclaw_gateway_backup_job == 'on'

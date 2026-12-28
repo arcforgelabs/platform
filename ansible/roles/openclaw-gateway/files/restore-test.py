@@ -55,6 +55,7 @@ line; no file content, key or log line.
 import argparse
 from contextlib import closing, contextmanager
 import hashlib
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -111,13 +112,22 @@ def run(args, env=None, timeout=900, cli=None):
     return out.stdout
 
 
-def state_asset(target: str, source: list | None = None) -> tuple:
+def state_asset(target: str, source: list | None = None, *, capture: list | None = None) -> tuple:
     manifests = [os.path.join(target, d, "manifest.json") for d in os.listdir(target)]
     manifests = [m for m in manifests if os.path.isfile(m)]
     if len(manifests) != 1:
         raise Failed(f"the restore has {len(manifests)} manifests, not 1")
     with open(manifests[0]) as f:
-        assets = json.load(f).get("assets") or []
+        manifest = json.load(f)
+        assets = manifest.get("assets") or []
+        if capture is not None and manifest.get("createdAt"):
+            created = datetime.fromisoformat(manifest["createdAt"].replace("Z", "+00:00"))
+            if created.tzinfo is not None:
+                capture.append(int(created.timestamp() * 1000))
+        for item in manifest.get("skipped", []) if capture is not None else ():
+            path = Path(item.get("sourcePath", ""))
+            if "sessions" in path.parts and path.suffix == ".jsonl" and item.get("reason") != "covered":
+                raise Failed("the archive skipped a chat transcript")
     states = [a for a in assets if a.get("kind") == "state"]
     if len(states) != 1:
         raise Failed(f"the manifest lists {len(states)} state assets, not 1")
@@ -339,6 +349,148 @@ def recovery_components(root: Path, source: Path, assets: list) -> dict:
     config = json.loads(restored_path(root, Path("openclaw.json")).read_text(encoding="utf-8"))
     return {"knowledge_stores": knowledge_stores(root, source, assets),
             "lossless": lossless_history(root, source, config, assets)}
+
+
+def history_snapshot(root: Path, *, bounds: dict | None = None, cutoff: int | None = None) -> dict:
+    """Read committed hot history in a single transaction per agent. Never log content."""
+    digest = hashlib.sha256()
+    stores = messages = 0
+    config = json.loads(restored_path(root, Path("openclaw.json")).read_text())
+    agents = config.get("agents") or {}
+    entries = [agents.get("defaults") or {}, *(agents.get("entries") or {}).values(),
+               *(agents.get("list") or [])]
+    if any(entry.get("agentDir") for entry in entries):
+        raise Failed("custom history locations require separate verification")
+    directory = root / "agents"
+    folders = []
+    if os.path.lexists(directory):
+        folders = sorted(restored_path(root, Path("agents"), directory=True).iterdir())
+    for base in [root, *folders]:
+        if base.is_symlink():
+            raise Failed("history paths must not be links")
+        legacy = base / "sessions"
+        if legacy.is_symlink() or (legacy.is_dir() and any(legacy.rglob("*.jsonl"))):
+            raise Failed("legacy chat files require migration before history verification")
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        path = folder / "agent" / "openclaw-agent.sqlite"
+        if (folder / "agent").is_symlink():
+            raise Failed("history paths must not be links")
+        if not os.path.lexists(path):
+            continue
+        path = restored_path(root, path.relative_to(root))
+        with recovery_db(path, "Chat history") as db:
+            db.execute("BEGIN")
+            for table in ("session_transcript_archives", "session_transcript_cold_archives"):
+                if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                    raise Failed("archived chats require separate history verification")
+            # A later append must not invalidate a scheduled point. Include every
+            # captured sequence and every live event predating archive creation.
+            # Later edits, gaps and changes to existing branches remain failures.
+            limit = {}
+            if bounds is not None:
+                if cutoff is None:
+                    limit = dict(db.execute("SELECT session_id, max(seq) FROM transcript_events GROUP BY session_id"))
+                    for sid, in db.execute("SELECT current_session_id FROM session_nodes"):
+                        limit.setdefault(sid, -1)
+                    bounds[folder.name] = limit
+                else:
+                    limit = dict(bounds.get(folder.name, {}))
+                    for sid, seq in db.execute("SELECT session_id, max(seq) FROM transcript_events "
+                                               "WHERE created_at <= ? OR created_at IS NULL GROUP BY session_id",
+                                               (cutoff,)):
+                        limit[sid] = max(limit.get(sid, -1), seq)
+                    if folder.name not in bounds and not limit:
+                        # The first message can create a store after the upload.
+                        continue
+            stores += 1
+            digest.update(json.dumps(folder.name).encode() + b"\n")
+            for table, fields, order in (
+                ("session_nodes", "session_key,current_session_id", "session_key"),
+                ("transcript_events", "session_id,seq,event_json,event_zstd,message_role,created_at", "session_id,seq"),
+                ("transcript_event_identities", "session_id,seq,event_id,event_type,parent_id", "session_id,seq"),
+                ("session_transcript_active_events", "session_id,active_position,event_seq,message_position,context_eligible",
+                 "session_id,active_position"),
+            ):
+                digest.update(table.encode() + b"\n")
+                for row in db.execute(f"SELECT {fields} FROM {table} ORDER BY {order}"):
+                    if cutoff is not None:
+                        if table == "session_nodes":
+                            if row[1] not in limit:
+                                continue
+                        elif row[2 if table == "session_transcript_active_events" else 1] > limit.get(row[0], -1):
+                            continue
+                    if table == "transcript_events":
+                        if row[2] is None and row[3] is None:
+                            raise Failed("chat history is missing an event payload")
+                        messages += int(row[4] is not None)
+                    values = [["blob", v.hex()] if isinstance(v, bytes) else v for v in row]
+                    digest.update(json.dumps(values, separators=(",", ":")).encode() + b"\n")
+    return {"stores": stores, "messages": messages, "digest": digest.hexdigest()}
+
+
+def history_receipt(namespace: str, point: str) -> Path:
+    folder = Path(HOME) / ".arcforge-history"
+    if folder.is_symlink():
+        raise Failed("history receipt directory is a link")
+    name = hashlib.sha256(json.dumps([namespace, point]).encode()).hexdigest()
+    return folder / name
+
+
+def check_history(root: Path, namespace: str, point: str | None, expected: dict | None = None,
+                  *, capture: list | None = None) -> dict:
+    receipt = history_receipt(namespace, point) if point else None
+    if expected is None and capture is None and not (receipt and os.path.lexists(receipt)):
+        # Old keys and user uploads predate our local receipts. Do not compare
+        # a deliberate rollback with today's chats or block legacy migration.
+        return {"status": "unreferenced"}
+    bounds = {}
+    actual = history_snapshot(root, bounds=bounds)
+    if capture is not None:
+        expected = history_snapshot(Path(LIVE), bounds=bounds, cutoff=capture[0] if capture else None)
+    if receipt and os.path.lexists(receipt):
+        if receipt.is_symlink() or not receipt.is_file():
+            raise Failed("invalid history receipt")
+        saved = json.loads(receipt.read_text())
+        if saved != actual:
+            raise Failed("restored chat history differs from the recorded backup")
+        expected = saved if expected is None else expected
+    if expected is not None and actual != expected:
+        raise Failed("chat history changed or the backup is incomplete")
+    if expected is not None and receipt and not receipt.exists():
+        receipt.parent.mkdir(mode=0o700, exist_ok=True)
+        write_archive_record(receipt, actual)
+    status = "unreferenced" if expected is None else "matched" if actual["messages"] else "empty"
+    return {"status": status, "stores": actual["stores"], "messages": actual["messages"]}
+
+
+def audit_history(namespace: str, cli: list, *, create: bool) -> dict:
+    if create:
+        upload = json.loads(run(["backup", "create", "--verify", "--to", "offsite", "--namespace", namespace,
+                                 "--json"], cli=cli, timeout=3600))
+        point, _ = verified_upload(upload, namespace)
+    else:
+        listing = json.loads(run(["backup", "list", "--from", "offsite", "--namespace", namespace, "--json"], cli=cli))
+        if listing.get("namespace") != namespace:
+            raise Failed("backup list returned a different namespace")
+        keys = [row.get("key") for row in listing["backups"]]
+        if not keys or not all(isinstance(k, str) and POINT.fullmatch(k) for k in keys):
+            raise Failed("no valid offsite backup list for history verification")
+        point = max(keys)
+        receipt = history_receipt(namespace, point)
+        if receipt.is_file() and not receipt.is_symlink():
+            saved = json.loads(receipt.read_text())
+            if (not SHA256.fullmatch(saved["digest"]) or type(saved["messages"]) is not int
+                    or type(saved["stores"]) is not int):
+                raise Failed("invalid history receipt")
+            return {"result": "ok", "history": {"status": "already checked", "messages": saved["messages"]}}
+    with tempfile.TemporaryDirectory(prefix=".openclaw-history-", dir=HOME) as target:
+        fetch_point(namespace, point, cli, target)
+        capture = []
+        state, _, _ = state_asset(target, capture=capture)
+        root = restored_path(Path(target).resolve(), Path(state).relative_to(target), directory=True)
+        return {"result": "ok", "history": check_history(root, namespace, point, capture=capture)}
 
 
 def workspace_paths(root: Path) -> tuple:
@@ -1099,9 +1251,21 @@ def main(argv: list) -> int:
     lifecycle.add_argument("--resume-archive", action="store_true")
     lifecycle.add_argument("--stage-archive")
     p.add_argument("--archive")
+    lifecycle.add_argument("--history", choices=["scheduled", "now"])
     a = p.parse_args(argv)
     cli = a.cli_json
     archive = a.archive
+    if a.history:
+        if a.switch or archive or a.port or a.point != "latest" or a.inspect_only or a.inspect_worktrees or a.sha256:
+            p.error("history verification must run alone")
+        try:
+            print(json.dumps(audit_history(a.namespace, cli, create=a.history == "now")))
+            return 0
+        except Failed as exc:
+            print(json.dumps({"result": "failed", "reason": str(exc)}))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.TimeoutExpired):
+            print(json.dumps({"result": "failed", "reason": "backup history verification could not finish"}))
+        return 1
     if a.inspect_worktrees and (not a.inspect_only or not ARCHIVE_NAMESPACE.fullmatch(a.namespace)):
         p.error("--inspect-worktrees requires an Archive namespace and --inspect-only")
     if a.inspect_only and (a.switch or archive is not None or a.port is not None
@@ -1161,6 +1325,7 @@ def main(argv: list) -> int:
     target = tempfile.mkdtemp(prefix=PREFIX, dir=HOME)
     gateway = None
     try:
+        capture = [] if a.point == "latest" and archive is None else None
         upload = json.loads(run(["backup", "create", "--verify", "--to", "offsite", "--namespace", a.namespace,
                                  "--json"], cli=cli))
         fresh, _ = verified_upload(upload, a.namespace)
@@ -1172,7 +1337,8 @@ def main(argv: list) -> int:
             run(["backup", "verify", archive], cli=cli)
             run(["backup", "restore", archive, "--target", target], cli=cli)
         source = []
-        state, assets, outside = state_asset(target, source)
+        state, assets, outside = state_asset(target, source, capture=capture)
+        root = restored_path(Path(target).resolve(), Path(state).relative_to(target), directory=True)
         if a.switch and outside:
             raise Failed(f"the archive has {outside} parts outside the state folder; V0 restores the state folder only")
         roots = ()
@@ -1187,6 +1353,7 @@ def main(argv: list) -> int:
             original = f.read()
         with open(os.path.join(LIVE, "openclaw.json")) as f:
             live_config = json.load(f)
+        history = check_history(root, a.namespace, None if archive else point, capture=capture)
         names = {}
         if archive is not None:
             # An import: the other machine's paths move to this box, and the
@@ -1231,11 +1398,11 @@ def main(argv: list) -> int:
             gateway = None
             switch(state, original, cli)
         print(json.dumps({"result": "ok", "assets": assets, "state_files": files, "state_bytes": size,
-                          "agents": len(restored_ids),
+                          "agents": len(restored_ids), "history": history,
                           **({"switched": a.point} if a.switch and archive is None else {}),
                           **({"imported": restored_ids[0], **names} if archive is not None else {})}))
         return 0
-    except (Failed, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+    except (Failed, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired) as e:
         print(json.dumps({"result": "failed", "reason": str(e)}))
         return 1
     finally:
