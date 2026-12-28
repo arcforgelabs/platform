@@ -297,6 +297,29 @@ class PlatformOpenbaoTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     po.main(args)
 
+    def test_workspace_receipt(self):
+        with tempfile.TemporaryDirectory() as parent, mock.patch.object(po, "WORK", parent):
+            root = os.path.join(parent, "workspace-2847")
+            os.mkdir(root, 0o700)
+            for name, value in [("begun", "a"*64), ("configured", "a"*64),
+                                ("rollback", ["a"*64, "b"*64])]:
+                path = os.path.join(root, name)
+                with open(path, "w") as f:
+                    json.dump(value, f)
+                os.chmod(path, 0o600)
+            real = os.fstat
+            def owned(fd):
+                data = real(fd)
+                return types.SimpleNamespace(st_uid=0, st_mode=data.st_mode,
+                                             st_nlink=data.st_nlink, st_size=data.st_size)
+            with mock.patch.object(po.os, "fstat", side_effect=owned):
+                self.assertEqual(po.workspace_receipt("a"*64), "b"*64)
+                with self.assertRaises(ValueError):
+                    po.workspace_receipt("c"*64)
+                os.chmod(path, 0o644)
+                with self.assertRaises(ValueError):
+                    po.workspace_receipt("a"*64)
+
     def test_workspace_claim_before_launch(self):
         for action in ("workspace-install", "workspace-withdraw"):
             args = [action, SHA, "a"*64]
@@ -317,7 +340,12 @@ class PlatformOpenbaoTests(unittest.TestCase):
                 rs.require_owner_go.reset_mock()
                 rs.require_owner_go.side_effect = None
                 run.return_value.returncode = 0
-                self.assertEqual(po.main(args), 0)
+                with mock.patch.object(po, "workspace_receipt", return_value="b"*64) as receipt:
+                    self.assertEqual(po.main(args), 0)
+                    if action == "workspace-install":
+                        receipt.assert_called_once_with(args[2])
+                    else:
+                        receipt.assert_not_called()
                 rs.require_owner_go.assert_called_once_with("platform-openbao", args)
                 self.assertEqual(run.call_args.args[0][-1], "--" + action)
                 self.assertEqual(run.call_args.kwargs["env"]["WORKSPACE_DIGEST"], args[-1])

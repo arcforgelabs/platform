@@ -64,3 +64,36 @@ the original order digest and identity to the digest of the accessor and UUID.
 Submit no Google inputs. Use separate explicit withdrawal admission. Stop on
 lost receipts, an expired window, partial writes or leadership changes. Never
 infer successful sign-in or session cleanup from the configuration receipt.
+
+### Workstation delivery and independent closure
+
+Use private2847.install inside the attended owner process. Supply the verified
+Google web client object and directory credential in memory. Independently
+confirm their IDs, the immutable user subject, the Google group ID, cluster,
+leader and private review digest before the five-minute order. Deliver the
+packet once to the private input pipe of the approved non-PTY launcher after
+the exact Staff approval. The owner supplies the separate ceremony input.
+Never use a terminal, file, clipboard or shell argument for either line.
+The adapter does not open the kit, launch SSH or grant authority.
+
+Keep the returned rollback fingerprint with the installation order digest in
+the private Deploy record. This is a commitment to the accessor and UUID.
+Failure or lost output requires reconciliation, never a second installation.
+Independent withdrawal still compares the live identity to both the order
+and the original root-only journal. The receipt does not prove removal.
+
+After the window closes, use audit2847.checks with the original UTC epoch
+seconds and elected voter. Run both instant queries against the named
+Grafana datasource at the returned end time. Use complete aggregate responses
+keyed by query name for verified(). Keep token labels in Loki. Require an
+exactly matching gateway success receipt and a single exclusive installation.
+Check the three successful writes and subsequent self-revoke and denied lookup
+in order for the same masked session. An empty, incomplete, ambiguous or
+unavailable result leaves the mount on hold. Do not infer login or effective
+permissions from this check. Do not repeat an operation to get evidence.
+
+The Windows owner calls private2847.send_once with the previously confirmed
+release and digest and its own private continuation. Only the fixed Samuel
+launcher and install command are available. The adapter does not implement
+a continuation or grant access to the recovery material. Confirm custody and
+availability before approval. Keep the workstation attended until exit.
