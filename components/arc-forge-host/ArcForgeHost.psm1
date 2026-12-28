@@ -5,24 +5,70 @@ $catalogue = Join-Path $PSScriptRoot 'plans.json'
 if (!(Test-Path -LiteralPath $catalogue)) { $catalogue = Join-Path $PSScriptRoot '../../ui/gateway-plans.json' }
 $plans = Get-Content -Raw -LiteralPath $catalogue | ConvertFrom-Json -AsHashtable
 
+function Get-ArcForgeStartupReserve($Machines, $ServiceAgeSeconds) {
+    $reserved = 0L
+    foreach ($vm in $Machines) {
+        if ($vm.State -eq 'Running') { continue }
+        if ($vm.AutomaticStartAction -eq 'Nothing' -and $vm.State -ne 'Starting') { continue }
+        # An off VM set to resume only if previously running will stay off.
+        # Preserve the budget for managed Gateways and uncertain transitions.
+        if ($vm.State -eq 'Off' -and $vm.AutomaticStartAction -eq 'StartIfRunning' -and
+            $vm.Name -notlike 'prod-gw-*' -and $null -ne $ServiceAgeSeconds -and
+            $null -ne $vm.AutomaticStartDelay -and
+            $ServiceAgeSeconds -gt (300L + $vm.AutomaticStartDelay) -and
+            @($vm.OperationalStatus).Count -eq 1 -and $vm.OperationalStatus[0] -eq 'Ok') { continue }
+        # Windows excludes assigned memory, including paused and starting VMs.
+        $reserved += [Math]::Max(0L, [long]$vm.MemoryStartup - [long]$vm.MemoryAssigned)
+    }
+    $reserved
+}
+
+function Get-ArcForgeMemoryBalance($AvailableBytes, $StartupBytes) {
+    # Keep the deficit so setup can show the full amount to free.
+    [long]$AvailableBytes - [long]$StartupBytes
+}
+
+function Get-ArcForgeServiceAge([DateTimeOffset]$Start, [DateTimeOffset]$Now) {
+    ($Now.UtcDateTime - $Start.UtcDateTime).TotalSeconds
+}
+
+function Get-ArcForgeMemorySnapshot($Age) {
+    $before = @(Get-VM)
+    foreach ($attempt in 1..3) {
+        $os = Get-CimInstance Win32_OperatingSystem
+        $after = @(Get-VM)
+        $fields = 'Id','State','MemoryAssigned','MemoryStartup','AutomaticStartAction','AutomaticStartDelay','Name',{ $_.OperationalStatus -join ',' }
+        if ($before.Count -eq $after.Count -and
+            (!$before.Count -or !(Compare-Object $before $after -Property $fields))) {
+            return @{ Reserve = Get-ArcForgeStartupReserve $after $Age; OS = $os }
+        }
+        $before = $after
+    }
+    throw 'VM memory is changing. Check again when startup finishes.'
+}
+
 function Get-ArcForgeCapacity {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$VolumeRoot)
     $hostInfo = Get-VMHost
-    $os = Get-CimInstance Win32_OperatingSystem
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($VolumeRoot))
     if ($drive.DriveType -ne 'Fixed') { throw 'Choose a fixed local disk.' }
-    # Include stopped machines that can start with Windows. Keep the configured
-    # host budget separate from Windows' current free memory.
-    $reserved = 0L
-    foreach ($vm in Get-VM) {
-        if ($vm.State -ne 'Running' -and $vm.AutomaticStartAction -ne 'Nothing') {
-            $reserved += $vm.MemoryStartup
-        }
-    }
+    # During VMMS startup even an Off VM can be waiting for its delayed start.
+    # Keep its reserve through that delay and five minutes of startup time.
+    $started = Get-CimInstance Win32_Process -Filter "Name='vmms.exe'" -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty CreationDate -First 1
+    $age = if ($started) { Get-ArcForgeServiceAge $started ([DateTimeOffset]::UtcNow) }
+    # Sample on either side of the Windows reading. Retry a changing VM
+    # inventory rather than counting a boot allocation twice or missing it.
+    $snapshot = Get-ArcForgeMemorySnapshot $age
+    $reserved = $snapshot.Reserve
+    $os = $snapshot.OS
+    $balance = Get-ArcForgeMemoryBalance ([long]$os.FreePhysicalMemory * 1KB) $reserved
     [pscustomobject]@{
+        MemoryBalance = $balance
         Processors = $hostInfo.LogicalProcessorCount
-        FreeMemory = [Math]::Max(0L, [long]$os.FreePhysicalMemory * 1KB - $reserved)
+        StartupReserve = $reserved
+        FreeMemory = [Math]::Max(0L, $balance)
         FreeDisk = $drive.AvailableFreeSpace
     }
 }

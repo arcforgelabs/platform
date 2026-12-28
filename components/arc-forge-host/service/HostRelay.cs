@@ -46,7 +46,16 @@ sealed class HostRelay(HttpClient client)
         var delivery = poll.Deserialize<Delivery>(Intake.Strict) ?? throw new InvalidDataException();
         if (delivery.order is not Order order) return null;
         token.ThrowIfCancellationRequested();
-        if (!Intake.Stage(directory, local, order) || Intake.Registered(directory) != local)
+        // The Windows service owns staged/. A successful inbox write alone
+        // cannot acknowledge delivery, even after a process restart.
+        if (!Intake.Valid(order, order.operation_id + ".json", local)) throw new InvalidDataException();
+        var receipt = Path.Combine(directory, "staged", order.operation_id + ".json");
+        if (!File.Exists(receipt))
+        {
+            if (!Intake.Publish(directory, local, order, inbox: true)) throw new InvalidDataException();
+            return null;
+        }
+        if (Intake.Read<Order>(receipt, Intake.Strict) != order || Intake.Registered(directory) != local)
             throw new InvalidDataException();
         var ack = await Send("/host/staged", order, token);
         if (ack.Deserialize<Receipt>(Intake.Strict)?.ok != true) throw new InvalidDataException();

@@ -35,6 +35,11 @@ static class Intake
         Id(o.computer_id) && Id(o.operation_id) && file == o.operation_id + ".json" &&
         o.offer_id is "team" or "team-plus" or "team-max";
 
+    // Only the current enrollment's inbox is visible. Keep previous files
+    // for recovery, including work interrupted before staging.
+    static string Inbox(string directory, Enrollment e) =>
+        Path.Combine(directory, "inbox", $"{e.account_id}-{e.computer_id}-{e.generation}");
+
     public static bool Scan(string root, CancellationToken cancellation = default)
     {
         var directory = Path.GetFullPath(root);
@@ -44,15 +49,29 @@ static class Intake
         var staged = Path.Combine(directory, "staged");
         if (!Directory.Exists(staged)) return false;
         bool ok = true;
-        foreach (var source in Directory.EnumerateFiles(Path.Combine(directory, "inbox"), "*.json"))
+        var files = Directory.EnumerateFiles(Path.Combine(directory, "inbox"), "*.json");
+        var current = Inbox(directory, enrollment);
+        if (Directory.Exists(current)) files = files.Concat(Directory.EnumerateFiles(current, "*.json"));
+        foreach (var source in files)
         {
             cancellation.ThrowIfCancellationRequested();
             try
             {
                 var order = Read<Order>(source, Strict);
                 var file = Path.GetFileName(source);
-                if (!Valid(order, file, enrollment)) { ok = false; continue; }
-                if (!Stage(directory, enrollment, order)) ok = false;
+                if (!Valid(order, file, enrollment))
+                {
+                    // A completed legacy delivery can remain in the flat inbox
+                    // after re-enrollment. Never replay it or hide corrupt input.
+                    var previous = new Enrollment(order.account_id, order.computer_id, order.generation, true);
+                    var oldReceipt = Path.Combine(staged, file);
+                    if (Path.GetDirectoryName(source) == Path.Combine(directory, "inbox") &&
+                        Valid(order, file, previous) && File.Exists(oldReceipt) &&
+                        Read<Order>(oldReceipt, Strict) == order) continue;
+                    ok = false;
+                    continue;
+                }
+                if (!Publish(directory, enrollment, order, inbox: false)) ok = false;
             }
             catch (Exception error) when (Recoverable(error)) { ok = false; }
         }
@@ -62,17 +81,18 @@ static class Intake
     public static Enrollment Registered(string directory) =>
         Read<Enrollment>(Path.Combine(directory,"enrollment.json"), new(Strict) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip });
 
-    internal static bool Stage(string directory, Enrollment enrollment, Order order)
+    internal static bool Publish(string directory, Enrollment enrollment, Order order, bool inbox)
     {
         var file = order.operation_id + ".json";
         if (!Valid(order, file, enrollment) || Registered(directory) != enrollment) return false;
-        var staged = Path.Combine(directory, "staged");
-        var receipt = Path.Combine(staged, file);
+        var target = inbox ? Directory.CreateDirectory(Inbox(directory, enrollment)).FullName
+                           : Path.Combine(directory, "staged");
+        var receipt = Path.Combine(target, file);
         if (File.Exists(receipt))
         {
             return Read<Order>(receipt, Strict) == order;
         }
-        var temp = Path.Combine(staged, Guid.NewGuid().ToString() + ".tmp");
+        var temp = Path.Combine(target, Guid.NewGuid().ToString() + ".tmp");
         var stream = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
