@@ -56,3 +56,25 @@ plugin activation and outstanding steps before resuming.
 Reverting the catalog stops selection of a bad version. It does not
 downgrade an installed package. Restore a compatible package and its data
 together through an approved recovery job if a rollback is needed.
+
+## Agent maintenance on fresh isolated customer installations
+
+The initial configuration loads agent-maintenance from a root-owned directory.
+The agent can call agent_maintenance with action status, install or repair. Install and repair take a plugin ID. For example, request
+`{"action":"repair","plugin":"parallel"}`. A repair reinstalls the pinned package through the running gateway.
+A standalone offline registry rebuild and general doctor remain operator tasks. An offline gateway still requires operator recovery.
+
+The approved set is the stock Parallel package matching core 2026.12.17 or
+2026.12.20 and the managed Lossless Claw 1.3.0 release. Update the exact
+integrity pins with reviewed releases. Unsupported cores and foreign records
+stop package work. The isolated host browser is excluded. The tool checks
+release metadata, passes the expected plugin ID and integrity to the native installer without enabling a disabled plugin,
+then compares the installed receipt. A first install or missing-file repair of the pinned
+Lossless release can acknowledge only its preapproved capability hash. A repair cannot approve a
+capability change. Native policy blocks and consent checks remain in force.
+
+A package receipt does not prove live activation. Verify the relevant tool or
+context engine. If a call fails, inspect status before retrying. A write can
+have succeeded before verification failed. Disable agent-maintenance in
+plugins.entries to withdraw this tool. Repeat role runs on configured boxes
+do not opt them in.
