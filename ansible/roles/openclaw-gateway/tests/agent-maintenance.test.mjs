@@ -43,7 +43,7 @@ test('preserve disabled state without accepting new permissions on repair',async
  assert.ok(!JSON.stringify(f.calls).includes('acknowledgeCapabilities'))
 })
 test('reject unknown packages and stale approval or an active update',async()=>{
- for(const f of [fixture({...parallel,integrity:'wrong'}),fixture({...parallel,acceptedSurfaceHash:'extra'}),fixture({...parallel,version:'2027.1.1'}),fixture(null,{update:{},activeRun:{}}),fixture(null,{})]){
+ for(const f of [fixture({...parallel,integrity:'wrong'}),fixture({...parallel,acceptedSurfaceHash:'extra'}),fixture({...parallel,version:'2027.1.1'}),fixture(null,{update:{},activeRun:{}}),fixture(null,{update:{},runStatusError:'unknown'}),fixture(null,{})]){
   await assert.rejects(f.invoke(request))
   assert.ok(!f.calls.flat().includes('plugins.install'))
  }
@@ -82,4 +82,11 @@ test('tool is discoverable through the manifest',async()=>{
  const {readFileSync}=await import('node:fs')
  const m=JSON.parse(readFileSync(new URL('../files/agent-maintenance/openclaw.plugin.json',import.meta.url)))
  plugin.register({registerTool:t=>assert.ok(m.contracts.tools.includes(t.name))})
+})
+
+test('missing files are distinguished from a healthy pinned receipt',async()=>{
+ const f=fixture(parallel)
+ f.registry.current.plugins=[]
+ const status=await f.invoke({action:'status'})
+ assert.equal(status.packages[0].state,'missing files')
 })

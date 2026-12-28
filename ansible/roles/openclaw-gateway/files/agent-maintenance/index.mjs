@@ -64,7 +64,7 @@ export async function maintain(input, run=cli, verify=verifyRelease) {
     if(!before?.current?.installRecords || !Array.isArray(before.current.plugins)) blocked()
     if(action!=='status') {
       const status=await run(['update','status','--json','--timeout','10'])
-      if(!status?.update || status.activeRun || status.runStatusPending) blocked()
+      if(!status?.update || status.activeRun || status.runStatusPending || status.runStatusError) blocked()
     }
     const version=(await run(['--version'])).trim().match(/^OpenClaw (\d+\.\d+\.\d+)(?:\s|$)/)?.[1]
     const integrity=parallel.get(version)
@@ -76,7 +76,7 @@ export async function maintain(input, run=cli, verify=verifyRelease) {
     const rows=id=>before.current.plugins.filter(row=>row.pluginId===id)
     if(action==='status') return {registry:before.state,packages:ids.map(id=>({
       id, approvedVersion:integrity ? packages.get(id).version : null,
-      state:records[id] ? (matches(packages.get(id),records[id]) ? 'pinned' : 'unmanaged') : (rows(id).length?'unmanaged':'absent')
+      state:records[id] ? (matches(packages.get(id),records[id]) ? (rows(id).length ? 'pinned':'missing files') : 'unmanaged') : (rows(id).length?'unmanaged':'absent')
     }))}
     const p=packages.get(plugin)
     const existing=records[plugin]

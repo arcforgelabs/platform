@@ -136,11 +136,14 @@
     - name: Preserve existing plugin paths and apply the initial maintenance setting
       ansible.builtin.set_fact:
         openclaw_gateway_config_want: >-
-          {{ want | combine({'plugins': {
+          {{ want | combine({'plugins': extra | combine({
              'load': {'paths': (paths + ['/opt/arcforge-agent-maintenance']) | unique | list},
              'entries': {'agent-maintenance': {'enabled': true}}
-          }}, recursive=true) }}
+          })}, recursive=true) }}
       vars:
+        extra: >-
+          {{ {'allow': (allowed + ['agent-maintenance']) | unique | list} if allowed else {} }}
+        allowed: "{{ openclaw_gateway_config_want.plugins.allow | default([]) }}"
         want: "{{ openclaw_gateway_config_want }}"
         paths: "{{ want.plugins.load.paths | default([]) }}"
       when: "'agent-maintenance' not in (openclaw_gateway_config_want.plugins.entries | default({}))"
