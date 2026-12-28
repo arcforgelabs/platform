@@ -78,6 +78,11 @@ FAKE = textwrap.dedent("""\
             cfg["plugins"] = {"entries": {"voice-call": {"config": {"apiKey": "sk-not-shown"}}}}
             cfg["channels"] = {"telegram": {"botToken": "123:not-shown"}}
             del cfg["mcp"]
+        history = os.environ.get("FAKE_HISTORY")
+        if history:
+            dest = os.path.join(target, state, "agents/acme/agent")
+            os.makedirs(dest)
+            shutil.copyfile(history, os.path.join(dest, "openclaw-agent.sqlite"))
         fixture = os.environ.get("FAKE_KNOWLEDGE")
         if fixture:
             state_dir = os.path.join(target, state)
@@ -130,7 +135,7 @@ FAKE = textwrap.dedent("""\
                   {"kind": "workspace", "sourcePath": source + "/workspace", "archivePath": state + "/workspace"}]
         if os.environ.get("FAKE_OUTSIDE"):
             assets.append({"kind": "workspace", "sourcePath": "/srv/work", "archivePath": root + "/payload/posix/srv/work"})
-        json.dump({"archiveRoot": root, "assets": assets}, open(os.path.join(target, root, "manifest.json"), "w"))
+        json.dump({"archiveRoot": root, "createdAt": "2026-11-17T06:00:00Z", "assets": assets}, open(os.path.join(target, root, "manifest.json"), "w"))
         sys.exit(0)
     if a[:2] == ["gateway", "--port"]:
         cfg = json.load(open(os.environ["OPENCLAW_CONFIG_PATH"]))
@@ -195,6 +200,120 @@ class Fixture(unittest.TestCase):
 
     def leftovers(self):
         return [d for d in os.listdir(self.home) if d.startswith(".openclaw-restore-")]
+
+
+
+class HistoryChecks(Fixture):
+    POINT = "20261117T060000Z-a1b2c3d4.tar.gz"
+    NS = "prod-gw-c0test-01"
+
+    def setUp(self):
+        super().setUp()
+        agent = rt.Path(rt.LIVE) / "agents/acme/agent"
+        agent.mkdir(parents=True)
+        self.db = agent / "openclaw-agent.sqlite"
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executescript("""
+                CREATE TABLE session_nodes(session_key,current_session_id);
+                INSERT INTO session_nodes VALUES ('chat','s');
+                CREATE TABLE transcript_events(session_id,seq,event_json,event_zstd,message_role,created_at);
+                INSERT INTO transcript_events VALUES ('s',1,'private fixture',NULL,'user',1);
+                CREATE TABLE transcript_event_identities(session_id,seq,event_id,event_type,parent_id);
+                INSERT INTO transcript_event_identities VALUES ('s',1,'m','message',NULL);
+                CREATE TABLE session_transcript_active_events(
+                    session_id,active_position,event_seq,message_position,context_eligible);
+                INSERT INTO session_transcript_active_events VALUES ('s',0,1,0,1);
+                CREATE TABLE session_transcript_archives(session_id);
+                CREATE TABLE session_transcript_cold_archives(session_id);
+            """)
+        self.copy = rt.Path(self.seen) / "history.sqlite"
+        shutil.copyfile(self.db, self.copy)
+        os.environ["FAKE_HISTORY"] = str(self.copy)
+
+    def audit(self, mode="scheduled"):
+        with mock.patch("builtins.print") as output:
+            rc = rt.main(["--namespace", self.NS, "--history", mode])
+        line = output.call_args.args[0]
+        self.assertNotIn("private fixture", line)
+        return rc, json.loads(line)
+
+    def test_timer_restores_exactly_once_without_upload_or_gateway(self):
+        rc, result = self.audit()
+        self.assertEqual((rc, result["history"]), (0, {"status": "matched", "stores": 1, "messages": 1}))
+        self.assertEqual(self.audit()[1]["history"]["status"], "already checked")
+        listed = f"backup list --from offsite --namespace {self.NS} --json"
+        self.assertEqual(self.calls(), [listed, f"backup restore --from offsite --namespace {self.NS} {self.POINT}", listed])
+        self.assertFalse((rt.Path(self.seen) / "gateway.json").exists())
+        self.assertFalse(list(rt.Path(self.home).glob(".openclaw-history-*")))
+
+    def test_manual_backup_reads_its_own_upload_and_detects_later_tampering(self):
+        self.assertEqual(self.audit("now")[0], 0)
+        self.assertIn(self.POINT, self.calls()[1])
+        with closing(sqlite3.connect(self.copy)) as db, db:
+            db.execute("UPDATE transcript_events SET event_json='changed'")
+        rc, result = self.restore(self.POINT)
+        self.assertEqual(rc, 1)
+        self.assertIn("recorded backup", result["reason"])
+        self.assertFalse((rt.Path(self.seen) / "gateway.json").exists())
+
+    def test_later_appends_do_not_invalidate_the_captured_prefix(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("INSERT INTO transcript_events VALUES ('s',2,'later',NULL,'user',1893456000000)")
+            db.execute("INSERT INTO transcript_event_identities VALUES ('s',2,'b','message','m')")
+            db.execute("INSERT INTO session_transcript_active_events VALUES ('s',1,2,1,1)")
+        self.assertEqual(self.audit()[1]["history"]["messages"], 1)
+        self.assertEqual(self.restore(self.POINT)[1]["history"]["status"], "matched")
+
+    def test_new_store_after_capture_is_excluded_but_missing_older_store_fails(self):
+        new = self.db.parents[2] / "later/agent/openclaw-agent.sqlite"
+        new.parent.mkdir(parents=True)
+        shutil.copyfile(self.db, new)
+        self.assertEqual(self.audit()[0], 1)
+        with closing(sqlite3.connect(new)) as db, db:
+            db.execute("UPDATE transcript_events SET created_at=1893456000000")
+        self.assertEqual(self.audit()[1]["history"]["stores"], 1)
+
+    def test_missing_tail_before_capture_blocks_receipt(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("INSERT INTO transcript_events VALUES ('s',2,'earlier',NULL,'user',2)")
+        self.assertEqual(self.audit()[0], 1)
+        self.assertFalse(rt.history_receipt(self.NS, self.POINT).exists())
+
+    def test_unreferenced_older_point_allows_legacy_recovery(self):
+        with closing(sqlite3.connect(self.copy)) as db, db:
+            db.execute("DROP TABLE transcript_events")
+        self.assertEqual(self.restore()[1]["history"]["status"], "unreferenced")
+
+    def test_missing_database_blocks_fresh_check_and_can_retry(self):
+        with mock.patch.dict(os.environ, FAKE_HISTORY=""):
+            self.assertEqual(self.gate()[0], 1)
+            self.assertEqual(self.audit()[0], 1)
+        self.assertFalse(rt.history_receipt(self.NS, self.POINT).exists())
+        self.assertEqual(self.audit()[0], 0)
+
+    def test_logical_damage_even_with_intact_sqlite(self):
+        for query in ("DELETE FROM transcript_events", "UPDATE transcript_events SET event_json='edited'",
+                      "UPDATE transcript_event_identities SET parent_id='other'",
+                      "UPDATE session_nodes SET current_session_id='other'",
+                      "DELETE FROM session_transcript_active_events"):
+            with self.subTest(query=query):
+                shutil.copyfile(self.db, self.copy)
+                with closing(sqlite3.connect(self.copy)) as db, db:
+                    db.execute(query)
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+                rc, result = self.audit()
+                self.assertEqual(rc, 1)
+                self.assertIn("incomplete", result["reason"])
+
+    def test_cold_and_legacy_stores_do_not_claim_a_match(self):
+        with closing(sqlite3.connect(self.copy)) as db, db:
+            db.execute("INSERT INTO session_transcript_cold_archives VALUES ('s')")
+        self.assertIn("archived chats", self.audit()[1]["reason"])
+        shutil.copyfile(self.db, self.copy)
+        legacy = rt.Path(rt.LIVE) / "agents/acme/sessions"
+        legacy.mkdir()
+        (legacy / "old.jsonl").touch()
+        self.assertIn("legacy", self.audit()[1]["reason"])
 
 
 

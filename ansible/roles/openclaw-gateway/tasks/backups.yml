@@ -25,3 +25,12 @@
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
+
+- name: Verify new offsite points on customer boxes
+  ansible.builtin.include_tasks:
+    file: backup-history.yml
+    apply:
+      tags: [backups]
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - not (openclaw_gateway_backup_now | bool)

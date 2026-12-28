@@ -1,0 +1,54 @@
+---
+# The stock Gateway owns upload, retention and backup on/off. This reader
+# runs independently so a failed inspection never suppresses the next upload.
+- name: Install the backup history checker
+  ansible.builtin.copy:
+    src: restore-test.py
+    dest: /usr/local/bin/openclaw-restore-test
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install customer backup history verification units
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: arcforge-backup-history.service
+      content: |
+        [Unit]
+        Description=Check chat history in a restored offsite backup
+        After=network-online.target
+        ConditionPathExists={{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-enabled
+        ConditionPathExists=!{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-off
+        [Service]
+        Type=oneshot
+        User={{ openclaw_gateway_user }}
+        WorkingDirectory={{ openclaw_gateway_home }}
+        Environment=HOME={{ openclaw_gateway_home }}
+        Environment=XDG_RUNTIME_DIR={{ openclaw_gateway_env.XDG_RUNTIME_DIR }}
+        Environment=DBUS_SESSION_BUS_ADDRESS={{ openclaw_gateway_env.DBUS_SESSION_BUS_ADDRESS }}
+        UMask=0077
+        Nice=10
+        TimeoutStartSec=90min
+        ExecStart=/usr/bin/python3 -I /usr/local/bin/openclaw-restore-test --history scheduled --namespace {{ inventory_hostname }}
+    - name: arcforge-backup-history.timer
+      content: |
+        [Unit]
+        Description=Check for a new agent backup
+        [Timer]
+        OnCalendar=*:0/15
+        RandomizedDelaySec=2min
+        [Install]
+        WantedBy=timers.target
+  register: openclaw_gateway_history_units
+
+- name: Start automatic customer history verification
+  ansible.builtin.systemd_service:
+    name: arcforge-backup-history.timer
+    daemon_reload: "{{ openclaw_gateway_history_units.changed }}"
+    enabled: true
+    state: "{{ 'restarted' if openclaw_gateway_history_units.changed else 'started' }}"
