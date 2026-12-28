@@ -149,6 +149,10 @@ class RehearsalPolicy(unittest.TestCase):
         order = "console-2766-release"
         with mock.patch.object(owner, "load"), mock.patch.object(
                 owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
+            with self.assertRaisesRegex(ValueError, "checking installed owner"):
+                owner.native_admission(["first-reply-handoff", sha, "first-reply-2819-delivery"], direct_role=True)
+            with self.assertRaises(ValueError):
+                owner.native_admission(["first-reply-handoff", sha, "unrelated"], direct_role=True)
             for command in ("console-plan-2766", "console-plan-2766-status"):
                 with self.assertRaisesRegex(ValueError, "checking installed owner"):
                     owner.native_admission([command, sha, order], direct_role=True)
@@ -259,6 +263,7 @@ class NativePolicy(unittest.TestCase):
                                        platform_mint_scripts=[], inventory_hostname=host,
                                        platform_direct_role_enabled=enabled)
                 self.assertEqual(route in sudo, offered)
+                self.assertEqual(route + " ^first-reply-handoff [0-9a-f]{40} first-reply-2819-delivery$" in sudo, offered)
                 self.assertEqual(route + " ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)

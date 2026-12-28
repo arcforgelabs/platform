@@ -1397,6 +1397,112 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             self.assertEqual(run.call_count, 2)
             self.assertEqual(run.call_args.args[0], [str(request.shelf / "sbin/platform-tofu"), "plan", "tofu/console"])
 
+    def test_first_reply_retries_only_known_empty_delivery(self):
+        direct = rs.load("delivery_journal", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        approval = direct.Approval(rs, None, None, [direct.LOCAL_HANDOFF, SHA, direct.LOCAL_JOURNAL])
+        ledger = mock.Mock()
+        approval.journal_owner = lambda: ledger
+        start = dict(event="start", job="one", journal=approval.journal, operation=approval.mode)
+        ledger.journal_entries.return_value = [start]
+        with self.assertRaisesRegex(ValueError, "already used"):
+            approval.qualify(None, None, None)
+        approval.approved = (ledger, {"job": "one", "journal": approval.journal})
+        approval.rehearsal_finished = True
+        approval.finish(1)
+        end = ledger.journal_append.call_args.args[1]
+        self.assertEqual(end["result"], "no-handoff")
+        ledger.journal_entries.return_value = [start, end]
+        approval.qualify(None, None, None)
+        ledger.journal_entries.return_value = [start, dict(end, result="done", exit=0)]
+        with self.assertRaisesRegex(ValueError, "already used"):
+            approval.qualify(None, None, None)
+
+    def test_first_reply_requires_active_source_and_same_session_through_write(self):
+        direct = rs.load("delivery_checks", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(direct.sys, "stdout", new=mock.Mock()) as stream:
+            shelf = Path(folder, "current")
+            shelf.mkdir()
+            direct.SHELVES = Path(folder, "releases")
+            launcher = shelf / "sbin/platform-role-direct"
+            approval = mock.Mock(shelf=shelf, sha=SHA, argv=[direct.LOCAL_HANDOFF, SHA, direct.LOCAL_JOURNAL])
+            source = approval.role.installed_source.return_value
+            source.selected.return_value = "other"
+            with self.assertRaisesRegex(ValueError, "active source"):
+                direct.local_handoff(approval, launcher)
+            approval.authorize.assert_not_called()
+            source.selected.return_value = SHA
+            source.snapshot.return_value = folder
+            approval.trusted.return_value.read_bytes.return_value = b'{"repo":"arcforgelabs/platform"}'
+            approval.trusted.return_value.read_text.return_value = "age1yubikey1" + "a" * 32
+            job = mock.MagicMock()
+            approval.load.return_value.start.return_value = job
+            result = job.__enter__.return_value.run.return_value
+            result.stdout = b"{}"
+            result.returncode = 0
+            with mock.patch.object(direct, "seal_local_delivery", return_value=b"sealed"):
+                approval.admitted_session.return_value = "changed"
+                with self.assertRaisesRegex(ValueError, "before handoff"):
+                    direct.local_handoff(approval, launcher)
+                approval.finish.assert_called_once_with(1)
+                stream.buffer.write.assert_not_called()
+                approval.finish.reset_mock()
+                approval.admitted_session.return_value = approval.session
+                stream.buffer.write.return_value = 2
+                with self.assertRaisesRegex(ValueError, "incomplete"):
+                    direct.local_handoff(approval, launcher)
+                approval.finish.assert_not_called()
+                stream.buffer.write.return_value = 6
+                self.assertEqual(direct.local_handoff(approval, launcher), 0)
+                stream.buffer.flush.assert_called_once()
+                approval.finish.assert_called_once_with(0)
+
+    def test_first_reply_delivery_is_exact_and_never_seals_another_pairing(self):
+        direct = rs.load("local_delivery", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        context = rs.load("local_delivery_job", os.path.join(HERE, "..", "files", "platform-job-context"))
+        argv = [direct.LOCAL_HANDOFF, SHA, direct.LOCAL_JOURNAL]
+        self.assertEqual(direct.parse_request(argv), (SHA, direct.LOCAL_JOURNAL, None))
+        for bad in (argv[:-1], argv + ["extra"], argv[:-1] + ["wrong"], [argv[0], "main", argv[2]]):
+            with self.assertRaises(ValueError):
+                direct.parse_request(bad)
+        for request in (argv, ["status", direct.LOCAL_JOURNAL]):
+            approval = direct.Approval(rs, None, None, request)
+            self.assertEqual(approval.account, "samuel-direct-first-reply")
+        ordinary = direct.Approval(rs, None, None, [SHA, "other-role"])
+        self.assertNotEqual(ordinary.account, approval.account)
+        job = SimpleNamespace(owner="/installed/platform-role-direct", sha=SHA, owner_args=argv,
+                              authority={"kind": "installed"})
+        output = ["output", "tofu/console"]
+        context.Job._policy(job, output, {})
+        for args in (["output", "tofu/stripe"], output + ["extra"], ["apply", "tofu/console", SHA]):
+            with self.assertRaises(ValueError):
+                context.Job._policy(job, args, {})
+        for bad in (argv[:-1] + ["wrong"], ["tools", SHA, argv[2]], [argv[0], "b" * 40, argv[2]]):
+            job.owner_args = bad
+            with self.assertRaises(ValueError):
+                context.Job._policy(job, output, {})
+        selected = {"account": direct.LOCAL_ACCOUNT, "enrollment": direct.LOCAL_PAIRING,
+                    "report_id": "synthetic-report-id", "report_secret": "synthetic-secret",
+                    "tunnel_token": "synthetic-tunnel"}
+        pin = "age1yubikey1" + "a" * 32
+        sealed = b"-----BEGIN AGE ENCRYPTED FILE-----\nfixture\n-----END AGE ENCRYPTED FILE-----"
+        store = {direct.LOCAL_PAIRING: selected, "other": {"secret": "never"}}
+        row = {"value": store, "sensitive": True}
+        outputs = {"local_gateway_credentials": row, "self_hosted_pilot_credentials": {"value": "never"}}
+        with mock.patch.object(direct.subprocess, "run", return_value=SimpleNamespace(stdout=sealed, returncode=0)) as age:
+            self.assertEqual(direct.seal_local_delivery(outputs, pin, {}), sealed)
+            self.assertEqual(json.loads(age.call_args.kwargs["input"]), selected)
+            self.assertEqual(age.call_args.args[0][-1], pin)
+            age.reset_mock()
+            for wrong in (dict(selected, account="cother"), dict(selected, enrollment="other"),
+                          dict(selected, extra="no"), dict(selected, tunnel_token="")):
+                store[direct.LOCAL_PAIRING] = wrong
+                with self.assertRaises(ValueError):
+                    direct.seal_local_delivery(outputs, pin, {})
+            del store[direct.LOCAL_PAIRING]
+            with self.assertRaises(KeyError):
+                direct.seal_local_delivery(outputs, pin, {})
+            age.assert_not_called()
+
     def test_direct_check_and_tools_requests_are_exact_and_keep_old_forms(self):
         direct = rs.load("direct_modes_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         for mode in ("check", "tools", "grafana-key-dates", "grafana-key-dates-reconcile",

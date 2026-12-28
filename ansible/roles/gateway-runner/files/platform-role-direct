@@ -172,7 +172,12 @@ ROBOFORGE_NAMESPACE = "archive-df32a702-6ac7-4f10-b2e8-1dfdc4e7968d"
 ROBOFORGE_POINT = "20261213T110540Z-a7d43421.tar.gz"
 ROBOFORGE_BUCKET = "c235hc-gw-backups"
 ROBOFORGE_TTL = 10800
+LOCAL_HANDOFF = "first-reply-handoff"
+LOCAL_JOURNAL = "first-reply-2819-delivery"
+LOCAL_PAIRING = "45150245-bc56-4729-8cc9-e25e0173f701"
+LOCAL_ACCOUNT = "chqdyg"
 MODES = {
+    LOCAL_HANDOFF: ("Seal First Reply connector to the keychain YubiKey", LOCAL_HANDOFF),
     "console-d1-0055": ("Apply Console migrations 0044 through 0055", "console-d1-0055"),
     "console-d1-0055-reconcile": ("Verify Console migrations through 0055", "console-d1-0055-reconcile"),
     "check": ("Rehearse gateway role", "role-check"),
@@ -196,6 +201,8 @@ MODES = {
 
 
 def parse_request(argv):
+    if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
+        raise ValueError("wrong Local delivery journal")
     if argv and argv[0] == REEF_COPY and argv[-1] != "reef-2779-copy":
         raise ValueError("wrong Reef copy journal")
     if argv and argv[0] == REEF_PREPARE and argv[-1] != "reef-2779-prepare":
@@ -408,6 +415,8 @@ class Approval(JournalOwner):
         self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043", "console-d1-0055")) else ACCOUNT
         if self.mode in SURE_MODES:
             self.account = SURE_ACCOUNT
+        if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
+            self.account = "samuel-direct-first-reply"
         if self.mode == ROBOFORGE_RECOVERY or (argv[0] == "status" and self.journal == ROBOFORGE_JOURNAL):
             self.account = "samuel-direct-roboforge"
         if self.mode in (REEF_PREPARE, REEF_COPY) or argv in (
@@ -446,7 +455,7 @@ class Approval(JournalOwner):
         ended = {entry.get("job") for entry in entries if entry.get("event") == "end"}
         used = [entry for entry in entries if entry.get("journal") == self.journal]
         failed = {entry["job"] for entry in used if entry["event"] == "end" and entry.get("result") == "no-handoff"}
-        retryable = self.mode == ROBOFORGE_RECOVERY and all(entry["job"] in failed for entry in used)
+        retryable = self.mode in (ROBOFORGE_RECOVERY, LOCAL_HANDOFF) and all(entry["job"] in failed for entry in used)
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
@@ -497,6 +506,8 @@ class Approval(JournalOwner):
                     raise ValueError("Sure approval lost its foreground workstation session")
                 title, _ = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
+                if self.mode == LOCAL_HANDOFF:
+                    print(f"First Reply Test {LOCAL_ACCOUNT} pairing {LOCAL_PAIRING}", file=terminal)
                 if self.mode == ROBOFORGE_RECOVERY:
                     print(f"Backup {ROBOFORGE_BUCKET}/{ROBOFORGE_NAMESPACE}/{ROBOFORGE_POINT}\n"
                           f"Ubuntu recipient certificate SHA-256 {self.argv[3]}", file=terminal)
@@ -585,7 +596,7 @@ class Approval(JournalOwner):
             state = "done" if result == 0 else "rehearsal-failed"
             if result != 0 and self.mode in SURE_MODES:
                 state = "activation-incomplete"
-            if result != 0 and self.mode == ROBOFORGE_RECOVERY:
+            if result != 0 and self.mode in (ROBOFORGE_RECOVERY, LOCAL_HANDOFF):
                 state = "no-handoff"
             entry = {"event": "end", "exit": result, "result": state, **who}
             if recovery_receipt is not None:
@@ -1716,6 +1727,80 @@ def prepare_reef(approval, launcher):
         os.close(lock)
 
 
+def seal_local_delivery(outputs, recipient, env):
+    """The exact reviewed enrollment only. Never fall back to the original pilot."""
+    row = outputs["local_gateway_credentials"]
+    pairing = row["value"][LOCAL_PAIRING]
+    fields = ("tunnel_token", "report_id", "report_secret")
+    if (row.get("sensitive") is not True or not isinstance(pairing, dict)
+            or set(pairing) != {"account", "enrollment", *fields}
+            or pairing["account"] != LOCAL_ACCOUNT or pairing["enrollment"] != LOCAL_PAIRING
+            or any(not isinstance(pairing[k], str) or not re.fullmatch(r"[!-~]{12,2048}", pairing[k])
+                   for k in fields)
+            or not re.fullmatch(r"age1yubikey1[0-9a-z]{20,150}", recipient)):
+        raise ValueError("unexpected Local delivery")
+    sealed = subprocess.run(
+        ["/opt/platform-tools/bin/age", "--armor", "--recipient", recipient],
+        input=json.dumps(pairing).encode(), capture_output=True, env=env, timeout=30,
+    )
+    if (sealed.returncode or not sealed.stdout.startswith(b"-----BEGIN AGE ENCRYPTED FILE-----")
+            or not sealed.stdout.rstrip().endswith(b"-----END AGE ENCRYPTED FILE-----")):
+        raise ValueError("could not seal Local delivery")
+    return sealed.stdout
+
+
+def local_handoff(approval, launcher):
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
+    role.host_lock(role.TOOLS_LOCK)
+    role.host_lock(role.ROLE_LOCK, shared=True)
+    source = role.installed_source()
+    if ((SHELVES.parent / "current").resolve(strict=True) != shelf or source.selected() != sha
+            or approval.argv != [LOCAL_HANDOFF, sha, LOCAL_JOURNAL]):
+        raise ValueError("Local delivery needs the exact active source")
+    repo = "arcforgelabs/platform"
+    if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
+        raise ValueError("unexpected Local source repository")
+    libexec = shelf / "libexec/platform-runner"
+    github = approval.load("local_github", libexec / "platform-github-token")
+    token = github.installation_token({"contents": "read"})
+    role.resolve(github.github, repo, token, sha, trains=False)
+    role.ci_gate_passed(repo, sha)
+    snapshot = Path(source.snapshot(sha))
+    pin = approval.trusted(snapshot / "secrets/age-recipients/yubikey-keychain.txt")
+    recipient, = [s.strip() for s in pin.read_text().splitlines() if s.strip() and not s.startswith("#")]
+    for live, name in ((launcher, "platform-role-direct"), (libexec / "platform-job-context", "platform-job-context"),
+                       (shelf / "sbin/platform-ordinary-provider", "platform-ordinary-provider"),
+                       (shelf / "sbin/platform-tofu", "platform-tofu")):
+        if approval.trusted(live).read_bytes() != approval.trusted(snapshot / "ansible/roles/gateway-runner/files" / name).read_bytes():
+            raise ValueError("Local delivery tools differ from the reviewed version")
+    with tempfile.TemporaryDirectory(prefix="first-reply-", dir="/run") as dest:
+        source.checkout(sha, dest)
+        approval.qualify(github.github, repo, token)
+        approval.authorize(TARGET, sha)
+        try:
+            env = {"PATH": role.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            context = approval.load("local_context", libexec / "platform-job-context")
+            with context.start(str(launcher), sha, source=dest, authority="installed") as job:
+                result = job.run([str(shelf / "sbin/platform-tofu"), "output", "tofu/console"],
+                                 cwd=dest, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                if result.returncode:
+                    raise ValueError("Console output unavailable")
+                sealed = seal_local_delivery(json.loads(result.stdout), recipient, env)
+            native = approval.load("local_native", shelf / "sbin/platform-ordinary-provider")
+            if approval.admitted_session(native) != approval.session:
+                raise ValueError("Local delivery lost its approved session")
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError, subprocess.TimeoutExpired):
+            # Before the first write a new approval can retry. Never replay an uncertain transfer.
+            approval.rehearsal_finished = True
+            approval.finish(1)
+            raise ValueError("Local delivery stopped before handoff") from None
+        if sys.stdout.buffer.write(sealed) != len(sealed):
+            raise ValueError("Local delivery incomplete")
+        sys.stdout.buffer.flush()
+        approval.finish(0)
+        return 0
+
+
 def roboforge_recovery(approval, launcher):
     role, shelf = approval.role, approval.shelf
     tools = {
@@ -1790,6 +1875,8 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status"):
         return approval.status()
     approval.prepare()
+    if argv[0] == LOCAL_HANDOFF:
+        return local_handoff(approval, launcher)
     if argv[0] in CONSOLE_PLAN:
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):

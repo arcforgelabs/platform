@@ -65,3 +65,33 @@ The Worker boundary tests use Miniflare D1 and generated Ed25519 keys. They cove
 ## Release and live proof
 
 The pairing proof in #1580 uses the pilot Owner’s Windows PC and existing account. The usable pilot adds the main Agents card, Open in browser and connection status. Opt-in telemetry and managed migration follow separately.
+
+### First Reply Test
+
+The First Reply fixture uses the additional enrollment map in
+`tofu/console/first-reply.auto.tfvars.json`. It has no access to the original
+pilot. Pair the isolated Linux container first. Verify that the signed confirmation,
+the Owner’s Local list and the reviewed entry all name the same enrollment.
+Stop if any other entry is affected. Review the plan for one new Local route
+and its Console bindings. Keep access paused through the initial checks.
+
+After the reviewed gateway role and Console apply, use Samuel’s hardware SSH
+session and the installed Staff approval for this one delivery.
+
+```
+sudo -n /usr/local/sbin/platform-role-direct first-reply-handoff FULL_SHA first-reply-2819-delivery
+sudo -n /usr/local/sbin/platform-role-direct status first-reply-2819-delivery
+```
+
+Capture only the armored ciphertext in a private file. Compare the active
+source and journal first. Only a recorded `no-handoff` permits a fresh attempt
+with a new approval. Reconcile any missing receipt or partial transfer.
+Do not copy the pilot credentials. Decrypt with the keychain YubiKey directly
+into the isolated service user’s installer. Check the account, enrollment
+and connector public key against the signed-in Owner view before placing
+the tunnel token and three-field report file. Reject an existing delivery.
+Keep the Gateway on loopback and require normal OpenClaw authentication.
+Verify denial before enabling, then test the exact host and a fresh reply.
+Pause access and verify denial and socket closure. Remove only this enrollment
+from the map through a separately reviewed cleanup and retire its handoff
+once the trial ends.
