@@ -728,6 +728,12 @@ def reef_original(initial, state, read=reef_vultr):
             or volume["block_type"] != "high_perf" or volume["attached_to_instance"] != server["id"]
             or volume["label"] != name + "-worktrees"):
         reef_stop("identity")
+    reef_pair_read(server, volume, read)
+    print("Reef 01 verified read-only at Vultr, including firewall and work disk.", file=sys.stderr)
+    return original
+
+
+def reef_pair_read(server, volume, read=reef_vultr):
     if server["id"] == volume["id"] or not server.get("main_ip") or not server.get("firewall_group_id"):
         reef_stop("identity")
     for kind, expected, fields in (
@@ -736,10 +742,25 @@ def reef_original(initial, state, read=reef_vultr):
         actual = read(kind, expected["id"])
         for field in ("id", "label", "region", *fields):
             if actual.get(field) != expected[field]:
-                print("Reef original differs:", kind, field, file=sys.stderr)
+                print("Reef provider differs:", kind, field, file=sys.stderr)
                 reef_stop("identity")
-    print("Reef 01 verified read-only at Vultr, including firewall and work disk.", file=sys.stderr)
-    return original
+
+
+def reef_replacement(state, pair, read=reef_vultr):
+    def attributes(kind):
+        row, = [r for r in state["resources"] if r["mode"] == "managed" and not r.get("module")
+                and r["type"] == kind and r["name"] == "reef_move"]
+        instance, = row["instances"]
+        if instance["index_key"] != "cw42km" or "deposed" in instance or instance.get("status") == "tainted":
+            reef_stop("identity")
+        return instance["attributes"]
+
+    host, disk = attributes("vultr_instance"), attributes("vultr_block_storage")
+    if (host["id"] != pair["new"]["server_id"] or disk["id"] != pair["new"]["disk_id"]
+            or [host["main_ip"]] != pair["new"]["public_ips"] or disk["attached_to_instance"] != host["id"]):
+        reef_stop("identity")
+    reef_pair_read(host, disk, read)
+    print("Reef 02 server, firewall group and attached disk verified at Vultr.", file=sys.stderr)
 
 
 def reef_stage_plan(plan, *, empty=False, original=None):
@@ -854,13 +875,14 @@ def reef_handoff(plan, *, original=None):
     return result
 
 
-def reef_view(events, display, state, *, empty, original=None):
+def reef_view(events, display, state, *, empty, original=None, computed=None):
     """Check native plan events, saved public settings and matching state identities."""
     stream = iter(events)
     version = next(stream)
     if (version.get("type"), version.get("tofu"), version.get("ui")) != ("version", "1.13.1", "1.2"):
         reef_stop("unknown")
     created, refreshed, summary = set(), {}, None
+    drift = set()
     for event in stream:
         kind = event["type"]
         if kind == "diagnostic":
@@ -900,8 +922,17 @@ def reef_view(events, display, state, *, empty, original=None):
             if addr in refreshed:
                 reef_stop("identity")
             refreshed[addr] = hook.get("id_value")
+        elif kind == "resource_drift" and empty and computed is not None:
+            change = event["change"]
+            addr = change["resource"]["addr"]
+            if (set(change) != {"resource", "action"} or change["action"] != "update"
+                    or addr not in computed or addr in drift):
+                reef_stop("refresh")
+            drift.add(addr)
         elif kind not in ("refresh_start", "refresh_progress"):
             reef_stop("refresh" if kind == "resource_drift" else "unknown")
+    if computed is not None and (not empty or drift != computed or not drift.issubset(refreshed)):
+        reef_stop("refresh")
     count = 0 if empty else 10
     if len(created) != count or summary != {"operation": "plan", "add": count, "change": 0,
                                            "remove": 0, "import": 0, "forget": 0}:
@@ -1282,7 +1313,81 @@ def seal_recovery_config(recipient, config):
     return base64.b64encode(result.stdout).decode("ascii")
 
 
+REEF_CREATE_SOURCE = "6671540161c31f88f47da7ac652f195d90bbe94e"
+REEF_CREATE_DIGEST = "0249f10e944b8459f17fcb3bed58f869279044f803106c06d50b64871de95e4f"
+
+
+def reef_reconciled(entries):
+    """Only the single failed follow-up to the approved rental may be closed."""
+    if [r["event"] for r in entries] != ["open", "start", "end", "close"]:
+        reef_stop("conflict")
+    opened, start, end, close = entries
+    if (opened["order"] != "https://github.com/arcforgelabs/platform/pull/2779"
+            or any(r["source"] != REEF_CREATE_SOURCE or r["plan_sha256"] != REEF_CREATE_DIGEST
+                   or r["journal"] != REEF_STAGE_ORDER or r["caller"] != "samuel"
+                   or r["target"] != REEF_STAGE_STACK for r in entries)
+            or any(r["job"] != "reef-2779-create"
+                   or r["command"] != "platform-tofu apply " + REEF_STAGE_STACK + " " + REEF_CREATE_SOURCE
+                   for r in (start, end))
+            or end["exit"] != 1 or end["handoff"] is not None or end["tail"] != ["reconcile before retry"]
+            or close["result"] != "reconciled" or not SHA.fullmatch(close["verified_by"])
+            or not PLAN_SHA.fullmatch(close["empty_plan"])):
+        reef_stop("conflict")
+    pair = close["handoff"]
+    if set(pair) != {"old", "new"} or len({pair[k][f] for k in pair for f in ("server_id", "disk_id")}) != 4:
+        reef_stop("identity")
+    return pair
+
+
+def reef_reconcile(journals, sha, digest, pair):
+    rows = journals.journal_entries(REEF_STAGE_ACCOUNT, strict=True)
+    close = dict(journal=REEF_STAGE_ORDER, source=REEF_CREATE_SOURCE, plan_sha256=REEF_CREATE_DIGEST,
+                 caller="samuel", target=REEF_STAGE_STACK, event="close", result="reconciled",
+                 verified_by=sha, empty_plan=digest, handoff=pair)
+    reef_reconciled([*rows, close])
+    journals.journal_append(REEF_STAGE_ACCOUNT, close, durable=True)
+
+
+def reef_computed(display):
+    """Identify the exact fields from a separate refresh-only display. Never apply it."""
+    allowed = {
+        'vultr_instance.reef_move["cw42km"]': {"kvm"},
+        'vultr_block_storage.reef_move["cw42km"]': {"pending_charges"},
+        "vultr_firewall_group.reef_move[0]": {"date_modified"},
+        'cloudflare_zero_trust_tunnel_cloudflared.reef_move["cw42km"]':
+            {"status", "conns_active_at", "conns_inactive_at"},
+    }
+    seen, current = {}, None
+    for line in display.splitlines():
+        if line.startswith("  # "):
+            title = re.fullmatch(r"  # (\S+) has changed", line)
+            if not title or current or title[1] in seen or title[1] not in allowed:
+                reef_stop("refresh")
+            current = title[1]
+            seen[current] = set()
+        elif current and line == "    }":
+            current = None
+        elif current and line.startswith("  ~ resource "):
+            continue
+        elif re.match(r"^\s*[+~!-]", line):
+            field = re.fullmatch(r"      [~+-] ([a-z_]+)\s+= (.+)", line)
+            if not current or not field or field[1] not in allowed[current]:
+                known = {"status", "main_ip", "attached_to_instance", "power_status", "server_status",
+                         "os", "tags", "features", "plan", "id", "region", "date_modified", "block_devices"}
+                print("Reef read differs at", field[1] if field and field[1] in known else "other", file=sys.stderr)
+                reef_stop("refresh")
+            if field[1] in seen[current] or "(known after apply)" in field[2]:
+                reef_stop("unknown")
+            seen[current].add(field[1])
+    if current or not all(seen.values()):
+        reef_stop("refresh")
+    print("Reef computed fields:", ",".join(sorted(set().union(*seen.values()))) or "unchanged", file=sys.stderr)
+    return set(seen)
+
+
 def reef_binding(entries):
+    if entries and entries[-1].get("result") == "reconciled":
+        return reef_reconciled(entries)
     if len(entries) < 4 or [r["event"] for r in entries[-3:]] != ["start", "end", "close"]:
         raise ValueError("Reef build has not closed")
     start, end, close = entries[-3:]

@@ -3504,18 +3504,24 @@ try:
     state, fingerprint = guard["state_fingerprint"](Path(folder) / "reef-state")
     folder = Path(folder)
     initial, old_fingerprint = guard["state_fingerprint"](folder / "reef-original")
-    if phase == "before" and old_fingerprint != fingerprint:
+    if phase in ("before", "reconcile") and old_fingerprint != fingerprint:
         sys.exit("Reef state changed while planning")
     rules = runpy.run_path(owner)
     original = rules["reef_original"](initial, state)
+    computed = None
+    if phase == "reconcile":
+        guard["check_encrypted_plan"]((folder / "reef-refresh").read_bytes())
+        computed = rules["reef_computed"]((folder / "reef-observed").read_text())
     if view == "json":
         data = json.loads((folder / "reef.json").read_bytes())
-        result = rules["reef_handoff" if phase == "after" else "reef_stage_plan"](data, original=original)
+        result = rules["reef_handoff" if phase != "before" else "reef_stage_plan"](data, original=original)
     else:
         with open(events) as stream:
             result = rules["reef_view"](map(json.loads, stream), (folder / "reef.display").read_text(),
-                                       state, empty=phase == "after", original=original)
-    if phase == "after":
+                                       state, empty=phase != "before", original=original, computed=computed)
+    if phase == "reconcile":
+        rules["reef_replacement"](state, result)
+    if phase != "before":
         print(json.dumps(result))
 except Exception as error:
     lines = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename in (owner, checker) and f.name != "reef_stop"]
@@ -3539,6 +3545,9 @@ for part in directory.parents:
 directory.mkdir(mode=0o700, exist_ok=True)
 role = types.SimpleNamespace(load=runpy.run_path(root + "/sbin/platform-role-self")["load"])
 journals = owner["JournalOwner"](role, owner["trusted_file"], account).journal_owner()
+if action == "reconcile":
+    owner["reef_reconcile"](journals, sha, digest, json.loads((Path(scratch) / "reef-binding").read_bytes()))
+    sys.exit(0)
 handoff = None
 if action == "end" and status == "0":
     handoff = json.loads((Path(scratch) / "reef-binding").read_bytes())
@@ -3744,25 +3753,24 @@ PY
     # Pin the reviewed references, including IDs not yet known to OpenTofu.
     [ "$(sha256sum <reef-move.tf)" = "b6d6f1280064b9723305223a889c191a392cd7b09cbee1dd5438ab78581e0065  -" ] ||
       die "Reef staging source changed"
-    # Only the new private server graph can enter the saved apply.
+    # The reviewed rental already ran. Never return to the apply path.
     target=('-target=vultr_block_storage.reef_move["cw42km"]')
     tofu state pull >"$tmp/reef-original" 2>"$tmp/reef-state.log" || die "Reef initial state unavailable"
-    tofu plan -json -input=false "${target[@]}" -out="$tmp/tfplan" >"$tmp/reef-events" 2>"$tmp/reef-plan.log" || {
-      if grep -qi 'permission denied' "$tmp/reef-plan.log" "$tmp/reef-events"; then
-        die "Reef staging provider denied access"
-      fi
-      die "Reef staging plan unavailable"
-    }
-    reef_digest="$(sha256sum <"$tmp/tfplan")"
+    tofu plan -json -input=false "${target[@]}" -detailed-exitcode -out="$tmp/reef-after" >"$tmp/reef-final" 2>/dev/null ||
+      die "Reef replacement plan failed or has changes. Nothing applied."
+    tofu plan -refresh-only -input=false "${target[@]}" -out="$tmp/reef-refresh" >/dev/null 2>&1 ||
+      die "Reef refresh evidence unavailable"
+    tofu show -no-color -plan="$tmp/reef-refresh" >"$tmp/reef-observed" 2>/dev/null ||
+      die "Reef refresh display unavailable"
+    reef_digest="$(sha256sum <"$tmp/reef-after")"
     reef_digest="${reef_digest%% *}"
-    reef_build_readback before "$tmp/tfplan" "$tmp/reef-events" || die "Reef staging refused"
-    archive_plan_gate reef-build-reject "$tmp/tfplan" "$reef_digest" "$reef_view_kind" ||
-      die "Reef archive check failed. Verify the saved file and absence of deletes."
-    reef_stage_record review "$sha" "$reef_digest" 0 || die "Reef journal unavailable or requires reconciliation"
-    echo "reef-2779-stage $sha: 10 additions, 0 changes, 0 deletions. No customer route changes."
-    echo "prod-gw-cw42km-02 in syd, vx1-g-2c-8g-120s, firewall, 40 GB high_perf disk."
-    echo "Separate build-only SSH tunnel, connector secret, configuration, Access app, policy and DNS."
-    echo "Plan SHA256 $reef_digest"
+    reef_build_readback reconcile "$tmp/reef-after" "$tmp/reef-final" >"$tmp/reef-binding" ||
+      die "Reef reconciliation refused. Nothing applied."
+    [ "$(sha256sum <"$tmp/reef-after")" = "$reef_digest  -" ] || die "Reef readback changed"
+    reef_stage_record reconcile "$sha" "$reef_digest" 0 || die "Reef journal mismatch. Nothing applied."
+    echo "Reef rental reconciled. Both host and disk pairs verified, no changes or new apply."
+    echo "Empty scoped plan SHA256 $reef_digest"
+    return 0
   elif [ "$stack" = tofu/console ] &&
       [ "$(sha256sum <bundle/dist-worker/index.js)" = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61  -" ]; then
     [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
