@@ -528,12 +528,59 @@ def role_keys(scopes, files, *, whole_tree=False):
                               files) for part, lane in lanes.items()}
 
 
-def role_matrix(selected, reuse, keys):
-    parts = list(BASE_PARTS)
+# Narrow only audited inputs. New/shared paths retain the whole base suite.
+# Keep receipt keys broad: scheduling rules are not a proof of identical inputs.
+ROLE_INPUTS = {
+    "scripts/runner-canary/": {"openbao-runner"},
+    "scripts/billing/": {"plans", "deployment"},  # order setup and customer gateway
+    "scripts/clawrouter/": {"plans"},
+    "scripts/console/": {"gateway", "plans"},
+    "scripts/plugin-release/": {"guards"},
+    "scripts/github-alignment/": {"contracts"},
+    "scripts/pr-lib/": {"contracts"},
+    "scripts/testbox/": {"contracts"},
+    "scripts/island/": {"contracts"},
+    "scripts/support-lab/": set(),  # checked by checks-extensions
+}
+# These gateway changes still need the shelf and cross-cutting gateway tests.
+# Keep shared tasks, templates, defaults and new files on the full matrix.
+GATEWAY_INPUTS = {
+    "ansible/roles/gateway-runner/" + path for path in (
+        "files/platform-role-direct", "tests/test-role-self.py",
+        "files/platform-tofu", "tests/test-platform-tofu-source.py",
+        "files/platform-ordinary-provider", "tests/test-native-operator-policy.py",
+        "files/platform-order-setup", "tests/test-platform-order-setup.py",
+        "files/platform-order-runner", "tests/test-platform-order-runner.py",
+        "files/platform-stack-setup", "tests/test-platform-stack-setup.py",
+        "files/platform-console", "tests/test-platform-console.py",
+    )
+}
+
+
+def affected_roles(diff, scopes):
+    if diff is None:
+        return set(BASE_PARTS)
+    patterns = [regex(g) for lane in ROLE_LANES for g in scopes[lane]]
+    needed = set(BASE_PARTS) if WORKFLOW in diff else set()
+    for path in diff:
+        if not any(p.match(path) for p in patterns):
+            continue
+        if path in GATEWAY_INPUTS:
+            needed.update(("gateway", "reset", "plans", "guards", "deployment"))
+        else:
+            folder = "/".join(path.split("/")[:2]) + "/" if path.count("/") >= 2 else ""
+            needed.update(ROLE_INPUTS.get(folder, BASE_PARTS))
+    return needed
+
+
+def role_matrix(selected, reuse, keys, needed=None):
+    parts = [p for p in BASE_PARTS if needed is None or p in needed]
     if "roles-tool-shelf" in selected:
         parts.extend(SHELF_PARTS)
     if "roles-openbao" in selected:
         parts.extend(BAO_PARTS)
+    elif needed and "openbao-runner" in needed:
+        parts.append("openbao-runner")
     runner = os.environ.get("ROLE_RUNNER")
     passed, reason = {}, "disabled-or-runner"
     if reuse and runner in ("ubuntu-latest", "blacksmith-2vcpu-ubuntu-2604", "boat"):
@@ -613,7 +660,8 @@ def main():
         selector_edit = diff is not None and bool(SCRIPT_FILES.intersection(diff))
         keys = role_keys(scopes, files or tracked(), whole_tree=selector_edit)
         allow = reuse_on and (not every or selector_edit)
-        pending = role_matrix(selected, allow, keys) if selected & ROLE_LANES else []
+        needed = affected_roles(None if every else diff, scopes)
+        pending = role_matrix(selected, allow, keys, needed) if selected & ROLE_LANES else []
         if pending:
             selected.add("checks-roles")
         else:
