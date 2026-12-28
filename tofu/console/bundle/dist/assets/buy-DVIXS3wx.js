@@ -1,1 +1,0 @@
-import{A as _}from"./index-Cl0mdSvv.js";var $=_;export{$ as component};
