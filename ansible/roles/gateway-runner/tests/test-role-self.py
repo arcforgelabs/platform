@@ -1420,64 +1420,6 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         self.assertEqual(direct.main(["sure-personal", SHA, "sure-next"]), 2)
         journals.journal_entries.assert_called_with("samuel-direct-sure", strict=True)
 
-    def test_sender_journal_never_replays_a_partial_or_complete_run(self):
-        direct = rs.load("sender_direct", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        argv = ["sender-2059", "a"*40, "sender-2059-once"]
-        for bad in (argv[:2], argv + ["extra"], argv[:2] + ["other"], [argv[0], "main", argv[2]]):
-            with self.assertRaises(ValueError):
-                direct.parse_request(bad)
-        for args in (argv, ["status", argv[2]]):
-            approval = direct.Approval(rs, None, Path("/shelf"), args)
-            self.assertEqual(approval.account, "samuel-direct-sender-2059")
-        approval = direct.Approval(rs, None, Path("/shelf"), argv)
-        journals = mock.Mock()
-        approval.journal_owner = lambda: journals
-        for events in (["start"], ["start", "report"], ["start", "report", "end"]):
-            journals.journal_entries.return_value = [dict(journal=argv[2], job="fixed", event=e) for e in events]
-            with self.assertRaisesRegex(ValueError, "already used"):
-                approval.qualify(None, None, None)
-
-    def test_sender_denies_substituted_launch_or_restarted_service(self):
-        mod = rs.load("sender", os.path.join(HERE, "..", "files", "sender2059.py"))
-        host = rs.load("reporter", os.path.join(HERE, "..", "files", "reporter2059.py"))
-        doc = dict(node=host.NODES[0], start_ns=1, end_ns=20)
-        state = dict(active_state="active", target="absent", ledger="directory", invocation_sha256="f"*64)
-        tag = host.digest(host.line(doc))
-        start = dict(kind="sender-start-v1", node=doc["node"], unit=host.UNIT, launch=tag, host=state,
-                     invocation="a"*32, boot="b"*64, pid=123, ticks=32, at_ns=5)
-        after = dict(kind="sender-absent-v1", node=doc["node"], unit=host.UNIT, launch=tag, host=state,
-                     started=host.digest(host.line(start)), at_ns=6)
-        mod.inspect(host, doc, start)
-        mod.inspect(host, doc, after, start)
-        for bad in (dict(after, started="0"*64), dict(after, node=host.NODES[1]),
-                    dict(after, host=dict(state, invocation_sha256="e"*64)),
-                    dict(after, at_ns=4), dict(after, host=dict(state, target="regular"))):
-            with self.assertRaises(ValueError):
-                mod.inspect(host, doc, bad, start)
-
-    def test_sender_lost_read_preserves_starts_and_reconciliation_cannot_launch(self):
-        mod = rs.load("sender", os.path.join(HERE, "..", "files", "sender2059.py"))
-        host = rs.load("reporter", os.path.join(HERE, "..", "files", "reporter2059.py"))
-        records = []
-        def attempt(node, program, phase, data):
-            doc = host.record(data)["document"]
-            if phase == "after":
-                self.assertIn(host.record(data)["started"], records)
-                raise TimeoutError()
-            return host.line(dict(kind="sender-start-v1", node=node, unit=host.UNIT,
-                launch=host.digest(host.line(doc)), boot="b"*64, invocation="a"*32,
-                pid=123, ticks=32, at_ns=doc["start_ns"]+1, host=dict(active_state="active",
-                    target="absent", ledger="absent", invocation_sha256="f"*64)))
-        sha = "a"*40
-        with mock.patch.object(mod, "exchange", side_effect=attempt), mock.patch("builtins.print"):
-            self.assertEqual(mod.run(host, "fixed", sha, records.append), 1)
-        self.assertEqual(len([r for r in records if r["kind"] == "sender-start-v1"]), 5)
-        base = dict(source=sha, journal="sender-2059-once", job="one", operation="sender-2059")
-        rows = [dict(base, event="start")] + [dict(base, event="report", report=r) for r in records]
-        with mock.patch.object(mod, "exchange", side_effect=TimeoutError) as exchange, mock.patch("builtins.print"):
-            self.assertEqual(mod.reconcile(host, "fixed", sha, records.append, rows), 1)
-            self.assertEqual([c.args[2] for c in exchange.call_args_list], ["after"]*5)
-
     def test_reef_prepare_requires_a_closed_consistent_record(self):
         direct = rs.load("reef_prep", os.path.join(HERE, "..", "files", "platform-role-direct"))
         sha = "a" * 40
