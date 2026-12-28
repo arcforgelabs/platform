@@ -16,7 +16,7 @@ reconciliation finalization.
 
 - Local finance operator using Codex, Claude Desktop, or CLI.
 - Developer building finance-ops workflows on top of Xero.
-- Agent performing full-power Xero API reads/writes for an authenticated local
+- Agent performing Xero API reads and preflighted writes for an authenticated local
   operator.
 
 ## Inputs
@@ -71,8 +71,7 @@ The core Xero plugin must not package login automation, MFA retrieval,
 credential entry, or Cloudflare/security-control bypass behavior. It may attach
 to a CDP endpoint only after the user has already authenticated the browser.
 
-For MVP, do not prune the official Xero MCP tool surface. Document and
-rate-govern full-power operations instead.
+Register only reviewed official reads. Route writes through preflight workflows.
 
 ## Proof Status
 

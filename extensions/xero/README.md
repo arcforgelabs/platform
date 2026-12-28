@@ -94,20 +94,39 @@ for any remaining stdio MCP servers, set `mcp.sessionIdleTtlMs` (for example
 
 ## Tool policy
 
-`xero_status` is read-only and joins the `coding`, `messaging` and `full`
-profiles. `xero_changes`, `xero_evidence_attachments` and `xero_evidence_audit` are read-only,
-return their results inline, and join the `coding` and `full` profiles. A host
-with a restrictive
-`tools.allow` list grants the plugin by id rather than listing every tool:
+Use [OpenClaw tool policy](https://docs.openclaw.ai/tools/multi-agent-sandbox-tools)
+to set access per agent. These examples use OpenClaw 2026.12. Choose one row and merge the names into
+`agents.entries.<existing-agent-id>.tools.allow` on an already routed agent.
+Keep existing ownership, bindings and unrelated grants. Each allowlist limits
+the whole agent. Profiles, global rules and sandboxes can narrow it further.
+Deny wins.
 
-```sh
-openclaw config set tools.alsoAllow --strict-json '["arcforgelabs-xero"]'
-```
+| Access | Example tool allowlist |
+| --- | --- |
+| Status | `["xero_status"]` |
+| Reader | `["xero_status", "xero_changes"]` |
+| Planner | `["xero_status", "xero__xero_audit_dry_run", "xero__xero_documents_create_preview"]` |
+| Poster | `["xero_status", "xero__xero_audit_dry_run", "xero__xero_documents_create"]` |
 
-Merge `arcforgelabs-xero` into an existing `alsoAllow` array; do not replace
-unrelated entries. `tools.sandbox.tools` is a separate gate. The Xero API tools
-come from the `xero` MCP server and follow the normal MCP tool policy. Verify
-with `xero_status` in a fresh session.
+The reader can read changed records across all supported kinds. Grant
+`xero_evidence_attachments` or `xero_evidence_audit` separately for evidence.
+To block Xero on a general agent, deny `xero_*` (covers native and MCP names).
+Avoid a blanket plugin or server grant for restricted agents.
+
+The `xero` MCP server exposes reviewed official reads and separate workflows.
+For each of `xero_documents_create`, `xero_documents_update`, `xero_documents_action`,
+`xero_reference_upsert` and `xero_prework_create`, prepend `xero__` for OpenClaw
+and append `_preview` for simulation only. A preview can save local audit
+evidence. It rejects apply arguments. The unsuffixed workflow can post changes
+with `apply: true` and a preflight report. Obtain operator confirmation first.
+Reconciliation, payroll, exports and local rules require separate grants.
+Do not grant the combined reconciliation tool for read-only access.
+
+These examples limit tool calls through OpenClaw. They do not change OAuth
+scopes or isolate the shared localhost service. Keep shell, direct HTTP,
+browser and credential access away from restricted agents. Restart the
+Gateway and any separately managed service after upgrading. Check the tool
+list in a fresh session for each agent before connecting live data.
 
 ## OpenClaw surfaces
 

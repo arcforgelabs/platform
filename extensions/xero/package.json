@@ -1,6 +1,6 @@
 {
   "name": "@arcforgelabs/openclaw-xero",
-  "version": "2026.10.2",
+  "version": "2026.12.1",
   "type": "module",
   "scripts": {
     "test": "node --test test/native-plugin.test.js",
@@ -25,7 +25,7 @@
       "pluginSdkVersion": "2026.9.8"
     }
   },
-  "description": "Unofficial Xero integration for OpenClaw, with bundled read-oriented finance workflows.",
+  "description": "Unofficial Xero integration for OpenClaw, with reviewed API reads, previews and preflighted accounting workflows.",
   "license": "MIT",
   "author": {
     "name": "Arc Forge Labs"

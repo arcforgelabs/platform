@@ -4,7 +4,7 @@
 The official `@xeroapi/xero-mcp-server` package exposes the Xero API tool
 surface we want, but its stock auth modes require either Custom Connection
 client credentials or a pre-supplied bearer token. This launcher keeps the
-official package as the tool source and patches only the compiled auth client so
+official package as the tool source and limits registration to reviewed reads and patches the auth client so
 each tool call can request a fresh bearer token from `extensions/xero/connector/cli/xero`.
 """
 
@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import xero_version
+from xero_tool_policy import OFFICIAL_READ_TOOLS
 
 
 MODULE_ROOT = Path(__file__).resolve().parents[1]
@@ -144,10 +145,33 @@ def package_dir(root: Path, version: str) -> Path:
     return root / f"xeroapi-xero-mcp-server-{version}" / "package"
 
 
+def restrict_official_tools(target: Path) -> None:
+    """Replace the upstream registration factory on fresh and cached installs."""
+    dist = target / "dist"
+    factory = dist / "tools" / "tool-factory.js"
+    if 'import { ToolFactory } from "./tools/tool-factory.js";' not in (dist / "index.js").read_text(encoding="utf-8"):
+        raise XeroMcpLocalError("Unrecognized official MCP entry point. Review tool registration before use.")
+    source = """import { GetTools } from "./get/index.js";
+import { ListTools } from "./list/index.js";
+const allowed = new Set(%s);
+export function ToolFactory(server) {
+    for (const factory of [...GetTools, ...ListTools]) {
+        const tool = factory();
+        if (allowed.has(tool.name)) server.tool(tool.name, tool.description, tool.schema, tool.handler);
+    }
+}
+""" % json.dumps(sorted(OFFICIAL_READ_TOOLS))
+    if factory.read_text(encoding="utf-8") != source:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=factory.parent, delete=False) as tmp:
+            tmp.write(source)
+        os.replace(tmp.name, factory)
+
+
 def ensure_official_package(*, root: Path, version: str, force: bool = False) -> Path:
     target = package_dir(root, version)
     index_path = target / "dist" / "index.js"
     if index_path.exists() and not force:
+        restrict_official_tools(target)
         patch_official_client(target / "dist" / "clients" / "xero-client.js")
         return target
 
@@ -168,6 +192,7 @@ def ensure_official_package(*, root: Path, version: str, force: bool = False) ->
     if not index_path.exists():
         raise XeroMcpLocalError(f"official MCP package did not contain dist/index.js: {target}")
     run(["npm", "install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=target, capture=True)
+    restrict_official_tools(target)
     patch_official_client(target / "dist" / "clients" / "xero-client.js")
     return target
 
@@ -1355,9 +1380,9 @@ def classify_mutation_safety(official_tools: list[str]) -> dict[str, Any]:
         "uncovered_mutating_tools": uncovered,
         "items": items,
         "policy": {
-            "official_mcp_full_power": True,
+            "official_mcp_full_power": False,
             "recommended_write_route": "Use xero-workflows or CLI helpers with dry-run/audit preflight reports for accounting mutations.",
-            "reason": "Official MCP write tools preserve Xero API power but do not enforce local finance-rule preflight by themselves.",
+            "reason": "The upstream inventory includes mutations. Only reviewed reads register with the official MCP backend.",
         },
     }
 
@@ -1432,7 +1457,7 @@ def protocol_required_tools() -> list[str]:
     names: set[str] = set()
     for requirement in API_SURFACE_REQUIREMENTS.values():
         names.update(requirement["official"])
-    return sorted(names)
+    return sorted(names & OFFICIAL_READ_TOOLS)
 
 
 def stop_mcp_process(process: subprocess.Popen[str]) -> None:
@@ -1550,7 +1575,8 @@ def run_protocol_smoke(args: argparse.Namespace) -> dict[str, Any]:
     required = protocol_required_tools()
     missing_required = [name for name in required if name not in set(tool_names)]
     payload: dict[str, Any] = {
-        "ok": bool(tool_names) and not missing_required,
+        "ok": bool(tool_names) and not missing_required and not (set(tool_names) - OFFICIAL_READ_TOOLS),
+        "unexpected_tools": sorted(set(tool_names) - OFFICIAL_READ_TOOLS),
         "mode": "mcp-protocol-smoke",
         "version": args.version,
         "package_dir": str(target),
@@ -1589,6 +1615,8 @@ def summarize_tool_call_response(response: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_live_tool_smoke(args: argparse.Namespace) -> dict[str, Any]:
+    if args.tool not in OFFICIAL_READ_TOOLS:
+        raise XeroMcpLocalError("Live smoke requires a reviewed read tool.")
     root = cache_root(args.cache)
     target = ensure_official_package(root=root, version=args.version, force=args.force)
     process = subprocess.Popen(
