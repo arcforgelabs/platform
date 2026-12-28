@@ -27,6 +27,16 @@ export function endpoint(provider, data) {
   } catch { return }
 }
 
+export function eligible(provider, data, id) {
+  const base = endpoint(provider, data)
+  if (!base || typeof id !== 'string' || !id || /(^|[:-])cloud($|[:-])/i.test(id)) return false
+  const rows = data.models.filter(m => m.id === id)
+  if (rows.length !== 1) return false
+  const [row] = rows
+  const route = endpoint(provider, {...data, api:row.api ?? data.api, baseUrl:row.baseUrl ?? data.baseUrl})
+  return route?.href === base.href
+}
+
 export default {
   id: 'model-instructions',
   name: 'Model Instructions',
@@ -36,8 +46,7 @@ export default {
       const entry = current?.plugins?.entries?.['model-instructions']
       if (!entry?.enabled || !entry.config?.profiles?.length) return
       const data = current.models?.providers?.[ctx.modelProviderId]
-      if (!endpoint(ctx.modelProviderId, data) || !data.models.some(m => m.id === ctx.modelId)
-          || /(^|[:-])cloud($|[:-])/i.test(ctx.modelId)) return
+      if (!eligible(ctx.modelProviderId, data, ctx.modelId)) return
       return guidance(entry.config, ctx)
     })
   }

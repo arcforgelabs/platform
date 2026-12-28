@@ -56,3 +56,14 @@ test('inventory latest tag preserves the configured bare ID',async()=>{
  const rows=await discover({workstation:data},async()=>({ok:true,json:async()=>({models:[{name:'next:latest'}]})}))
  assert.deepEqual(rows,[{provider},{provider,model:'next'}])
 })
+
+test('exclude conflicting per-model API and endpoint overrides', async()=>{
+ for(const override of [{api:'other'}, {baseUrl:'https://example.org'}, {baseUrl:'http://localhost:8010'}]) {
+  const changed={...data,models:[{id:model,...override}]}
+  providers.workstation=changed
+  try {
+   assert.equal(run(),undefined)
+   assert.deepEqual(await discover({workstation:changed},async()=>({ok:true,json:async()=>({models:[{name:model}]})})),[])
+  } finally {providers.workstation=data}
+ }
+})
