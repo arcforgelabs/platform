@@ -83,11 +83,31 @@ and fresh review. The other two proof-source hashes are unchanged.
 
 The release job submits once and saves the attempt ID in its log, summary and
 `attempt.json` in the publication artifact. It follows the same authenticated
-attempt for up to two hours, retrying transient reads with backoff. Only
+attempt for up to five minutes, retrying transient reads with backoff. Only
 confirmed publication can produce a receipt. A blocked, failed or expired
 attempt stops the job. Inspect the checks before deciding how to proceed.
 
-If the job stops while pending, dispatch Plugin ClawHub Release on main with
+The five minutes cover the authenticated wait after upload. Builds, approval,
+upload and cleanup are separate. A timeout fails closed and saves the attempt.
+Do not retry the upload.
+
+### Automatic public checks outside Actions
+
+Run `python3 -I scripts/plugin-release/watch.py /private/path/status.json` every
+15 minutes on one signed-in operator workstation with Python 3.11+ and
+GitHub CLI 2.50+ with Actions read access. Use a private, persistent folder and one instance at
+a time. Stop the schedule to disable checks. No release token is needed.
+The checker reads the last seven days of main release runs (up to 1,000),
+including cancelled runs with saved attempts. It checks each pending version
+against its registry digest, falling back to the approved archive digest.
+A different fingerprint requires review. The JSON records the public AI scan,
+not an authenticated receipt. A missing version may still be pending or blocked.
+Failures to read are retried on the next tick. After 24 hours of observation
+unresolved entries become `needs-review`. Check the file for these, identity
+mismatches and suspicious scans. The workstation must be online to run.
+A later public result cannot change the original run or approve a release.
+
+For a private status check, dispatch Plugin ClawHub Release on main with
 the same plugin, leave `dry_run` enabled and set `resume` to
 `VERSION@ATTEMPT_ID`. Approve the protected status read. This takes one
 snapshot without building or uploading. Check `publicationStatus` in the

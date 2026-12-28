@@ -450,10 +450,10 @@ class Publication(unittest.TestCase):
         self.assertEqual(release.read_json(self.root / 'attempt.json')['attemptId'], 'abc123')
         self.now += seconds
 
-    def test_resume_after_old_timeout_and_network_failure(self):
-        self.fetch.side_effect = [self.pending] * 34 + [None, self.done]
+    def test_recover_within_budget_after_network_failure(self):
+        self.fetch.side_effect = [self.pending] * 6 + [None, self.done]
         release.follow(dict(self.key, source='sha'))
-        self.assertGreater(self.now, 1800)
+        self.assertLess(self.now, 300)
         self.assertEqual(release.read_json(self.root / 'package-publish.json'),
                          dict(self.result, publicationStatus='published', status='published', artifactSha256='b' * 64))
         self.assertEqual(set(c.args for c in self.fetch.call_args_list), {('abc123', 'synthetic-secret')})
@@ -465,7 +465,19 @@ class Publication(unittest.TestCase):
         self.fetch.return_value = self.pending
         with self.assertRaisesRegex(ValueError, 'resume=2026.12.2@abc123'):
             release.follow(dict(self.key, source='sha'))
-        self.assertEqual(self.now, 7200)
+        self.assertEqual(self.now, 300)
+        self.assertFalse((self.root / 'package-publish.json').exists())
+
+    def test_stalled_read_still_leaves_attempt(self):
+        def stall(*_):
+            release.signal.raise_signal(release.signal.SIGALRM)
+
+        self.fetch.side_effect = stall
+        with mock.patch.object(release.signal, 'alarm') as alarm:
+            with self.assertRaisesRegex(ValueError, 'resume=2026.12.2@abc123'):
+                release.follow(dict(self.key, source='sha'))
+            self.assertEqual(alarm.call_args_list, [mock.call(300), mock.call(0)])
+        self.assertEqual(release.read_json(self.root / 'attempt.json'), self.key)
         self.assertFalse((self.root / 'package-publish.json').exists())
 
     def test_read_only_pending(self):
@@ -501,6 +513,54 @@ class Publication(unittest.TestCase):
                 self.assertEqual(request.get_method(), 'GET')
                 self.assertEqual(request.full_url, 'https://clawhub.ai/api/v1/publish/attempts/abc123')
                 self.assertIn(release.NoRedirect, build.call_args.args)
+
+
+class Watch(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('watch', SCRIPT.with_name('watch.py'))
+        self.watch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.watch)
+        self.record = dict(name=release.PACKAGE_NAMES['xero'], version='1.2.3', digest='b' * 64)
+
+    def test_public_scan_needs_exact_version_and_digest(self):
+        data = dict(package=dict(name=self.record['name']), version=dict(
+            version='1.2.3', artifact=dict(sha256='b' * 64), llmAnalysis=dict(status='suspicious')))
+        with mock.patch.object(self.watch, 'urlopen') as call:
+            response = call.return_value.__enter__.return_value
+            response.read.return_value = json.dumps(data).encode()
+            self.assertEqual(self.watch.lookup(self.record), 'published-suspicious')
+            for field in ('name', 'version', 'digest'):
+                self.assertEqual(self.watch.lookup(dict(self.record, **{field: 'other'})), 'check-identity')
+            call.side_effect = HTTPError('url', 404, '', {}, None)
+            self.assertEqual(self.watch.lookup(self.record), 'pending')
+            call.side_effect = HTTPError('url', 503, '', {}, None)
+            with self.assertRaises(HTTPError):
+                self.watch.lookup(self.record)
+
+    def test_bad_artifact_does_not_hide_next_plugin(self):
+        runs = [dict(databaseId=i, attempt=1, status='completed', conclusion='failure',
+                     displayTitle=f'plugin-clawhub-release.yml [{name}] publish')
+                for i, name in enumerate(('fergus', 'xero'), 1)]
+        records, errors = {}, []
+        with mock.patch.object(self.watch, 'gh', return_value=json.dumps(runs)), \
+                mock.patch.object(self.watch, 'read_attempt', side_effect=[ValueError(), None]) as read:
+            self.watch.discover('2026-12-01', records, errors)
+        self.assertEqual(errors, ['1.1'])
+        self.assertEqual(records['1.1']['status'], 'discovery-error')
+        self.assertEqual(read.call_args.args[3], 'xero')
+
+    def test_pending_checks_stop_after_a_day(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'status.json'
+            path.write_text(json.dumps({'1.1': dict(self.record, status='pending',
+                                                    firstSeen='2025-01-01T00:00:00+00:00')}))
+            with mock.patch.object(sys, 'argv', ['watch', str(path)]), \
+                    mock.patch.object(self.watch, 'discover'), \
+                    mock.patch.object(self.watch, 'lookup', return_value='pending') as check:
+                self.watch.main()
+                self.watch.main()
+                check.assert_called_once()
+                self.assertEqual(json.loads(path.read_text())['1.1']['status'], 'needs-review')
 
 
 if __name__ == '__main__':
