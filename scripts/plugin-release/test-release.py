@@ -391,16 +391,20 @@ class Workflow(unittest.TestCase):
         self.assertEqual(
             ' '.join(condition.split()),
             "${{ !cancelled() && needs.release-preflight.result == 'success'"
-            " && !inputs.dry_run && contains(fromJSON('[\"fergus\",\"artifact-review\",\"hubspot\",\"local-browser\",\"model-instructions\",\"xero\"]'), inputs.plugin)"
+            " && ((inputs.resume == '' && !inputs.dry_run) || (inputs.resume != '' && inputs.dry_run)) && contains(fromJSON('[\"fergus\",\"artifact-review\",\"hubspot\",\"local-browser\",\"model-instructions\",\"xero\"]'), inputs.plugin)"
             " && github.ref == 'refs/heads/main' }}",
         )
+        self.assertNotIn('--wait', publish)
+        self.assertEqual(publish.count(' package publish '), 1)
+        self.assertLess(publish.index('exec python3 -I scripts/plugin-release/release.py status'),
+                        publish.index(' package publish '))
         self.assertIn('needs: release-preflight', publish)
         self.assertIn("A configured release reviewer approved this run's exact $PLUGIN version and tarball SHA-256", publish)
         self.assertIn('name: clawhub-release', publish)
         self.assertEqual(text.count('secrets.CLAWHUB_RELEASE_TOKEN'), 1)
         upload = publish.split('    - name: Upload approved', 1)[1].split('    - name: Record', 1)[0]
         for required in ['umask 077', 'path.chmod(0o600)', "trap 'rm -f", "path.open('x')",
-                         '[ -n "$CLAWHUB_RELEASE_TOKEN" ]', '--wait --wait-timeout 1800',
+                         '[ -n "$CLAWHUB_RELEASE_TOKEN" ]', 'release.py follow', 'exec python3 -I scripts/plugin-release/release.py status',
                          'release.py verify',
                          'node "$GITHUB_WORKSPACE/clawhub-source/packages/clawhub/bin/clawdhub.js"'
                          ' package publish "${packs[0]}"']:
@@ -418,6 +422,85 @@ class Workflow(unittest.TestCase):
         self.assertIn('PROOF_TITLE = "plugin-clawhub-release.yml [fergus] validation"', guard)
         for path in ['extensions/fergus/scripts/stage-release.py', 'scripts/public-guard/denylist.py']:
             self.assertIn(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), guard)
+
+
+class Publication(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.enterContext(mock.patch.dict(os.environ, RUNNER_TEMP=self.temp.name,
+                                         GITHUB_STEP_SUMMARY=str(self.root / 'summary'),
+                                         CLAWHUB_CONFIG_PATH=str(self.root / 'config')))
+        (self.root / 'config').write_text('{"token":"synthetic-secret"}')
+        self.key = release.attempt_key(release.PACKAGE_NAMES['xero'], '2026.12.2', 'abc123')
+        self.result = dict(self.key, releaseId='id', commit='sha', publicationStatus='pending')
+        (self.root / 'package-submit.json').write_text(json.dumps(self.result))
+        self.pending = dict(self.result, status='pending_checks', terminal=False,
+                            checks={k: dict(status='pending', summary='private text')
+                                    for k in ('clawscan', 'trufflehog')})
+        self.done = dict(self.pending, status='finalized', publicationStatus='published', artifactSha256='b' * 64,
+                         terminal=True, checks={k: dict(status='clean') for k in self.pending['checks']})
+        self.now = 0
+        self.enterContext(mock.patch.object(release.time, 'monotonic', lambda: self.now))
+        self.enterContext(mock.patch.object(release.time, 'sleep', self.advance))
+        self.fetch = self.enterContext(mock.patch.object(release, 'fetch_attempt', wraps=release.fetch_attempt))
+
+    def advance(self, seconds):
+        self.assertEqual(release.read_json(self.root / 'attempt.json')['attemptId'], 'abc123')
+        self.now += seconds
+
+    def test_resume_after_old_timeout_and_network_failure(self):
+        self.fetch.side_effect = [self.pending] * 34 + [None, self.done]
+        release.follow(dict(self.key, source='sha'))
+        self.assertGreater(self.now, 1800)
+        self.assertEqual(release.read_json(self.root / 'package-publish.json'),
+                         dict(self.result, publicationStatus='published', status='published', artifactSha256='b' * 64))
+        self.assertEqual(set(c.args for c in self.fetch.call_args_list), {('abc123', 'synthetic-secret')})
+        summary = (self.root / 'summary').read_text()
+        self.assertNotIn('private text', summary)
+        self.assertNotIn('synthetic-secret', summary)
+
+    def test_pending_deadline_preserves_recovery_key_without_receipt(self):
+        self.fetch.return_value = self.pending
+        with self.assertRaisesRegex(ValueError, 'resume=2026.12.2@abc123'):
+            release.follow(dict(self.key, source='sha'))
+        self.assertEqual(self.now, 7200)
+        self.assertFalse((self.root / 'package-publish.json').exists())
+
+    def test_read_only_pending(self):
+        self.fetch.return_value = self.pending
+        release.observe(self.key, 'test')
+        self.fetch.assert_called_once()
+        self.assertFalse((self.root / 'package-publish.json').exists())
+
+    def test_terminal_failure_or_wrong_identity(self):
+        for state in ('failed', 'blocked', 'expired'):
+            self.fetch.return_value = dict(self.pending, status=state, publicationStatus=state, terminal=True)
+            with self.assertRaisesRegex(ValueError, 'stopped'):
+                release.follow(dict(self.key, source='sha'))
+        for field in ('attemptId', 'name', 'version', 'releaseId', 'terminal', 'status', 'artifactSha256'):
+            self.fetch.return_value = dict(self.done, **{field: 'wrong'})
+            with self.assertRaises(ValueError):
+                release.follow(dict(self.key, source='sha'))
+        self.assertFalse((self.root / 'package-publish.json').exists())
+
+    def test_status_transport(self):
+        with self.assertRaises(ValueError):
+            release.attempt_key('xero', '1.2.3', '../other')
+        with mock.patch.object(release, 'build_opener') as build:
+            call = build.return_value.open
+            for code in (302, 401, 403, 404, 429, 503):
+                call.side_effect = HTTPError('uri', code, 'private', {}, io.BytesIO())
+                if code in (429, 503):
+                    self.assertIsNone(release.fetch_attempt('abc123', 'test'))
+                else:
+                    with self.assertRaisesRegex(ValueError, f'HTTP {code}'):
+                        release.fetch_attempt('abc123', 'test')
+                request = call.call_args.args[0]
+                self.assertEqual(request.get_method(), 'GET')
+                self.assertEqual(request.full_url, 'https://clawhub.ai/api/v1/publish/attempts/abc123')
+                self.assertIn(release.NoRedirect, build.call_args.args)
 
 
 if __name__ == '__main__':
