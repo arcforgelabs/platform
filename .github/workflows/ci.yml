@@ -158,6 +158,7 @@ jobs:
       # stays queued: set the variable to off, cancel and re-run all jobs.
       env:
         RECOVERY: ${{ inputs.fallback_sha == github.sha && inputs.hybrid_slots == 0 && github.event_name == 'workflow_dispatch' && runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-slot-') }}
+        BOAT_UNTIL: ${{ vars.PLATFORM_CI_BOAT_UNTIL }}
         BOX: ${{ vars.PLATFORM_CI_BOX }}
         RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
         ATTEMPT: ${{ github.run_attempt }}
@@ -174,7 +175,13 @@ jobs:
         fi
         box=false; blacksmith=false; boat=
         if [ "$first" = true ] && [ "$BOX" = on ]; then box=true
-        elif [ "$first" = true ] && [ "$RUNNER" = blacksmith ]; then blacksmith=true
+        elif [ "$first" = true ] && [ "$RUNNER" = blacksmith ]; then
+          blacksmith=true
+          # A short allowance check can override only the two Boat-ready lanes.
+          now=$(date +%s)
+          if [[ "$BOAT_UNTIL" =~ ^[1-9][0-9]{9}$ ]] && (( BOAT_UNTIL > now && BOAT_UNTIL <= now + 600 )); then
+            boat=boat
+          fi
         elif [ "$first" = true ] && { [ "$RUNNER" = boat-small ] || [ "$RUNNER" = boat ]; }; then boat=$RUNNER
         fi
         {
