@@ -1635,6 +1635,31 @@ def arc_point(mint, parent):
     return max(points)
 
 
+def arc_reader_absent(minter):
+    if any(row["name"] == ARC_JOURNAL for row in minter.tokens()):
+        raise ValueError("Arc reader still listed; reconcile before continuing")
+    print("No prior Arc drill reader listed", file=sys.stderr, flush=True)
+
+
+def arc_reader_active(api, parent_id):
+    # The S3 listing and the Cloudflare API can see a new reader at different times.
+    # Poll only the read endpoint. Never replay a session request.
+    for delay in (0, 3, 6, 12, 24):
+        if delay:
+            time.sleep(delay)
+        try:
+            result = api.request("GET", "user/tokens/verify")["result"]
+        except SystemExit:
+            if api.refused is not True:
+                raise
+            continue
+        if result.get("id") != parent_id or result.get("status") != "active":
+            raise ValueError("Arc reader verification mismatch")
+        print("Arc reader active at Cloudflare", file=sys.stderr, flush=True)
+        return
+    raise ValueError("Arc reader did not become active")
+
+
 def roboforge_read_config(mint, customer, *, arc=False):
     """Use a short-lived bucket reader as parent of an exact-object R2 session."""
     bucket = ARC_BUCKET if arc else ROBOFORGE_BUCKET
@@ -1645,6 +1670,8 @@ def roboforge_read_config(mint, customer, *, arc=False):
     parent_id = None
     ready = False
     try:
+        if arc:
+            arc_reader_absent(minter)
         groups = minter.request("GET", "user/tokens/permission_groups")["result"]
         token = mint.token_body(
             journal, groups, ["Workers R2 Storage Bucket Item Read"], [bucket],
@@ -1657,6 +1684,8 @@ def roboforge_read_config(mint, customer, *, arc=False):
         point = arc_point(mint, parent) if arc else ROBOFORGE_POINT
         api = mint.Api(parent["value"], owner="user")
         try:
+            if arc:
+                arc_reader_active(api, parent_id)
             access = api.request("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
                 "bucket": bucket,
                 "parentAccessKeyId": parent_id,
@@ -1675,6 +1704,8 @@ def roboforge_read_config(mint, customer, *, arc=False):
         try:
             if parent_id and not ready:
                 minter.request("DELETE", f"user/tokens/{parent_id}")
+                if arc:
+                    arc_reader_absent(minter)
         finally:
             minter.close()
     return {**({"point": point} if arc else {}), "storage": {"locations": {"offsite": {
