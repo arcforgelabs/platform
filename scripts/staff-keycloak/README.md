@@ -1,5 +1,7 @@
 # scripts/staff-keycloak
 
+> For Linode SSO, consult the [Cloudflare Access change record and recovery steps](../../security/runbooks/linode-sso-access.md) before using the historical Keycloak instructions below.
+
 Tools for the staff Keycloak and Linode single sign-on. Run
 them on prod-forge-gateway. None prints a secret or takes one in argv.
 
