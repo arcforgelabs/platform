@@ -169,3 +169,4 @@
 
 - name: Check release and activate the installed runtime
   ansible.builtin.import_tasks: activate.yml
+  when: not (reef_private_start | default(false) | bool)

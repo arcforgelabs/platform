@@ -1466,6 +1466,9 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         stopped = dict(operation="reef-final", source="8900b0502056858f54fb05f3fcd1f62bfabc4c63",
                        target=direct.TARGET, event="start", at="2026-12-28T14:35:37Z", journal="reef-2779-final")
         direct.reef_stopped_comparison(complete + [stopped])
+        self.assertEqual(direct.parse_request(["reef-start", "a" * 40, "reef-2779-start"])[0], "a" * 40)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-start", "a" * 40, "reef-2779-final"])
         for extra in ([], [stopped, end], [dict(stopped, source="x")], [dict(stopped, event="end")]):
             with self.assertRaises(ValueError):
                 direct.reef_stopped_comparison(complete + extra)

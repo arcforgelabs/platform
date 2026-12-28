@@ -56,6 +56,11 @@
   when: openclaw_gateway_team_storage | bool
   tags: [base]
 
+- name: Run only the isolated Reef replacement
+  ansible.builtin.import_tasks: reef-start.yml
+  when: reef_private_start | default(false) | bool
+  tags: [reef-start, never]
+
 - name: Node and stock OpenClaw
   ansible.builtin.import_tasks: openclaw.yml
   tags: [openclaw]

@@ -1,0 +1,112 @@
+---
+- name: Require the Reef build host and private job
+  ansible.builtin.assert:
+    that:
+      - reef_build | bool
+      - inventory_hostname == 'prod-gw-cw42km-02'
+      - openclaw_gateway_user == 'openclaw'
+      - openclaw_gateway_home == '/home/openclaw'
+      - ansible_memtotal_mb > 6500
+      - ansible_memtotal_mb < 8300
+      - "'reef-start' in ansible_run_tags"
+    quiet: true
+
+- name: Install stock runtime without starting the production service
+  ansible.builtin.import_tasks: openclaw.yml
+
+- name: Install private boot helper
+  ansible.builtin.copy:
+    src: reef-private.py
+    dest: /usr/local/bin/reef-private
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Verify the replacement identity before staging the archive
+  ansible.builtin.import_tasks: "{{ playbook_dir }}/tasks/roboforge-instance-check.yml"
+
+- name: Place the replacement's storage credentials
+  ansible.builtin.import_tasks: secrets.yml
+
+- name: Install the archive recovery checker
+  ansible.builtin.copy:
+    src: restore-test.py
+    dest: /usr/local/bin/openclaw-restore-test
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Restore the exact recovery point before activating the service
+  vars:
+    seed: "{{ lookup('ansible.builtin.template', 'recommended-setup.json.j2') | from_json }}"
+  block:
+    - name: Make a private temporary storage config
+      ansible.builtin.tempfile:
+        state: file
+        prefix: archive-storage-
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      register: archive_storage_config
+
+    - name: Render storage settings for this server
+      ansible.builtin.copy:
+        content: "{{ {'storage': seed.storage, 'secrets': seed.secrets} | to_json }}"
+        dest: "{{ archive_storage_config.path }}"
+        mode: "0600"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+
+    - name: Restore the verified online point into its own directory
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, -B, /usr/local/bin/reef-private, stage, "{{ archive_storage_config.path }}"]
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      changed_when: true
+      no_log: true
+  always:
+    - name: Clear the temporary storage config
+      ansible.builtin.file:
+        path: "{{ archive_storage_config.path }}"
+        state: absent
+      when: archive_storage_config.path is defined
+
+- name: Start the private copy until explicitly stopped or the host shuts down
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemd-run
+      - --unit=reef-2779-private.service
+      - --property=Type=notify
+      - --property=NotifyAccess=main
+      - --property=TimeoutStartSec=300
+      - --property=User=openclaw
+      - --property=WorkingDirectory=/home/openclaw/.arcforge-reef-2779-private
+      - --property=PrivateNetwork=yes
+      - --property=PrivateTmp=yes
+      - --property=NoNewPrivileges=yes
+      - --property=ProtectSystem=strict
+      - --property=ReadWritePaths=/home/openclaw/.arcforge-reef-2779-private
+      - --property=InaccessiblePaths=-/run/user -/run/dbus -/run/docker.sock -/run/systemd/private
+      - --property=StandardOutput=null
+      - --property=StandardError=null
+      - --setenv=HOME=/home/openclaw
+      - /usr/bin/python3
+      - -I
+      - -B
+      - /usr/local/bin/reef-private
+      - serve
+  changed_when: true
+
+- name: Verify the private unit after RPC notification
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, show, reef-2779-private.service, -p, ActiveState, -p, PrivateNetwork, -p, SubState]
+  register: reef_unit
+  changed_when: false
+
+- name: Confirm Reef private Gateway answered RPC
+  ansible.builtin.assert:
+    that:
+      - "'ActiveState=active' in reef_unit.stdout_lines"
+      - "'SubState=running' in reef_unit.stdout_lines"
+      - "'PrivateNetwork=yes' in reef_unit.stdout_lines"
+    quiet: true

@@ -220,6 +220,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("reef-preserve", digest, "reef-2779-preserve"),
                           ("reef-inspect", digest, "reef-2779-state"),
                           ("reef-compare", digest, "reef-2779-compare"),
+                          ("reef-start", digest, "reef-2779-start"),
                           ("reef-final", digest, "reef-2779-final"),
                           ("reef-copy", digest, "reef-2779-copy"),
                           ("reef-prepare", digest, "reef-2779-prepare"),
