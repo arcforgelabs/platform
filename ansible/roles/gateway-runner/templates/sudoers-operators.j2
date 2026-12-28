@@ -68,6 +68,7 @@ Cmnd_Alias SURE_PRIVATE_APPROVAL = /usr/local/sbin/platform-stack-setup ^(keys|r
 Defaults!SURE_PRIVATE_APPROVAL !use_pty, !log_input, !log_output
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^([0-9a-f]{40}|status) [a-z0-9][a-z0-9-]{2\,63}$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^stage-restore [0-9a-f]{40} stage-2835-restore$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-inspect [0-9a-f]{40} reef-2779-inspect$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-copy [0-9a-f]{40} reef-2779-copy$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-prepare [0-9a-f]{40} reef-2779-prepare$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^first-reply-handoff [0-9a-f]{40} first-reply-2819-delivery$

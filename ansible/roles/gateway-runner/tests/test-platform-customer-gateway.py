@@ -2675,6 +2675,24 @@ class ReefBuild(unittest.TestCase):
         with self.assertRaises(ValueError):
             pcg.reef_build_options("archive-capture", hosts)
 
+    def test_reef_inspection_has_only_bounded_fixed_results(self):
+        pair = dict(old=dict(server_id="first"), new=dict(server_id="second"))
+        first = b"prod-gw-cw42km-01\nfirst\n1\n1\n1\n1\n1\n"
+        second = b"prod-gw-cw42km-02\nsecond\n1\n1\n1\n1\n1\n"
+        compile(pcg.REEF_OBSERVE, "reef-check", "exec")
+        with mock.patch.object(pcg, "bounded_observation") as read, mock.patch("builtins.print") as log:
+            read.side_effect = [first, second]
+            self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 0)
+            self.assertEqual(log.call_count, 10)
+            self.assertIn("StrictHostKeyChecking=yes", read.call_args.args[0])
+            read.side_effect = [first, second.replace(b"1", b"0")]
+            self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 1)
+            for bad in (first, second + b"private", second.replace(b"1", b"private")):
+                read.side_effect = [first, bad]
+                with self.assertRaises(ValueError):
+                    pcg.reef_inspect_hosts(pair, {})
+            self.assertNotIn("private", str(log.call_args_list))
+
     def test_prepare_checks_both_hosts_before_mint_and_uses_only_new_ip(self):
         old = dict(server_id="00000000-0000-4000-8000-000000000001", public_ips=["1.1.1.1"])
         new = dict(server_id="00000000-0000-4000-8000-000000000002", public_ips=["8.8.8.8"])
