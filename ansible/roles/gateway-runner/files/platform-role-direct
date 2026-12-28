@@ -166,7 +166,7 @@ REEF_CHECK = "reef-support-approval-check"
 REEF_PREPARE = "reef-prepare"
 REEF_INSPECT = "reef-inspect"
 REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
-REEF_INSPECT_JOB = "reef-2779-inspect"
+REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
 REEF_NAMESPACE = "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
 ROBOFORGE_RECOVERY = "roboforge-recovery"
@@ -541,7 +541,7 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-arc-drill"
         if argv == ["status", LINK_ORDER]:
             self.account = LINK_ACCOUNT
-        if self.mode == REEF_INSPECT or argv == ["status", REEF_INSPECT_JOB]:
+        if self.mode == REEF_INSPECT or argv in (["status", REEF_INSPECT_JOB], ["status", "reef-2779-inspect"]):
             self.account = REEF_INSPECT_ACCOUNT
         if self.mode in (REEF_PREPARE, REEF_COPY) or argv in (
                 ["status", "reef-2779-prepare"], ["status", "reef-2779-copy"]):
@@ -2090,6 +2090,20 @@ def prepared_reef(entries):
     return reef_binding(entries[:-2])
 
 
+def reef_prior_inspection(entries):
+    if len(entries) != 2:
+        raise ValueError("Reef inspection record changed")
+    first, last = entries
+    if (first.get("event") != "start" or last.get("event") != "end"
+            or first.get("at") != "2026-12-28T13:03:23Z" or last.get("at") != "2026-12-28T13:03:50Z"
+            or not first.get("job") or first["job"] != last.get("job")
+            or last.get("result") != "inspection-incomplete" or last.get("exit") != 1
+            or any(r.get("target") != TARGET or r.get("operation") != REEF_INSPECT
+                   or r.get("journal") != "reef-2779-inspect"
+                   or r.get("source") != "2d9c58947203496fe7fb4efed200f99e4811897b" for r in entries)):
+        raise ValueError("Reef prior inspection mismatch")
+
+
 def interrupted_reef(entries):
     copy = entries[-1]
     if (copy.get("event") != "start" or copy.get("operation") != REEF_COPY
@@ -2152,6 +2166,7 @@ def prepare_reef(approval, launcher):
                 raise ValueError("Reef prepare tool does not match the installed source")
         approval.qualify(github.github, repo, token)
         if approval.mode == REEF_INSPECT:
+            reef_prior_inspection(approval.ledger[1])
             interrupted_reef(reef_rental_rows())
             approval.authorize(TARGET, sha)
             result = subprocess.run([customer, REEF_INSPECT, "cw42km", sha],
@@ -2160,6 +2175,9 @@ def prepare_reef(approval, launcher):
                                     check=False)
             for line in result.stdout.splitlines():
                 if re.fullmatch(rb"Reef 0[12] (mount|service|archive|worktrees|state) (pass|unverified)", line):
+                    print(line.decode("ascii"))
+                elif re.fullmatch(rb"Reef 0[12] (unit|mode|folder|restore|config|history|payload|knowledge|workspace) "
+                                  rb"(running|inactive|missing|failed|unknown|enabled|disabled|empty|populated|unsafe|present|absent)", line):
                     print(line.decode("ascii"))
             if result.returncode:
                 approval.finish(result.returncode)

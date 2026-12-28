@@ -1422,7 +1422,18 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_inspect_only_the_interrupted_attempt(self):
         direct = rs.load("reef_interrupted", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        journal = "reef-2779-inspect"
+        journal = "reef-2779-state"
+        prior = dict(operation="reef-inspect", journal="reef-2779-inspect", job="one", target=direct.TARGET,
+                     source="2d9c58947203496fe7fb4efed200f99e4811897b")
+        start = dict(prior, event="start", at="2026-12-28T13:03:23Z")
+        end = dict(prior, event="end", at="2026-12-28T13:03:50Z", exit=1, result="inspection-incomplete")
+        direct.reef_prior_inspection([start, end])
+        for rows in ([], [start], [start, end, start], [start, dict(end, job="other")],
+                     [start, dict(end, exit=0)], [dict(start, source="other"), end]):
+            with self.assertRaises(ValueError):
+                direct.reef_prior_inspection(rows)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-inspect", "a" * 40, "reef-2779-inspect"])
         self.assertEqual(direct.parse_request(["reef-inspect", "a" * 40, journal]), ("a" * 40, journal, None))
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-inspect", "a" * 40, "reef-2779-copy"])

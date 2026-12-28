@@ -2679,11 +2679,22 @@ class ReefBuild(unittest.TestCase):
         pair = dict(old=dict(server_id="first"), new=dict(server_id="second"))
         first = b"prod-gw-cw42km-01\nfirst\n1\n1\n1\n1\n1\n"
         second = b"prod-gw-cw42km-02\nsecond\n1\n1\n1\n1\n1\n"
+        first += b"running\nenabled\npopulated\n" + b"absent\n" * 6
+        second += b"inactive\ndisabled\nempty\n" + b"absent\n" * 6
         compile(pcg.REEF_OBSERVE, "reef-check", "exec")
         with mock.patch.object(pcg, "bounded_observation") as read, mock.patch("builtins.print") as log:
             read.side_effect = [first, second]
             self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 0)
-            self.assertEqual(log.call_count, 10)
+            self.assertEqual(log.call_count, 28)
+            read.side_effect = [first.replace(b"absent", b"unknown", 1), second]
+            self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 1)
+            read.side_effect = [first, second.replace(b"inactive", b"missing").replace(b"disabled", b"missing")]
+            self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 0)
+            for bad in (second.replace(b"disabled", b"unknown"), second.replace(b"disabled", b"missing"),
+                        second.replace(b"inactive", b"running"), second.replace(b"empty", b"populated"),
+                        second.replace(b"absent", b"present"), second.replace(b"disabled", b"enabled")):
+                read.side_effect = [first, bad]
+                self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 1)
             self.assertIn("StrictHostKeyChecking=yes", read.call_args.args[0])
             read.side_effect = [first, second.replace(b"1", b"0")]
             self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 1)

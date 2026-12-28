@@ -2152,11 +2152,55 @@ def state():
     if absent(path):
         return not source
     return not path.is_symlink() and path.is_dir() and any(path.iterdir()) == source
+def details():
+    env = {"XDG_RUNTIME_DIR": "/run/user/" + str(os.getuid()), "HOME": str(home)}
+    unit = mode = "unknown"
+    try:
+        result = subprocess.run(["/usr/bin/systemctl", "--user", "show", "openclaw-gateway.service",
+                                 "--property=LoadState,ActiveState,UnitFileState,MainPID"],
+                                env=env, stdout=subprocess.PIPE, timeout=5, text=True)
+        fields = dict(row.split("=", 1) for row in result.stdout.splitlines() if "=" in row)
+        if fields.get("ActiveState") == "active" or int(fields.get("MainPID") or "0") > 0:
+            unit = "running"
+        elif fields.get("ActiveState") == "inactive" and fields.get("MainPID") == "0":
+            unit = {"not-found": "missing", "loaded": "inactive"}.get(fields.get("LoadState"), "unknown")
+        elif fields.get("ActiveState") == "failed":
+            unit = "failed"
+        if result.returncode == 0 and fields.get("UnitFileState") in ("enabled", "disabled"):
+            mode = fields["UnitFileState"]
+        elif unit == "missing" and fields.get("UnitFileState") == "":
+            mode = "missing"
+    except Exception:
+        pass
+    print(unit)
+    print(mode)
+    folder = home / ".openclaw"
+    shape = "unknown"
+    try:
+        if absent(folder):
+            shape = "absent"
+        elif folder.is_symlink() or not folder.is_dir() or folder.lstat().st_uid != os.getuid():
+            shape = "unsafe"
+        else:
+            shape = "populated" if any(folder.iterdir()) else "empty"
+    except OSError:
+        pass
+    print(shape)
+    for name in (".arcforge-unarchive.json", "openclaw.json", "agents", ".arcforge-" + namespace + "-worktrees.tar",
+                 "knowledge", "workspace"):
+        flag = "unknown"
+        if shape in ("empty", "absent", "populated"):
+            try:
+                flag = "absent" if absent(folder / name) else "present"
+            except OSError:
+                pass
+        print(flag)
 for check in (mount, service, archive, worktrees, state):
     try:
         print(int(check()))
     except Exception:
         print(0)
+details()
 """
 
 
@@ -2171,11 +2215,24 @@ def reef_inspect_hosts(pair, run_env):
                 DEPLOY_KEY, "arcforge@" + host, "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id && " + command]
         data = bounded_observation(args, run_env).splitlines()
         if (data[:2] != [("prod-gw-cw42km-" + suffix).encode(), pair[slot]["server_id"].encode()]
-                or len(data) != 7 or set(data[2:]) - {b"0", b"1"}):
+                or len(data) != 16 or set(data[2:7]) - {b"0", b"1"}
+                or data[7] not in (b"running", b"inactive", b"missing", b"failed", b"unknown")
+                or data[8] not in (b"enabled", b"disabled", b"unknown", b"missing")
+                or data[9] not in (b"empty", b"populated", b"unsafe", b"unknown", b"absent")
+                or set(data[10:]) - {b"present", b"absent", b"unknown"}):
             raise ValueError("unverified Reef observation")
         for name, flag in zip(("mount", "service", "archive", "worktrees", "state"), data[2:]):
             print("Reef", suffix, name, "pass" if flag == b"1" else "unverified", flush=True)
             success = success and flag == b"1"
+        for name, flag in zip(("unit", "mode", "folder", "restore", "config", "history", "payload",
+                               "knowledge", "workspace"), data[7:]):
+            print("Reef", suffix, name, flag.decode("ascii"), flush=True)
+        if slot == "new":
+            success = (success and data[7:9] in ([b"inactive", b"disabled"], [b"missing", b"missing"])
+                       and data[9] in (b"absent", b"empty") and set(data[10:]) == {b"absent"})
+        else:
+            success = (success and data[7:10] == [b"running", b"enabled", b"populated"]
+                       and b"unknown" not in data[10:] and data[13] == b"absent")
     return 0 if success else 1
 
 
@@ -2729,7 +2786,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
                 if inspect_reef:
-                    operation, record = "reef-inspect", "reef-2779-inspect"
+                    operation, record = "reef-inspect", "reef-2779-state"
                 if context.invocation(parent, launcher) != [operation, sha, record]:
                     raise ValueError("missing Reef approval owner")
                 direct = rs.load("reef_owner", launcher)
@@ -2743,7 +2800,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 if inspect_reef:
                     from pathlib import Path
                     pair = direct.interrupted_reef(direct.reef_rental_rows())
-                    if entries or direct.reef_copy_files(Path(target_work)) != {"hold": "absent", "receipt": "absent"}:
+                    direct.reef_prior_inspection(entries)
+                    if direct.reef_copy_files(Path(target_work)) != {"hold": "absent", "receipt": "absent"}:
                         raise ValueError("Reef archive evidence changed")
                     run_env = ssh_env(outputs, env)
                     reef_prepare_inputs(built, pair, run_env, rs, mint=False)
