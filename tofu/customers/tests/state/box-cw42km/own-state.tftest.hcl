@@ -68,7 +68,7 @@ variables {
   customers_dir           = "tests/fixtures/reef-move"
 }
 
-run "only_the_build_service_can_reach_the_empty_second_host" {
+run "only_the_three_customer_services_join_build_ssh" {
   command = plan
   assert {
     condition = (
@@ -90,22 +90,12 @@ run "only_the_build_service_can_reach_the_empty_second_host" {
       cloudflare_zero_trust_access_policy.reef_move["cw42km"].decision == "non_identity" &&
       one(cloudflare_zero_trust_access_policy.reef_move["cw42km"].include).service_token.token_id == "svc-token-shared" &&
       length(cloudflare_zero_trust_access_application.reef_move["cw42km"].policies) == 1 &&
-      [for route in cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress : route.service] == ["ssh://localhost:2222", "http_status:404"]
+      [for route in cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress : route.service] == [
+        "ssh://localhost:2222", "http://localhost:18789", "http://localhost:18790", "http://localhost:18789", "http_status:404"
+      ] &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress[1].origin_request.access.required &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress[3].path == "^/hubspot/webhook$"
     )
-    error_message = "The temporary tunnel must admit only build SSH and reject every other path."
-  }
-}
-
-run "the_build_does_not_require_the_pending_ssh_pilot" {
-  command = plan
-  variables {
-    support_ssh_roster_file = "../../customers/support-ssh.json"
-  }
-  plan_options {
-    target = [vultr_block_storage.reef_move["cw42km"]]
-  }
-  assert {
-    condition     = vultr_block_storage.reef_move["cw42km"].size_gb == 40 && length(cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress) == 2
-    error_message = "The build needs the private connection and the second work disk."
+    error_message = "Keep build SSH, customer Access and the exact signed hook route on the replacement."
   }
 }

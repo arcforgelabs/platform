@@ -20,7 +20,13 @@ resource "random_bytes" "tunnel_secret" {
   length = 32
 }
 
+variable "reef_service_tunnel" {
+  type    = string
+  default = null
+}
+
 module "edge" {
+  reef_service_tunnel    = var.reef_service_tunnel
   source                 = "../gateway-edge"
   name                   = local.box_id
   hostname               = local.hostname

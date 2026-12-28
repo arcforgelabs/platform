@@ -678,7 +678,7 @@ def reef_connection_display(lines, ip):
     reef_stop("tunnel")
 
 
-def reef_refresh(row, staged, replacement_ip=None):
+def reef_refresh(row, staged, replacement_ip=None, observed_host=None):
     # Computed-only provider observations can change between reads. Never
     # exempt identity, attachment, routing, access or billable configuration.
     source = 'module.team_cloud["cw42km"].'
@@ -702,6 +702,23 @@ def reef_refresh(row, staged, replacement_ip=None):
             or not reef_known(change.get("after_unknown", {}), change.get("after"))):
         return False
     before, after = change["before"], change["after"]
+    if (staged and observed_host and addr in {source + "vultr_instance.gateway", 'vultr_instance.reef_move["cw42km"]'}
+            and before.get("allowed_bandwidth") != after.get("allowed_bandwidth")):
+        # Billing accrual is computed. No mutation of plan, traffic or capacity.
+        prior, current = before.get("allowed_bandwidth"), after.get("allowed_bandwidth")
+        identity = after.get("id")
+        if (type(prior) is not int or type(current) is not int or not 0 <= prior <= 5120
+                or not 0 <= current <= 5120 or not isinstance(identity, str)
+                or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", identity)
+                or before.get("id") != identity or observed_host.get("id") != identity
+                or observed_host.get("allowed_bandwidth") != current):
+            return False
+        actual = reef_vultr("instance", identity)
+        if (type(actual.get("allowed_bandwidth")) is not int or any(
+                actual.get(key) != observed_host[key] or after.get(key) != observed_host[key]
+                for key in ("id", "label", "main_ip", "plan", "region", "allowed_bandwidth"))):
+            return False
+        allowed[addr] = allowed[addr] | {"allowed_bandwidth"}
     if staged and addr == REEF_BUILD_TUNNEL and before.get("connections") != after.get("connections"):
         if before.get("connections") not in (None, []):
             return False
@@ -845,11 +862,16 @@ def reef_stage_plan(plan, *, empty=False, original=None):
         if empty and row.get("address") == REEF_BUILD_TUNNEL:
             ip = next((r["change"]["after"].get("main_ip") for r in plan.get("resource_changes", [])
                        if r["address"] == 'vultr_instance.reef_move["cw42km"]'), None)
-        if not reef_refresh(row, empty, ip):
+        observed_host = None
+        if empty and row.get("address") in {'module.team_cloud["cw42km"].vultr_instance.gateway',
+                                            'vultr_instance.reef_move["cw42km"]'}:
+            observed_host = next((r["change"]["after"] for r in plan["resource_changes"]
+                                  if r["address"] == row["address"] and r["change"]["actions"] == ["no-op"]), None)
+        if not reef_refresh(row, empty, ip, observed_host):
             # Only print reviewed field names. No IDs, addresses or provider values.
             change = row.get("change", {})
             before, after = change.get("before") or {}, change.get("after") or {}
-            fields = {"status", "kvm", "pending_charges", "date_modified", "conns_active_at",
+            fields = {"status", "kvm", "pending_charges", "allowed_bandwidth", "date_modified", "conns_active_at",
                       "conns_inactive_at", "region", "tags", "features", "block_devices", "plan",
                       "attached_to_instance", "power_status", "server_status", "os", "id"}
             changed = sorted({key if key in fields else "other" for key in before.keys() | after.keys()
@@ -1616,6 +1638,14 @@ def reef_switch_plan(plan, *, empty=False):
             or rules[3]["path"] != "^/hubspot/webhook$"):
         reef_stop("tunnel")
     return handoff
+
+
+def reef_preview(entries, handoff):
+    if not entries or entries[-1].get("journal") != "reef-2779-prepare":
+        return False
+    if prepared_reef(entries) != handoff:
+        raise ValueError("Reef preview host mismatch")
+    return True
 
 
 def reef_switch_receipt(journals, action, sha, digest, status, handoff):

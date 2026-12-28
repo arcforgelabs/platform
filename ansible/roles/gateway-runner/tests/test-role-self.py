@@ -1204,6 +1204,21 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         ssh, deny = before["config"]["ingress"]
         config.update(actions=["update"], before=before, after=dict(before, config=dict(ingress=[ssh, *services, deny])))
         self.assertEqual(direct.reef_switch_plan(plan), binding)
+        with mock.patch.dict(new, allowed_bandwidth=7):
+            observation = dict(address='vultr_instance.reef_move["cw42km"]', mode="managed",
+                               change=dict(actions=["update"], before=dict(new, allowed_bandwidth=0), after=dict(new)))
+            with mock.patch.dict(plan, resource_drift=[observation]), mock.patch.object(
+                    direct, "reef_vultr", return_value=dict(new)) as provider:
+                self.assertEqual(direct.reef_switch_plan(plan), binding)
+                provider.assert_called_once_with("instance", new["id"])
+                for mutation in (dict(allowed_bandwidth=8), dict(id=old["id"]), dict(plan=old["plan"])):
+                    provider.return_value = dict(new, **mutation)
+                    with self.assertRaises(ValueError):
+                        direct.reef_switch_plan(plan)
+                provider.return_value = dict(new)
+                with mock.patch.dict(observation["change"]["before"], plan="different"), self.assertRaises(ValueError):
+                    direct.reef_switch_plan(plan)
+
         for subject, mutation in ((rows[-2]["change"]["after"], dict(content="different")),
                                   (config, dict(actions=["delete", "create"])),
                                   (rows[0]["change"], dict(actions=["delete"])),
@@ -1688,9 +1703,16 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         with self.assertRaises((ValueError, KeyError)):
             record("review")
         for op in ("prepare", "copy"):
+            if op == "copy":
+                self.assertTrue(direct.reef_preview(entries, handoff))
+                with self.assertRaises(ValueError):
+                    direct.reef_preview(entries, {})
+                with self.assertRaises((KeyError, ValueError)):
+                    record("review")
             event = dict(target=direct.TARGET, operation="reef-" + op, job=op,
                          journal="reef-2779-" + op, source=sha)
             entries.extend([dict(event, event="start"), dict(event, event="end", result="done", exit=0)])
+        self.assertFalse(direct.reef_preview(entries, handoff))
         with mock.patch.dict(entries[-1], dict(exit=1)), self.assertRaises(ValueError):
             record("review")
         record("review")

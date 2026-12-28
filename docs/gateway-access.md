@@ -84,22 +84,10 @@ The fixed order is [Reef staging](https://github.com/arcforgelabs/platform/pull/
 sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 ```
 
-This version only reconciles the #2807 rental. The attended command above
-returns before any apply. It requires an empty replacement plan, checks the
-unchanged state fingerprint and compares both server and volume pairs at
-Vultr. For native events, compare any drift with a separate refresh-only
-display of the named computed fields. The disk may also report its attached
-host label or IP for the first time if the state and both live reads prove
-the same attachment and the displayed value matches. Never log values.
-The new build tunnel may gain computed connections only when every origin IP
-matches the verified public address of 02. Reject changes to any other
-connection fields outside the pinned provider schema, access or routing.
-For 02 only, verify the computed bandwidth reading against both stored
-and live numbers within the 5120 GB plan limit. The plan itself must stay
-unchanged. Neither file can be applied. Keep
-the failed end record. Append one reconciliation close only for the exact
-original source, order and digest. On mismatch keep 01 serving and inspect
-the records. Never repeat the rental.
+The rental ran once at #2807. Keep the failed postcheck and require the
+verified reconciliation from #2809. Never repeat the build. The transfer
+requires the completed preparation record. Check the complete switch preview
+before copying any data.
 
 ### Prepare the empty Reef replacement
 
@@ -118,10 +106,17 @@ Do not replay a mint or accept a changed host key.
 
 ### Transfer Reef once
 
-This build does not admit the copy command. Install a separately reviewed
-transfer cut only after preparing the second host. Compare the
-private order and the read-only box plan with this cut. Expect four changes
-and no additions or deletions. Verify the build connection, backup access,
+Install this version only after both disks and hosts have been checked
+and the separate build has succeeded. The shared staff SSH pilot has not
+been deployed. Keep the existing group on this box. The two disk targets
+and service records pull in the existing SSH application and its policy.
+Reject any change to those controls. The scoped plan cannot attest to the
+rest of the customer stack.
+
+Before stopping service, run the attended apply command with this commit
+and the prepared box. Expect a preview only and no confirmation prompt.
+Check the source, plan digest, three service name changes and one ingress
+change independently. Stop on any other result. Verify backup access,
 service status, disk space and quiet session window before starting.
 Keep the build and customer SSH names unchanged during this cut.
 
