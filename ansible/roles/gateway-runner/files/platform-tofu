@@ -2332,7 +2332,14 @@ except Exception:
 PYTHON
     return
   fi
-  tofu show -json "$planfile" >"$tmp/archive-plan.json" || die "cannot read the customer plan"
+  if [ "$action" = reef-switch-reject ]; then
+    [ "$workspace" = box-cw42km ] && [ "$planfile" = "$tmp/tfplan" ] &&
+      [[ "$source" =~ ^[0-9a-f]{64}$ ]] && [ "$(sha256sum <"$planfile")" = "$source  -" ] || return 1
+    # Reuse only the complete JSON just checked by the routing validator.
+    action=reject
+  else
+    tofu show -json "$planfile" >"$tmp/archive-plan.json" || die "cannot read the customer plan"
+  fi
   affected="$(
     python3 -I -c '
 import json, sys
@@ -3768,9 +3775,12 @@ PY
             '-target=vultr_block_storage.reef_move["cw42km"]'
             '-target=module.team_cloud["cw42km"].module.edge.cloudflare_dns_record.gateway')
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 || die "Reef promotion plan unavailable"
-    tofu show -json -plan="$tmp/tfplan" 2>/dev/null | reef_stage_check before >"$tmp/reef-binding" || die "Reef promotion refused"
     reef_digest="$(sha256sum <"$tmp/tfplan")"
     reef_digest="${reef_digest%% *}"
+    tofu show -json -plan="$tmp/tfplan" >"$tmp/archive-plan.json" 2>"$tmp/reef-show.log" ||
+      die "Reef switch JSON unavailable. Keep the original service online before copy."
+    reef_stage_check before <"$tmp/archive-plan.json" >"$tmp/reef-binding" || die "Reef promotion refused"
+    archive_plan_gate reef-switch-reject "$tmp/tfplan" "$reef_digest" || die "Reef switch archive check failed"
     verified="$(reef_stage_record review "$sha" "$reef_digest" 0)" || die "Reef journal unavailable or requires reconciliation"
     if [ "$verified" = preview ]; then
       echo "Preview only. Verified Reef switch: 3 service names and tunnel ingress, no other changes."
@@ -3800,7 +3810,9 @@ PY
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   fi
   if [ "$name" = customers ]; then
-    archive_plan_gate reject "$tmp/tfplan" || die "use the verified Platform Archive request"
+    if [ -z "$reef_digest" ]; then
+      archive_plan_gate reject "$tmp/tfplan" || die "use the verified Platform Archive request"
+    fi
   fi
   if [ "$check" = check_leak_guard_plan ]; then
     preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
