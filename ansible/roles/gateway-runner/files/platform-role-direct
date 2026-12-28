@@ -786,6 +786,131 @@ def reef_handoff(plan):
     return result
 
 
+def reef_view(events, display, state, *, empty):
+    """Check native plan events, saved public settings and matching state identities."""
+    stream = iter(events)
+    version = next(stream)
+    if (version.get("type"), version.get("tofu"), version.get("ui")) != ("version", "1.13.1", "1.2"):
+        reef_stop("unknown")
+    created, refreshed, summary = set(), {}, None
+    for event in stream:
+        kind = event["type"]
+        if kind == "diagnostic":
+            warning = event["diagnostic"]
+            config_notice = (
+                warning["summary"] == "Resource Destruction Considerations"
+                and warning.get("address") == 'cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]'
+                and warning.get("detail") == "This resource cannot be destroyed from Terraform. If you create this "
+                "resource, it will be present in the API until manually deleted.")
+            if warning["severity"] != "warning" or not (
+                    warning["summary"] == "Resource targeting is in effect" or config_notice):
+                reef_stop("unknown")
+        elif kind == "change_summary":
+            if summary is not None:
+                reef_stop("count")
+            summary = event["changes"]
+        elif kind == "outputs":
+            if any(v["action"] != "noop" for v in event["outputs"].values()):
+                reef_stop("outputs")
+        elif kind == "planned_change":
+            change = event["change"]
+            addr = change["resource"]["addr"]
+            if summary is not None or set(change) != {"action", "resource"}:
+                reef_stop("unknown")
+            if change["action"] == "read" and addr.startswith("data."):
+                continue
+            if addr in created or change["action"] != "create":
+                reef_stop("conflict")
+            created.add(addr)
+        elif kind in ("apply_start", "apply_progress", "apply_complete"):
+            hook = event["hook"]
+            if hook["action"] != "read" or not hook["resource"]["addr"].startswith("data."):
+                reef_stop("scope")
+        elif kind == "refresh_complete":
+            hook = event["hook"]
+            addr = hook["resource"]["addr"]
+            if addr in refreshed:
+                reef_stop("identity")
+            refreshed[addr] = hook.get("id_value")
+        elif kind not in ("refresh_start", "refresh_progress"):
+            reef_stop("refresh" if kind == "resource_drift" else "unknown")
+    count = 0 if empty else 10
+    if len(created) != count or summary != {"operation": "plan", "add": count, "change": 0,
+                                           "remove": 0, "import": 0, "forget": 0}:
+        reef_stop("count")
+
+    if state["version"] != 4 or not state["lineage"]:
+        reef_stop("identity")
+    rows, seen = [], set()
+    for record in state["resources"]:
+        if record["mode"] != "managed":
+            continue
+        for instance in record["instances"]:
+            addr = ".".join(filter(None, (record.get("module"), record["type"], record["name"])))
+            if "index_key" in instance:
+                addr += "[" + json.dumps(instance["index_key"]) + "]"
+            if addr in created or addr in seen or "deposed" in instance or instance.get("status") == "tainted":
+                reef_stop("identity")
+            seen.add(addr)
+            if addr not in refreshed:
+                continue
+            attrs = instance["attributes"]
+            if record["type"] in ("vultr_instance", "vultr_block_storage") and (
+                    not attrs.get("id") or attrs["id"] != refreshed[addr]):
+                reef_stop("identity")
+            rows.append(dict(address=addr, mode="managed", change=dict(actions=["no-op"], after=attrs)))
+
+    if empty and "No changes." not in display:
+        reef_stop("count")
+    sections, section = {}, None
+    for line in display.splitlines():
+        header = re.fullmatch(r"  # (\S+) will be created", line)
+        if header:
+            section = header[1]
+            if section in sections or section not in created:
+                reef_stop("scope")
+            sections[section] = []
+        elif line.startswith("  # ") or line.startswith("Changes to Outputs:"):
+            reef_stop("conflict")
+        elif section and line == "    }":
+            section = None
+        elif section:
+            sections[section].append(line)
+    if sections.keys() != created or (
+            not empty and "Plan: 10 to add, 0 to change, 0 to destroy." not in display.splitlines()):
+        reef_stop("count")
+    for addr, lines in sections.items():
+        fields, unknown, ingress = {}, {}, []
+        for line in lines:
+            field = re.fullmatch(r"      \+ ([a-z_0-9]+)\s+= (.+)", line)
+            if field and field[1] in {"label", "hostname", "region", "plan", "backups", "size_gb", "block_type",
+                                     "name", "domain", "decision", "protocol", "ip_type", "subnet", "subnet_size",
+                                     "tunnel_id"}:
+                key, raw = field.groups()
+                if key in fields or key in unknown:
+                    reef_stop("unknown")
+                if raw == "(known after apply)":
+                    unknown[key] = True
+                else:
+                    fields[key] = json.loads(raw)
+            if addr.startswith("cloudflare_zero_trust_tunnel_cloudflared_config."):
+                if line == "              + {":
+                    ingress.append({})
+                elif line.startswith("                  + "):
+                    rule = re.fullmatch(r"                  \+ (hostname|service)\s+= (.+)", line)
+                    if not rule or not ingress or rule[1] in ingress[-1]:
+                        reef_stop("tunnel")
+                    ingress[-1][rule[1]] = json.loads(rule[2])
+        if ingress:
+            fields["config"] = {"ingress": ingress}
+        rows.append(dict(address=addr, mode="managed",
+                         change=dict(actions=["create"], before=None, after=fields, after_unknown=unknown)))
+    evidence = dict(resource_changes=rows)
+    if empty:
+        return reef_handoff(evidence)
+    reef_stage_plan(evidence)
+
+
 def reef_stage_receipt(journals, action, sha, digest, status, handoff=None):
     """Called only under the box state lock. A recorded start is never repeated."""
     account = REEF_STAGE_ACCOUNT

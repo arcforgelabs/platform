@@ -87,6 +87,14 @@ sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 The isolated build is in #2797. Do not run this transfer version to
 create a server. It requires the completed build and preparation records.
 
+If the saved-plan JSON renderer fails, use the same encrypted file's native
+display and the structured events from the run that created it. Compare the
+state fingerprint across planning. Require both existing disk and host reads,
+all ten creations, the exact build settings and no extra operations. A rejected
+JSON check never falls back. Refuse any drift in the alternative view.
+The second plan still needs exit zero, no actions and both pairs of verified
+identities. On uncertain completion reconcile the journal before retrying.
+
 ### Prepare the empty Reef replacement
 
 After the verified stage, install the reviewed role with the new fixed sudo entry.
