@@ -61,10 +61,14 @@ jobs:
            github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda' &&
-           inputs.fallback_sha == github.sha && inputs.hybrid_slots == 0 &&
+           inputs.fallback_sha == github.sha &&
+           (inputs.hybrid_slots == 0 || (vars.PLATFORM_CI_RUNNER == 'blacksmith' &&
+            contains(fromJSON('[1,2,3,4]'), inputs.hybrid_slots))) &&
            (vars.PLATFORM_CI_BOX == 'off' || vars.PLATFORM_CI_BOX == '')) &&
-          (vars.PLATFORM_CI_RUNNER == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' ||
-           (vars.PLATFORM_CI_RUNNER == 'off' || vars.PLATFORM_CI_RUNNER == '') &&
+          (vars.PLATFORM_CI_RUNNER == 'blacksmith' && inputs.hybrid_slots == 0 &&
+           'blacksmith-2vcpu-ubuntu-2604' ||
+           (vars.PLATFORM_CI_RUNNER == 'off' || vars.PLATFORM_CI_RUNNER == '' ||
+            vars.PLATFORM_CI_RUNNER == 'blacksmith') &&
            fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}')) ||
           'ubuntu-slim' }}
     timeout-minutes: 5
@@ -1120,18 +1124,23 @@ jobs:
         part: ${{ fromJSON(needs.preflight.outputs.role_parts) }}
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
           (github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
            github.repository == 'arcforgelabs/platform' && github.ref == 'refs/heads/main' &&
            github.ref_protected && github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda' &&
-           (vars.PLATFORM_CI_RUNNER == 'off' || vars.PLATFORM_CI_RUNNER == '') &&
            (vars.PLATFORM_CI_BOX == 'off' || vars.PLATFORM_CI_BOX == '') &&
            contains(fromJSON('[1,2,3,4]'), inputs.hybrid_slots) &&
+           ((vars.PLATFORM_CI_RUNNER == 'blacksmith' && needs.preflight.outputs.blacksmith == 'true' &&
+             inputs.fallback_sha == github.sha &&
+             ((matrix.part == 'plans' && inputs.hybrid_slots >= 2) ||
+              (matrix.part == 'reset' && inputs.hybrid_slots >= 3) ||
+              (matrix.part == 'contracts' && inputs.hybrid_slots == 4))) ||
+            ((vars.PLATFORM_CI_RUNNER == 'off' || vars.PLATFORM_CI_RUNNER == '') &&
            ((matrix.part == 'plans' && inputs.hybrid_slots >= 1) ||
             (matrix.part == 'reset' && inputs.hybrid_slots >= 2) ||
             (matrix.part == 'contracts' && inputs.hybrid_slots >= 3) ||
-            (matrix.part == 'snapshots' && inputs.hybrid_slots == 4))) &&
+            (matrix.part == 'snapshots' && inputs.hybrid_slots == 4))))) &&
           fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
+          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
           ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
            vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
