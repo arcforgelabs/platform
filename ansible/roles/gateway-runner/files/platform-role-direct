@@ -692,6 +692,17 @@ def reef_connection_display(lines, ip):
     reef_stop("tunnel")
 
 
+def reef_disk_instant(value):
+    """Compare explicit offsets without rounding away fractional seconds."""
+    stamp = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?"
+        r"(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", value if isinstance(value, str) else "")
+    if not stamp or stamp[3] == "-00:00":
+        raise ValueError("unknown disk time")
+    return (datetime.fromisoformat(stamp[1] + stamp[3].replace("Z", "+00:00")).astimezone(timezone.utc),
+            (stamp[2] or "").rstrip("0"))
+
+
 def reef_refresh(row, staged, replacement_ip=None, observed_host=None):
     # Computed-only provider observations can change between reads. Never
     # exempt identity, attachment, routing, access or billable configuration.
@@ -736,7 +747,8 @@ def reef_refresh(row, staged, replacement_ip=None, observed_host=None):
     if staged and observed_host and addr == source + "vultr_block_storage.worktrees":
         metadata = {"attached_to_instance_label": "label", "attached_to_instance_ip": "main_ip"}
         changed = {k for k in metadata if before.get(k) != after.get(k)}
-        if changed:
+        date_changed = before.get("date_created") != after.get("date_created")
+        if changed or date_changed:
             identity = after.get("id")
             if (not isinstance(identity, str) or not re.fullmatch(
                     r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", identity)
@@ -747,6 +759,23 @@ def reef_refresh(row, staged, replacement_ip=None, observed_host=None):
                     or any(before.get(k) not in (None, "") or not after.get(k)
                            or live.get(k) != after[k] or after[k] != observed_host[metadata[k]] for k in changed)):
                 return False
+            if date_changed:
+                fields = ("id", "label", "region", "size_gb", "block_type", "attached_to_instance")
+                if (any(not after.get(k) or live.get(k) != after[k] or before.get(k) != after[k] for k in fields)
+                        or live.get("date_created") != after.get("date_created")):
+                    print("Reef 01 disk differs from Vultr. Recheck identity and creation date.", file=sys.stderr)
+                    return False
+                try:
+                    current = reef_disk_instant(after["date_created"])
+                    if before.get("date_created") not in ("", None) and (
+                            reef_disk_instant(before["date_created"]) != current):
+                        print("Reef 01 disk creation instant changed. Check the disk receipt.", file=sys.stderr)
+                        return False
+                except (ValueError, OverflowError):
+                    print("Reef 01 disk date format unknown. Check provider timestamp format.", file=sys.stderr)
+                    return False
+                print("Reef 01 computed disk date verified against Vultr.", file=sys.stderr)
+                changed.add("date_created")
             allowed[addr] = allowed[addr] | changed
     if (staged and addr == source + "module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway"
             and before.get("connections") != after.get("connections")):

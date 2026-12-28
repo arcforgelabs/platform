@@ -1339,6 +1339,31 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             provider.return_value = dict(after, attached_to_instance="new")
             self.assertFalse(direct.reef_refresh(row, True, observed_host=old))
 
+    def test_reef_old_disk_date_requires_matching_instant_and_live_identity(self):
+        direct = rs.load("reef_date", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        old = dict(id="old", label="prod-gw-cw42km-01")
+        before = dict(id="b" * 8 + "-1111-2222-3333-" + "a" * 12, attached_to_instance="old",
+                      region="syd", label=old["label"] + "-worktrees", block_type="high_perf", size_gb=40,
+                      date_created="2026-01-01T10:00:00.100+10:00", pending_charges=1)
+        after = dict(before, date_created="2026-01-01T00:00:00.1Z", pending_charges=2)
+        row = dict(mode="managed", address='module.team_cloud["cw42km"].vultr_block_storage.worktrees',
+                   change=dict(actions=["update"], before=before, after=after))
+        with mock.patch.object(direct, "reef_vultr", return_value=dict(after)) as provider:
+            self.assertTrue(direct.reef_refresh(row, True, observed_host=old))
+            provider.assert_called_once_with("block", before["id"])
+            self.assertFalse(direct.reef_refresh(row, False, observed_host=old))
+            self.assertFalse(direct.reef_refresh(row, True))
+            for value in (None, ""):
+                with mock.patch.dict(before, date_created=value):
+                    self.assertTrue(direct.reef_refresh(row, True, observed_host=old))
+            for value in ("2026-01-01T00:00:01.1Z", "2026-01-01T00:00:00.100000001Z",
+                          "2026-01-01T00:00:00.1", "2026-01-01T00:00:00.1-00:00", "bad", False):
+                with mock.patch.dict(before, date_created=value):
+                    self.assertFalse(direct.reef_refresh(row, True, observed_host=old))
+            for field in ("date_created", "id", "label", "attached_to_instance", "region", "size_gb", "block_type"):
+                provider.return_value = dict(after, **{field: "different"})
+                self.assertFalse(direct.reef_refresh(row, True, observed_host=old))
+
     def test_reef_reconciliation_only_closes_the_one_failed_postcheck(self):
         direct = rs.load("reef_reconcile", os.path.join(HERE, "..", "files", "platform-role-direct"))
         journal = rs.load("reef_log", os.path.join(HERE, "..", "files", "platform-operator-command"))
