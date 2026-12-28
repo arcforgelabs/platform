@@ -1,1 +1,0 @@
-import{n as _}from"./checkout-B-ASmv4n.js";var $=_;export{$ as component};

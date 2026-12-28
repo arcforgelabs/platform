@@ -1,0 +1,1 @@
+import{n as _}from"./support-desk-C-oLL5w2.js";var $=_;export{$ as component};
