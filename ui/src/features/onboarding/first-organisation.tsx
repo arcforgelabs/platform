@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowRight, Building2, Check, MailOpen, RefreshCw } from 'lucide-react'
@@ -8,7 +8,8 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Header } from '@/components/layout/header'
+import { ArcForgeWordmark } from '@/components/arc-forge-wordmark'
+import { SetupNavigation } from './setup-navigation'
 
 function SetupSteps({ current }: { current: number }) {
   return (
@@ -51,6 +52,11 @@ function SetupSteps({ current }: { current: number }) {
 
 export function FirstOrganisation({ invitation }: { invitation?: string }) {
   const navigate = useNavigate()
+  const setSettingUp = useContext(SetupNavigation)
+  useLayoutEffect(() => {
+    setSettingUp?.(true)
+    return () => setSettingUp?.(false)
+  }, [setSettingUp])
   const [name, setName] = useState('')
   const [waiting, setWaiting] = useState(false)
   const { data: me, refetch, isFetching } = useMe()
@@ -86,7 +92,10 @@ export function FirstOrganisation({ invitation }: { invitation?: string }) {
 
   return (
     <>
-      <Header title='Set up your account' />
+      <ArcForgeWordmark
+        aria-label='Arc Forge'
+        className='mx-auto mt-8 h-7 w-auto shrink-0 text-strong'
+      />
       <main
         id='content'
         className='flex flex-1 flex-col items-center px-4 py-8 sm:px-8'
