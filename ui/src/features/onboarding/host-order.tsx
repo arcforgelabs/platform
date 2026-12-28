@@ -1,14 +1,16 @@
 import { type ComponentProps, type ReactNode, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMe } from '@/lib/api'
 import { localGatewayRequest } from '@/lib/local-gateways-api'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { CreateAgent } from '../gateways/create-agent'
 
 type Form = ComponentProps<typeof CreateAgent>
 type Catalog = Pick<Form, 'actorId' | 'source' | 'grantRevision'> & {
   enabled: true
+  signIns?: Array<{ id: string; label: string; expiresAt: number }>
   computers: NonNullable<Form['computers']>
   pending: (NonNullable<Form['pending']> & { name: string }) | null
 }
@@ -43,6 +45,18 @@ export function HostOrder({
     refetchOnReconnect: false,
     gcTime: 0,
   })
+  const confirmation = useMutation({
+    mutationFn: ({ id, code }: { id: string; code: string }) =>
+      localGatewayRequest(path, 'POST', {
+        action: 'confirm-computer',
+        id,
+        code,
+      }),
+    onSuccess: async () => {
+      await catalog.refetch({ throwOnError: true })
+    },
+    retry: false,
+  })
   if (!enabled) return children
   if (catalog.data?.enabled === false) return children
   function renderOrder() {
@@ -67,6 +81,7 @@ export function HostOrder({
     const data = catalog.data
     if (!data.enabled) return null
     const { actorId, grantRevision, source, computers, pending } = data
+    if (!computers.length && !pending && data.signIns?.length) return null
     if (!computers.length && !pending)
       return (
         <section className='space-y-3'>
@@ -143,6 +158,51 @@ export function HostOrder({
         </>
       )}
       <div hidden={pairing} className='space-y-6'>
+        {catalog.data?.enabled &&
+          catalog.data.signIns?.map(({ id, label }) => (
+            <section
+              key={id}
+              className='max-w-xl space-y-3 rounded-xl border bg-card p-5'
+            >
+              <h2 className='font-semibold'>Connect {label}</h2>
+              <p className='text-sm'>
+                Enter the code shown in Arc Forge Host on {label}. Connecting
+                lets it receive Gateway orders for this account.
+              </p>
+              <form
+                className='flex flex-wrap items-center gap-3'
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  const code = String(
+                    new FormData(event.currentTarget).get('code')
+                  )
+                    .trim()
+                    .toLowerCase()
+                  confirmation.mutate({ id, code })
+                }}
+              >
+                <Input
+                  className='w-44'
+                  name='code'
+                  aria-label={`Host code for ${label}`}
+                  placeholder='8-character code'
+                  autoComplete='one-time-code'
+                  required
+                  maxLength={8}
+                  pattern='[0-9a-fA-F]{8}'
+                />
+                <Button type='submit' disabled={confirmation.isPending}>
+                  Connect {label}
+                </Button>
+              </form>
+              {confirmation.isError && confirmation.variables?.id === id && (
+                <p role='alert'>
+                  Could not confirm this computer. Check the code in Host and
+                  refresh this page.
+                </p>
+              )}
+            </section>
+          ))}
         {renderOrder()}
         <Button variant='link' onClick={() => setPairing(true)}>
           Connect an existing Gateway

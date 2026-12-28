@@ -20,7 +20,14 @@ const queue = (d: Device) =>
     d.computer_id,
     d.generation,
   ])
-const row = (d: Device, op: string) => JSON.stringify([queue(d), op])
+const row = (d: Device, op: string) =>
+  JSON.stringify([
+    'host-operation-v1',
+    d.account_id,
+    d.computer_id,
+    d.generation,
+    op,
+  ])
 function same(a: Order, b: Order) {
   return (
     a.account_id === b.account_id &&
@@ -98,8 +105,10 @@ function hostDelivery(services: {
   }
   // Polling is a read. Until staging is acknowledged, a lost reply returns the
   // same operation. Do not expose an owner's name, credentials or command text.
-  async function poll(device: Device) {
+  type Guard = (tx: Tx) => Promise<void>
+  async function poll(device: Device, guard?: Guard) {
     return transaction(async (tx) => {
+      await guard?.(tx)
       const pending = (await tx.get<string[]>(queue(device))) ?? []
       for (const id of pending) {
         const r = await tx.get<Receipt>(row(device, id))
@@ -112,9 +121,11 @@ function hostDelivery(services: {
   async function transition(
     device: Device,
     order: Order,
-    next: Receipt['state']
+    next: Receipt['state'],
+    guard?: Guard
   ) {
     return transaction(async (tx) => {
+      await guard?.(tx)
       const key = row(device, order.operation_id)
       const r = await tx.get<Receipt>(key)
       if (!r || !same(r.order, order)) throw new Error('conflict')
@@ -146,8 +157,8 @@ function hostDelivery(services: {
     provider: { dispatch, inspect },
     device: {
       poll,
-      staged: (device: Device, order: Order) =>
-        transition(device, order, 'staged'),
+      staged: (device: Device, order: Order, guard?: Guard) =>
+        transition(device, order, 'staged', guard),
     },
     // Only the trusted allocator may read a staged order for apply or report
     // checked VM readback. A staging receipt alone never advances provisioning.

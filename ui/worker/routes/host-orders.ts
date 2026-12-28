@@ -15,7 +15,13 @@ type Quote = {
   usageTerms: string
 }
 export interface HostOrders {
+  confirmComputer?(
+    user: Principal,
+    requestId: string,
+    code: string
+  ): Promise<void>
   load(user: Principal): Promise<{
+    signIns?: Array<{ id: string; label: string; expiresAt: number }>
     grantRevision: string
     computers: Array<Omit<LocalPlacement, 'kind'> & { label: string }>
     source: { kind: 'template'; id: string; revision: string }
@@ -59,7 +65,7 @@ export const handleHostOrders: Route = async (request, ctx) => {
       : json({ error: 'not found' }, 404)
   const user = { actorId: identity.uid, accountId }
   if (request.method === 'GET') {
-    const { grantRevision, source, computers, pending } =
+    const { grantRevision, source, computers, pending, signIns } =
       await hostOrders.load(user)
     return json({
       enabled: true,
@@ -68,6 +74,7 @@ export const handleHostOrders: Route = async (request, ctx) => {
       source,
       computers,
       pending,
+      signIns,
     })
   }
   if (request.method !== 'POST')
@@ -76,6 +83,18 @@ export const handleHostOrders: Route = async (request, ctx) => {
   const invalid = () => json({ error: 'Invalid Host order.' }, 400)
   if (!input) return invalid()
   const { action, orderId, revision } = input
+  if (action === 'confirm-computer') {
+    if (
+      !hostOrders.confirmComputer ||
+      typeof input.code !== 'string' ||
+      !/^[a-f0-9]{8}$/.test(input.code) ||
+      typeof input.id !== 'string' ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(input.id)
+    )
+      return invalid()
+    await hostOrders.confirmComputer(user, input.id, input.code)
+    return json({ ok: true })
+  }
   if (action === 'status' || action === 'accept' || action === 'acknowledge') {
     if (
       typeof orderId !== 'string' ||

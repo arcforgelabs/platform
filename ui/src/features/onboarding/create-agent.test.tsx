@@ -183,6 +183,55 @@ describe('Create an agent page', () => {
     await s.getByRole('button', { name: 'Get quote' }).click()
     expect(quoted).toBe('Sage')
   })
+  it('confirms a pending Host with the signed-in account and reuses the name card', async () => {
+    const id = '604981ac-019c-4e5a-8fe2-b94b69996d90'
+    let approved = false
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!url.endsWith('/host-orders')) return Response.json({ products: [] })
+      if (init?.body) {
+        expect(JSON.parse(String(init.body))).toEqual({
+          action: 'confirm-computer',
+          id,
+          code: '1234abcd',
+        })
+        approved = true
+        return Response.json({ ok: true })
+      }
+      return Response.json({
+        enabled: true,
+        actorId: 'owner',
+        grantRevision: '1',
+        pending: null,
+        source: { kind: 'template', id: 'default', revision: '1' },
+        computers: approved
+          ? [
+              {
+                computerId: '6c708600-eaca-4ab7-a5c8-c9154a657b57',
+                label: 'Office PC',
+                generation: 2,
+                offerId: 'team',
+              },
+            ]
+          : [],
+        signIns: approved
+          ? []
+          : [{ id, label: 'Office PC', expiresAt: Date.now() + 300000 }],
+      })
+    })
+    const s = await renderRoute('/create-agent', {
+      claws: [],
+      me: { ...me([account('c7k2mq', 'Acme')]), arcForgeHost: true },
+    })
+    await s.getByLabelText('Agent name (optional)').fill('Scout')
+    await s.getByRole('button', { name: 'Local', exact: true }).click()
+    await s.getByLabelText('Host code for Office PC').fill('1234ABCD')
+    expect(approved).toBe(false)
+    await s.getByRole('button', { name: 'Connect Office PC' }).click()
+    await expect
+      .element(s.getByRole('heading', { name: 'Scout' }))
+      .toBeVisible()
+    expect(approved).toBe(true)
+  })
   it('creates on an enrolled computer without a manual pairing step', async () => {
     const computer = {
       computerId: '6c708600-eaca-4ab7-a5c8-c9154a657b57',

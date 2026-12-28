@@ -44,3 +44,26 @@ The preview manifest describes one automatic LocalService process and requires t
 5. Before release, prove two live VMs cannot reach each other or host files. Check offline, reconnect, revoked access, power cycle and independent updates. Back up each guest to separate protected storage and restore to an isolated replacement before retiring the source. Check rollback of the driver and guest separately.
 
 Arc/Haven b2ka0z has an existing identity and a larger work disk. This new-machine path must never be used to recreate it. Keep Vultr and its rollback route until migration is separately approved and verified.
+
+### Device session preview (#1580)
+
+The private Worker factory in `ui/worker/gateways/host-session.ts` uses the existing
+account database, Console owner and billing flow. Only the orders interface goes
+to Console. The separate relay verifies an Access service assertion on every POST.
+The trusted directory must bind one active Host identity to one account and owner,
+advance the generation on revocation, transfer or key replacement, and read grants
+and entitlement in the same transaction. A browser session cannot mint a machine
+credential. Confirm the five-minute code shown by Host in Create Agent to Local.
+
+The Windows broker adapter in `service/HostRelay.cs` requires a pre-enrolled
+computer and an authenticated HTTPS client with redirects disabled, the approved
+Host origin and a bounded cancellation deadline. Run one exchange at a time.
+Display a pending code only to the local user. Retry transient failures with
+backoff. A poll never consumes an order. After a restart, an exact matching
+flushed receipt can be acknowledged again. Staging grants no right to execute.
+
+Run the `relay-tests/RelayTests.csproj` executable with the existing .NET 10 SDK
+for offline protocol tests. No service startup hook, credential bootstrap,
+production directory, relay route or Console binding is enabled by this preview.
+A signed installer, protected broker, device approval and live verification are
+still required before customer use.

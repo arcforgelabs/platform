@@ -37738,14 +37738,15 @@ var handleHostOrders = /* @__PURE__ */ __name(async (request, ctx) => {
     return request.method === "GET" ? json({ enabled: false }) : json({ error: "not found" }, 404);
   const user = { actorId: identity3.uid, accountId };
   if (request.method === "GET") {
-    const { grantRevision: grantRevision2, source: source2, computers, pending: pending2 } = await hostOrders.load(user);
+    const { grantRevision: grantRevision2, source: source2, computers, pending: pending2, signIns } = await hostOrders.load(user);
     return json({
       enabled: true,
       actorId: user.actorId,
       grantRevision: grantRevision2,
       source: source2,
       computers,
-      pending: pending2
+      pending: pending2,
+      signIns
     });
   }
   if (request.method !== "POST")
@@ -37754,6 +37755,12 @@ var handleHostOrders = /* @__PURE__ */ __name(async (request, ctx) => {
   const invalid2 = /* @__PURE__ */ __name(() => json({ error: "Invalid Host order." }, 400), "invalid");
   if (!input2) return invalid2();
   const { action: action3, orderId, revision } = input2;
+  if (action3 === "confirm-computer") {
+    if (!hostOrders.confirmComputer || typeof input2.code !== "string" || !/^[a-f0-9]{8}$/.test(input2.code) || typeof input2.id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(input2.id))
+      return invalid2();
+    await hostOrders.confirmComputer(user, input2.id, input2.code);
+    return json({ ok: true });
+  }
   if (action3 === "status" || action3 === "accept" || action3 === "acknowledge") {
     if (typeof orderId !== "string" || !orderId || typeof revision !== "string" || !revision)
       return invalid2();
