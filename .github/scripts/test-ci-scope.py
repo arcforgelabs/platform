@@ -453,6 +453,45 @@ class RealWorkflow(unittest.TestCase):
     """The checked-in ci.yml reads, and its gate fails a skipped selected job."""
     text = (HERE.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
+    def test_role_selection_at_the_gate(self):
+        _, _, scopes, _ = s.split_workflow(self.text)
+        env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
+        base = ["gateway", "reset", "plans", "guards", "deployment", "snapshots", "contracts"]
+        shelf = ["tool-shelf-1", "tool-shelf-2", "tool-shelf-3"]
+        bao = ["openbao-server", "openbao-agent", "openbao-runner"]
+        canary = "scripts/runner-canary/test-enroll.py"
+        billing = "scripts/billing/prepaid_wallet.py"
+        role = "ansible/roles/gateway-runner/"
+        for paths, expected in [
+            ([billing, "docs/README.md"], ["plans", "deployment"]),
+            ([canary], ["openbao-runner"]),
+            ([canary, s.WORKFLOW], base + ["openbao-runner"]),
+            ([canary, billing], ["plans", "deployment", "openbao-runner"]),
+            ([canary, "scripts/new/component"], base + ["openbao-runner"]),
+            (["scripts/pr-lib/github.mjs"], ["contracts"]),
+            (["scripts/support-lab/lab"], []),
+            ([role + "files/platform-role-direct", role + "tests/test-role-self.py"],
+             base[:5] + shelf),
+            ([role + "templates/sudoers-operators.j2"], base + shelf),
+            (["scripts/install-ansible"], base + shelf),
+            (["scripts/openbao/test-raft-check.py"], base + shelf + bao),
+            ([".github/scripts/ci-scope.py"], base + shelf + bao),
+            (None, base + shelf + bao),
+        ]:
+            with self.subTest(paths=paths), mock.patch.dict(os.environ, env), \
+                    mock.patch.object(s, "changed", return_value=paths), \
+                    mock.patch.object(s, "merge_base", return_value="before"), \
+                    mock.patch.object(s, "show", return_value=self.text), \
+                    mock.patch.object(s, "tracked", return_value=[]), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                s.main()
+                outputs = dict(line.split("=", 1) for line in out.getvalue().splitlines())
+                self.assertEqual(json.loads(outputs["role_parts"]), expected)
+                jobs = json.loads(outputs["selected_jobs"])
+                self.assertEqual("checks-roles" in jobs, bool(expected))
+                if paths == ["scripts/support-lab/lab"]:
+                    self.assertIn("checks-extensions", jobs)
+
     def gate_needs(self):
         job = self.text.split("\n  ci-gate:\n", 1)[1].split("\n    if:", 1)[0]
         return {line.strip()[2:] for line in job.split("\n") if line.startswith("    - ")}
