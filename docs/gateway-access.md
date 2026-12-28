@@ -364,6 +364,24 @@ The admitted identity and physical YubiKey gates remain mandatory.
 Use `sudo -n <command>` so that a command off the list fails at once instead
 of waiting at a prompt.
 
+## Close the temporary #2059 sender
+
+Keep both original journal receipts before switching the gateway role. The
+full role removes the sender launch and follow-up rules and both fixed links.
+Keep the private journals and immutable historical releases.
+
+Only for the two missing starts, Samuel can approve one read from the pinned
+workstation with a fresh Staff sign-in after checking the active release.
+
+`sudo -n /usr/local/sbin/platform-role-direct inspect-2059 FULL_SHA inspect-2059`
+
+Read `sudo -n /usr/local/sbin/platform-role-direct status inspect-2059`
+and keep the results before withdrawing this inspection rule in the next
+full role. Each result covers current systemd unit, unit file, transient path
+and control group absence on hosts 1 and 4. Neither original process identity
+nor prior activity can be inferred. Hold missing results and retire the
+inspection rule even on failure. Never repeat the launch.
+
 ## Manual deployment cuts
 
 Merge is source publication, not a deployment trigger (Platform #960).
@@ -2127,30 +2145,3 @@ It admits only the reviewed official `git`/`git-man` repair on the pinned instan
 It grants no remote shell or generic support-root membership.
 See [the fixed action runbook](support-access.md#one-fixed-c235hc-git-repair-source-only)
 for installation, exact wires, honest notice failures and no-replay handling.
-
-### One-time #2059 sender inventory
-
-The full gateway role installs this direct action for Samuel. Coordinate
-the slot with the existing operator. Verify the installed source, full-role
-receipt and current job status before starting. Use the enrolled workstation
-and the fresh Staff confirmation for the exact release.
-
-`sudo -n /usr/local/sbin/platform-role-direct sender-2059 FULL_SHA sender-2059-once`
-
-The approval is spent before contact with any host. Each main voter runs a
-temporary unprivileged worker. Its system manager limits runtime to eight
-seconds. A second pinned SSH connection checks the original PID, unit,
-transient file and control group are gone. Compare the two path types and
-OpenBao service invocation on each host. These receipts cover the temporary
-sender only. They cannot establish approval, denial or cleanup of recovery
-access. The existing deployment identity stays under its original owner.
-
-Read the private receipt with
-`sudo -n /usr/local/sbin/platform-role-direct status sender-2059-once`.
-On a lost reply, never launch again. For an incomplete run with saved starts
-and the same installed source, the separately approved read-only command is
-`sudo -n /usr/local/sbin/platform-role-direct sender-2059-after FULL_SHA sender-2059-after`.
-Read its receipt using status and the second journal name. A missing start
-stays unresolved. Keep the journal. Retire the two sudo entries and sender
-tools through the reviewed role after verification. Remove only their exact
-fixed links and retain historical releases and evidence.
