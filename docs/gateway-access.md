@@ -93,6 +93,14 @@ targets. This does not show that the full customer stack is clean.
 Never run a build with the later handoff source. The switch needs the
 closed build receipt and both exact server and disk identities.
 
+If the saved-plan JSON renderer fails, use the same encrypted file's native
+display and the structured events from the run that created it. Compare the
+state fingerprint across planning. Require both existing disk and host reads,
+all ten creations, the exact build settings and no extra operations. A rejected
+JSON check never falls back. Refuse any drift in the alternative view.
+The second plan still needs exit zero, no actions and both pairs of verified
+identities. On uncertain completion reconcile the journal before retrying.
+
 ### Prepare the empty Reef replacement
 
 After the verified stage, install the reviewed role with the new fixed sudo entry.

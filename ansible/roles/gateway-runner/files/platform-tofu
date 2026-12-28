@@ -3468,6 +3468,42 @@ except Exception as error:
 ' "$TOOLS/sbin/platform-role-direct" "$1"
 }
 
+reef_build_readback() {
+  local phase="$1" plan="$2" events="$3"
+  if tofu show -json -plan="$plan" >"$tmp/reef.json" 2>"$tmp/reef-show.log"; then
+    reef_stage_check "$phase" <"$tmp/reef.json"
+    return
+  fi
+  # A failed renderer is distinct from a rejected plan. Never retry a
+  # rejected JSON check through a different view. Keep both views private.
+  echo "Reef JSON renderer failed. Checking native events and encrypted plan display." >&2
+  trusted "$LIBEXEC/platform-reef-plan-check" || return 1
+  tofu show -no-color -plan="$plan" >"$tmp/reef.display" 2>"$tmp/reef-show.log" ||
+    { echo "Reef saved plan display unavailable" >&2; return 1; }
+  tofu state pull >"$tmp/reef-state" 2>"$tmp/reef-state.log" ||
+    { echo "Reef state read failed" >&2; return 1; }
+  python3 -I - "$TOOLS/sbin/platform-role-direct" "$LIBEXEC/platform-reef-plan-check" \
+    "$phase" "$plan" "$events" "$tmp" <<'PYTHON'
+import json, runpy, sys, traceback
+from pathlib import Path
+owner, checker, phase, plan, events, folder = sys.argv[1:]
+try:
+    guard = runpy.run_path(checker)
+    guard["check_encrypted_plan"](Path(plan).read_bytes())
+    state, fingerprint = guard["state_fingerprint"](Path(folder) / "reef-state")
+    if phase == "before" and guard["state_fingerprint"](Path(folder) / "reef-original")[1] != fingerprint:
+        sys.exit("Reef state changed while planning")
+    with open(events) as stream:
+        result = runpy.run_path(owner)["reef_view"](
+            map(json.loads, stream), (Path(folder) / "reef.display").read_text(), state, empty=phase == "after")
+    if phase == "after":
+        print(json.dumps(result))
+except Exception as error:
+    lines = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename in (owner, checker)]
+    sys.exit("Reef native evidence refused at check " + (str(lines[-1]) if lines else "input"))
+PYTHON
+}
+
 reef_stage_record() {
   python3 -I - "$TOOLS" "$@" "$tmp" <<'PYTHON'
 import os, runpy, stat, sys, types
@@ -3694,13 +3730,14 @@ PY
     # callers nor the support roster choose these targets.
     target=('-target=module.team_cloud["cw42km"].vultr_block_storage.worktrees'
             '-target=vultr_block_storage.reef_move["cw42km"]')
-    tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >"$tmp/reef-plan.log" 2>&1 || {
-      if grep -qi 'permission denied' "$tmp/reef-plan.log"; then
+    tofu state pull >"$tmp/reef-original" 2>"$tmp/reef-state.log" || die "Reef initial state unavailable"
+    tofu plan -json -input=false "${target[@]}" -out="$tmp/tfplan" >"$tmp/reef-events" 2>"$tmp/reef-plan.log" || {
+      if grep -qi 'permission denied' "$tmp/reef-plan.log" "$tmp/reef-events"; then
         die "Reef staging provider denied access"
       fi
       die "Reef staging plan unavailable"
     }
-    tofu show -json "$tmp/tfplan" 2>/dev/null | reef_stage_check before || die "Reef staging refused"
+    reef_build_readback before "$tmp/tfplan" "$tmp/reef-events" || die "Reef staging refused"
     reef_digest="$(sha256sum <"$tmp/tfplan")"
     reef_digest="${reef_digest%% *}"
     reef_stage_record review "$sha" "$reef_digest" 0 || die "Reef journal unavailable or requires reconciliation"
@@ -3825,8 +3862,8 @@ for row in json.load(sys.stdin)["resource_changes"]:
     reef_exit=$?
     set -e
     if [ "$reef_exit" = 0 ]; then
-      tofu plan -input=false "${target[@]}" -detailed-exitcode -out="$tmp/reef-after" >/dev/null 2>&1 &&
-        tofu show -json "$tmp/reef-after" 2>/dev/null | reef_stage_check after >"$tmp/reef-binding" || reef_exit=1
+      tofu plan -json -input=false "${target[@]}" -detailed-exitcode -out="$tmp/reef-after" >"$tmp/reef-final" 2>/dev/null &&
+        reef_build_readback after "$tmp/reef-after" "$tmp/reef-final" >"$tmp/reef-binding" || reef_exit=1
     fi
     reef_stage_record end "$sha" "$reef_digest" "$reef_exit" || die "Reef receipt missing; reconcile"
     [ "$reef_exit" = 0 ] || die "Reef staging incomplete. Effects unknown. Match both disks and servers to the journal before any retry."

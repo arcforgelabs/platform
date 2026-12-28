@@ -948,6 +948,38 @@ class RoleSelfTests(unittest.TestCase):
         config["after_unknown"] = {"tunnel_id": True}
         plan = dict(resource_changes=rows)
         direct.reef_stage_plan(plan)
+        events = [dict(type="version", tofu="1.13.1", ui="1.2")]
+        state = dict(lineage="lab", version=4, resources=[])
+        for row in rows[:2]:
+            module, kind, name = row["address"].rsplit(".", 2)
+            events.append(dict(type="refresh_complete", hook=dict(resource=dict(addr=row["address"]), id_value=kind)))
+            state["resources"].append(dict(mode="managed", module=module, type=kind, name=name,
+                                           instances=[dict(attributes=dict(id=kind))]))
+        display = []
+        for row in rows[2:]:
+            addr = row["address"]
+            events.append(dict(type="planned_change", change=dict(resource=dict(addr=addr), action="create")))
+            display.append("  # " + addr + " will be created")
+            for key, value in row["change"]["after"].items():
+                if key == "config":
+                    display.append("      + tunnel_id = (known after apply)")
+                    for rule in value["ingress"]:
+                        display.append("              + {")
+                        display.extend("                  + " + k + " = " + json.dumps(v) for k, v in rule.items())
+                else:
+                    display.append("      + " + key + " = " + json.dumps(value))
+            display.append("    }")
+        events.append(dict(type="change_summary", changes={"operation": "plan", "add": 10, "change": 0,
+                                                          "remove": 0, "import": 0, "forget": 0}))
+        display.append("Plan: 10 to add, 0 to change, 0 to destroy.")
+        view = "\n".join(display)
+        direct.reef_view(events, view, state, empty=False)
+        for broken, text in ((events[1:], view), (events[:-1], view), (events, view.replace("icmp", "tcp")),
+                             (events, view.replace("2222", "22")), (events, view.replace("after apply", "later")),
+                             (events + [dict(type="resource_drift")], view),
+                             (events + [dict(type="outputs", outputs={"a": dict(action="update")})], view)):
+            with self.assertRaises(ValueError):
+                direct.reef_view(broken, text, state, empty=False)
         private = "private-provider-text"
         other = dict(mode="managed", address=private, change=dict(actions=["update"]))
         for delta, label in (
@@ -1000,6 +1032,24 @@ class RoleSelfTests(unittest.TestCase):
         with mock.patch.dict(health["change"]["after"], dict(name="other")), self.assertRaises(ValueError):
             direct.reef_handoff(plan)
         binding = direct.reef_handoff(plan)
+        refreshed = [events[0]]
+        completed = dict(lineage="lab", version=4, resources=[])
+        for row in rows:
+            addr = row["address"]
+            path, _, index = addr.partition(".reef_move")
+            value = row["change"]["after"]
+            resource = dict(mode="managed", instances=[dict(attributes=value)])
+            if index:
+                resource.update(type=path, name="reef_move")
+                resource["instances"][0]["index_key"] = json.loads(index[1:-1])
+            else:
+                resource["module"], resource["type"], resource["name"] = path.rsplit(".", 2)
+            completed["resources"].append(resource)
+            refreshed.append(dict(type="refresh_complete", hook=dict(resource=dict(addr=addr), id_value=value.get("id"))))
+        refreshed.append(dict(type="change_summary", changes=dict(events[-1]["changes"], add=0)))
+        self.assertEqual(direct.reef_view(refreshed, "No changes.", completed, empty=True), binding)
+        with mock.patch.dict(refreshed[1]["hook"], id_value="mismatch"), self.assertRaises(ValueError):
+            direct.reef_view(refreshed, "No changes.", completed, empty=True)
         self.assertEqual(binding["new"], dict(server_id=new["id"], disk_id=disk["id"], public_ips=["8.8.8.8"]))
         for obj, mutation in ((new, dict(main_ip=old["main_ip"])), (new, dict(main_ip="127.0.0.1")),
                               (disk, dict(attached_to_instance=old["id"])), (disk, dict(id=old_disk["id"])),
