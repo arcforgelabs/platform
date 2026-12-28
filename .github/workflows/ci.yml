@@ -151,8 +151,8 @@ jobs:
       # starts no runner while the repository allows forks).
       #
       # Bridge to go-public: when the repository variable PLATFORM_CI_RUNNER is
-      # blacksmith, the same first attempts run on Blacksmith's 2-vCPU runner,
-      # as upstream openclaw/openclaw ran its heavy lanes. Each lane takes the
+      # blacksmith, preflight checks the allowance before routing downstream jobs.
+      # Without fresh Boat credit, each Blacksmith lane takes the
       # Ubuntu release of its GitHub fallback (ubuntu-latest is 26.04: 2604;
       # ubuntu-24.04: 2404), so tool versions match on both. Re-runs and fork pull requests stay on GitHub's runners,
       # so a Blacksmith fault never blocks a merge. The own box wins when both
@@ -1587,9 +1587,13 @@ jobs:
       if: matrix.part == 'snapshots'
       id: promtool
       run: |
-        version="$(apt-cache policy promtool | awk '/Candidate:/ {print $2}')"
-        digest="$(apt-cache show "promtool=$version" | awk '/^SHA256:/ {print $2; exit}')"
+        # Ubuntu 24.04 ships promtool inside prometheus. Newer images split it out.
+        package=promtool
+        if ! apt-cache show promtool >/dev/null 2>&1; then package=prometheus; fi
+        version="$(apt-cache policy "$package" | awk '/Candidate:/ {print $2}')"
+        digest="$(apt-cache show "$package=$version" | awk '/^SHA256:/ {print $2; exit}')"
         [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+        echo "package=$package" >> "$GITHUB_OUTPUT"
         echo "digest=$digest" >> "$GITHUB_OUTPUT"
         echo "version=$version" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1601,6 +1605,7 @@ jobs:
     - name: OpenBao snapshot freshness after leader failover (native PromQL)
       if: matrix.part == 'snapshots'
       env:
+        PROMTOOL_PACKAGE: ${{ steps.promtool.outputs.package }}
         PROMTOOL_DIGEST: ${{ steps.promtool.outputs.digest }}
         PROMTOOL_VERSION: ${{ steps.promtool.outputs.version }}
       run: |
@@ -1609,10 +1614,11 @@ jobs:
         deb="$RUNNER_TEMP/promtool.deb"
         verify() { echo "$PROMTOOL_DIGEST  $deb" | sha256sum -c --quiet; }
         if ! test -f "$deb" || ! verify; then
-          (cd "$promtool_dir" && apt-get download "promtool=$PROMTOOL_VERSION" && mv ./*.deb "$deb")
+          (cd "$promtool_dir" && apt-get download "$PROMTOOL_PACKAGE=$PROMTOOL_VERSION" && mv ./*.deb "$deb")
           verify
         fi
         dpkg-deb -x "$deb" "$promtool_dir"
+        test -x "$promtool_dir/usr/bin/promtool"
         PATH="$promtool_dir/usr/bin:$PATH" python3 -I scripts/openbao/test-snapshot-alert.py
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: matrix.part == 'snapshots' && steps.promtool-cache.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
