@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link, Outlet } from '@tanstack/react-router'
 import { Menu, Plus, Search } from 'lucide-react'
 import { getCookie } from '@/lib/cookies'
@@ -20,6 +21,7 @@ import { SkipToMain } from '@/components/skip-to-main'
 import { SupportChat } from '@/components/support-chat'
 import { PilotShell } from '@/features/gateways/pilot'
 import { AccountGate } from '@/features/onboarding'
+import { SetupNavigation } from '@/features/onboarding/setup-navigation'
 import { ArcForgeWordmark } from '../arc-forge-wordmark'
 import { useOrganisation } from './use-organisation'
 
@@ -29,6 +31,7 @@ type AuthenticatedLayoutProps = {
 
 export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
   const scope = useScope()
+  const [settingUp, setSettingUp] = useState(false)
   return (
     <SearchProvider>
       <LayoutProvider>
@@ -40,8 +43,8 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
           <PilotShell>
             <SectionPanelProvider>
               <SkipToMain />
-              <AppSidebar />
-              <SectionSidebar />
+              {!settingUp && <AppSidebar />}
+              {!settingUp && <SectionSidebar />}
               <SidebarInset
                 className={cn(
                   // Set content container, so we can use container queries
@@ -61,9 +64,11 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
                   'md:peer-data-[variant=inset]:h-[calc(100svh-(var(--spacing)*4))] md:peer-data-[variant=inset]:overflow-y-auto'
                 )}
               >
-                <DrawerHeader />
+                {!settingUp && <DrawerHeader />}
                 <AccountGate key={scope.id ?? 'unassigned'}>
-                  {children ?? <Outlet />}
+                  <SetupNavigation.Provider value={setSettingUp}>
+                    {children ?? <Outlet />}
+                  </SetupNavigation.Provider>
                 </AccountGate>
                 <SupportChat />
               </SidebarInset>

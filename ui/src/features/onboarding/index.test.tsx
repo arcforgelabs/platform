@@ -1,5 +1,6 @@
 import { renderRoute } from '@/test/render-route'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { page } from 'vitest/browser'
 import { demoUsage } from '@/lib/demo-data'
 
 const base = {
@@ -17,6 +18,9 @@ afterEach(() => {
 
 describe('First sign-in', () => {
   it('creates only an organisation and waits for live membership before agent setup', async () => {
+    const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+    await page.viewport(1280, 920)
     const writes: unknown[] = []
     const other = { id: 'c22222', name: 'Unrelated', role: 'owner' }
     let accepted = false
@@ -42,6 +46,8 @@ describe('First sign-in', () => {
     })
     const create = s.getByRole('button', { name: 'Create organisation' })
     await expect.element(create).toBeDisabled()
+    const sidebar = () => document.querySelector('[data-slot="sidebar"]')
+    expect(sidebar()).toBeNull()
     await expect.element(s.getByText(/Choose a plan/)).not.toBeInTheDocument()
     await s.getByLabelText('Organisation name').fill(' Acme ')
     await create.click()
@@ -52,6 +58,7 @@ describe('First sign-in', () => {
     const check = s.getByRole('button', { name: 'Check again' })
     await check.click()
     await expect.element(s.getByText(/Still waiting/)).toBeVisible()
+    expect(sidebar()).toBeNull()
     accepted = true
     window.dispatchEvent(new Event('focus'))
     await expect
@@ -60,6 +67,7 @@ describe('First sign-in', () => {
     await expect
       .element(s.getByRole('button', { name: 'Local', exact: true }))
       .toBeVisible()
+    expect(sidebar()).not.toBeNull()
     expect(s.router.state.location.search).toMatchObject({ account: 'c7k2mq' })
     expect(writes).toEqual([['/api/accounts', { name: 'Acme' }]])
   })
@@ -121,6 +129,9 @@ describe('First sign-in', () => {
   })
 
   it('resumes a previous first purchase with its original request', async () => {
+    const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+    await page.viewport(1280, 920)
     const request = '0b0e7d3c-1111-4222-8333-444455556667'
     sessionStorage.setItem(
       'purchase-intent',
@@ -155,6 +166,7 @@ describe('First sign-in', () => {
       .element(s.getByRole('heading', { name: 'Name your account' }))
       .not.toBeInTheDocument()
     expect(s.router.state.location.pathname).toBe('/create-agent')
+    expect(document.querySelector('[data-slot="sidebar"]')).not.toBeNull()
     await s.getByRole('button', { name: 'Continue to payment' }).click()
     await vi.waitFor(() =>
       expect(s.router.state.location.pathname).toBe(
