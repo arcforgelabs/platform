@@ -32,8 +32,12 @@ function cli(args, options) {
   if (!target.endsWith('.mjs')) throw Error('Set OPENCLAW_CLI_ENTRYPOINT to the installed openclaw.mjs')
   // The CLI only supports optimistic concurrency on single-path writes.
   // Supply both snapshots through stdin before the CLI processes its arguments.
-  return execFileSync(process.execPath, ['--import', new URL('./cli-input.mjs',import.meta.url).href, target],
-    {...options, input:JSON.stringify(args), stdio:['pipe',...options.stdio.slice(1)]})
+  // Match OpenClaw's Windows stack before launch. The CLI must consume
+  // stdin once, without forwarding snapshots through a respawn.
+  const flags = process.platform === 'win32' ? ['--stack-size=8192'] : []
+  const env = {...process.env, OPENCLAW_NO_RESPAWN:'1', NODE_DISABLE_COMPILE_CACHE:'1'}
+  return execFileSync(process.execPath, [...flags, '--import', new URL('./cli-input.mjs',import.meta.url).href, target],
+    {...options, env, input:JSON.stringify(args), stdio:['pipe',...options.stdio.slice(1)]})
 }
 
 function read(path) {
