@@ -305,6 +305,8 @@ describe('Agents page', () => {
         .elements()
     ).toHaveLength(2)
     await page.getByRole('heading', { name: 'Acme assistant' }).last().click()
+    const copy = page.getByRole('button', { name: 'Copy error details' })
+    expect(copy.elements()).toHaveLength(0)
     refetchUnavailable = true
     const expiry = readinessTimer.mock.calls.find(
       ([handler, delay]) =>
@@ -319,6 +321,23 @@ describe('Agents page', () => {
     await expect
       .element(page.getByRole('button', { name: 'Remote unavailable' }))
       .toBeVisible()
+    const write = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('Blocked'))
+    await copy.click()
+    await expect.element(page.getByText('Error details copied')).toBeVisible()
+    expect(write).toHaveBeenCalledWith(
+      [
+        'Arc Forge Console — Local agent — Remote unavailable',
+        'Remote access is on, but the Console can’t reach this agent. Check that its computer is online and OpenClaw is running.',
+        'No check-in recorded.',
+      ].join('\n')
+    )
+    await copy.click()
+    await expect
+      .element(page.getByRole('textbox', { name: 'Error details' }))
+      .toHaveValue(write.mock.calls[0][0])
     expect(open.elements().map((link) => link.getAttribute('href'))).toEqual([
       claws[0].url,
     ])
@@ -328,6 +347,51 @@ describe('Agents page', () => {
     await expect
       .element(page.getByRole('button', { name: 'Remote unavailable' }))
       .toBeVisible()
+  })
+
+  it('copies a local check-in in UTC without account or agent data', async () => {
+    const write = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue(undefined)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.endsWith('/local-gateways')
+            ? [
+                {
+                  id: 'private-id',
+                  name: 'Studio',
+                  paired_at: 1,
+                  remote: {
+                    status: 'unavailable',
+                    enabled: true,
+                    lastSeen: Date.parse('2026-12-28T11:46:12Z'),
+                    canOpen: false,
+                    canManage: true,
+                    revision: 3,
+                    readyForMs: 0,
+                  },
+                },
+              ]
+            : []
+        )
+      )
+    )
+    const s = await renderRoute('/agents', {
+      claws: [],
+      me: {
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+      },
+    })
+    await s.getByRole('heading', { name: 'Studio' }).click()
+    await s.getByRole('button', { name: 'Copy error details' }).click()
+    const details = write.mock.calls[0][0]
+    expect(details).toContain('Last check-in (UTC) 2026-12-28T11:46:12.000Z')
+    expect(details).not.toMatch(/Studio|private-id|c7k2mq|Acme|Jordan/i)
   })
 
   it('expands Open near its icon on Portfolio cards', async () => {
