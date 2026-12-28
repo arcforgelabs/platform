@@ -135,7 +135,7 @@ class PolicyTests(unittest.TestCase):
                    if "tag:deploy-lane" in grant["dst"] or "*" in grant["dst"]]
         self.assertEqual(inbound, [])
 
-    def test_recovery_witness_has_one_private_proof_route(self) -> None:
+    def test_recovery_witness_has_staff_and_five_exact_voters(self) -> None:
         rules = policy()
         tag = "tag:recovery-2059-witness"
         staff = "tag:staff-keycloak"
@@ -143,7 +143,15 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(rules["tagOwners"][tag], ["autogroup:owner"])
         self.assertFalse(any(tag in owners for owners in rules["tagOwners"].values()))
         grants = rules["grants"]
-        self.assertEqual([g for g in grants if {tag, "*"}.intersection(g["src"])], [route])
+        voters = ["100.120.55.81", "100.99.119.40", "100.111.32.94", "100.76.221.89", "100.92.93.109"]
+        delivery = {"src": [tag], "dst": voters, "ip": ["tcp:9447"]}
+        self.assertEqual([g for g in grants if {tag, "*"}.intersection(g["src"])], [route, delivery])
+        checks = [t for t in rules["tests"] if t["src"] == tag]
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(set(checks[0]["accept"]), {staff + ":9446", *(ip + ":9447" for ip in voters)})
+        for blocked in ("tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201",
+                        "tag:openbao-unseal:9447", "tag:openbao-drill:9447"):
+            self.assertIn(blocked, checks[0]["deny"])
         self.assertFalse(any({tag, "*"}.intersection(g["dst"]) for g in grants))
         # Reject broader ranges as well as a duplicate grant to the proof port.
         for grant in grants:

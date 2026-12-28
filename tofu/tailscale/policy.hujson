@@ -92,6 +92,12 @@
       "ip": ["tcp:9446"],
     },
     {
+      // #2059 signed order and response only. Exact five IPv4 peers, no unseal or drill.
+      "src": ["tag:recovery-2059-witness"],
+      "dst": ["100.120.55.81", "100.99.119.40", "100.111.32.94", "100.76.221.89", "100.92.93.109"],
+      "ip": ["tcp:9447"],
+    },
+    {
       // Five ephemeral Cloud Run signers only. OpenBao authorizes each job separately.
       "src": ["tag:writer-signers"],
       "dst": ["tag:openbao"],
@@ -419,11 +425,12 @@
   "tests": [
     {
       "src": "tag:recovery-2059-witness",
-      "accept": ["tag:staff-keycloak:9446"],
+      "accept": ["tag:staff-keycloak:9446", "100.120.55.81:9447", "100.99.119.40:9447", "100.111.32.94:9447", "100.76.221.89:9447", "100.92.93.109:9447"],
       "deny": [
         "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:staff-keycloak:5432", "tag:staff-keycloak:9000",
         "tag:gateway:22", "tag:gateway:2222", "tag:openbao:8200", "tag:openbao:8201",
         "tag:openbao-unseal:8200", "tag:writer-restore:9443",
+        "tag:openbao:22", "tag:openbao-unseal:9447", "tag:openbao-drill:9447", "tag:staff-keycloak:9447",
       ],
     },
     {"src": "tag:gateway", "deny": ["tag:staff-keycloak:9446"]},
