@@ -1,1 +1,0 @@
-import{n as _}from"./support-desk-CaF5F57u.js";var $=_;export{$ as component};
