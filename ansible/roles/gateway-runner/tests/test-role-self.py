@@ -1114,6 +1114,29 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         drift = dict(type="resource_drift", change=dict(action="update", resource=dict(addr=addr)))
         observed = [*refreshed[:-1], drift, refreshed[-1]]
         self.assertEqual(direct.reef_view(observed, "No changes.", parsed, empty=True, computed=computed), binding)
+        old_edge = 'module.team_cloud["cw42km"].module.edge'
+        prior = old_edge + '.cloudflare_dns_record.gateway["cw42km.arcforge.space"]'
+        edge = dict(module=old_edge, mode="managed", type="cloudflare_dns_record", name="gateway",
+                    instances=[dict(index_key="cw42km.arcforge.space", attributes={})])
+        extra = dict(parsed, resources=[*parsed["resources"], edge])
+
+        def notice(address, severity="warning"):
+            return dict(type="diagnostic", diagnostic=dict(
+                summary="Failed to decode resource from state", severity=severity,
+                detail=f'Error decoding {json.dumps(address)} from prior state: unsupported attribute "legacy"'))
+
+        self.assertEqual(direct.reef_view([*observed, notice(prior)], "No changes.", extra,
+                                          empty=True, computed=computed), binding)
+        for diagnostic in (notice(addr), notice(prior, "error"), notice(prior + "other"),
+                           notice(prior.replace("cw42km", "other"))):
+            with self.assertRaises(ValueError):
+                direct.reef_view([*observed, diagnostic], "No changes.", extra, empty=True, computed=computed)
+        for kind in ("refresh_start", "refresh_complete"):
+            event = dict(type=kind, hook=dict(resource=dict(addr=prior)))
+            with self.assertRaises(ValueError):
+                direct.reef_view([*observed, notice(prior), event], "No changes.", extra, empty=True, computed=computed)
+        with self.assertRaises(ValueError):
+            direct.reef_view([*refreshed, notice(prior)], "No changes.", extra, empty=True)
         for changed in (display.replace("kvm", "main_ip"), display.replace("kvm", "plan"),
                         display.replace("new", "(known after apply)"), display + "\n  + other = 1"):
             with self.assertRaises(ValueError):
