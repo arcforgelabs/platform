@@ -10,7 +10,7 @@ on:
         description: Folder under extensions/ to publish
         required: true
         type: choice
-        options: [artifact-review, deputy, fergus, field, hubspot, local-browser, xero]
+        options: [artifact-review, deputy, fergus, field, hubspot, local-browser, model-instructions, xero]
       dry_run:
         description: Validate the ClawPack and the publish without publishing
         required: false
@@ -56,7 +56,7 @@ jobs:
             cp -R dist "$RUNNER_TEMP/build/dist"
             cp openclaw.plugin.json "$RUNNER_TEMP/build/openclaw.plugin.json"
             ;;
-          deputy|fergus|field|hubspot|local-browser|xero)
+          deputy|fergus|field|hubspot|local-browser|model-instructions|xero)
             if [ -d lib ]; then cp -R lib "$RUNNER_TEMP/build/lib"; fi
             ;;
           *) echo "::error::unknown plugin"; exit 1 ;;
@@ -105,7 +105,7 @@ jobs:
             cp -R "$RUNNER_TEMP/build/dist" dist
             cp "$RUNNER_TEMP/build/openclaw.plugin.json" openclaw.plugin.json
             ;;
-          deputy|fergus|field|hubspot|local-browser|xero)
+          deputy|fergus|field|hubspot|local-browser|model-instructions|xero)
             if [ -d "$RUNNER_TEMP/build/lib" ]; then cp -R "$RUNNER_TEMP/build/lib" lib; fi
             ;;
           *) echo "::error::unknown plugin"; exit 1 ;;
@@ -181,7 +181,7 @@ jobs:
       ${{ !cancelled() && needs.pack.result == 'success' && needs.validate.result == 'success'
           && !inputs.dry_run && github.ref == 'refs/heads/main'
           && ((inputs.plugin == 'artifact-review' && needs.attest-artifact-review.result == 'success')
-              || (contains(fromJSON('["fergus","hubspot","local-browser"]'), inputs.plugin)
+              || (contains(fromJSON('["fergus","hubspot","local-browser","model-instructions"]'), inputs.plugin)
                   && needs.attest-artifact-review.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -220,7 +220,7 @@ jobs:
     # Optional attestation skips propagate through GitHub's implicit success() check.
     if: >-
       ${{ !cancelled() && needs.release-preflight.result == 'success'
-          && !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","hubspot","local-browser"]'), inputs.plugin)
+          && !inputs.dry_run && contains(fromJSON('["fergus","artifact-review","hubspot","local-browser","model-instructions"]'), inputs.plugin)
           && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -295,6 +295,7 @@ jobs:
           fergus) source_path=extensions/fergus ;;
           hubspot) source_path=extensions/hubspot ;;
           artifact-review) source_path=extensions/artifact-review ;;
+          model-instructions) source_path=extensions/model-instructions ;;
           local-browser) source_path=extensions/local-browser ;;
           *) echo "::error::plugin not allowed for publication"; exit 1 ;;
         esac

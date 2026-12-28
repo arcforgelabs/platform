@@ -95,7 +95,16 @@ class Artifact(unittest.TestCase):
         self.run_mode('verify', plugin=plugin)
         workflow = (ROOT / '.github/workflows/plugin-clawhub-release.yml').read_text()
         self.assertIn('hubspot) source_path=extensions/hubspot ;;', workflow)
-        self.assertIn('["fergus","hubspot","local-browser"]', workflow)
+        self.assertIn('["fergus","hubspot","local-browser","model-instructions"]', workflow)
+
+    def test_model_instructions_release(self):
+        plugin = 'model-instructions'
+        self.pack(name='@arcforgelabs/openclaw-model-instructions', version='0.1.0')
+        self.run_mode('prepare', plugin=plugin)
+        receipt = json.loads((self.root / 'approval.json').read_text())
+        self.assertEqual(receipt['source_path'], 'extensions/model-instructions')
+        self.assertEqual(receipt['artifact'], 'clawpack-model-instructions')
+        self.run_mode('verify', plugin=plugin)
 
     def test_local_browser_source_uses_its_existing_clawhub_listing(self):
         plugin = 'local-browser'
@@ -372,7 +381,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(
             ' '.join(condition.split()),
             "${{ !cancelled() && needs.release-preflight.result == 'success'"
-            " && !inputs.dry_run && contains(fromJSON('[\"fergus\",\"artifact-review\",\"hubspot\",\"local-browser\"]'), inputs.plugin)"
+            " && !inputs.dry_run && contains(fromJSON('[\"fergus\",\"artifact-review\",\"hubspot\",\"local-browser\",\"model-instructions\"]'), inputs.plugin)"
             " && github.ref == 'refs/heads/main' }}",
         )
         self.assertIn('needs: release-preflight', publish)
