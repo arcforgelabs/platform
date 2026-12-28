@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 from base64 import b64encode
 import json
+import hashlib
+import io
+import zipfile
 import runpy
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,6 +20,71 @@ def release(tag, *, draft=False, prerelease=False):
 
 
 class ReleaseCutTests(unittest.TestCase):
+    def test_read_exact_hosted_confirmation(self):
+        reader = runpy.run_path(str(Path(__file__).with_name("read-confirmation.py")))
+        read = reader["confirmation"]
+        sha, workflow = "a" * 40, "b" * 40
+        target = "console-production"
+        path = "actions/runs/73"
+        repo = {"id": 1409878220}
+        record = dict(id=73, repository=repo, head_repository=repo, head_branch="main", head_sha=workflow,
+                      status="completed", conclusion="success", run_attempt=1, event="workflow_dispatch",
+                      path=".github/workflows/platform-deploy.yml", created_at="2026-12-15T00:00:00Z")
+        jobs = [dict(name=name, run_id=73, run_attempt=1, head_sha=workflow, runner_group_id=0,
+                     labels=["ubuntu-latest"], runner_group_name="GitHub Actions", conclusion="success")
+                for name in ("resolve", "confirm")]
+        cut = dict(target=target, channel="dev", tag=None, source_sha=sha,
+                   bundle_sha256=hashlib.sha256(b"bundle").hexdigest(), publication_run=None)
+        receipt = dict(cut, reviewer="owner", run_id=73, workflow_sha=workflow)
+        rows, downloads = [], {}
+        paths = self.protection()
+        paths.update({
+            path: record, path + "/jobs?filter=all&per_page=100": dict(total_count=2, jobs=jobs),
+            path + "/artifacts?per_page=100": dict(total_count=2, artifacts=rows),
+            path + "/approvals": [dict(state="approved", user=dict(login="owner"),
+                                       environments=[dict(id=42, name="production-release")])],
+            f"compare/{sha}...main?per_page=1": dict(status="ahead"),
+            f"actions/workflows/ci.yml/runs?head_sha={sha}&per_page=100": [
+                dict(workflow_runs=[dict(id=72, head_sha=sha, event="push", head_branch="main",
+                    path=".github/workflows/ci.yml", head_repository=dict(full_name="arcforgelabs/platform"),
+                    status="completed", run_number=2)])],
+            "actions/runs/72/jobs?filter=all&per_page=100": [dict(jobs=[dict(name="platform/ci-gate",
+                head_sha=sha, run_attempt=1, id=91, status="completed", conclusion="success")])],
+        })
+        for number, (name, data) in enumerate([("platform-release-cut", cut),
+                                                ("platform-release-confirmation", receipt)], 1):
+            stream = io.BytesIO()
+            with zipfile.ZipFile(stream, "w") as archive:
+                archive.writestr(name + ".json", json.dumps(data, indent=2) + "\n")
+            raw = stream.getvalue()
+            downloads[f"repos/arcforgelabs/platform/actions/artifacts/{number}/zip"] = raw
+            rows.append(dict(name=name, id=number, expired=False, size_in_bytes=len(raw),
+                             digest="sha256:" + hashlib.sha256(raw).hexdigest(),
+                             workflow_run=dict(id=73, repository_id=repo["id"], head_repository_id=repo["id"],
+                                               head_branch="main", head_sha=workflow)))
+
+        def command(*args):
+            if args[0] == "gh":
+                return downloads[args[-1]]
+            if args[1] == "show":
+                return (reader["ROOT"] / args[-1].split(":")[1]).read_bytes()
+            return b"bundle"
+
+        args = (73, workflow, target, "dev", sha)
+        with patch.dict(read.__globals__, {"get": lambda key, **kw: paths[key], "run": command}), \
+                patch.dict(reader["OWNER"]["resolve"].__globals__, {"run": command}):
+            self.assertEqual(receipt, read(*args))
+            for obj, key, value, reason in [
+                (record, "run_attempt", 2, "first Platform"),
+                (jobs[1], "runner_group_id", 7, "hosted release"),
+                (paths["environments/production-release"], "updated_at", "2026-12-16T00:00:00Z", "protection changed"),
+                (rows[1]["workflow_run"], "id", 74, "artifact identity"),
+                (rows[1], "digest", rows[0]["digest"], "digest mismatch"),
+                (paths[path + "/approvals"][0]["user"], "login", "different", "confirmation mismatch"),
+            ]:
+                with self.subTest(reason=reason), patch.dict(obj, {key: value}), self.assertRaisesRegex(ValueError, reason):
+                    read(*args)
+
     def test_stable_uses_numeric_order_and_ignores_other_releases(self):
         listed = [release("v2026.12.9"), release("v2026.12.10"), release("v2026.12.11-beta.3", prerelease=True),
                   release("v2026.12.12", draft=True), release("accounts-theme-v2026.12.99")]
@@ -208,7 +276,7 @@ class ReleaseCutTests(unittest.TestCase):
         with patch.dict(check.__globals__, {"run": run}):
             self.assertEqual(123, check(published, tag, sha, branch, get))
 
-    def test_protection_is_main_only_and_has_the_existing_deployment_team(self):
+    def protection(self):
         environment = {
             "id": 42, "name": "production-release", "can_admins_bypass": False,
             "updated_at": "2026-12-11T00:00:00Z",
@@ -223,6 +291,11 @@ class ReleaseCutTests(unittest.TestCase):
             path + "/deployment-branch-policies?per_page=100":
                 {"total_count": 1, "branch_policies": [{"name": "main", "type": "branch"}]},
         }
+        return paths
+
+    def test_protection_is_main_only_and_has_the_existing_deployment_team(self):
+        paths = self.protection()
+        environment = paths["environments/production-release"]
         self.assertEqual((42, "2026-12-11T00:00:00Z"), tool["verify_environment"](paths.__getitem__))
         environment["can_admins_bypass"] = True
         with self.assertRaisesRegex(ValueError, "bypass"):
