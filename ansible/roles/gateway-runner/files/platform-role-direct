@@ -163,10 +163,6 @@ GRAFANA_WRITE = "grafana-key-dates"
 GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
 REEF_WRITE = "reef-support-apply"
 REEF_CHECK = "reef-support-approval-check"
-INSPECT = "inspect-2059"
-INSPECT_ACCOUNT = "samuel-direct-inspect-2059"
-INSPECT_NODES = ("prod-forge-openbao", "prod-forge-openbao-4")
-ORIGINAL = "3a5e1abaab92e112ff6fab86a516693d50d0505c"
 REEF_PREPARE = "reef-prepare"
 REEF_COPY = "reef-copy"
 REEF_NAMESPACE = "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
@@ -194,15 +190,12 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
-    INSPECT: ("#2059 Read current sender absence only on OpenBao 1 and 4", INSPECT),
     REEF_PREPARE: ("Prepare Reef prod-gw-cw42km-02 and its backup key, keep 01 live", REEF_PREPARE),
     ROBOFORGE_RECOVERY: ("Approve the Robo Forge backup drill", ROBOFORGE_RECOVERY),
 }
 
 
 def parse_request(argv):
-    if argv and argv[0] == INSPECT and (len(argv) != 3 or argv[-1] != INSPECT):
-        raise ValueError("wrong inspection order")
     if argv and argv[0] == REEF_COPY and argv[-1] != "reef-2779-copy":
         raise ValueError("wrong Reef copy journal")
     if argv and argv[0] == REEF_PREPARE and argv[-1] != "reef-2779-prepare":
@@ -420,8 +413,6 @@ class Approval(JournalOwner):
         if self.mode in (REEF_PREPARE, REEF_COPY) or argv in (
                 ["status", "reef-2779-prepare"], ["status", "reef-2779-copy"]):
             self.account = REEF_STAGE_ACCOUNT
-        if self.mode == INSPECT or argv == ["status", INSPECT]:
-            self.account = INSPECT_ACCOUNT
         self.approved = None
         self.rehearsal_finished = False
         self.session = None
@@ -580,8 +571,6 @@ class Approval(JournalOwner):
             if not SHA.fullmatch(sha):
                 raise ValueError("direct journal has an invalid source")
             status["installation"] = self.role.installed_status(sha)
-        if self.account == INSPECT_ACCOUNT:
-            status["reports"] = [e["report"] for e in entries if e["event"] == "report"]
         if self.journal == ROBOFORGE_JOURNAL:
             for entry in entries:
                 if entry.get("sealed_config") and entry["expires_at"] > time.time():
@@ -739,6 +728,12 @@ def reef_original(initial, state, read=reef_vultr):
             or volume["block_type"] != "high_perf" or volume["attached_to_instance"] != server["id"]
             or volume["label"] != name + "-worktrees"):
         reef_stop("identity")
+    reef_pair_read(server, volume, read)
+    print("Reef 01 verified read-only at Vultr, including firewall and work disk.", file=sys.stderr)
+    return original
+
+
+def reef_pair_read(server, volume, read=reef_vultr):
     if server["id"] == volume["id"] or not server.get("main_ip") or not server.get("firewall_group_id"):
         reef_stop("identity")
     for kind, expected, fields in (
@@ -747,10 +742,25 @@ def reef_original(initial, state, read=reef_vultr):
         actual = read(kind, expected["id"])
         for field in ("id", "label", "region", *fields):
             if actual.get(field) != expected[field]:
-                print("Reef original differs:", kind, field, file=sys.stderr)
+                print("Reef provider differs:", kind, field, file=sys.stderr)
                 reef_stop("identity")
-    print("Reef 01 verified read-only at Vultr, including firewall and work disk.", file=sys.stderr)
-    return original
+
+
+def reef_replacement(state, pair, read=reef_vultr):
+    def attributes(kind):
+        row, = [r for r in state["resources"] if r["mode"] == "managed" and not r.get("module")
+                and r["type"] == kind and r["name"] == "reef_move"]
+        instance, = row["instances"]
+        if instance["index_key"] != "cw42km" or "deposed" in instance or instance.get("status") == "tainted":
+            reef_stop("identity")
+        return instance["attributes"]
+
+    host, disk = attributes("vultr_instance"), attributes("vultr_block_storage")
+    if (host["id"] != pair["new"]["server_id"] or disk["id"] != pair["new"]["disk_id"]
+            or [host["main_ip"]] != pair["new"]["public_ips"] or disk["attached_to_instance"] != host["id"]):
+        reef_stop("identity")
+    reef_pair_read(host, disk, read)
+    print("Reef 02 server, firewall group and attached disk verified at Vultr.", file=sys.stderr)
 
 
 def reef_stage_plan(plan, *, empty=False, original=None):
@@ -865,13 +875,14 @@ def reef_handoff(plan, *, original=None):
     return result
 
 
-def reef_view(events, display, state, *, empty, original=None):
+def reef_view(events, display, state, *, empty, original=None, computed=None):
     """Check native plan events, saved public settings and matching state identities."""
     stream = iter(events)
     version = next(stream)
     if (version.get("type"), version.get("tofu"), version.get("ui")) != ("version", "1.13.1", "1.2"):
         reef_stop("unknown")
     created, refreshed, summary = set(), {}, None
+    drift = set()
     for event in stream:
         kind = event["type"]
         if kind == "diagnostic":
@@ -911,8 +922,17 @@ def reef_view(events, display, state, *, empty, original=None):
             if addr in refreshed:
                 reef_stop("identity")
             refreshed[addr] = hook.get("id_value")
+        elif kind == "resource_drift" and empty and computed is not None:
+            change = event["change"]
+            addr = change["resource"]["addr"]
+            if (set(change) != {"resource", "action"} or change["action"] != "update"
+                    or addr not in computed or addr in drift):
+                reef_stop("refresh")
+            drift.add(addr)
         elif kind not in ("refresh_start", "refresh_progress"):
             reef_stop("refresh" if kind == "resource_drift" else "unknown")
+    if computed is not None and (not empty or drift != computed or not drift.issubset(refreshed)):
+        reef_stop("refresh")
     count = 0 if empty else 10
     if len(created) != count or summary != {"operation": "plan", "add": count, "change": 0,
                                            "remove": 0, "import": 0, "forget": 0}:
@@ -1293,7 +1313,81 @@ def seal_recovery_config(recipient, config):
     return base64.b64encode(result.stdout).decode("ascii")
 
 
+REEF_CREATE_SOURCE = "6671540161c31f88f47da7ac652f195d90bbe94e"
+REEF_CREATE_DIGEST = "0249f10e944b8459f17fcb3bed58f869279044f803106c06d50b64871de95e4f"
+
+
+def reef_reconciled(entries):
+    """Only the single failed follow-up to the approved rental may be closed."""
+    if [r["event"] for r in entries] != ["open", "start", "end", "close"]:
+        reef_stop("conflict")
+    opened, start, end, close = entries
+    if (opened["order"] != "https://github.com/arcforgelabs/platform/pull/2779"
+            or any(r["source"] != REEF_CREATE_SOURCE or r["plan_sha256"] != REEF_CREATE_DIGEST
+                   or r["journal"] != REEF_STAGE_ORDER or r["caller"] != "samuel"
+                   or r["target"] != REEF_STAGE_STACK for r in entries)
+            or any(r["job"] != "reef-2779-create"
+                   or r["command"] != "platform-tofu apply " + REEF_STAGE_STACK + " " + REEF_CREATE_SOURCE
+                   for r in (start, end))
+            or end["exit"] != 1 or end["handoff"] is not None or end["tail"] != ["reconcile before retry"]
+            or close["result"] != "reconciled" or not SHA.fullmatch(close["verified_by"])
+            or not PLAN_SHA.fullmatch(close["empty_plan"])):
+        reef_stop("conflict")
+    pair = close["handoff"]
+    if set(pair) != {"old", "new"} or len({pair[k][f] for k in pair for f in ("server_id", "disk_id")}) != 4:
+        reef_stop("identity")
+    return pair
+
+
+def reef_reconcile(journals, sha, digest, pair):
+    rows = journals.journal_entries(REEF_STAGE_ACCOUNT, strict=True)
+    close = dict(journal=REEF_STAGE_ORDER, source=REEF_CREATE_SOURCE, plan_sha256=REEF_CREATE_DIGEST,
+                 caller="samuel", target=REEF_STAGE_STACK, event="close", result="reconciled",
+                 verified_by=sha, empty_plan=digest, handoff=pair)
+    reef_reconciled([*rows, close])
+    journals.journal_append(REEF_STAGE_ACCOUNT, close, durable=True)
+
+
+def reef_computed(display):
+    """Identify the exact fields from a separate refresh-only display. Never apply it."""
+    allowed = {
+        'vultr_instance.reef_move["cw42km"]': {"kvm"},
+        'vultr_block_storage.reef_move["cw42km"]': {"pending_charges"},
+        "vultr_firewall_group.reef_move[0]": {"date_modified"},
+        'cloudflare_zero_trust_tunnel_cloudflared.reef_move["cw42km"]':
+            {"status", "conns_active_at", "conns_inactive_at"},
+    }
+    seen, current = {}, None
+    for line in display.splitlines():
+        if line.startswith("  # "):
+            title = re.fullmatch(r"  # (\S+) has changed", line)
+            if not title or current or title[1] in seen or title[1] not in allowed:
+                reef_stop("refresh")
+            current = title[1]
+            seen[current] = set()
+        elif current and line == "    }":
+            current = None
+        elif current and line.startswith("  ~ resource "):
+            continue
+        elif re.match(r"^\s*[+~!-]", line):
+            field = re.fullmatch(r"      [~+-] ([a-z_]+)\s+= (.+)", line)
+            if not current or not field or field[1] not in allowed[current]:
+                known = {"status", "main_ip", "attached_to_instance", "power_status", "server_status",
+                         "os", "tags", "features", "plan", "id", "region", "date_modified", "block_devices"}
+                print("Reef read differs at", field[1] if field and field[1] in known else "other", file=sys.stderr)
+                reef_stop("refresh")
+            if field[1] in seen[current] or "(known after apply)" in field[2]:
+                reef_stop("unknown")
+            seen[current].add(field[1])
+    if current or not all(seen.values()):
+        reef_stop("refresh")
+    print("Reef computed fields:", ",".join(sorted(set().union(*seen.values()))) or "unchanged", file=sys.stderr)
+    return set(seen)
+
+
 def reef_binding(entries):
+    if entries and entries[-1].get("result") == "reconciled":
+        return reef_reconciled(entries)
     if len(entries) < 4 or [r["event"] for r in entries[-3:]] != ["start", "end", "close"]:
         raise ValueError("Reef build has not closed")
     start, end, close = entries[-3:]
@@ -1441,141 +1535,6 @@ def copy_reef(approval, customer, binding):
     return 0
 
 
-# Fixed, read-only inspection. No worker or original PID is reconstructed.
-INSPECTION = r'''import json, os, socket, subprocess, sys, time
-from pathlib import Path
-
-unit = "arcforge-2059-sender.service"
-node, tag = sys.argv[1:]
-def ctl(*args):
-    try:
-        return subprocess.run(["/usr/bin/systemctl", "--system", "--no-pager", *args],
-            env={"PATH":"/usr/bin:/bin","LANG":"C","SYSTEMD_COLORS":"0"},
-            timeout=6, check=True, capture_output=True).stdout.decode("ascii")
-    except (OSError, ValueError, subprocess.SubprocessError):
-        raise SystemExit(42)
-
-if socket.gethostname() != node:
-    raise SystemExit(40)
-if not Path("/sys/fs/cgroup/cgroup.controllers").is_file():
-    raise SystemExit(41)
-if ctl("list-units","--all","--plain","--no-legend",unit).strip():
-    raise SystemExit(43)
-names = [row.split()[0] for row in ctl("list-unit-files","--full","--no-legend").splitlines() if row.strip()]
-if not names:
-    raise SystemExit(42)
-if unit in names:
-    raise SystemExit(44)
-for code, path in enumerate(("/run/systemd/transient/"+unit, "/sys/fs/cgroup/system.slice/"+unit), 45):
-    try:
-        os.lstat(path)
-    except FileNotFoundError:
-        continue
-    raise SystemExit(code)
-print(json.dumps(dict(node=node, order=tag, at_ns=time.time_ns(), state="unit-and-cgroup-absent")))
-'''
-
-
-def inspect_order(rows):
-    if (not rows or rows[0]["event"] != "start" or rows[0]["operation"] != "sender-2059"
-            or any(row["source"] != ORIGINAL or row["journal"] != "sender-2059-once"
-                   or row["job"] != rows[0]["job"] for row in rows)
-            or any(row["event"] != "report" for row in rows[1:])):
-        raise ValueError("wrong original journal")
-    records = [r["report"] for r in rows[1:]]
-    order, = [r for r in records if r["kind"] == "sender-order-v1"]
-    inventory, = [r for r in records if r["kind"] == "sender-inventory-v1"]
-    nodes = {"prod-forge-openbao"+s for s in ("", "-2", "-3", "-4", "-5")}
-    docs = order["documents"]
-    if (set(docs) != nodes or inventory["complete"] is not False or records[-1] != inventory
-            or len(inventory["reports"]) != 5 or {r["node"] for r in inventory["reports"]} != nodes):
-        raise ValueError("wrong original inventory")
-    tags = {}
-    for result in inventory["reports"]:
-        node = result["node"]
-        if node not in INSPECT_NODES:
-            if result["state"] != "removed":
-                raise ValueError("unexpected unresolved host")
-            continue
-        doc = docs[node]
-        encoded = (json.dumps(doc, sort_keys=True, separators=(",", ":"))+"\n").encode("ascii")
-        tag = hashlib.sha256(encoded).hexdigest()
-        if (result["state"] != "unconfirmed" or result["start"] is not None or result["launch"] != tag
-                or doc["source"] != ORIGINAL or doc["node"] != node or doc["issue"] != 2059
-                or time.time_ns() <= doc["end_ns"] + 30_000_000_000
-                or any(r.get("node") == node for r in records)):
-            raise ValueError("not a missing start")
-        tags[node] = tag
-    return tags
-
-
-def inspect_current(node, tag):
-    import shlex
-    if node not in INSPECT_NODES or not PLAN_SHA.fullmatch(tag):
-        raise ValueError("outside inspection")
-    argv = ["/usr/bin/ssh", "-T", "-oBatchMode=yes", "-oIdentitiesOnly=yes",
-            "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oConnectionAttempts=1",
-            "-oUserKnownHostsFile=/root/.ssh/known_hosts", "-oGlobalKnownHostsFile=/dev/null",
-            "-oForwardAgent=no", "-oClearAllForwardings=yes", "-oControlMaster=no",
-            "-oControlPath=none", "-oConnectTimeout=6", "root@" + node,
-            shlex.join(["/usr/bin/python3", "-IB", "-c", INSPECTION, node, tag])]
-    before = time.time_ns()
-    raw = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         timeout=28, check=True, env={"PATH":"/usr/bin:/bin","HOME":"/root"}).stdout
-    row = json.loads(raw)
-    if (type(row) is not dict or type(row.get("at_ns")) is not int
-            or not before-5_000_000_000 <= row["at_ns"] <= time.time_ns()+5_000_000_000
-            or row != dict(node=node, order=tag, at_ns=row["at_ns"], state="unit-and-cgroup-absent")):
-        raise ValueError("invalid absence report")
-    return row
-
-
-def inspect_once(approval, launcher):
-    """The launcher's existing native admission and Staff journal own this single use."""
-    role, shelf, sha = approval.role, approval.shelf, approval.sha
-    role.host_lock("openbao")
-    role.host_lock(role.ROLE_LOCK, shared=True)
-    if (SHELVES.parent / "current").resolve(strict=True) != shelf:
-        raise ValueError("inspection launcher changed")
-    repo = "arcforgelabs/platform"
-    if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
-        raise ValueError("unexpected inspection repository")
-    github = approval.load("inspection_github", shelf / "libexec/platform-runner/platform-github-token")
-    token = github.installation_token({"contents": "read"})
-    role.resolve(github.github, repo, token, sha, trains=False)
-    role.ci_gate_passed(repo, sha)
-    selected = role.installed_source()
-    if selected.selected() != sha:
-        raise ValueError("inspection requires the active source")
-    snapshot = Path(selected.snapshot(sha))
-    if Path(selected.verify_install(snapshot, sha)) != shelf:
-        raise ValueError("inspection requires verified tools")
-    source = snapshot / "ansible/roles/gateway-runner/files"
-    for live in (launcher, shelf / "sbin/platform-ordinary-provider"):
-        if approval.trusted(live).read_bytes() != approval.trusted(source / live.name).read_bytes():
-            raise ValueError("inspection release mismatch")
-    approval.qualify(github.github, repo, token)
-    account = "samuel-direct-sender-2059"
-    original = JournalOwner(role, approval.trusted, account)
-    tags = inspect_order(original.journal_owner().journal_entries(account, strict=True))
-    approval.authorize(TARGET, sha)
-    journals, who = approval.approved
-    result = 0
-    for node in INSPECT_NODES:
-        try:
-            row = inspect_current(node, tags[node])
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            result = 1
-            reason = {40: "hostname", 41: "cgroup-unavailable", 42: "systemctl-unavailable",
-                      43: "unit-listed", 44: "file-listed", 45: "transient-path", 46: "group-path",
-                      255: "ssh"}.get(getattr(error, "returncode", None), "incomplete")
-            row = dict(node=node, order=tags[node], state="unknown", reason=reason)
-        journals.journal_append(approval.account, dict(who, event="report", report=row), durable=True)
-        print(node, "current sender", row["state"], flush=True)
-    approval.finish(result)
-    return result
-
-
 def prepare_reef(approval, launcher):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     customer = shelf / "sbin/platform-customer-gateway"
@@ -1697,8 +1656,6 @@ def main(argv):
         return prepare_reef(approval, launcher)
     if argv[0] == ROBOFORGE_RECOVERY:
         return roboforge_recovery(approval, launcher)
-    if approval.mode == INSPECT:
-        return inspect_once(approval, launcher)
     if approval.account == ARCHIVE_ACCOUNT:
         console = approval.load("direct_console", shelf / "sbin/platform-console")
         return console.main(["migrate", sha], direct=approval)
