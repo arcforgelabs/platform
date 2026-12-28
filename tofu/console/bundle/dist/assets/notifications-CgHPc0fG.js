@@ -1,1 +1,0 @@
-import{n as _}from"./general-Jn6xt_H8.js";var $=_;export{$ as component};

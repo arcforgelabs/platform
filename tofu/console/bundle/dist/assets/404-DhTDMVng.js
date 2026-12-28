@@ -1,1 +1,0 @@
-import{g as _}from"./index-CTAjbtCB.js";var $=_;export{$ as component};

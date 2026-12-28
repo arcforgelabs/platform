@@ -49,13 +49,11 @@ describe('First sign-in', () => {
       .element(s.getByRole('heading', { name: 'Check your email' }))
       .toBeVisible()
     await expect.element(s.getByText('Acme', { exact: true })).toBeVisible()
-    const check = s.getByRole('button', { name: 'I accepted the invitation' })
+    const check = s.getByRole('button', { name: 'Check again' })
     await check.click()
-    await expect
-      .element(s.getByText(/can’t see your organisation/))
-      .toBeVisible()
+    await expect.element(s.getByText(/Still waiting/)).toBeVisible()
     accepted = true
-    await check.click()
+    window.dispatchEvent(new Event('focus'))
     await expect
       .element(s.getByRole('heading', { name: 'Create an agent' }))
       .toBeVisible()
@@ -85,6 +83,24 @@ describe('First sign-in', () => {
     ).toHaveLength(0)
   })
 
+  it('stops setup if the membership check fails on return', async () => {
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }))
+    const s = await renderRoute(
+      '/create-agent?account=c7k2mq&invitation=c7k2mq',
+      {
+        claws: [],
+        me: { ...base, accounts: [] },
+      }
+    )
+    await expect
+      .element(s.getByRole('button', { name: 'Check again' }))
+      .toBeVisible()
+    window.dispatchEvent(new Event('focus'))
+    await expect
+      .element(s.getByRole('alert'))
+      .toHaveTextContent('Account did not load. Reload the page to try again.')
+  })
+
   it('holds an unclear invitation result without offering another write', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ pending: false }))
     const s = await renderRoute('/create-agent', {
@@ -97,7 +113,7 @@ describe('First sign-in', () => {
       .element(s.getByRole('alert'))
       .toHaveTextContent(/Check for an invitation/)
     expect(
-      s.getByRole('button', { name: 'I accepted the invitation' }).elements()
+      s.getByRole('button', { name: 'Check again' }).elements()
     ).toHaveLength(0)
     expect(
       s.getByRole('button', { name: 'Create organisation' }).elements()
