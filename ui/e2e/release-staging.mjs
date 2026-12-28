@@ -175,7 +175,13 @@ try {
     const legacy = await other.request.get(consoleOrigin + '/api/me/claws')
     assert.equal(legacy.status(), 200)
     assert.deepEqual((await legacy.json()).claws.map((box) => box.name), ['b5t9k3'])
-    await other.page.getByText('Create an agent', { exact: true }).first().waitFor({ timeout: 10000 })
+    // A signed-in person without a membership starts with their organisation.
+    const create = other.page.getByRole('button', { name: 'Create organisation', exact: true })
+    await create.waitFor({ timeout: 10000 })
+    assert.equal(await create.isDisabled(), true)
+    await other.page.getByLabel('Organisation name').fill('New staging organisation')
+    assert.equal(await create.isEnabled(), true)
+    assert.equal(await other.page.getByRole('button', { name: 'Choose a plan' }).count(), 0)
 
     // Exercise the Worker's final cookie clearing step. Access runs outside this lab.
     await page.close()

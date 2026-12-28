@@ -5,9 +5,9 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { Building2, ChevronRight, Search, X } from 'lucide-react'
-import { useCreateOrganisation } from '@/lib/create-organisation'
 import { useAccounts } from '@/lib/accounts-api'
 import { type Me, sendJson, useMe, WRITE_OUTCOME_UNKNOWN } from '@/lib/api'
+import { useCreateOrganisation } from '@/lib/create-organisation'
 import {
   STEP_UP_NEEDED,
   HIGH_SIGN_IN_NEEDED,
