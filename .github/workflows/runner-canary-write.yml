@@ -25,11 +25,11 @@ on:
         required: false
         type: string
       compute:
-        description: Compute for this writer run
+        description: Exact approved compute (currently github only)
         required: true
         type: choice
-        options: [github, blacksmith]
-        default: github
+        options: [select, github]
+        default: select
 
 permissions: {}
 
@@ -40,6 +40,7 @@ jobs:
       github.repository == 'arcforgelabs/platform' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       github.event_name == 'workflow_dispatch' &&
+      inputs.compute == 'github' && vars.RUNNER_CANARY_GITHUB_BUDGET == 'available' &&
       vars.RUNNER_CANARY_WRITER_ACCESS == 'enabled'
     outputs:
       issuer: ${{ steps.approved.outputs.issuer }}
@@ -86,6 +87,7 @@ jobs:
       github.repository == 'arcforgelabs/platform' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       github.event_name == 'workflow_dispatch' &&
+      inputs.compute == 'github' && vars.RUNNER_CANARY_GITHUB_BUDGET == 'available' &&
       vars.RUNNER_CANARY_WRITER_ACCESS == 'enabled'
     outputs:
       issuer: ${{ steps.approved.outputs.issuer }}
@@ -126,9 +128,10 @@ jobs:
       github.repository == 'arcforgelabs/platform' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       github.event_name == 'workflow_dispatch' &&
+      inputs.compute == 'github' && vars.RUNNER_CANARY_GITHUB_BUDGET == 'available' &&
       vars.RUNNER_CANARY_WRITER_ACCESS == 'enabled'
     environment: runner-canary-writer-production
-    runs-on: ${{ inputs.compute == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 17
     permissions:
       contents: read

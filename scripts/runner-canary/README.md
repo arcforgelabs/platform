@@ -1,18 +1,43 @@
 # Gatewayless runner canary admission
 
-Use the **Runner canary compute** workflow to check the same writer code on
-GitHub-hosted Ubuntu and the existing Blacksmith runner. The manual workflow
-defaults to GitHub. It can select Blacksmith or both providers. These jobs
-use fixtures, have read-only source access and do not request an identity
-token or provider credentials. Passing them establishes compute compatibility
-for the code exercised by the checks. Production admission remains separate.
-Non-draft changes to the workflow or canary code use GitHub-hosted compute only.
+## Choose compute before dispatch
+
+GitHub keeps the workflow and approval record. The **Runner canary compute**
+workflow resolves its matrix before allocating a runner. It needs no GitHub-hosted
+bootstrap job. Same-repository ready PRs and manual `auto` use this order.
+
+1. Use Blacksmith when `PLATFORM_CI_RUNNER=blacksmith`.
+2. Otherwise use GitHub-hosted Ubuntu only with `RUNNER_CANARY_GITHUB_BUDGET=available`.
+3. Otherwise use the explicitly funded `RUNNER_CANARY_FALLBACK` value
+   `blacksmith` or `boat` (Boat's `boat-small`). An empty selection holds qualification.
+
+Set the budget signal to `blocked` or remove it when capacity runs out.
+This uses an operator signal. GitHub billing does not update it automatically.
+Manual provider choices must meet the same eligibility rules. `both` means
+GitHub and Blacksmith. Enable Boat only after approving that provider for
+private source and confirming its runner label. Use isolated runners with no
+ambient production credentials or network access.
+
+Run `python3 scripts/runner-canary/compute_route.py qualify --github-blocked`
+to check the fallback immediately from outside Actions. The command reads
+settings and prints a recommendation only. For local checks, run
+`bash scripts/runner-canary/qualify.sh` on a disposable Linux VM with a
+clean source copy and no credentials. This runs the same fixtures as CI.
+Never attach the operator workstation or gateway to an untrusted job pool.
+
+Before requesting a grant, check the exact operation with the same selector.
+Private plans, policy reads and all writer operations currently require
+explicit `github` compute and confirmed budget. GitHub's `self-hosted` claim
+cannot distinguish an approved provider from another self-hosted runner.
+Adding a protected provider requires independent identity verification at
+dispatch, grant and execution. Keep access flags off until separately approved.
+A skipped job proves nothing. Never switch a granted run, replay an approved
+write or retry an unknown outcome. Reconcile first.
 
 ## Private saved-plan access for GitHub jobs
 
 `Read private runner canary plan` authenticates a manually dispatched job and
-verifies its own saved plan. GitHub is the default. Select Blacksmith explicitly
-for a distinct fallback run. Staff approval and provider permissions are
+verifies its own saved plan. Staff approval and provider permissions are
 separate. This workflow checks the file and removes it when the job exits.
 
 Before setting the repository flag `RUNNER_CANARY_PLAN_ACCESS=enabled`,
@@ -46,7 +71,7 @@ the bucket credentials through the approved route. Do not distribute them to job
 Dispatch from `main` with the exact grant ID and planning-receipt digest. With
 the job waiting for environment approval, use the run ID and its exact commit
 to render the OpenBao role and policy with `github_plan_role.py role|policy
-<run-id> <commit> github|blacksmith`. Install the policy under
+<run-id> <commit> github`. Install the policy under
 `runner-canary-plan-<run-id>` and role under
 `auth/jwt-runner-canary-github/role/plan-<run-id>`. Store the grant, digest, Unix
 expiry and a single-object HTTPS presigned GET as `grant_id`, `plan_sha256`,
@@ -60,8 +85,7 @@ run inputs and logs. A rerun needs a fresh dispatch and pointer.
 
 The hosted entry point uses the protected `runner-canary-writer-production`
 environment. It has a separate workflow identity and OpenBao audience from
-the plan reader. GitHub is the default compute. Blacksmith can host a
-separate dispatch. The writer checks a reviewed release list before entering the protected
+the plan reader. The writer checks a reviewed release list before entering the protected
 environment and again after approval. Leave it empty until the attended Staff approval and database admission tools can
 bind an exact request to `github-actions:arcforgelabs/platform`.
 The original local tools require an enrolled host. The staged hosted

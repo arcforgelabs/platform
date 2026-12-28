@@ -11,10 +11,12 @@ REPOSITORY = "arcforgelabs/platform"
 WORKFLOW = ".github/workflows/runner-canary-plan.yml"
 ENVIRONMENT = "runner-canary-production"
 SUBJECT = f"repo:arcforgelabs@283047083/platform@1409878220:environment:{ENVIRONMENT}"
-RUNNERS = {"github": "github-hosted", "blacksmith": "self-hosted"}
+RUNNERS = {"github": "github-hosted"}
 
 
 def configurations(run, commit, compute, *, operation=None):
+    if compute not in RUNNERS:
+        raise ValueError("Unverified runner identity")
     if not RUN_ID.fullmatch(run) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Provide an exact GitHub run ID and workflow commit")
     policy_name = f"runner-canary-plan-{run}"

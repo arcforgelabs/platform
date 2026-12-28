@@ -107,16 +107,19 @@ class GithubPlanTest(unittest.TestCase):
                     self.fetch()
                 self.assertEqual(len(self.fixture.requests), 3)
 
-    def test_roles_bind_primary_and_fallback_to_one_run_and_policy(self):
-        for compute, runner in (("github", "github-hosted"), ("blacksmith", "self-hosted")):
-            role, policy = configurations("12345", "a" * 40, compute)
-            self.assertEqual(role["bound_subject"],
-                             "repo:arcforgelabs@283047083/platform@1409878220:environment:runner-canary-production")
-            self.assertEqual(role["bound_claims"]["workflow_sha"], "a" * 40)
-            self.assertEqual(role["bound_claims"]["run_attempt"], "1")
-            self.assertEqual(role["bound_claims"]["runner_environment"], runner)
-            self.assertEqual(role["token_policies"], ["runner-canary-plan-12345"])
-            self.assertEqual(policy, 'path "runner-canary/data/github-plans/12345" {\n  capabilities = ["read"]\n}\n')
+    def test_protected_role_requires_verified_compute(self):
+        for other in ("blacksmith", "boat", "local", "self-hosted", "auto"):
+            for operation in (None, "create", "reconcile"):
+                with self.assertRaises(ValueError):
+                    configurations("12345", "a" * 40, other, operation=operation)
+        role, policy = configurations("12345", "a" * 40, "github")
+        self.assertEqual(role["bound_subject"],
+                         "repo:arcforgelabs@283047083/platform@1409878220:environment:runner-canary-production")
+        self.assertEqual(role["bound_claims"]["workflow_sha"], "a" * 40)
+        self.assertEqual(role["bound_claims"]["run_attempt"], "1")
+        self.assertEqual(role["bound_claims"]["runner_environment"], "github-hosted")
+        self.assertEqual(role["token_policies"], ["runner-canary-plan-12345"])
+        self.assertEqual(policy, 'path "runner-canary/data/github-plans/12345" {\n  capabilities = ["read"]\n}\n')
 
 
 if __name__ == "__main__":

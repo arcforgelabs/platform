@@ -52,7 +52,7 @@ class HostedWriter(unittest.TestCase):
 
     def test_writer_policy_is_separate_from_the_plan_reader(self):
         read_role, read_policy = configurations(RUN, SHA, "github")
-        role, policy = configurations(RUN, SHA, "blacksmith", operation="reconcile")
+        role, policy = configurations(RUN, SHA, "github", operation="reconcile")
         self.assertNotEqual(role["bound_subject"], read_role["bound_subject"])
         self.assertEqual(role["bound_subject"],
                          "repo:arcforgelabs@283047083/platform@1409878220:environment:runner-canary-writer-production")
@@ -62,7 +62,7 @@ class HostedWriter(unittest.TestCase):
         self.assertEqual(claims["workflow_ref"], f"{REPO}/{WORKFLOW}@refs/heads/main")
         self.assertEqual(claims["workflow_sha"], SHA)
         self.assertEqual(claims["run_id"], RUN)
-        self.assertEqual(claims["runner_environment"], "self-hosted")
+        self.assertEqual(claims["runner_environment"], "github-hosted")
         self.assertEqual(claims["run_attempt"], "1")
         self.assertNotIn("github-writes", read_policy)
         self.assertEqual(policy, f'path "runner-canary/data/github-writes/reconcile/{RUN}" {{\n  capabilities = ["read"]\n}}\n')

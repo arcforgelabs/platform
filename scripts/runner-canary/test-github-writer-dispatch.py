@@ -76,6 +76,12 @@ class Fixture:
 
 
 class PendingWriterTests(unittest.TestCase):
+    def test_refuse_unverified_compute_before_dispatch(self):
+        for operation in ("create", "reconcile"):
+            for compute in ("blacksmith", "boat", "local", "self-hosted", "auto"):
+                with self.assertRaises(Refused):
+                    WriterInputs(INPUTS.grant, INPUTS.plan_sha256, operation, compute)
+
     def test_planner_rejects_an_unreviewed_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
