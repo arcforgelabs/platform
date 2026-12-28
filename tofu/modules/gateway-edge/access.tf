@@ -54,10 +54,15 @@ resource "cloudflare_zero_trust_access_policy" "support" {
   session_duration = "8h"
   # Reef's current group policy predates the named rehearsal sign-in.
   # Keep the group-only shape without marking the group as a secret email.
-  include = var.name == "cw42km" && !var.ssh_named_support && nonsensitive(var.ssh_support_email == null) ? [{ group = { id = var.support_group_id } }] : concat(
-    var.ssh_support_email == null ? [{ group = { id = var.support_group_id } }] : [],
-    [for email in var.ssh_support_email[*] : { email = { email = email } }],
-  )
+  # Select an object member. A conditional over the two values combines
+  # their sensitivity marks even when the email branch is not selected.
+  include = {
+    original = [{ group = { id = var.support_group_id } }]
+    standard = concat(
+      var.ssh_support_email == null ? [{ group = { id = var.support_group_id } }] : [],
+      [for email in var.ssh_support_email[*] : { email = { email = email } }],
+    )
+  }[var.name == "cw42km" && !var.ssh_named_support && nonsensitive(var.ssh_support_email == null) ? "original" : "standard"]
 }
 
 resource "cloudflare_zero_trust_access_application" "gateway" {

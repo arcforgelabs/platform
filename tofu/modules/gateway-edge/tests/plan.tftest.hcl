@@ -536,3 +536,14 @@ run "group_support_cannot_attach_the_legacy_policy" {
     error_message = "An unavailable group leaves only the build policy."
   }
 }
+
+run "reef_preserves_legacy_group_without_an_email_mark" {
+  command = plan
+  variables {
+    name = "cw42km"
+  }
+  assert {
+    condition     = !issensitive(cloudflare_zero_trust_access_policy.support.include) && one(cloudflare_zero_trust_access_policy.support.include).group.id == "grp-support"
+    error_message = "Reef's existing group must not acquire the sensitivity of an unused email."
+  }
+}
