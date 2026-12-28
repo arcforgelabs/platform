@@ -43,7 +43,7 @@ into the org workspace and keep it there. This skill stays generic.
 
 1. Confirm the active tenant is the intended organisation.
 2. `xero_bills_inbox` — DRAFT ACCPAY already ingested (email-to-bills or published Hubdoc).
-3. `xero_bills_review` — original supplier file, extract, mapping suggestion.
+3. `xero_bills_review` — extracted text and mapping suggestions. Download the original inline for visual review.
 4. Confirm supplier, dates, totals, and lines from the file. Native OCR is untrusted and does not learn.
 5. Dry-run `xero_documents_update` kind `bill` only with operator authorisation.
 6. After a confirmed coding decision: `xero_bills_learn`, then update the org runbook.
@@ -55,7 +55,9 @@ upload).
 Lower-level attachment tools: `xero_evidence_attachments` lists a bill's
 attachments, or downloads one inline as `content_base64` (4 MiB limit).
 `xero_evidence_audit` finds bills with `HasAttachments=false` and returns the
-report inline. Neither tool takes a host path; do not ask for one.
+report inline. The MCP exports return CSV text in `stdout_json.content_csv`
+up to 4 MiB. Narrow the period for larger results. Never pass output paths
+or storage directories to agent tools.
 
 ## Operating rules
 

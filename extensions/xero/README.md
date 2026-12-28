@@ -166,12 +166,25 @@ list in a fresh session for each agent before connecting live data.
 
 ## Host files
 
-Agent tools never accept a Gateway host path. `xero_evidence_attachments`
+The native and MCP evidence tools accept no output paths. `xero_evidence_attachments`
 download returns `content_base64` with `filename`, `content_type`, and
 `byte_count`, up to 4 MiB; larger files fail closed. `xero_evidence_audit`
 returns its report inline, with full totals and each missing-record list capped
-by `max_records` (default 200, maximum 1000). Writing a file to disk is an
-operator action through the CLI:
+by `max_records` (default 200, maximum 1000).
+
+The five MCP exports for tracking P&L, account transactions, payments, aged
+receivables and aged payables return UTF-8 CSV in `stdout_json.content_csv`
+with the report metadata. Outputs over 4 MiB fail without returning partial
+content. Narrow the period or use the operator CLI for larger files.
+Bill review returns extracted text and metadata. Use the attachment tool to
+retrieve the original for visual review. Files used during a call stay in a
+private temporary directory and are removed when the call finishes.
+
+Remove `out_path`, `out_dir`, `rules`, `snapshots` and `audit_dir` from MCP
+requests. The connector uses its configured rules, snapshot and audit stores.
+Posting still takes the preflight report reference. Restart the MCP service
+and refresh tool lists after upgrading. Operators can still save files via
+the CLI.
 
 ```sh
 xero evidence attachments download bill <InvoiceID> <FileName> --out <path>

@@ -3925,7 +3925,6 @@ def test_plugin_mcp_builds_cli_commands_with_temp_payloads() -> None:
                 "name": "example-contact",
                 "aliases": ["Example Customer"],
                 "target": {"name": "Example Customer Pty Ltd"},
-                "rules": str(temp / "rules.json"),
             },
             temp,
             args,
@@ -3977,7 +3976,6 @@ def test_plugin_mcp_builds_cli_commands_with_temp_payloads() -> None:
                 "kind": "bill",
                 "object_id": "invoice-1",
                 "filename": "tax-invoice.pdf",
-                "out_path": str(temp / "tax-invoice.pdf"),
             },
             temp,
             args,
@@ -3988,7 +3986,7 @@ def test_plugin_mcp_builds_cli_commands_with_temp_payloads() -> None:
             "download",
             "bill",
         ]
-        assert download_command[download_command.index("--out") + 1].endswith("tax-invoice.pdf")
+        assert download_command[download_command.index("--out") + 1] == str(temp / "attachment")
 
         inbox_command = xero_workflows_mcp.build_cli_command(
             "xero_bills_inbox",
@@ -4002,7 +4000,7 @@ def test_plugin_mcp_builds_cli_commands_with_temp_payloads() -> None:
 
         review_command = xero_workflows_mcp.build_cli_command(
             "xero_bills_review",
-            {"invoice_id": "invoice-1", "out_dir": str(temp / "inbox"), "no_download": True},
+            {"invoice_id": "invoice-1", "no_download": True},
             temp,
             args,
         )

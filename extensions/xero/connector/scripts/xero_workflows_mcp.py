@@ -11,6 +11,7 @@ checks, unentered-bill inbox review, and CDP-gated reconciliation.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import subprocess
@@ -70,7 +71,6 @@ TOOLS: list[dict[str, Any]] = [
                 "target": {"type": "object"},
                 "source": {"type": "string"},
                 "note": {"type": "string"},
-                "rules": {"type": "string"},
             },
             required=["action"],
         ),
@@ -84,7 +84,6 @@ TOOLS: list[dict[str, Any]] = [
                 "action": enum_schema(["fetch", "list"]),
                 "kind": enum_schema(["accounts", "contacts", "items", "tax-rates", "tracking-categories"]),
                 "where": {"type": "string"},
-                "snapshots": {"type": "string"},
             },
             required=["action"],
         ),
@@ -96,8 +95,6 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": object_schema(
             {
                 "candidates": {"type": ["array", "object"]},
-                "rules": {"type": "string"},
-                "snapshots": {"type": "string"},
                 "max_batch_size": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25},
             },
             required=["candidates"],
@@ -123,8 +120,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Read-only: list or download the original file stapled to a Xero bill/invoice "
             "(the uploaded PDF/JPEG), not Xero's generated invoice PDF. Use this for OCR or "
-            "extracting supplier document content. Download writes bytes to out_path and "
-            "returns metadata only."
+            "extracting supplier document content. Download returns content_base64 inline up to 4 MiB."
         ),
         "inputSchema": object_schema(
             {
@@ -144,7 +140,6 @@ TOOLS: list[dict[str, Any]] = [
                 ),
                 "object_id": {"type": "string", "description": "Xero object UUID (InvoiceID for bills)"},
                 "filename": {"type": "string", "description": "Required for download"},
-                "out_path": {"type": "string", "description": "Local file path for download"},
             },
             required=["action", "kind", "object_id"],
         ),
@@ -163,7 +158,7 @@ TOOLS: list[dict[str, Any]] = [
                     "items": enum_schema(["bank-transaction", "bill", "invoice"]),
                     "description": "Object kinds to scan (default: bill)",
                 },
-                "out_path": {"type": "string", "description": "Optional JSON report path"},
+                "max_records": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 200},
             },
         ),
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
@@ -196,13 +191,12 @@ TOOLS: list[dict[str, Any]] = [
         "name": "xero_bills_review",
         "description": (
             "Review one unentered supplier bill: Xero fields, original PDF/JPEG download, "
-            "text/image extract, and local finance-rules coding suggestion. "
+            "extracted text and local finance-rules coding suggestion. Use inline attachment download for images. "
             "Does not update Xero. Native OCR is untrusted and does not learn."
         ),
         "inputSchema": object_schema(
             {
                 "invoice_id": {"type": "string", "description": "Xero InvoiceID of the ACCPAY bill"},
-                "out_dir": {"type": "string", "description": "Directory for downloaded attachments and page images"},
                 "no_download": {
                     "type": "boolean",
                     "default": False,
@@ -214,7 +208,6 @@ TOOLS: list[dict[str, Any]] = [
                     "maximum": 10,
                     "default": 4,
                 },
-                "rules": {"type": "string"},
             },
             required=["invoice_id"],
         ),
@@ -233,7 +226,6 @@ TOOLS: list[dict[str, Any]] = [
                 "tax_type": {"type": "string", "description": "Xero tax type, e.g. INPUT"},
                 "contact_name": {"type": "string", "description": "Canonical Xero contact name"},
                 "note": {"type": "string"},
-                "rules": {"type": "string"},
             },
             required=["supplier", "account_code"],
         ),
@@ -248,7 +240,6 @@ TOOLS: list[dict[str, Any]] = [
                 "payload": {"type": ["array", "object"]},
                 "apply": {"type": "boolean", "default": False},
                 "actor": {"type": "string"},
-                "audit_dir": {"type": "string"},
                 "preflight_report": {"type": "string"},
             },
             required=["kind", "payload"],
@@ -266,7 +257,6 @@ TOOLS: list[dict[str, Any]] = [
                 "status": {"type": "string"},
                 "apply": {"type": "boolean", "default": False},
                 "actor": {"type": "string"},
-                "audit_dir": {"type": "string"},
                 "preflight_report": {"type": "string"},
             },
             required=["kind"],
@@ -283,7 +273,6 @@ TOOLS: list[dict[str, Any]] = [
                 "identifier": {"type": "string"},
                 "apply": {"type": "boolean", "default": False},
                 "actor": {"type": "string"},
-                "audit_dir": {"type": "string"},
                 "preflight_report": {"type": "string"},
             },
             required=["kind", "action", "identifier"],
@@ -300,7 +289,6 @@ TOOLS: list[dict[str, Any]] = [
                 "method": enum_schema(["POST", "PUT"]),
                 "apply": {"type": "boolean", "default": False},
                 "actor": {"type": "string"},
-                "audit_dir": {"type": "string"},
                 "preflight_report": {"type": "string"},
             },
             required=["kind", "payload"],
@@ -316,7 +304,6 @@ TOOLS: list[dict[str, Any]] = [
                 "payload": {"type": ["array", "object"]},
                 "apply": {"type": "boolean", "default": False},
                 "actor": {"type": "string"},
-                "audit_dir": {"type": "string"},
                 "preflight_report": {"type": "string"},
             },
             required=["kind", "payload"],
@@ -430,7 +417,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "xero_export_pnl_tracking",
         "description": (
-            "Read-only, file-producing: write a normalized Profit & Loss-by-tracking-category CSV "
+            "Read-only. Return content_csv inline (4 MiB limit) for a normalized Profit & Loss-by-tracking-category CSV "
             "(one row per account/tracking option) for a period, with a per-segment income/cost/net "
             "reconciliation against Xero's own P&L. Replaces the CDP/browser P&L export. Uses the "
             "official Accounting Reports API (trackingCategoryID); requires accounting.reports.profitandloss.read."
@@ -440,7 +427,6 @@ TOOLS: list[dict[str, Any]] = [
                 "from_date": {"type": "string", "description": "Period start YYYY-MM-DD"},
                 "to_date": {"type": "string", "description": "Period end YYYY-MM-DD"},
                 "tracking_category_id": {"type": "string", "description": "Tracking category UUID to split columns by"},
-                "out_path": {"type": "string", "description": "Absolute output CSV path"},
                 "tracking_option_id": {"type": "string", "description": "Optional single tracking option to restrict to"},
                 "segment_map": {"type": "object", "description": 'Optional rename map, e.g. {"Woodside":"Woodside Surgery"}'},
                 "untracked_label": {"type": "string", "description": "Label for the untracked column (default: Unassigned)"},
@@ -450,14 +436,14 @@ TOOLS: list[dict[str, Any]] = [
                 "reconcile_tolerance": {"type": "number", "default": 0.02},
                 "allow_reconcile_mismatch": {"type": "boolean", "default": False},
             },
-            required=["from_date", "to_date", "tracking_category_id", "out_path"],
+            required=["from_date", "to_date", "tracking_category_id"],
         ),
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
     },
     {
         "name": "xero_export_account_transactions",
         "description": (
-            "Read-only, file-producing: write normalized account-transaction rows for a period from the "
+            "Read-only. Return content_csv inline (4 MiB limit) for normalized account-transaction rows for a period from the "
             "Xero general-ledger /Journals endpoint, signed by P&L direction (revenue positive, costs "
             "negative). This is the reconciling, non-CDP source for Account Transactions. "
             "Requires the accounting.journals.read scope, which is ONLY available on Xero connections "
@@ -470,7 +456,6 @@ TOOLS: list[dict[str, Any]] = [
             {
                 "from_date": {"type": "string", "description": "Period start YYYY-MM-DD"},
                 "to_date": {"type": "string", "description": "Period end YYYY-MM-DD"},
-                "out_path": {"type": "string", "description": "Absolute output CSV path"},
                 "tracking_category_id": {"type": "string", "description": "Tracking category UUID whose option becomes tracking_category"},
                 "account_ids": {"type": "array", "items": {"type": "string"}, "description": "Restrict to these account UUIDs"},
                 "segment_map": {"type": "object", "description": 'Optional rename map, e.g. {"Woodside":"Woodside Surgery"}'},
@@ -480,14 +465,14 @@ TOOLS: list[dict[str, Any]] = [
                 "exported_at": {"type": "string"},
                 "all_accounts": {"type": "boolean", "default": False, "description": "Include balance-sheet accounts too (default: P&L only)"},
             },
-            required=["from_date", "to_date", "out_path"],
+            required=["from_date", "to_date"],
         ),
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
     },
     {
         "name": "xero_export_payments",
         "description": (
-            "Read-only, file-producing: write normalized payment rows from the Xero /Payments endpoint "
+            "Read-only. Return content_csv inline (4 MiB limit) for normalized payment rows from the Xero /Payments endpoint "
             "(amount positive; source_type ACCREC = cash in, ACCPAY = cash out). This is the payment-timing "
             "source for 30-day cash collection. DELETED payments are excluded by default. from_date/to_date "
             "are optional — omit both to export all payments. Uses accounting.banktransactions/payments read "
@@ -496,7 +481,6 @@ TOOLS: list[dict[str, Any]] = [
         ),
         "inputSchema": object_schema(
             {
-                "out_path": {"type": "string", "description": "Absolute output CSV path"},
                 "from_date": {"type": "string", "description": "Optional period start YYYY-MM-DD (omit for all)"},
                 "to_date": {"type": "string", "description": "Optional period end YYYY-MM-DD (omit for all)"},
                 "source_report": {"type": "string"},
@@ -504,47 +488,42 @@ TOOLS: list[dict[str, Any]] = [
                 "exported_at": {"type": "string"},
                 "include_deleted": {"type": "boolean", "default": False, "description": "Include DELETED payments (default: live only)"},
             },
-            required=["out_path"],
         ),
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
     },
     {
         "name": "xero_export_aged_receivables",
         "description": (
-            "Read-only, file-producing: write outstanding receivables aged at a date, built from "
+            "Read-only. Return content_csv inline (4 MiB limit) for outstanding receivables aged at a date, built from "
             "/Invoices (Type=ACCREC, AUTHORISED, AmountDue>0). The full amount_due lands in the single "
             "aged bucket (current / one_month / two_months / three_months_or_more) matching days overdue. "
             "tracking_category is blank by design (invoice tracking is line-level). Granular-safe scope."
         ),
         "inputSchema": object_schema(
             {
-                "out_path": {"type": "string", "description": "Absolute output CSV path"},
                 "as_at_date": {"type": "string", "description": "Aging reference date YYYY-MM-DD (default: today)"},
                 "source_report": {"type": "string"},
                 "note": {"type": "string"},
                 "exported_at": {"type": "string"},
             },
-            required=["out_path"],
         ),
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
     },
     {
         "name": "xero_export_aged_payables",
         "description": (
-            "Read-only, file-producing: write outstanding payables aged at a date, built from "
+            "Read-only. Return content_csv inline (4 MiB limit) for outstanding payables aged at a date, built from "
             "/Invoices (Type=ACCPAY, AUTHORISED, AmountDue>0). The full amount_due lands in the single "
             "aged bucket (current / one_month / two_months / three_months_or_more) matching days overdue. "
             "tracking_category is blank by design (bill tracking is line-level). Granular-safe scope."
         ),
         "inputSchema": object_schema(
             {
-                "out_path": {"type": "string", "description": "Absolute output CSV path"},
                 "as_at_date": {"type": "string", "description": "Aging reference date YYYY-MM-DD (default: today)"},
                 "source_report": {"type": "string"},
                 "note": {"type": "string"},
                 "exported_at": {"type": "string"},
             },
-            required=["out_path"],
         ),
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
     },
@@ -645,22 +624,47 @@ def xero_reconcile_base(args: argparse.Namespace | None = None) -> list[str]:
     return [str(Path(path).expanduser().resolve() if path else XERO_RECONCILE)]
 
 
+TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
+MAX_INLINE_BYTES = 4 * 1024 * 1024
+
+
+def validate_argument(key: str, value: Any, spec: dict[str, Any]) -> None:
+    # Validate direct calls too. Values passed to argparse must not become flags.
+    kind = spec["type"]
+    if "enum" in spec and value not in spec["enum"]:
+        raise XeroPluginMcpError(f"Invalid {key}.")
+    if kind == "array" and isinstance(value, list):
+        for item in value:
+            validate_argument(key, item, spec["items"])
+        return
+    if kind == "string" and isinstance(value, str) and not value.startswith("-"):
+        return
+    if kind == "boolean" and isinstance(value, bool):
+        return
+    if kind == "integer" and type(value) is int and spec.get("minimum", value) <= value <= spec.get("maximum", value):
+        return
+    if kind == "number" and type(value) in (int, float):
+        return
+    if kind == "object" and isinstance(value, dict):
+        return
+    if isinstance(kind, list) and isinstance(value, (dict, list)):
+        return
+    raise XeroPluginMcpError(f"Invalid {key}.")
+
+
 def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: argparse.Namespace | None = None) -> list[str]:
     original = PREVIEWS.get(name, name)
+    schema = TOOL_SCHEMAS.get(original)
+    if schema is None:
+        raise XeroPluginMcpError(f"Unknown tool: {name}")
+    properties = schema["properties"]
+    if set(arguments) - properties.keys() or set(schema["required"]) - arguments.keys():
+        raise XeroPluginMcpError("Unsupported or missing workflow arguments. Output paths are CLI-only.")
+    for key, value in arguments.items():
+        validate_argument(key, value, properties[key])
     if original in WRITE_TOOLS:
-        properties = WRITE_TOOLS[original]["inputSchema"]["properties"]
-        if set(arguments) - properties.keys():
-            raise XeroPluginMcpError("Unsupported workflow arguments.")
         if name in PREVIEWS and {"apply", "preflight_report"} & arguments.keys():
             raise XeroPluginMcpError("Preview tools cannot apply changes.")
-        for key, value in arguments.items():
-            spec = properties[key]
-            if "enum" in spec and value not in spec["enum"]:
-                raise XeroPluginMcpError(f"Invalid {key}.")
-            if spec["type"] == "string" and (not isinstance(value, str) or value.startswith("-")):
-                raise XeroPluginMcpError(f"Invalid {key}.")
-        if not isinstance(arguments.get("apply", False), bool):
-            raise XeroPluginMcpError("apply must be a boolean.")
         if arguments.get("apply") and not arguments.get("preflight_report", "").strip():
             raise XeroPluginMcpError("Apply requires a preflight report.")
         name = original
@@ -703,14 +707,12 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
                 command.extend(["--pattern", str(pattern)])
             add_optional(command, "--source", arguments.get("source"))
             add_optional(command, "--note", arguments.get("note"))
-        add_optional(command, "--rules", arguments.get("rules"))
         return [item for item in command if item != ""]
 
     if name == "xero_snapshots":
         action = arguments["action"]
         if action == "list":
             command = xero_cli_base(args) + ["snapshots", "list"]
-            add_optional(command, "--snapshots", arguments.get("snapshots"))
             return command
         if action != "fetch":
             raise XeroPluginMcpError(f"Unsupported snapshots action: {action}")
@@ -718,14 +720,11 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
             raise XeroPluginMcpError("xero_snapshots fetch requires kind.")
         command = xero_cli_base(args) + ["snapshots", "fetch", str(arguments["kind"])]
         add_optional(command, "--where", arguments.get("where"))
-        add_optional(command, "--snapshots", arguments.get("snapshots"))
         return command
 
     if name == "xero_audit_dry_run":
         candidates = write_json_temp(temp, "candidates.json", arguments["candidates"])
         command = xero_cli_base(args) + ["audit", "dry-run", "--candidates", str(candidates)]
-        add_optional(command, "--rules", arguments.get("rules"))
-        add_optional(command, "--snapshots", arguments.get("snapshots"))
         add_optional(command, "--max-batch-size", arguments.get("max_batch_size"))
         return command
 
@@ -744,8 +743,8 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         if action == "list":
             command = xero_cli_base(args) + ["evidence", "attachments", "list", str(kind), str(object_id)]
         elif action == "download":
-            if not arguments.get("filename") or not arguments.get("out_path"):
-                raise XeroPluginMcpError("xero_evidence_attachments download requires filename and out_path.")
+            if not arguments.get("filename"):
+                raise XeroPluginMcpError("xero_evidence_attachments download requires filename.")
             command = xero_cli_base(args) + [
                 "evidence",
                 "attachments",
@@ -754,7 +753,7 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
                 str(object_id),
                 str(arguments["filename"]),
                 "--out",
-                str(arguments["out_path"]),
+                str(temp / "attachment"),
             ]
         else:
             raise XeroPluginMcpError("xero_evidence_attachments action must be list or download.")
@@ -764,7 +763,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         command = xero_cli_base(args) + ["evidence", "audit"]
         kinds = arguments.get("kinds") or ["bill"]
         command.extend(["--kinds", *[str(kind) for kind in kinds]])
-        add_optional(command, "--out", arguments.get("out_path"))
         return command
 
     if name == "xero_bills_inbox":
@@ -782,11 +780,10 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         if not invoice_id:
             raise XeroPluginMcpError("xero_bills_review requires invoice_id.")
         command = xero_cli_base(args) + ["bills", "review", "--invoice-id", str(invoice_id)]
-        add_optional(command, "--out-dir", arguments.get("out_dir"))
+        command.extend(["--out-dir", str(temp / "review")])
         if arguments.get("no_download"):
             command.append("--no-download")
         add_optional(command, "--max-pages", arguments.get("max_pages"))
-        add_optional(command, "--rules", arguments.get("rules"))
         return command
 
     if name == "xero_bills_learn":
@@ -805,7 +802,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         add_optional(command, "--tax-type", arguments.get("tax_type"))
         add_optional(command, "--contact-name", arguments.get("contact_name"))
         add_optional(command, "--note", arguments.get("note"))
-        add_optional(command, "--rules", arguments.get("rules"))
         return command
 
     if name == "xero_documents_create":
@@ -815,7 +811,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
             command.append("--apply")
         add_optional(command, "--preflight-report", arguments.get("preflight_report"))
         add_optional(command, "--actor", arguments.get("actor"))
-        add_optional(command, "--audit-dir", arguments.get("audit_dir"))
         return command
 
     if name == "xero_documents_update":
@@ -829,7 +824,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
             command.append("--apply")
         add_optional(command, "--preflight-report", arguments.get("preflight_report"))
         add_optional(command, "--actor", arguments.get("actor"))
-        add_optional(command, "--audit-dir", arguments.get("audit_dir"))
         return command
 
     if name == "xero_documents_action":
@@ -839,7 +833,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
             command.append("--apply")
         add_optional(command, "--preflight-report", arguments.get("preflight_report"))
         add_optional(command, "--actor", arguments.get("actor"))
-        add_optional(command, "--audit-dir", arguments.get("audit_dir"))
         return command
 
     if name == "xero_reference_upsert":
@@ -850,7 +843,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
             command.append("--apply")
         add_optional(command, "--preflight-report", arguments.get("preflight_report"))
         add_optional(command, "--actor", arguments.get("actor"))
-        add_optional(command, "--audit-dir", arguments.get("audit_dir"))
         return command
 
     if name == "xero_prework_create":
@@ -860,7 +852,6 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
             command.append("--apply")
         add_optional(command, "--preflight-report", arguments.get("preflight_report"))
         add_optional(command, "--actor", arguments.get("actor"))
-        add_optional(command, "--audit-dir", arguments.get("audit_dir"))
         return command
 
     if name == "xero_payroll_pay_runs":
@@ -911,7 +902,7 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         return command
 
     if name == "xero_export_pnl_tracking":
-        for required_key in ("from_date", "to_date", "tracking_category_id", "out_path"):
+        for required_key in ("from_date", "to_date", "tracking_category_id"):
             if not arguments.get(required_key):
                 raise XeroPluginMcpError(f"xero_export_pnl_tracking requires {required_key}.")
         command = xero_cli_base(args) + [
@@ -924,7 +915,7 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
             "--tracking-category-id",
             str(arguments["tracking_category_id"]),
             "--out",
-            str(arguments["out_path"]),
+            str(temp / "export.csv"),
         ]
         add_optional(command, "--tracking-option-id", arguments.get("tracking_option_id"))
         if arguments.get("segment_map") is not None:
@@ -939,7 +930,7 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         return command
 
     if name == "xero_export_account_transactions":
-        for required_key in ("from_date", "to_date", "out_path"):
+        for required_key in ("from_date", "to_date"):
             if not arguments.get(required_key):
                 raise XeroPluginMcpError(f"xero_export_account_transactions requires {required_key}.")
         command = xero_cli_base(args) + [
@@ -950,7 +941,7 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
             "--to-date",
             str(arguments["to_date"]),
             "--out",
-            str(arguments["out_path"]),
+            str(temp / "export.csv"),
         ]
         add_optional(command, "--tracking-category-id", arguments.get("tracking_category_id"))
         for account_id in arguments.get("account_ids") or []:
@@ -966,13 +957,11 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         return command
 
     if name == "xero_export_payments":
-        if not arguments.get("out_path"):
-            raise XeroPluginMcpError("xero_export_payments requires out_path.")
         command = xero_cli_base(args) + [
             "payments",
             "export",
             "--out",
-            str(arguments["out_path"]),
+            str(temp / "export.csv"),
         ]
         add_optional(command, "--from-date", arguments.get("from_date"))
         add_optional(command, "--to-date", arguments.get("to_date"))
@@ -984,10 +973,8 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
         return command
 
     if name in ("xero_export_aged_receivables", "xero_export_aged_payables"):
-        if not arguments.get("out_path"):
-            raise XeroPluginMcpError(f"{name} requires out_path.")
         noun = "receivables" if name.endswith("receivables") else "payables"
-        command = xero_cli_base(args) + [noun, "export", "--out", str(arguments["out_path"])]
+        command = xero_cli_base(args) + [noun, "export", "--out", str(temp / "export.csv")]
         add_optional(command, "--as-at-date", arguments.get("as_at_date"))
         add_optional(command, "--source-report", arguments.get("source_report"))
         add_optional(command, "--note", arguments.get("note"))
@@ -1018,11 +1005,53 @@ def build_cli_command(name: str, arguments: dict[str, Any], temp: Path, args: ar
     raise XeroPluginMcpError(f"Unknown tool: {name}")
 
 
+def inline_result(name: str, arguments: dict[str, Any], result: dict[str, Any], temp: Path) -> None:
+    """Only consume fixed outputs from this call's private directory."""
+    result.pop("command", None)
+    report = result.get("stdout_json")
+    if isinstance(report, dict):
+        report.pop("out", None)
+        report.pop("out_dir", None)
+    if not result["ok"]:
+        return
+    if not isinstance(report, dict):
+        raise XeroPluginMcpError("Missing Xero output metadata.")
+    if name == "xero_evidence_audit":
+        limit = arguments.get("max_records", 200)
+        report.update(max_records=limit, truncated=False)
+        for key in ("missing_current", "missing_frozen"):
+            records = report.get(key, [])
+            report[key + "_count"] = len(records)
+            report[key] = records[:limit]
+            report["truncated"] |= len(records) > limit
+    elif name == "xero_bills_review":
+        report.pop("rules", None)
+        for item in report.get("attachments", []):
+            item.pop("path", None)
+            item.pop("page_images", None)
+    elif name.startswith("xero_export_") or arguments.get("action") == "download":
+        csv = name.startswith("xero_export_")
+        target = temp / ("export.csv" if csv else "attachment")
+        if target.is_symlink() or not target.is_file():
+            raise XeroPluginMcpError("Missing private Xero output.")
+        with target.open("rb") as stream:
+            data = stream.read(MAX_INLINE_BYTES + 1)
+        if len(data) > MAX_INLINE_BYTES:
+            raise XeroPluginMcpError("Output exceeds the 4 MiB inline limit. Narrow the export or ask an operator to use the CLI.")
+        report["byte_count"] = len(data)
+        if csv:
+            report["content_csv"] = data.decode("utf-8")
+        else:
+            report["content_base64"] = base64.b64encode(data).decode("ascii")
+
+
 def call_tool(name: str, arguments: dict[str, Any], args: argparse.Namespace | None = None) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="xero-workflows-mcp-") as temp_dir:
         temp = Path(temp_dir)
         command = build_cli_command(name, arguments, temp, args)
         result = run_command(command)
+        if name.startswith(("xero_export_", "xero_evidence_")) or name == "xero_bills_review":
+            inline_result(name, arguments, result, temp)
     return {
         "content": [{"type": "text", "text": json.dumps(result, indent=2, sort_keys=False)}],
         "isError": not result["ok"],
