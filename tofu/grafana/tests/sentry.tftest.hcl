@@ -39,6 +39,11 @@ run "sentry_gate_on_reads_the_console_project" {
   }
 
   assert {
+    condition     = grafana_cloud_plugin_installation.sentry[0].version == "2.2.13"
+    error_message = "The default must match the verified Grafana Cloud installation to avoid replacing Sentry."
+  }
+
+  assert {
     condition     = jsondecode(grafana_data_source.sentry[0].json_data_encoded).orgSlug == "arcforgelabs"
     error_message = "The data source reads the arcforgelabs organisation."
   }
