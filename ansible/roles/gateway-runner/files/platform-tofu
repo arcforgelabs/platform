@@ -3482,12 +3482,6 @@ PYTHON
 
 reef_build_readback() {
   local phase="$1" plan="$2" events="$3"
-  # Old host evidence is read only. Its file is never the apply input.
-  tofu plan -refresh-only -json -input=false '-target=module.team_cloud["cw42km"].vultr_block_storage.worktrees' \
-    -out="$tmp/reef-observation" >"$tmp/reef-reads" 2>"$tmp/reef-reads.log" ||
-    { echo "Reef original read unavailable" >&2; return 1; }
-  tofu show -no-color -plan="$tmp/reef-observation" >"$tmp/reef-observed" 2>"$tmp/reef-display.log" ||
-    { echo "Reef original display unavailable" >&2; return 1; }
   if tofu show -json -plan="$plan" >"$tmp/reef.json" 2>"$tmp/reef-show.log"; then
     reef_view_kind=json
   else
@@ -3512,10 +3506,8 @@ try:
     initial, old_fingerprint = guard["state_fingerprint"](folder / "reef-original")
     if phase == "before" and old_fingerprint != fingerprint:
         sys.exit("Reef state changed while planning")
-    guard["check_encrypted_plan"]((folder / "reef-observation").read_bytes())
     rules = runpy.run_path(owner)
-    with (folder / "reef-reads").open() as stream:
-        original = rules["reef_original"](map(json.loads, stream), (folder / "reef-observed").read_text(), initial, state)
+    original = rules["reef_original"](initial, state)
     if view == "json":
         data = json.loads((folder / "reef.json").read_bytes())
         result = rules["reef_handoff" if phase == "after" else "reef_stage_plan"](data, original=original)
