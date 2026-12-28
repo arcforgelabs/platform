@@ -2322,7 +2322,24 @@ def compare_trees(tool, root, source, key):
                 else:
                     require(path.is_file())
                     if tool["sqlite_file"](path):
-                        result[rel] = ("sqlite", tool["sqlite_contents"](path))
+                        # mode=ro can still create -shm and -wal beside a live database.
+                        # Read bytes only, compare logical contents in private scratch.
+                        def snapshot(files):
+                            return [(s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+                                    for s in (file.lstat() for file in files)]
+                        wal = path.with_name(path.name + "-wal")
+                        files = [path, wal] if not missing(wal) else [path]
+                        require(all(stat.S_ISREG(file.lstat().st_mode) for file in files))
+                        with tempfile.TemporaryDirectory(prefix=".openclaw-compare-", dir=home) as tmp:
+                            before = snapshot(files)
+                            for file in files:
+                                with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW), "rb") as src:
+                                    with (Path(tmp) / file.name).open("xb") as dest:
+                                        shutil.copyfileobj(src, dest)
+                            if before != snapshot(files) or (wal in files) != (not missing(wal)):
+                                result[rel] = ("sqlite", object())
+                            else:
+                                result[rel] = ("sqlite", tool["sqlite_contents"](Path(tmp) / path.name))
                     else:
                         with path.open("rb") as stream:
                             result[rel] = ("file", hashlib.file_digest(stream, "sha256").digest())
@@ -2472,7 +2489,7 @@ def reef_preserve_online(pair, run_env, dest, *, check=False, compare=False):
                                         input_data=REEF_ONLINE.encode(), limit=16384 if compare else 256)
         if compare:
             action = "compare" if slot == "old" else "check"
-            if slot == "old" and code == 0 and output.endswith(b"ok\n"):
+            if slot == "old" and code == 0 and output.splitlines()[-1:] == [b"ok"]:
                 for row in output.splitlines()[:-1]:
                     if not re.fullmatch(rb"(missing|extra|changed) (workspace|agents|sessions|extensions|credentials|"
                                         rb"config|cache|logs|cron|devices|plugins|metadata|other) "
