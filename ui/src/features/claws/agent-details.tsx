@@ -1,4 +1,5 @@
-import { Server, X, ExternalLink } from 'lucide-react'
+import { useState } from 'react'
+import { Check, Copy, Server, X, ExternalLink } from 'lucide-react'
 import { agentNotice } from '@/lib/agent-status'
 import { type Claw } from '@/lib/api'
 import { useBackups } from '@/lib/console-api'
@@ -15,6 +16,69 @@ import { AgentKind, AgentStatus, CopyAgentUrl } from './agent-card-metadata'
 import { states, archiveLabel } from './agent-labels'
 import { BackupStatus, StatusIcon } from './claw-card'
 import type { Agent } from './index'
+
+const help =
+  'Remote access is on, but the Console can’t reach this agent. Check that its computer is online and OpenClaw is running.'
+
+function CopyErrorDetails({ lastSeen }: { lastSeen: number | null }) {
+  const [result, setResult] = useState<'copied' | 'failed'>()
+  // Only include known diagnostic fields. The gateway record can contain keys.
+  const details = [
+    'Arc Forge Console — Local agent — Remote unavailable',
+    help,
+    lastSeen == null
+      ? 'No check-in recorded.'
+      : 'Last check-in (UTC) ' + new Date(lastSeen).toISOString(),
+  ].join('\n')
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(details)
+      setResult('copied')
+    } catch {
+      setResult('failed')
+    }
+  }
+
+  return (
+    <>
+      <div className='flex items-center gap-2'>
+        <AgentStatus {...states.unavailable} />
+        {states.unavailable.label}
+        <Button
+          type='button'
+          size='icon'
+          variant='ghost'
+          className='ms-auto shrink-0'
+          title='Copy error details'
+          aria-label='Copy error details'
+          onClick={copy}
+        >
+          {result === 'copied' ? <Check className='text-ok' /> : <Copy />}
+        </Button>
+      </div>
+      <div className='space-y-2 ps-10 pb-2 text-sm text-muted-foreground'>
+        <p>{help}</p>
+        <div role='status' className='empty:hidden'>
+          {result === 'copied' && 'Error details copied'}
+          {result === 'failed' && (
+            <>
+              <p>Copy the details below by hand.</p>
+              <textarea
+                readOnly
+                aria-label='Error details'
+                className='mt-1 w-full rounded-md border p-2 text-xs'
+                rows={6}
+                value={details}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
 
 function CloudDetails({ claw }: { claw: Claw }) {
   const backups = useBackups()
@@ -147,10 +211,17 @@ export function AgentDetails({
         <CloudDetails claw={agent.claw} />
       ) : (
         <div className='space-y-1 py-4'>
-          <div className='flex items-center gap-2'>
-            <AgentStatus {...states[agent.status]} />
-            {states[agent.status].label}
-          </div>
+          {agent.status === 'unavailable' ? (
+            <CopyErrorDetails
+              key={agent.id}
+              lastSeen={agent.gateway.remote?.lastSeen ?? null}
+            />
+          ) : (
+            <div className='flex items-center gap-2'>
+              <AgentStatus {...states[agent.status]} />
+              {states[agent.status].label}
+            </div>
+          )}
           <div className='flex items-center gap-2'>
             <AgentKind local />
             Local agent
