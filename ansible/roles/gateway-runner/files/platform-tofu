@@ -3733,7 +3733,7 @@ PY
     preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
   elif [ "$check" = check_rehearsal_token_plan ]; then
-    tofu show -json "$tmp/tfplan" | "$check" || die "rehearsal token plan refused"
+    tofu show -json "$tmp/tfplan" | "$check" || die "rehearsal token plan refused. Hold rotation and check the token owner and target."
   elif [ "$check" = fleet_snapshot ]; then
     tofu show -json "$tmp/tfplan" >"$tmp/fleet.json" || die "cannot inspect fleet plan"
     preflight="$(fleet_snapshot <"$tmp/fleet.json")" || die "fleet snapshot preview refused"
@@ -3775,14 +3775,14 @@ PY
       *) die "unknown ClawRouter Staff plan" ;;
     esac
   elif [ "$check" = check_runner_approval_plan ]; then
-    verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "runner approval plan refused"
+    verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "runner approval plan refused. Hold runner changes and check both scope assignments."
     case "$verified" in
       no-op) echo "Runner approval client and scopes verified. No apply required."; return ;;
       create) echo "Verified the runner approval client and both scope assignments only." ;;
       *) die "unknown runner approval plan" ;;
     esac
   elif [ "$check" = check_keycloak_sure_plan ]; then
-    tofu show -json "$tmp/tfplan" | "$check" "${target[@]}" || die "Sure sign-in plan refused"
+    tofu show -json "$tmp/tfplan" | "$check" "${target[@]}" || die "Sure sign-in plan refused. Hold sign-in changes and check client and scope assignments."
   elif [ "$check" = check_keycloak_production_peer_plan ]; then
     peer_state="$(tofu show -json "$tmp/tfplan" | "$check" initial)" || die "$check refused"
     case "$peer_state" in
@@ -3829,7 +3829,7 @@ for row in json.load(sys.stdin)["resource_changes"]:
         tofu show -json "$tmp/reef-after" 2>/dev/null | reef_stage_check after >"$tmp/reef-binding" || reef_exit=1
     fi
     reef_stage_record end "$sha" "$reef_digest" "$reef_exit" || die "Reef receipt missing; reconcile"
-    [ "$reef_exit" = 0 ] || die "Reef staging incomplete; reconcile without replay"
+    [ "$reef_exit" = 0 ] || die "Reef staging incomplete. Effects unknown. Match both disks and servers to the journal before any retry."
     echo "reef-2779-stage complete. Empty scoped follow-up plan. Original host retained."
     return
   fi

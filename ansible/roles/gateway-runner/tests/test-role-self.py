@@ -948,6 +948,21 @@ class RoleSelfTests(unittest.TestCase):
         config["after_unknown"] = {"tunnel_id": True}
         plan = dict(resource_changes=rows)
         direct.reef_stage_plan(plan)
+        private = "private-provider-text"
+        other = dict(mode="managed", address=private, change=dict(actions=["update"]))
+        for delta, label in (
+                (dict(resource_changes=rows + [other]), "outside the build"),
+                (dict(resource_changes=rows[1:]), "identity conflict"),
+                (dict(errored=True), "Unknown effect"),
+                (dict(output_changes={private: dict(actions=["update"])}), "Output change"),
+                (dict(resource_drift=[dict(other, change=dict(before={private: 1}, after={private: 2}))]),
+                 "Provider refresh differs")):
+            log = io.StringIO()
+            with mock.patch("sys.stderr", log), self.assertRaises(ValueError):
+                direct.reef_stage_plan(dict(plan, **delta))
+            self.assertIn(label, log.getvalue())
+            self.assertIn("Hold this Reef operation", log.getvalue())
+            self.assertNotIn(private, log.getvalue())
         for subject, changes in (
                 (config["after"], dict(tunnel_id="current-tunnel")),
                 (config, dict(after_unknown={})),
