@@ -900,6 +900,33 @@ class RoleSelfTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 direct.link_plan(dict(resource_changes=[row, row]))
 
+    def test_link_refresh_only_same_original_acl(self):
+        direct = rs.load("link_refresh_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        old = dict(id="stable", acl='{"src":["one"],"dst":["two"],}')
+        live = dict(old, acl='// formatted\n{ "dst": ["two"], "src": ["one"] }')
+        change = dict(before=old, after=live, actions=["update"])
+        row = dict(mode="managed", address="tailscale_acl.policy", type="tailscale_acl", change=change)
+        plan = dict(resource_drift=[row])
+        with mock.patch.object(direct, "LINK_BASE", direct.link_policy_digest(old["acl"])):
+            direct.link_refresh(plan, live)
+            self.assertFalse(direct.link_equal({"field": False}, {"field": 0}))
+            for mask in (None, [], {"acl": 0}, {"acl": ""}, {"acl": None}):
+                self.assertTrue(direct.link_unknown({"after_unknown": mask}))
+            for bad in (dict(resource_drift=[row, row]), dict(resource_drift=None)):
+                with self.assertRaises(ValueError):
+                    direct.link_refresh(bad, live)
+            with self.assertRaises(ValueError):
+                direct.link_refresh(plan, old)
+            for delta in (dict(actions=["delete"]), dict(importing={}), dict(after_unknown={"acl": True}),
+                          dict(before=dict(old, id="other")), dict(before=dict(old, field=False)),
+                          dict(before=dict(old, acl='{"src":["other"],"dst":["two"]}'))):
+                with self.assertRaises(ValueError):
+                    direct.link_refresh(dict(resource_drift=[dict(row, change=dict(change, **delta))]), live)
+            for delta in (dict(address="other"), dict(mode="data"), dict(index=0),
+                          dict(deposed="prior"), dict(previous_address="other")):
+                with self.assertRaises(ValueError):
+                    direct.link_refresh(dict(resource_drift=[dict(row, **delta)]), live)
+
     def test_link_order_stays_spent(self):
         direct = rs.load("link_journal_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         for failure in ("start", "end", "verify", None):
