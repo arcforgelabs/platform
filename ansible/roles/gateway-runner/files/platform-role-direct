@@ -3,6 +3,7 @@
 
 import base64
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import ipaddress
 import json
@@ -926,7 +927,16 @@ def reef_view(events, display, state, *, empty, original=None):
         for instance in record["instances"]:
             addr = ".".join(filter(None, (record.get("module"), record["type"], record["name"])))
             if "index_key" in instance:
-                addr += "[" + json.dumps(instance["index_key"]) + "]"
+                # state_fingerprint preserves every number as Decimal. Only
+                # canonicalize count indices, never the underlying state.
+                key = instance["index_key"]
+                if type(key) in (Decimal, int):
+                    if not (0 <= key < 2**63 and key == int(key)):
+                        reef_stop("identity")
+                    key = int(key)
+                elif not isinstance(key, str):
+                    reef_stop("identity")
+                addr += "[" + json.dumps(key) + "]"
             if addr in created or addr in seen or "deposed" in instance or instance.get("status") == "tainted":
                 reef_stop("identity")
             seen.add(addr)
