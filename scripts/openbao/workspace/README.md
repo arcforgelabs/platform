@@ -74,7 +74,7 @@ leader and private review digest before the five-minute order. Deliver the
 packet once to the private input pipe of the approved non-PTY launcher after
 the exact Staff approval. The owner supplies the separate ceremony input.
 Never use a terminal, file, clipboard or shell argument for either line.
-The adapter does not open the kit, launch SSH or grant authority.
+Packet preparation does not open the kit, launch SSH or grant authority.
 
 Keep the returned rollback fingerprint with the installation order digest in
 the private Deploy record. This is a commitment to the accessor and UUID.
@@ -93,7 +93,24 @@ unavailable result leaves the mount on hold. Do not infer login or effective
 permissions from this check. Do not repeat an operation to get evidence.
 
 The Windows owner calls private2847.send_once with the previously confirmed
-release and digest and its own private continuation. Only the fixed Samuel
-launcher and install command are available. The adapter does not implement
-a continuation or grant access to the recovery material. Confirm custody and
-availability before approval. Keep the workstation attended until exit.
+release and digest, the action and its authenticated private continuation.
+The sender selects the matching installed command only after checking the
+sealed order against this action. The default is install. Keep the workstation
+attended until exit. A local timeout cannot confirm a remote stop.
+
+For a separate withdrawal, first stop sign-ins, reconcile issued tokens,
+and verify that the dedicated mount still has no unrelated roles or grants.
+Call withdraw2847.prepare with the original install order (without inputs),
+its digest, the private two-item receipt [installation digest, fingerprint],
+the current independently verified accessor and UUID, original cluster and
+group, and a fresh owner review, leader, release and time window. Never derive
+the current identity from the receipt. Check action withdraw and the exact
+new digest under a separate approval. Pass action="withdraw" to send_once,
+audit2847.checks and audit2847.verified. Expect one deletion at the dedicated
+mount followed by self-revocation and denial. Check absence and Staff access
+independently. Do not pass a client or directory credential for removal.
+
+Both actions require the supervised owner's original private input provider.
+The sender cannot supply or grant this authority. No other job may provide
+a fallback. A missing receipt, unverified provider or failed audit requires
+reconciliation before proceeding.
