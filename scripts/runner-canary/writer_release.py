@@ -47,7 +47,7 @@ def check(grant, digest, operation, compute, now, *, probe="", probe_end=""):
 def _check(grant, digest, operation, compute, now, probe, probe_end,
            releases, logins, qualification, delegation, database, observation):
     if (grant != PILOT or not re.fullmatch("[0-9a-f]{64}", digest)
-            or operation not in ("create", "reconcile", "verify", "remove") or compute not in ("github", "blacksmith")):
+            or operation not in ("create", "reconcile", "verify", "remove") or compute != "github"):
         raise ValueError("Unexpected pilot request")
     if operation == "remove" and (compute != "github" or len(releases) != 1
             or not isinstance(observation, str)

@@ -11,8 +11,8 @@ on:
       compute:
         description: Compute for the writer canary checks
         type: choice
-        options: [github, blacksmith, both]
-        default: github
+        options: [auto, github, blacksmith, boat, both]
+        default: auto
 
 permissions: {}
 
@@ -22,13 +22,33 @@ jobs:
       github.repository == 'arcforgelabs/platform' &&
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
        github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+       github.event.pull_request.head.repo.full_name == github.repository) &&
+      ((github.event_name == 'pull_request' || inputs.compute == 'auto') &&
+        (vars.PLATFORM_CI_RUNNER == 'blacksmith' || vars.RUNNER_CANARY_GITHUB_BUDGET == 'available' ||
+         vars.RUNNER_CANARY_FALLBACK == 'blacksmith' || vars.RUNNER_CANARY_FALLBACK == 'boat') ||
+       inputs.compute == 'github' && vars.RUNNER_CANARY_GITHUB_BUDGET == 'available' ||
+       inputs.compute == 'boat' && vars.RUNNER_CANARY_FALLBACK == 'boat' ||
+       (inputs.compute == 'blacksmith' || inputs.compute == 'both' && vars.RUNNER_CANARY_GITHUB_BUDGET == 'available') &&
+        (vars.PLATFORM_CI_RUNNER == 'blacksmith' || vars.RUNNER_CANARY_FALLBACK == 'blacksmith'))
+    # Resolve before allocating a runner. Never interpolate arbitrary labels.
     strategy:
       fail-fast: false
       matrix:
-        compute: ${{ fromJSON(inputs.compute == 'both' && '["github","blacksmith"]' || inputs.compute == 'blacksmith' && '["blacksmith"]' || '["github"]') }}
+        compute: >-
+          ${{ fromJSON(
+            inputs.compute == 'both' && '["github","blacksmith"]' ||
+            inputs.compute == 'boat' && '["boat"]' ||
+            inputs.compute == 'blacksmith' && '["blacksmith"]' ||
+            inputs.compute == 'github' && '["github"]' ||
+              (vars.PLATFORM_CI_RUNNER == 'blacksmith' && '["blacksmith"]' ||
+               vars.RUNNER_CANARY_GITHUB_BUDGET == 'available' && '["github"]' ||
+               vars.RUNNER_CANARY_FALLBACK == 'blacksmith' && '["blacksmith"]' ||
+               vars.RUNNER_CANARY_FALLBACK == 'boat' && '["boat"]') ||
+            '[]') }}
     name: Qualify ${{ matrix.compute }}
-    runs-on: ${{ matrix.compute == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-24.04' }}
+    runs-on: >-
+      ${{ matrix.compute == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          matrix.compute == 'boat' && 'boat-small' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -38,15 +58,4 @@ jobs:
           persist-credentials: false
       - name: Check the writer and its receipt boundary
         working-directory: scripts/runner-canary
-        run: |
-          python3 -B test-runner-client.py
-          python3 -B test-writer.py
-          python3 -B test-reply-drop.py
-          python3 -B test-staff-approval.py
-          python3 -B test-service.py
-          python3 -B test-github-plan.py
-          python3 -B test-first-install.py
-          python3 -B test-github-writer.py
-          python3 -B test-verify-job.py
-          python3 -B test-github-writer-dispatch.py
-          python3 -B test-hosted-admission.py
+        run: bash qualify.sh

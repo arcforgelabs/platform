@@ -16,10 +16,11 @@ on:
         required: false
         type: string
       compute:
-        description: Compute for this plan access run
+        description: Exact approved compute (currently github only)
+        required: true
         type: choice
-        options: [github, blacksmith]
-        default: github
+        options: [select, github]
+        default: select
 
 permissions: {}
 
@@ -29,9 +30,10 @@ jobs:
       github.repository == 'arcforgelabs/platform' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       inputs.verify_target == '' && inputs.plan_sha256 != '' &&
+      inputs.compute == 'github' && vars.RUNNER_CANARY_GITHUB_BUDGET == 'available' &&
       vars.RUNNER_CANARY_PLAN_ACCESS == 'enabled'
     environment: runner-canary-production
-    runs-on: ${{ inputs.compute == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -59,9 +61,10 @@ jobs:
     if: >-
       github.repository == 'arcforgelabs/platform' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
-      github.event_name == 'workflow_dispatch' && inputs.compute == 'github' &&
+      github.event_name == 'workflow_dispatch' &&
       inputs.verify_target != '' && inputs.plan_sha256 == '' &&
       inputs.grant == 'a12170db-2a1a-414b-8b88-96a48d72b2c1' &&
+      inputs.compute == 'github' && vars.RUNNER_CANARY_GITHUB_BUDGET == 'available' &&
       vars.RUNNER_CANARY_POLICY_READBACK == 'enabled'
     environment: runner-canary-production
     runs-on: ubuntu-24.04
