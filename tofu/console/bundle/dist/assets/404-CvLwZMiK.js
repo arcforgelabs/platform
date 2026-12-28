@@ -1,1 +1,0 @@
-import{g as _}from"./index-Dx_eF3Rj.js";var $=_;export{$ as component};

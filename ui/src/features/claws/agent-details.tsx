@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Copy, Server, X, ExternalLink } from 'lucide-react'
 import { agentNotice } from '@/lib/agent-status'
 import { type Claw } from '@/lib/api'
@@ -17,15 +17,17 @@ import { states, archiveLabel } from './agent-labels'
 import { BackupStatus, StatusIcon } from './claw-card'
 import type { Agent } from './index'
 
-const help =
-  'Remote access is on, but the Console can’t reach this agent. Check that its computer is online and OpenClaw is running.'
-
 function CopyErrorDetails({ lastSeen }: { lastSeen: number | null }) {
   const [result, setResult] = useState<'copied' | 'failed'>()
+  useEffect(() => {
+    if (result !== 'copied') return
+    const timer = window.setTimeout(() => setResult(undefined), 1500)
+    return () => window.clearTimeout(timer)
+  }, [result])
   // Only include known diagnostic fields. The gateway record can contain keys.
   const details = [
     'Arc Forge Console — Local agent — Remote unavailable',
-    help,
+    'Remote access is on, but the Console can’t reach this agent. Check that its computer is online and OpenClaw is running.',
     lastSeen == null
       ? 'No check-in recorded.'
       : 'Last check-in (UTC) ' + new Date(lastSeen).toISOString(),
@@ -49,7 +51,7 @@ function CopyErrorDetails({ lastSeen }: { lastSeen: number | null }) {
           type='button'
           size='icon'
           variant='ghost'
-          className='ms-auto shrink-0'
+          className='ms-auto size-8 shrink-0 text-muted-foreground any-pointer-coarse:size-11'
           title='Copy error details'
           aria-label='Copy error details'
           onClick={copy}
@@ -57,25 +59,23 @@ function CopyErrorDetails({ lastSeen }: { lastSeen: number | null }) {
           {result === 'copied' ? <Check className='text-ok' /> : <Copy />}
         </Button>
       </div>
-      <div className='space-y-2 ps-10 pb-2 text-sm text-muted-foreground'>
-        <p>{help}</p>
-        <div role='status' className='empty:hidden'>
-          {result === 'copied' && 'Error details copied'}
-          {result === 'failed' && (
-            <>
-              <p>Copy the details below by hand.</p>
-              <textarea
-                readOnly
-                aria-label='Error details'
-                className='mt-1 w-full rounded-md border p-2 text-xs'
-                rows={6}
-                value={details}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-            </>
-          )}
+      <span role='status' className='sr-only'>
+        {result === 'copied' && 'Error details copied'}
+        {result === 'failed' && 'Copy failed. Select the error details below.'}
+      </span>
+      {result === 'failed' && (
+        <div className='ps-10 pb-2 text-sm text-muted-foreground'>
+          <p>Copy the details below by hand.</p>
+          <textarea
+            readOnly
+            aria-label='Error details'
+            className='mt-1 w-full rounded-md border p-2 text-xs'
+            rows={6}
+            value={details}
+            onFocus={(event) => event.currentTarget.select()}
+          />
         </div>
-      </div>
+      )}
     </>
   )
 }

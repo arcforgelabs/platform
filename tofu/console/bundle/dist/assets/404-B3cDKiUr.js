@@ -1,0 +1,1 @@
+import{g as _}from"./index-kzCf9Ymj.js";var $=_;export{$ as component};
