@@ -36,7 +36,7 @@ official reads only. Use the separate local workflows for mutations.
 
 Run `extensions/xero/connector/mcp/xero-mcp-local surface` after preparing the MCP cache
 to inventory the official tool names and verify this map. As of the current
-`@xeroapi/xero-mcp-server@0.0.17` cache, the official MCP covers contacts,
+`@xeroapi/xero-mcp-server@0.0.18` cache, the official MCP covers contacts,
 items, tax rates, accounts, tracking categories, invoices/bills, quotes, credit
 notes, payments, bank transactions, manual journals, and core reports. Local
 plugin companion tools, exposed by both CLI and the `xero-workflows` MCP

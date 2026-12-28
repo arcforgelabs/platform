@@ -95,7 +95,17 @@ class Artifact(unittest.TestCase):
         self.run_mode('verify', plugin=plugin)
         workflow = (ROOT / '.github/workflows/plugin-clawhub-release.yml').read_text()
         self.assertIn('hubspot) source_path=extensions/hubspot ;;', workflow)
-        self.assertIn('["fergus","hubspot","local-browser","model-instructions"]', workflow)
+        self.assertIn('["fergus","hubspot","local-browser","model-instructions","xero"]', workflow)
+
+    def test_xero_release(self):
+        self.pack(name='@arcforgelabs/openclaw-xero', version='2026.12.1')
+        self.run_mode('prepare', plugin='xero')
+        receipt = json.loads((self.root / 'approval.json').read_text())
+        self.assertEqual(receipt['source_path'], 'extensions/xero')
+        self.assertEqual(receipt['artifact'], 'clawpack-xero')
+        self.run_mode('verify', plugin='xero')
+        workflow = (ROOT / '.github/workflows/plugin-clawhub-release.yml').read_text()
+        self.assertIn('xero) source_path=extensions/xero ;;', workflow)
 
     def test_model_instructions_release(self):
         plugin = 'model-instructions'
@@ -381,7 +391,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(
             ' '.join(condition.split()),
             "${{ !cancelled() && needs.release-preflight.result == 'success'"
-            " && !inputs.dry_run && contains(fromJSON('[\"fergus\",\"artifact-review\",\"hubspot\",\"local-browser\",\"model-instructions\"]'), inputs.plugin)"
+            " && !inputs.dry_run && contains(fromJSON('[\"fergus\",\"artifact-review\",\"hubspot\",\"local-browser\",\"model-instructions\",\"xero\"]'), inputs.plugin)"
             " && github.ref == 'refs/heads/main' }}",
         )
         self.assertIn('needs: release-preflight', publish)

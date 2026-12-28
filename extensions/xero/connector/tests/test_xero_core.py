@@ -3577,7 +3577,7 @@ def test_mcp_print_config_supports_harness_shapes() -> None:
             },
         )()
         target = xero_mcp_local.package_dir(root, xero_mcp_local.DEFAULT_VERSION)
-        assert str(target).endswith("xeroapi-xero-mcp-server-0.0.17/package")
+        assert target == root / f"xeroapi-xero-mcp-server-{xero_mcp_local.DEFAULT_VERSION}" / "package"
 
         result = subprocess.run(
             [str(ROOT / "extensions" / "xero" / "connector" / "mcp" / "xero-mcp-local"), "--cache", str(root), "print-config", "--harness", "claude-desktop"],
@@ -5425,6 +5425,39 @@ def _http_error(code: int, headers: dict[str, str]):
     return urllib.error.HTTPError("https://api.xero.com/api.xro/2.0/Journals", code, "rl", msg, None)
 
 
+def test_xero_invoice_types_and_daily_email_limit() -> None:
+    from unittest.mock import patch
+    import urllib.request
+
+    invoices = [{"Type": "ACCREC"}, {"Type": "ACCPAY"}]
+    for wrap in (xero_core.wrap_document_payload, xero_core.wrap_document_update_payload):
+        for kind in ("invoice", "bill"):
+            for payload in (invoices, {"Invoices": invoices}):
+                try:
+                    wrap(kind, payload)
+                except xero_core.XeroCliError as exc:
+                    assert "separate requests" in str(exc)
+                else:
+                    raise AssertionError("Mixed invoice types accepted")
+    assert xero_core.wrap_document_update_payload("bill", {"Status": "DRAFT"}) == {"Invoices": [{"Status": "DRAFT"}]}
+
+    request = urllib.request.Request(xero_core.ACCOUNTING_API_BASE + "/Invoices/sample/Email", method="POST")
+    with (
+        patch.object(xero_core, "acquire_cli_rate_slot"),
+        patch.object(xero_core, "observe_cli_rate_headers"),
+        patch.object(urllib.request, "urlopen", side_effect=_http_error(429, {"X-Rate-Limit-Problem": "invoice-email"})) as send,
+        patch.object(xero_core.time, "sleep") as sleep,
+    ):
+        try:
+            xero_core.http_json(request)
+        except xero_core.XeroCliError as exc:
+            assert "Invoice email delayed" in str(exc)
+        else:
+            raise AssertionError("Email limit reported as success")
+        send.assert_called_once()
+        sleep.assert_not_called()
+
+
 def test_rate_limit_retry_minute_limit_honours_retry_after() -> None:
     exc = _http_error(429, {"X-Rate-Limit-Problem": "minute", "Retry-After": "7"})
     assert xero_core.rate_limit_retry_delay(exc, attempt=0) == 7.0
@@ -5760,6 +5793,7 @@ def test_changes_page_bubbles_other_errors() -> None:
 if __name__ == "__main__":
     test_summarize_document_batch_reports_per_element_outcomes()
     test_summarize_document_batch_dry_run_lists_planned_records()
+    test_xero_invoice_types_and_daily_email_limit()
     test_rate_limit_retry_minute_limit_honours_retry_after()
     test_rate_limit_retry_backs_off_without_retry_after()
     test_rate_limit_retry_daily_limit_never_retries()

@@ -19,7 +19,7 @@ from pathlib import Path
 
 PACKAGE_NAME = "@arcforgelabs/openclaw-xero"
 OFFICIAL_PACKAGE = "@xeroapi/xero-mcp-server"
-OFFICIAL_PACKAGE_VERSION = "0.0.17"
+OFFICIAL_PACKAGE_VERSION = "0.0.18"
 
 RELEASE_VERSION_PATTERN = re.compile(r"^\d{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)(?:-(?:beta\.)?[1-9]\d*)?$")
 

@@ -257,7 +257,7 @@ def patch_client_source(source: str) -> str:
     config: {
         maxConcurrent: Number(process.env.ARC_FORGE_XERO_MAX_CONCURRENT || "4"),
         maxPerMinute: Number(process.env.ARC_FORGE_XERO_MAX_PER_MINUTE || "55"),
-        dayLimit: Number(process.env.ARC_FORGE_XERO_DAY_LIMIT || "5000"),
+        dayLimit: Number(process.env.ARC_FORGE_XERO_DAY_LIMIT || "1000"),
         appMinuteLimit: Number(process.env.ARC_FORGE_XERO_APP_MINUTE_LIMIT || "10000"),
         minuteWindowMs: 60000,
         maxRetrySleepMs: Number(process.env.ARC_FORGE_XERO_MAX_RETRY_SLEEP_MS || "60000"),
