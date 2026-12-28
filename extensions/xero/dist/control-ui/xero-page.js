@@ -70,7 +70,7 @@ function mount(container, { host }) {
   const client = field("Client ID", "text", "Paste the public Client ID");
   client.pattern = "[0-9a-fA-F]{32}";
   client.title = "32 hexadecimal characters";
-  const email = field("Xero sign-in email", "email", "you@company.com");
+  const email = field("Xero sign-in email", "email", "Email used to sign in to Xero");
   add(form, "p", "Use the email that can connect apps for your organisation. It can differ from the app owner’s email. On first setup this becomes the approved login.");
   add(form, "p", "Read settings, invoices, contacts, payments and bank transactions. Offline access keeps you connected.");
   function option(label) {
