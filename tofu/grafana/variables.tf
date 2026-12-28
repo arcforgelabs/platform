@@ -125,8 +125,8 @@ variable "sentry_console_project_id" {
 
 variable "sentry_plugin_version" {
   type        = string
-  description = "grafana-sentry-datasource version from the Grafana catalogue. Keep it equal to the live version: a different value replaces the plugin installation (2.2.12 live on 25 Nov 2026; Grafana Cloud updated it from 2.2.11)."
-  default     = "2.2.12"
+  description = "Keep this equal to the installed grafana-sentry-datasource version. A different version replaces the plugin. Grafana Cloud reported 2.2.13 on 28 Dec 2026."
+  default     = "2.2.13"
 }
 
 variable "sentry_upgrade_line" {
