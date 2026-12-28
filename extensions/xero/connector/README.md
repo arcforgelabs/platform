@@ -162,7 +162,7 @@ entry for created, updated, skipped, or failed outcomes from future write flows.
 `documents create` is the dry-run-first CLI write helper for invoices, bills,
 quotes, and credit notes. It accepts Xero-shaped JSON, adds only safe document
 type defaults for sales invoices and bills, and writes the same redacted apply
-report ledger when `--apply --preflight-report <dry-run-or-audit-report>` is
+report ledger when `--apply --preflight-report <matching-command-preview>` is
 used. Bare `--apply` is rejected unless the operator supplies the explicit
 `--confirm-apply-without-preflight` override.
 `documents update` applies the same guardrail to document lifecycle changes and

@@ -5,8 +5,24 @@ with or endorsed by Xero Limited.
 
 This package bundles the reusable Xero connector and a thin native OpenClaw
 adapter. It supports cashflow, profit and loss, aged receivables/payables,
-tenant checks, and dry-run finance workflows. Writes require an explicit
-preflight/audit report and operator confirmation.
+tenant checks, and dry-run finance workflows. Writes require a matching
+command preview and operator confirmation.
+
+## Upgrading to 2026.12.3
+
+Run a fresh preview with the target organisation connected. Use its complete
+JSON report within 30 minutes on the same connector. Each report works once.
+The connector checks the operation, method, destination and full request,
+including values hidden in the preview. It saves a private digest beside the
+token store. Offline previews, earlier versions and general audit reports
+cannot authorise a write. If a request times out, check Xero before making
+another preview so you do not record a change twice.
+
+Bill review limits PDF input to 32 MiB. The built-in reader allows up to
+4 MiB per stream and 16 MiB across streams. Poppler runs only where
+Python can restrict child process memory and file sizes. On other systems the connector uses its
+built-in text and embedded JPEG reader. Review the original document if
+extraction fails.
 
 ## OAuth setup
 

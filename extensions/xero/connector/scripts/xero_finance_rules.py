@@ -706,7 +706,7 @@ def build_batch_plan(results: list[dict[str, Any]], *, max_batch_size: int = DEF
         "rate_limit_notes": [
             "Apply batches are bounded before mutation; do not dispatch unbounded candidate lists.",
             "Run targeted live checks for each ready candidate or reviewed batch before apply.",
-            "Each apply batch must keep the dry-run/audit report as preflight evidence.",
+            "Each apply batch must keep the command dry-run report as preflight evidence.",
         ],
     }
 

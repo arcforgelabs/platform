@@ -123,6 +123,54 @@ def test_pdf_text_and_embedded_jpeg_extract() -> None:
         assert Path(images["page_images"][0]).read_bytes().startswith(b"\xff\xd8")
 
 
+def test_bounded_pdf_streams() -> None:
+    import zlib
+    from unittest import mock
+
+    assert list(inbox._tj_strings(rb"(A \(B\)) Tj")) == ["A (B)"]
+    try:
+        list(inbox._tj_strings(b"(" + b"A" * (inbox.MAX_LITERAL_BYTES + 1) + b") Tj"))
+    except inbox.BillInboxError:
+        pass
+    else:
+        raise AssertionError("Oversized text literal accepted")
+    value = b"(invoice) Tj"
+    for bits in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
+        writer = zlib.compressobj(wbits=bits)
+        data = writer.compress(value) + writer.flush()
+        assert inbox._maybe_inflate(data, len(value)) == value
+        for limit in (0, len(value) - 1):
+            try:
+                inbox._maybe_inflate(data, limit)
+            except inbox.BillInboxError:
+                pass
+            else:
+                raise AssertionError("Oversized stream accepted")
+    with tempfile.TemporaryDirectory() as folder, mock.patch.object(inbox.shutil, "which", return_value=None):
+        pdf = Path(folder) / "bill.pdf"
+        stream = b"stream\n" + zlib.compress(value) + b"\nendstream\n"
+        pdf.write_bytes(stream)
+        assert inbox._pdf_text(pdf) == ("invoice", "pdf-tj")
+        pdf.write_bytes(stream * 2)
+        for name, size in [("MAX_INFLATED_BYTES", len(value)), ("MAX_PDF_STREAMS", 1),
+                           ("MAX_TEXT_BYTES", 3), ("MAX_PDF_BYTES", len(stream))]:
+            with mock.patch.object(inbox, name, size):
+                try:
+                    inbox._pdf_text(pdf)
+                except inbox.BillInboxError:
+                    pass
+                else:
+                    raise AssertionError(f"Missing PDF bound: {name}")
+
+        jpeg = b"\xff\xd8\xff" + bytes(64) + b"\xff\xd9"
+        pdf.write_bytes(b"stream\n" + jpeg + b"\nendstream")
+        with mock.patch.object(inbox, "MAX_STREAM_BYTES", 32):
+            result = inbox.extract_attachment(pdf, Path(folder) / "scan")
+            assert result["extracted_text"] is None
+            assert "limit" in result["extract_error"]
+            assert Path(result["page_images"][0]).read_bytes() == jpeg
+
+
 def test_image_attachment_is_page_image() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         path = Path(temp_dir) / "receipt.jpg"

@@ -86,7 +86,7 @@ clearing rather than using the browser as the primary accounting engine.
 - Dry-run output is mandatory before applied reconciliation.
 - API pre-work must be rate-governed, deduplicated, and dry-run before any UI
   apply step. Current CLI pre-work commands are dry-run by default and require
-  `--apply --preflight-report <dry-run-or-audit-report>` for mutation, unless an
+  `--apply --preflight-report <matching-command-preview>` for mutation, unless an
   operator deliberately supplies `--confirm-apply-without-preflight`.
 - Current prototype: `extensions/xero/connector/reconciliation/xero-reconcile` provides a
   CDP-gated target inspection command plus a dry-run/preflight artifact and

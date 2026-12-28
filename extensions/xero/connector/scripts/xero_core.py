@@ -3685,85 +3685,92 @@ def summarize_document_batch(kind: str, request_payload: Any, response: Any) -> 
     return summary
 
 
-def mutation_preflight_summary(*, kind: str, endpoint: str, payload: Any | None = None) -> dict[str, Any]:
-    return {
+PREFLIGHT_TTL = 30 * 60
+
+
+def _preflight_dir(args: argparse.Namespace) -> Path:
+    store = token_store_path(getattr(args, "store", None))
+    return store.with_name(store.name + ".preflights")
+
+
+def _preflight_digest(report: dict[str, Any], request: dict[str, Any]) -> str:
+    # Bind the displayed preview AND the exact unredacted request. Only this
+    # digest goes into private connector state. No credentials or invoice data.
+    encoded = json.dumps([report, request], sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def issue_mutation_preflight(args: argparse.Namespace, report: dict[str, Any], **request: Any) -> None:
+    report["endpoint"] = request["endpoint"]
+    report["would_apply"] = False
+    report["preflight"] = {
         "required_for_apply": True,
-        "accepted_reports": ["this dry-run report", "xero audit dry-run report"],
+        "operation": request["operation"],
+        "method": request["method"],
         "apply_flags": ["--preflight-report <path>"],
         "override_flag": "--confirm-apply-without-preflight",
-        "kind": kind,
-        "endpoint": endpoint,
-        "payload_fingerprint": payload_fingerprint(payload) if payload is not None else None,
     }
+    store = TokenStore(token_store_path(getattr(args, "store", None)))
+    try:
+        tenant = resolve_tenant_id(store.load(), getattr(args, "tenant_id", None))
+    except (OSError, XeroCliError):
+        report["message"] = "Offline preview only. Re-run with a pinned Xero organisation before applying."
+        return
+
+    directory = _preflight_dir(args)
+    directory.mkdir(mode=0o700, exist_ok=True)
+    now = utc_seconds()
+    for old in directory.glob("*.pending"):
+        try:
+            if re.fullmatch(r"[a-f0-9]{32}\.pending", old.name) and old.stat().st_mtime < now - PREFLIGHT_TTL:
+                old.unlink()
+        except FileNotFoundError:
+            continue  # Another preview or apply consumed the receipt.
+    nonce = secrets.token_hex(16)
+    report["preflight"].update(tenant_id=tenant, issued_at=now, expires_at=now + PREFLIGHT_TTL, id=nonce)
+    digest = _preflight_digest(report, request)
+    with (directory / f"{nonce}.pending").open("x", encoding="ascii") as out:
+        out.write(digest)
 
 
-def payload_fingerprint(payload: Any) -> str:
-    encoded = json.dumps(redact_payload(payload), sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+def validate_mutation_preflight(args: argparse.Namespace, **request: Any) -> dict[str, Any]:
+    path_arg = getattr(args, "preflight_report", None)
+    if not path_arg:
+        if getattr(args, "confirm_apply_without_preflight", False):
+            return {"ok": True, "source": "operator-override", "warning": "Operator explicitly skipped preflight."}
+        raise XeroCliError("Apply requires --preflight-report from the matching dry-run step.")
 
-
-def validate_mutation_preflight(args: argparse.Namespace, *, kind: str, endpoint: str, payload: Any | None = None) -> dict[str, Any]:
-    preflight_path = getattr(args, "preflight_report", None)
-    override = bool(getattr(args, "confirm_apply_without_preflight", False))
-    if not preflight_path:
-        if override:
-            return {
-                "ok": True,
-                "source": "operator-override",
-                "warning": "Apply continued without a dry-run/audit preflight report because --confirm-apply-without-preflight was supplied.",
-            }
-        raise XeroCliError(
-            "Apply requires --preflight-report from the matching dry-run/audit step. "
-            "Use --confirm-apply-without-preflight only for an explicit operator override."
-        )
-
-    path = Path(preflight_path).expanduser().resolve()
+    path = Path(path_arg).expanduser().resolve()
     report = xero_finance_rules.load_json_file(path)
-    if not isinstance(report, dict):
-        raise XeroCliError(f"Preflight report root must be a JSON object: {path}")
-    if report.get("ok") is False:
-        raise XeroCliError(f"Preflight report is not ok: {path}")
+    if not isinstance(report, dict) or report.get("ok") is not True or report.get("mode") != "dry-run" or (
+        report.get("kind") != request["kind"] or report.get("endpoint") != request["endpoint"]
+        or report.get("would_apply") is not False or not isinstance(report.get("preflight"), dict)
+    ):
+        raise XeroCliError("Preflight requires the exact successful command dry-run. Audit summaries cannot authorize writes.")
+    proof = report["preflight"]
+    nonce = proof.get("id")
+    issued = proof.get("issued_at")
+    if not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{32}", nonce) or (
+        type(issued) is not int or not 0 <= utc_seconds() - issued < PREFLIGHT_TTL
+        or proof.get("expires_at") != issued + PREFLIGHT_TTL or not proof.get("tenant_id")
+    ):
+        raise XeroCliError("Missing or expired preflight. Run a fresh preview for this organisation.")
+    receipt = _preflight_dir(args) / f"{nonce}.pending"
+    try:
+        if receipt.read_text(encoding="ascii") != _preflight_digest(report, request):
+            raise XeroCliError("Preflight report does not match the exact change. Run a fresh preview.")
+        # Only one concurrent caller can consume a given preview, even if
+        # the API later times out and the outcome of the write is unknown.
+        receipt.unlink()
+    except FileNotFoundError as exc:
+        raise XeroCliError("Unknown or already used preflight. Run a fresh preview.") from exc
+    return {"ok": True, "source": "dry-run-report", "path": str(path), "kind": report["kind"],
+            "endpoint": report["endpoint"], "tenant_id": proof["tenant_id"], "id": nonce}
 
-    mode = str(report.get("mode") or "")
-    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
-    dry_run_kind = str(report.get("kind") or "")
-    dry_run_endpoint = str(report.get("endpoint") or "")
-    dry_run_payload = report.get("payload")
-    ready = summary.get("ready")
-    review = int(summary.get("review") or 0) if str(summary.get("review") or "0").isdigit() else 0
-    blocked = int(summary.get("blocked_duplicate") or 0) if str(summary.get("blocked_duplicate") or "0").isdigit() else 0
 
-    if mode == "dry-run":
-        if dry_run_kind and dry_run_kind != kind:
-            raise XeroCliError(f"Preflight report kind mismatch: expected {kind}, got {dry_run_kind}.")
-        if dry_run_endpoint and dry_run_endpoint != endpoint:
-            raise XeroCliError(f"Preflight report endpoint mismatch: expected {endpoint}, got {dry_run_endpoint}.")
-        if dry_run_payload is not None and payload is not None:
-            expected = payload_fingerprint(payload)
-            actual = payload_fingerprint(dry_run_payload)
-            if actual != expected:
-                raise XeroCliError("Preflight report payload does not match the payload being applied.")
-        return {
-            "ok": True,
-            "source": "dry-run-report",
-            "path": str(path),
-            "kind": dry_run_kind or kind,
-            "endpoint": dry_run_endpoint or endpoint,
-        }
-
-    if "candidate_count" in summary:
-        if blocked or review:
-            raise XeroCliError(f"Preflight audit report is not clean: review={review}, blocked_duplicate={blocked}.")
-        if ready in (None, 0):
-            raise XeroCliError("Preflight audit report has no ready candidates.")
-        return {
-            "ok": True,
-            "source": "audit-dry-run-report",
-            "path": str(path),
-            "summary": summary,
-        }
-
-    raise XeroCliError(f"Unsupported preflight report shape: {path}")
+def check_preflight_tenant(preflight: dict[str, Any], tenant_id: str) -> None:
+    if preflight["source"] != "operator-override" and preflight["tenant_id"] != tenant_id:
+        raise XeroCliError("Preflight organisation changed. Run a fresh preview.")
 
 
 def document_status_value(kind: str, value: str) -> str:
@@ -3829,6 +3836,8 @@ def command_documents_create(args: argparse.Namespace) -> int:
     url = f"{ACCOUNTING_API_BASE}/{endpoint}"
     if args.summarize_errors is False:
         url += "?SummarizeErrors=false"
+    request = dict(operation="documents_create", kind=args.kind, method="POST", endpoint=endpoint,
+                   target=url, payload=request_payload)
     if not args.apply:
         result = {
             "ok": True,
@@ -3838,9 +3847,9 @@ def command_documents_create(args: argparse.Namespace) -> int:
             "would_apply": False,
             "payload": redact_payload(request_payload),
             "batch": summarize_document_batch(args.kind, request_payload, None),
-            "preflight": mutation_preflight_summary(kind=args.kind, endpoint=endpoint, payload=request_payload),
             "message": "No Xero mutation was made. Re-run with --apply after audit checks pass.",
         }
+        issue_mutation_preflight(args, result, **request)
         if args.out:
             out_path = Path(args.out).expanduser().resolve()
             xero_finance_rules.write_json_file(out_path, result)
@@ -3849,8 +3858,9 @@ def command_documents_create(args: argparse.Namespace) -> int:
             write_json(result)
         return 0
 
-    preflight = validate_mutation_preflight(args, kind=args.kind, endpoint=endpoint, payload=request_payload)
+    preflight = validate_mutation_preflight(args, **request)
     payload, tenant_id = resolve_active_auth(args)
+    check_preflight_tenant(preflight, tenant_id)
     response = http_send_json("POST", url, accounting_headers(payload, tenant_id), request_payload)
     first = first_document_result(args.kind, response)
     batch = summarize_document_batch(args.kind, request_payload, response)
@@ -4156,6 +4166,8 @@ def command_ap_draft_bill(args: argparse.Namespace) -> int:
         "frozen_boundary_source": frozen_boundary_source(policy, xero_lock_date, effective_boundary),
     }
     endpoint = "Invoices"
+    request = dict(operation="ap_draft_bill", kind="bill", method="POST", endpoint=endpoint,
+                   target=endpoint, payload=request_payload)
     if not args.apply:
         result = {
             "ok": True,
@@ -4163,9 +4175,9 @@ def command_ap_draft_bill(args: argparse.Namespace) -> int:
             "kind": "bill",
             "ap_context": ap_context,
             "payload": redact_payload(request_payload),
-            "preflight": mutation_preflight_summary(kind="bill", endpoint=endpoint, payload=request_payload),
             "message": "No Xero mutation was made. Re-run with --apply (with a preflight report) to create the DRAFT bill.",
         }
+        issue_mutation_preflight(args, result, **request)
         if args.out:
             out_path = Path(args.out).expanduser().resolve()
             xero_finance_rules.write_json_file(out_path, result)
@@ -4173,11 +4185,12 @@ def command_ap_draft_bill(args: argparse.Namespace) -> int:
         else:
             write_json(result)
         return 0
-    preflight = validate_mutation_preflight(args, kind="bill", endpoint=endpoint, payload=request_payload)
+    preflight = validate_mutation_preflight(args, **request)
     # Reuse any auth memoised by the lock-date live fallback; else resolve now
     # (apply requires valid auth regardless).
     auth = _resolve_auth()
     payload, tenant_id = auth if auth is not None else resolve_active_auth(args)
+    check_preflight_tenant(preflight, tenant_id)
     url = f"{ACCOUNTING_API_BASE}/{endpoint}?SummarizeErrors=false"
     response = http_send_json("POST", url, accounting_headers(payload, tenant_id), request_payload)
     first = first_document_result("bill", response)
@@ -4215,6 +4228,8 @@ def command_documents_update(args: argparse.Namespace) -> int:
     url = document_update_url(args.kind, args.identifier)
     if args.summarize_errors is False:
         url += "?SummarizeErrors=false"
+    request = dict(operation="documents_update", kind=args.kind, method="POST", endpoint=endpoint,
+                   target=url, payload=request_payload)
     if not args.apply:
         result = {
             "ok": True,
@@ -4224,9 +4239,9 @@ def command_documents_update(args: argparse.Namespace) -> int:
             "identifier": args.identifier,
             "would_apply": False,
             "payload": redact_payload(request_payload),
-            "preflight": mutation_preflight_summary(kind=args.kind, endpoint=endpoint, payload=request_payload),
             "message": "No Xero mutation was made. Re-run with --apply after audit checks pass.",
         }
+        issue_mutation_preflight(args, result, **request)
         if args.out:
             out_path = Path(args.out).expanduser().resolve()
             xero_finance_rules.write_json_file(out_path, result)
@@ -4235,8 +4250,9 @@ def command_documents_update(args: argparse.Namespace) -> int:
             write_json(result)
         return 0
 
-    preflight = validate_mutation_preflight(args, kind=args.kind, endpoint=endpoint, payload=request_payload)
+    preflight = validate_mutation_preflight(args, **request)
     payload, tenant_id = resolve_active_auth(args)
+    check_preflight_tenant(preflight, tenant_id)
     evidence_gate = enforce_attach_before_authorise(
         args, kind=args.kind, request_payload=request_payload,
         headers=accounting_headers(payload, tenant_id),
@@ -4350,6 +4366,8 @@ def command_documents_action(args: argparse.Namespace) -> int:
     if args.kind != "invoice":
         raise XeroCliError("Document actions currently support sales invoices only.")
     method, endpoint, url = document_action_endpoint(args.action, args.identifier)
+    request = dict(operation="documents_action", kind=args.kind, method=method, endpoint=endpoint,
+                   target=url, payload=None)
     if not args.apply:
         result = {
             "ok": True,
@@ -4360,9 +4378,9 @@ def command_documents_action(args: argparse.Namespace) -> int:
             "method": method,
             "endpoint": endpoint,
             "would_apply": False,
-            "preflight": mutation_preflight_summary(kind=args.kind, endpoint=endpoint),
             "message": "No Xero action was made. Re-run with --apply after audit checks pass.",
         }
+        issue_mutation_preflight(args, result, **request)
         if args.out:
             out_path = Path(args.out).expanduser().resolve()
             xero_finance_rules.write_json_file(out_path, result)
@@ -4371,8 +4389,9 @@ def command_documents_action(args: argparse.Namespace) -> int:
             write_json(result)
         return 0
 
-    preflight = validate_mutation_preflight(args, kind=args.kind, endpoint=endpoint)
+    preflight = validate_mutation_preflight(args, **request)
     payload, tenant_id = resolve_active_auth(args)
+    check_preflight_tenant(preflight, tenant_id)
     headers = accounting_headers(payload, tenant_id)
     response = http_get_json(url, headers) if method == "GET" else http_send_empty(method, url, headers)
     event = {
@@ -4517,6 +4536,8 @@ def command_reference_upsert(args: argparse.Namespace) -> int:
     url = f"{ACCOUNTING_API_BASE}/{endpoint}"
     if args.summarize_errors is False:
         url += "?SummarizeErrors=false"
+    request = dict(operation="reference_upsert", kind=args.kind, method=method, endpoint=endpoint,
+                   target=url, payload=request_payload)
     if not args.apply:
         result = {
             "ok": True,
@@ -4526,9 +4547,9 @@ def command_reference_upsert(args: argparse.Namespace) -> int:
             "endpoint": endpoint,
             "would_apply": False,
             "payload": redact_payload(request_payload),
-            "preflight": mutation_preflight_summary(kind=args.kind, endpoint=endpoint, payload=request_payload),
             "message": "No Xero mutation was made. Re-run with --apply after audit checks pass.",
         }
+        issue_mutation_preflight(args, result, **request)
         if args.out:
             out_path = Path(args.out).expanduser().resolve()
             xero_finance_rules.write_json_file(out_path, result)
@@ -4537,8 +4558,9 @@ def command_reference_upsert(args: argparse.Namespace) -> int:
             write_json(result)
         return 0
 
-    preflight = validate_mutation_preflight(args, kind=args.kind, endpoint=endpoint, payload=request_payload)
+    preflight = validate_mutation_preflight(args, **request)
     payload, tenant_id = resolve_active_auth(args)
+    check_preflight_tenant(preflight, tenant_id)
     response = http_send_json(method, url, accounting_headers(payload, tenant_id), request_payload)
     first = first_reference_result(args.kind, response)
     _guard_document_apply(response, id_value=first.get(config["id_key"]), kind=args.kind, endpoint=endpoint, first_elem=first)
@@ -4582,6 +4604,8 @@ def command_prework_create(args: argparse.Namespace) -> int:
     url = f"{ACCOUNTING_API_BASE}/{endpoint}"
     if args.summarize_errors is False:
         url += "?SummarizeErrors=false"
+    request = dict(operation="prework_create", kind=args.kind, method="POST", endpoint=endpoint,
+                   target=url, payload=request_payload)
     if not args.apply:
         result = {
             "ok": True,
@@ -4590,9 +4614,9 @@ def command_prework_create(args: argparse.Namespace) -> int:
             "endpoint": endpoint,
             "would_apply": False,
             "payload": redact_payload(request_payload),
-            "preflight": mutation_preflight_summary(kind=args.kind, endpoint=endpoint, payload=request_payload),
             "message": "No Xero mutation was made. Re-run with --apply after audit checks pass.",
         }
+        issue_mutation_preflight(args, result, **request)
         if args.out:
             out_path = Path(args.out).expanduser().resolve()
             xero_finance_rules.write_json_file(out_path, result)
@@ -4601,8 +4625,9 @@ def command_prework_create(args: argparse.Namespace) -> int:
             write_json(result)
         return 0
 
-    preflight = validate_mutation_preflight(args, kind=args.kind, endpoint=endpoint, payload=request_payload)
+    preflight = validate_mutation_preflight(args, **request)
     payload, tenant_id = resolve_active_auth(args)
+    check_preflight_tenant(preflight, tenant_id)
     response = http_send_json("POST", url, accounting_headers(payload, tenant_id), request_payload)
     first = first_prework_result(args.kind, response)
     _guard_document_apply(response, id_value=first.get(config["id_key"]), kind=args.kind, endpoint=endpoint, first_elem=first)
@@ -5387,6 +5412,8 @@ def command_ap_batch_pay(args: argparse.Namespace) -> int:
     endpoint = "BatchPayments"
     honesty_notice = _BATCH_PAY_HONESTY_NOTICE.format(days=_BATCH_PAY_UNMATCHED_ALERT_DAYS)
 
+    request = dict(operation="ap_batch_pay", kind="batch-payment", method="POST", endpoint=endpoint,
+                   target=endpoint, payload=request_payload)
     if not args.apply:
         result = {
             "ok": True,
@@ -5399,9 +5426,6 @@ def command_ap_batch_pay(args: argparse.Namespace) -> int:
             "total_amount": total_amount,
             "reference": args.reference or None,
             "payload": redact_payload(request_payload),
-            "preflight": mutation_preflight_summary(
-                kind="batch-payment", endpoint=endpoint, payload=request_payload
-            ),
             "honesty_notice": honesty_notice,
             "recorded_payment_alert_days": _BATCH_PAY_UNMATCHED_ALERT_DAYS,
             "message": (
@@ -5414,6 +5438,7 @@ def command_ap_batch_pay(args: argparse.Namespace) -> int:
                 "ACCPAY bills only (no ACCREC, credit notes, prepayments, overpayments)",
             ],
         }
+        issue_mutation_preflight(args, result, **request)
         if getattr(args, "out", None):
             out_path = Path(args.out).expanduser().resolve()
             xero_finance_rules.write_json_file(out_path, result)
@@ -5422,10 +5447,9 @@ def command_ap_batch_pay(args: argparse.Namespace) -> int:
             write_json(result)
         return 0
 
-    preflight = validate_mutation_preflight(
-        args, kind="batch-payment", endpoint=endpoint, payload=request_payload
-    )
+    preflight = validate_mutation_preflight(args, **request)
     payload, tenant_id = resolve_active_auth(args)
+    check_preflight_tenant(preflight, tenant_id)
     headers = accounting_headers(payload, tenant_id)
     url = f"{ACCOUNTING_API_BASE}/{endpoint}?SummarizeErrors=false"
 
@@ -6841,7 +6865,7 @@ def build_parser() -> argparse.ArgumentParser:
     documents_create.add_argument("kind", choices=sorted(DOCUMENT_KINDS))
     documents_create.add_argument("--payload", required=True, help="JSON object, array, or wrapped Xero request payload")
     documents_create.add_argument("--apply", action="store_true", help="Actually send the request to Xero")
-    documents_create.add_argument("--preflight-report", help="Dry-run or audit report proving preflight checks before --apply")
+    documents_create.add_argument("--preflight-report", help="Single-use matching command preview from the last 30 minutes")
     documents_create.add_argument("--confirm-apply-without-preflight", action="store_true", help="Explicit operator override for --apply without a preflight report")
     documents_create.add_argument("--tenant-id", help="Assert the pinned organisation id; any other id is refused")
     documents_create.add_argument("--audit-dir", help="Override local audit directory for apply reports")
@@ -6861,7 +6885,7 @@ def build_parser() -> argparse.ArgumentParser:
     documents_update.add_argument("--payload", help="JSON object, array, or wrapped Xero update payload")
     documents_update.add_argument("--status", help="Status update to apply, e.g. AUTHORISED, VOIDED, DELETED")
     documents_update.add_argument("--apply", action="store_true", help="Actually send the update request to Xero")
-    documents_update.add_argument("--preflight-report", help="Dry-run or audit report proving preflight checks before --apply")
+    documents_update.add_argument("--preflight-report", help="Single-use matching command preview from the last 30 minutes")
     documents_update.add_argument("--confirm-apply-without-preflight", action="store_true", help="Explicit operator override for --apply without a preflight report")
     documents_update.add_argument("--tenant-id", help="Assert the pinned organisation id; any other id is refused")
     documents_update.add_argument("--audit-dir", help="Override local audit directory for apply reports")
@@ -6881,7 +6905,7 @@ def build_parser() -> argparse.ArgumentParser:
     documents_action.add_argument("action", choices=sorted(DOCUMENT_ACTIONS))
     documents_action.add_argument("--identifier", required=True, help="InvoiceID or invoice number for the action endpoint")
     documents_action.add_argument("--apply", action="store_true", help="Actually run the invoice action in Xero")
-    documents_action.add_argument("--preflight-report", help="Dry-run or audit report proving preflight checks before --apply")
+    documents_action.add_argument("--preflight-report", help="Single-use matching command preview from the last 30 minutes")
     documents_action.add_argument("--confirm-apply-without-preflight", action="store_true", help="Explicit operator override for --apply without a preflight report")
     documents_action.add_argument("--tenant-id", help="Assert the pinned organisation id; any other id is refused")
     documents_action.add_argument("--audit-dir", help="Override local audit directory for apply reports")
@@ -6959,7 +6983,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap_draft.add_argument("--line-amount-types", default="Exclusive", choices=["Exclusive", "Inclusive", "NoTax"], help="How LineAmount is interpreted (default Exclusive)")
     ap_draft.add_argument("--confirm-frozen-period", action="store_true", help="Allow a bill dated in a BAS-lodged frozen period (agent sign-off only)")
     ap_draft.add_argument("--apply", action="store_true", help="Create the DRAFT bill in Xero (requires a preflight report)")
-    ap_draft.add_argument("--preflight-report", help="Dry-run or audit report proving preflight checks before --apply")
+    ap_draft.add_argument("--preflight-report", help="Single-use matching command preview from the last 30 minutes")
     ap_draft.add_argument("--confirm-apply-without-preflight", action="store_true", help="Explicit operator override for --apply without a preflight report")
     ap_draft.add_argument("--tenant-id", help="Assert the pinned organisation id; any other id is refused")
     ap_draft.add_argument("--audit-dir", help="Override local audit directory for apply reports")
@@ -7211,7 +7235,7 @@ def build_parser() -> argparse.ArgumentParser:
     reference_upsert.add_argument("--payload", required=True, help="JSON object, array, or wrapped Xero request payload")
     reference_upsert.add_argument("--method", choices=["POST", "PUT", "post", "put"], help="Override Xero request method; defaults by kind")
     reference_upsert.add_argument("--apply", action="store_true", help="Actually send the request to Xero")
-    reference_upsert.add_argument("--preflight-report", help="Dry-run or audit report proving preflight checks before --apply")
+    reference_upsert.add_argument("--preflight-report", help="Single-use matching command preview from the last 30 minutes")
     reference_upsert.add_argument("--confirm-apply-without-preflight", action="store_true", help="Explicit operator override for --apply without a preflight report")
     reference_upsert.add_argument("--tenant-id", help="Assert the pinned organisation id; any other id is refused")
     reference_upsert.add_argument("--audit-dir", help="Override local audit directory for apply reports")
@@ -7231,7 +7255,7 @@ def build_parser() -> argparse.ArgumentParser:
     prework_create.add_argument("kind", choices=sorted(PREWORK_KINDS))
     prework_create.add_argument("--payload", required=True, help="JSON object, array, or wrapped Xero request payload")
     prework_create.add_argument("--apply", action="store_true", help="Actually send the request to Xero")
-    prework_create.add_argument("--preflight-report", help="Dry-run or audit report proving preflight checks before --apply")
+    prework_create.add_argument("--preflight-report", help="Single-use matching command preview from the last 30 minutes")
     prework_create.add_argument("--confirm-apply-without-preflight", action="store_true", help="Explicit operator override for --apply without a preflight report")
     prework_create.add_argument("--tenant-id", help="Assert the pinned organisation id; any other id is refused")
     prework_create.add_argument("--audit-dir", help="Override local audit directory for apply reports")

@@ -2518,6 +2518,60 @@ def test_documents_create_apply_requires_preflight_or_explicit_override() -> Non
         assert calls == []
 
 
+def test_preflight_rejects_unrelated_expired_modified_and_reused_reports() -> None:
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "preview.json"
+        store = Path(folder) / "tokens.json"
+        xero_core.TokenStore(store).save({"active_tenant_id": "org-A"})
+        args = types.SimpleNamespace(store=str(store), preflight_report=str(path))
+        request = dict(operation="documents_create", kind="bill", method="POST", endpoint="Invoices",
+                       target="Invoices", payload={"Amount": 10, "access_token": "private-one-same"})
+        report = dict(ok=True, mode="dry-run", kind="bill", payload=xero_core.redact_payload(request["payload"]))
+        xero_core.issue_mutation_preflight(args, report, **request)
+
+        def reject(candidate, **changes):
+            path.write_text(json.dumps(candidate))
+            try:
+                xero_core.validate_mutation_preflight(args, **{**request, **changes})
+            except xero_core.XeroCliError:
+                return
+            raise AssertionError("Invalid preflight accepted")
+
+        reject({"ok": True, "summary": {"candidate_count": 1, "ready": 1}})
+        reject({"ok": True, "mode": "dry-run"})
+        reject(dict(report, ok=False))
+        reject(dict(report, payload={"Amount": 12}))
+        reject(dict(report, preflight=dict(report["preflight"], tenant_id="org-B")))
+        reject(report, operation="ap_draft_bill")
+        reject(report, method="PUT")
+        reject(report, target="Invoices/another")
+        reject(report, payload={"Amount": 10, "access_token": "private-two-same"})
+        with mock.patch.object(xero_core, "utc_seconds", return_value=report["preflight"]["expires_at"]):
+            reject(report)
+        path.write_text(json.dumps(report))
+        proof = xero_core.validate_mutation_preflight(args, **request)
+        xero_core.check_preflight_tenant(proof, "org-A")
+        try:
+            xero_core.check_preflight_tenant(proof, "org-B")
+        except xero_core.XeroCliError:
+            pass
+        else:
+            raise AssertionError("Changed organisation accepted")
+        reject(report)
+
+
+def test_offline_preview_cannot_authorize_a_write() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        args = types.SimpleNamespace(store=str(Path(folder) / "absent"))
+        report = dict(ok=True, mode="dry-run", kind="invoice")
+        xero_core.issue_mutation_preflight(args, report, operation="documents_action", endpoint="Invoices/1/Email",
+                                           method="POST", target="Invoices/1/Email", kind="invoice", payload=None)
+        assert "id" not in report["preflight"]
+        assert not xero_core._preflight_dir(args).exists()
+
+
 def test_documents_create_apply_accepts_matching_dry_run_preflight_report() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         base = Path(temp_dir)
@@ -2527,18 +2581,6 @@ def test_documents_create_apply_accepts_matching_dry_run_preflight_report() -> N
         audit_dir = base / "audit"
         source_payload = {"InvoiceNumber": "BILL-1001", "Contact": {"Name": "Supplier"}}
         payload_path.write_text(json.dumps(source_payload), encoding="utf-8")
-        request_payload = xero_core.wrap_document_payload("bill", source_payload)
-        xero_finance_rules.write_json_file(
-            preflight_path,
-            {
-                "ok": True,
-                "mode": "dry-run",
-                "kind": "bill",
-                "endpoint": "Invoices",
-                "would_apply": False,
-                "payload": request_payload,
-            },
-        )
         xero_core.TokenStore(store_path).save(
             {
                 "xero_user_email": "approved@example.test",
@@ -2579,6 +2621,10 @@ def test_documents_create_apply_accepts_matching_dry_run_preflight_report() -> N
                     "summarize_errors": False,
                 },
             )()
+            args.apply, args.out = False, str(preflight_path)
+            assert xero_core.command_documents_create(args) == 0
+            outputs.clear()
+            args.apply, args.out = True, None
             assert xero_core.command_documents_create(args) == 0
         finally:
             xero_core.http_send_json = original_http_send_json

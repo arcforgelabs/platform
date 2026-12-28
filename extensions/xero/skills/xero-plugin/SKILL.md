@@ -1,6 +1,6 @@
 ---
 name: xero
-description: "Use Xero for cashflow, P&L, unentered bills, aged receivables/payables, tenant checks, and finance preflight; never write without an explicit audit/preflight."
+description: "Use Xero for cashflow, P&L, unentered bills, aged receivables/payables, tenant checks, and finance preflight; never write without a matching preview."
 ---
 
 # Use Xero
@@ -65,8 +65,8 @@ or storage directories to agent tools.
   simulation when available. If a tool is unavailable, stop that action.
   Do not work around a missing grant through the CLI, browser or localhost.
 - Prefer read-only reports and exports for financial questions.
-- Before any write, run the relevant dry-run/audit and attach its preflight
-  report; never use a bare apply path.
+- Before any write, run the exact command preview and attach its single-use
+  report within 30 minutes. A general audit report cannot authorise a write.
 - State the tenant and reporting period in the result.
 - Reconciliation browser work requires an explicitly supplied,
   already-authenticated CDP endpoint; never harvest sessions or bypass MFA.
