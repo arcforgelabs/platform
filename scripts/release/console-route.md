@@ -92,3 +92,45 @@ It refuses a changed workflow or resolver, a changed environment or expired
 artifacts. Keep this check inside the exclusive lease when connecting the
 engine. It cannot reserve an order, authorize a write or establish that an
 earlier approval is unused.
+
+## Keep one Console attempt across restarts
+
+The authority service uses the shared [dispatch lock](../runner-canary/dispatch_fence.py)
+with a separate Console installation, delegation and audit key. During authorized
+offline provisioning, include `console-production` in its target list and call
+`console_journal.install` once before accepting any reservations. Never create
+or replace a database on startup. Keep the old writer excluded under the same
+operational lock. This source does not install a service or grant access.
+
+Reserve `console_journal.reservation(order)` with the authority for this target.
+The reservation omits only the pause and generation the authority assigns.
+Replace those two fields with the lease values before preparation and review.
+Supply the original live lease only for preparation and start. Check runner identity before starting.
+Use Journal as the private journal and its consume_and_start as the engine
+method. Its local verifier must independently authenticate the exact native
+Staff approval, operation, enrolled principal, job, runner, state and expiry
+inside the transaction. Return Admission with the unique approval digest.
+Never expose the journal, callbacks or database to a workflow.
+
+On restart, recover the original attempt and order from the protected service.
+A missing exit permits readback only. Keep the independent auditor separate.
+It must verify the complete observation digest and shutdown before signing
+the shared release challenge. The database records a verified outcome only
+in the same transaction as signed release. A later held observation blocks
+a pending release. An unstarted reservation needs independent proof that
+no executor or access survives before signed retirement.
+
+Run `python3 -I -B scripts/release/test-console-journal.py` with the dispatch
+dependencies installed. This exercises a temporary database and local test keys.
+The installed Staff verifier, observer and exclusive production route remain
+required before activation.
+
+### Activation hold for failed writes
+
+This journal implements only successful retirement and read-only reconciliation.
+If an apply definitely made no change or left a partial result, the attempt
+stays locked even when an observer can prove the failure. This also blocks
+restore and a new forward repair. Before installation, require a separately
+reviewed, independently signed failure transition for that exact attempt and
+a fenced handoff to the approved forward repair. Never report a failed apply
+as verified or free its lock based on a generic held read.
