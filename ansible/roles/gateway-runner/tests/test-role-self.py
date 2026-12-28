@@ -1364,6 +1364,21 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                 provider.return_value = dict(after, **{field: "different"})
                 self.assertFalse(direct.reef_refresh(row, True, observed_host=old))
 
+    def test_reef_inspect_only_the_interrupted_attempt(self):
+        direct = rs.load("reef_interrupted", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        journal = "reef-2779-inspect"
+        self.assertEqual(direct.parse_request(["reef-inspect", "a" * 40, journal]), ("a" * 40, journal, None))
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-inspect", "a" * 40, "reef-2779-copy"])
+        entry = dict(event="start", operation="reef-copy", target=direct.TARGET, journal="reef-2779-copy",
+                     source="9753ac31161926a2ec59a899c9333bf413004c0e", at="2026-12-28T12:03:46Z")
+        with mock.patch.object(direct, "prepared_reef", return_value="pair") as ready:
+            self.assertEqual(direct.interrupted_reef([{}, entry]), "pair")
+            ready.assert_called_once_with([{}])
+            for key in entry:
+                with self.assertRaises(ValueError):
+                    direct.interrupted_reef([{}, dict(entry, **{key: "changed"})])
+
     def test_reef_copy_status_only_reports_fixed_local_evidence(self):
         direct = rs.load("reef_files", os.path.join(HERE, "..", "files", "platform-role-direct"))
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(direct, "private_journal"), \

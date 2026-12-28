@@ -164,6 +164,9 @@ GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
 REEF_WRITE = "reef-support-apply"
 REEF_CHECK = "reef-support-approval-check"
 REEF_PREPARE = "reef-prepare"
+REEF_INSPECT = "reef-inspect"
+REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
+REEF_INSPECT_JOB = "reef-2779-inspect"
 REEF_COPY = "reef-copy"
 REEF_NAMESPACE = "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
 ROBOFORGE_RECOVERY = "roboforge-recovery"
@@ -202,6 +205,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Restore one encrypted archive offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    REEF_INSPECT: ("Check Reef 01 writer and 02 staging without stopping either host", REEF_INSPECT),
     REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
     REEF_PREPARE: ("Prepare Reef prod-gw-cw42km-02 and its backup key, keep 01 live", REEF_PREPARE),
     ARC_RECOVERY: ("Restore latest Arc backup in isolated Ubuntu", ARC_RECOVERY),
@@ -214,6 +218,8 @@ def parse_request(argv):
         raise ValueError("wrong isolated restore journal")
     if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
         raise ValueError("wrong Local delivery journal")
+    if argv and argv[0] == REEF_INSPECT and (len(argv) != 3 or argv[-1] != REEF_INSPECT_JOB):
+        raise ValueError("wrong Reef inspection journal")
     if argv and argv[0] == REEF_COPY and argv[-1] != "reef-2779-copy":
         raise ValueError("wrong Reef copy journal")
     if argv and argv[0] == REEF_PREPARE and argv[-1] != "reef-2779-prepare":
@@ -472,6 +478,8 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-roboforge"
         if self.mode == ARC_RECOVERY or (argv[0] == "status" and self.journal == ARC_JOURNAL):
             self.account = "samuel-direct-arc-drill"
+        if self.mode == REEF_INSPECT or argv == ["status", REEF_INSPECT_JOB]:
+            self.account = REEF_INSPECT_ACCOUNT
         if self.mode in (REEF_PREPARE, REEF_COPY) or argv in (
                 ["status", "reef-2779-prepare"], ["status", "reef-2779-copy"]):
             self.account = REEF_STAGE_ACCOUNT
@@ -650,9 +658,11 @@ class Approval(JournalOwner):
         return 0 if entries else 1
 
     def finish(self, result, recovery_receipt=None):
-        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES):
+        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode == REEF_INSPECT):
             journals, who = self.approved
             state = "done" if result == 0 else "rehearsal-failed"
+            if result != 0 and self.mode == REEF_INSPECT:
+                state = "inspection-incomplete"
             if result != 0 and self.mode in SURE_MODES:
                 state = "activation-incomplete"
             if result != 0 and self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, LOCAL_HANDOFF):
@@ -1986,6 +1996,16 @@ def prepared_reef(entries):
     return reef_binding(entries[:-2])
 
 
+def interrupted_reef(entries):
+    copy = entries[-1]
+    if (copy.get("event") != "start" or copy.get("operation") != REEF_COPY
+            or copy.get("target") != TARGET or copy.get("journal") != "reef-2779-copy"
+            or copy.get("source") != "9753ac31161926a2ec59a899c9333bf413004c0e"
+            or copy.get("at") != "2026-12-28T12:03:46Z"):
+        raise ValueError("Reef copy record changed")
+    return prepared_reef(entries[:-1])
+
+
 def copy_reef(approval, customer, binding):
     runner = approval.load("reef_transfer_reader", approval.shelf / "libexec/platform-runner/platform-order-runner")
     original = binding["old"]["server_id"]
@@ -2037,6 +2057,23 @@ def prepare_reef(approval, launcher):
                     source / "ansible/roles/gateway-runner/files" / live.name).read_bytes():
                 raise ValueError("Reef prepare tool does not match the installed source")
         approval.qualify(github.github, repo, token)
+        if approval.mode == REEF_INSPECT:
+            interrupted_reef(reef_rental_rows())
+            approval.authorize(TARGET, sha)
+            result = subprocess.run([customer, REEF_INSPECT, "cw42km", sha],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, env={"PATH": role.PATH, "LANG": "C.UTF-8"},
+                                    check=False)
+            for line in result.stdout.splitlines():
+                if re.fullmatch(rb"Reef 0[12] (mount|service|archive|worktrees|state) (pass|unverified)", line):
+                    print(line.decode("ascii"))
+            if result.returncode:
+                approval.finish(result.returncode)
+                print("Reef inspection incomplete. Keep the original writer and reconcile.")
+                return 1
+            approval.finish(0)
+            print("Reef inspection complete. No archive or switch authorized.")
+            return 0
         if approval.mode == REEF_COPY:
             binding = prepared_reef(approval.ledger[1])
             approval.authorize(TARGET, sha)
@@ -2213,7 +2250,7 @@ def main(argv):
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
-    if argv[0] in (REEF_PREPARE, REEF_COPY):
+    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT):
         return prepare_reef(approval, launcher)
     if argv[0] in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
         return roboforge_recovery(approval, launcher)

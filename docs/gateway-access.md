@@ -104,6 +104,18 @@ On an incomplete result, inspect the direct journal, host pins, generation
 key and storage under the box lock before a separately reviewed recovery.
 Do not replay a mint or accept a changed host key.
 
+### Check the interrupted Reef transfer
+
+For #2779 only, read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-copy`.
+Require the single start at 12:03:46 UTC on 28 December 2026 and both gateway files absent.
+Keep the source online. With the reviewed full role active and a separate attended Staff approval,
+run `sudo -n /usr/local/sbin/platform-role-direct reef-inspect FULL_SHA reef-2779-inspect`.
+Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-inspect`.
+The check expects 01 serving with writable storage and 02 inactive and empty. It reports fixed
+labels only. It does not prove an offsite backup, repair, resume, supersede the original journal,
+or grant permission to replay any job. Hold on any unverified result. Reconcile both writers,
+the original receipt and active routing before proposing a separate recovery operation.
+
 ### Transfer Reef once
 
 Install this version only after both disks and hosts have been checked

@@ -2103,6 +2103,82 @@ def reef_build_options(mode, binding):
             json.dumps({"reef_build": True, "roboforge_server_id": binding["new"]["server_id"]})]
 
 
+# Fixed observation only. Run as the service user, never read file contents.
+REEF_OBSERVE = r"""
+import os, stat, subprocess, sys
+from pathlib import Path
+source = sys.argv[1] == "01"
+home = Path("/home/openclaw")
+work = Path("/srv/openclaw-worktrees")
+namespace = "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
+def absent(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    return False
+def mount():
+    def options(fstab):
+        args = ["/usr/bin/findmnt", "-rn", "-M", str(work), "-o", "FSTYPE,OPTIONS"]
+        result = subprocess.check_output(args + (["--fstab"] if fstab else []), text=True, timeout=5)
+        kind, flags = result.split()
+        return kind == "btrfs" and ("ro" not in flags.split(",")) and (fstab or "rw" in flags.split(","))
+    return options(False) and options(True) and not work.is_symlink() and os.access(work, os.W_OK)
+def service():
+    env = {"XDG_RUNTIME_DIR": "/run/user/" + str(os.getuid()), "HOME": str(home)}
+    status = subprocess.run(["/usr/bin/systemctl", "--user", "is-active", "openclaw-gateway.service"],
+                            env=env, stdout=subprocess.PIPE, timeout=5)
+    return (status.returncode, status.stdout.strip()) == ((0, b"active") if source else (3, b"inactive"))
+def archive():
+    return absent(Path("/var/lib/arcforge-archive-worktrees.json")) and all(
+        absent(home / ".arcforge" / (namespace + suffix)) for suffix in (".pending.json", ".json", ".worktrees.tar"))
+def worktrees():
+    info = work.lstat()
+    if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700 or os.listxattr(work):
+        return False
+    if not source and any(work.iterdir()):
+        return False
+    def fail(error):
+        raise error
+    for _, dirs, files, fd in os.fwalk(work, onerror=fail, follow_symlinks=False):
+        for name in [".", *dirs, *files]:
+            item = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if (item.st_dev != info.st_dev or item.st_uid != os.getuid() or item.st_gid != os.getgid()
+                    or item.st_mode & 0o6000 or stat.S_IFMT(item.st_mode) not in (stat.S_IFDIR, stat.S_IFLNK, stat.S_IFREG)):
+                return False
+    return True
+def state():
+    path = home / ".openclaw"
+    if absent(path):
+        return not source
+    return not path.is_symlink() and path.is_dir() and any(path.iterdir()) == source
+for check in (mount, service, archive, worktrees, state):
+    try:
+        print(int(check()))
+    except Exception:
+        print(0)
+"""
+
+
+def reef_inspect_hosts(pair, run_env):
+    import shlex
+    success = True
+    for slot, suffix, host in (("old", "01", "cw42km-ssh.arcforge.space"),
+                               ("new", "02", "cw42km-02-build.arcforge.space")):
+        command = shlex.join(["/usr/bin/sudo", "-n", "-u", "openclaw", "/usr/bin/python3", "-I", "-B",
+                              "-c", REEF_OBSERVE, suffix])
+        args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no", "-T", "-i",
+                DEPLOY_KEY, "arcforge@" + host, "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id && " + command]
+        data = bounded_observation(args, run_env).splitlines()
+        if (data[:2] != [("prod-gw-cw42km-" + suffix).encode(), pair[slot]["server_id"].encode()]
+                or len(data) != 7 or set(data[2:]) - {b"0", b"1"}):
+            raise ValueError("unverified Reef observation")
+        for name, flag in zip(("mount", "service", "archive", "worktrees", "state"), data[2:]):
+            print("Reef", suffix, name, "pass" if flag == b"1" else "unverified", flush=True)
+            success = success and flag == b"1"
+    return 0 if success else 1
+
+
 def reef_prepare_inputs(built, binding, run_env, rs, *, mint=True):
     import ipaddress
     import shlex
@@ -2142,7 +2218,7 @@ def reef_prepare_inputs(built, binding, run_env, rs, *, mint=True):
 
 
 def main(argv: list[str]) -> int:
-    if (len(argv) == 3 and argv[:2] == ["reef-prepare", "cw42km"]
+    if (len(argv) == 3 and argv[:2] in (["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"])
             and re.fullmatch("[0-9a-f]{40}", argv[2]) and os.geteuid() == 0
             and "SUDO_USER" not in os.environ and "SUDO_UID" not in os.environ):
         return run_gateway(*argv)
@@ -2305,8 +2381,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     # restore takes a backup key; the device modes take the id that parse() checked.
     prepare = (mode == "reef-prepare" and client == "cw42km" and not (maintenance or team or point or data)
                and re.fullmatch("[0-9a-f]{40}", sha) and diagnostics is None)
-    if prepare:
-        modes = (*modes, "reef-prepare")
+    inspect_reef = (mode == "reef-inspect" and client == "cw42km" and not (maintenance or team or point or data)
+                    and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
+    if prepare or inspect_reef:
+        modes = (*modes, mode)
     archive_job = mode in ARCHIVE_MODES
     transferring = archive_job and point.partition(":")[0] == "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
     if transferring and (client != "cw42km" or sha != data or "SUDO_USER" in os.environ or "SUDO_UID" in os.environ):
@@ -2395,7 +2473,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     or mode not in READ_MODES and
                     (not archive_job or held_namespace != point.partition(":")[0])):
                 raise ValueError("the box is held for its confirmed archive operation")
-        if mode in READ_MODES or diagnostics is not None:
+        if mode in READ_MODES or diagnostics is not None or inspect_reef:
             # Read-only runs share the box lock, so each gets its own checkout, removed at the end.
             dest = tempfile.mkdtemp(prefix=f"{sha}.read-", dir=target_work)
             made.append((dest, False))
@@ -2638,7 +2716,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
                 monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
-            if prepare or transferring:
+            if prepare or transferring or inspect_reef:
                 if (repo != "arcforgelabs/platform" or approved.selected() != sha or args[2] != sha
                         or account != client or login != "arcforge" or job is None):
                     raise ValueError("unverified Reef source")
@@ -2650,15 +2728,26 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 launcher = f"{TOOLS}/sbin/platform-role-direct"
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
+                if inspect_reef:
+                    operation, record = "reef-inspect", "reef-2779-inspect"
                 if context.invocation(parent, launcher) != [operation, sha, record]:
                     raise ValueError("missing Reef approval owner")
                 direct = rs.load("reef_owner", launcher)
-                owner = direct.JournalOwner(rs, direct.trusted_file, direct.REEF_STAGE_ACCOUNT)
+                ledger = direct.REEF_INSPECT_ACCOUNT if inspect_reef else direct.REEF_STAGE_ACCOUNT
+                owner = direct.JournalOwner(rs, direct.trusted_file, ledger)
                 entries = owner.journal_owner().journal_entries(owner.account, strict=True)
                 active = entries.pop()
                 if (active["event"] != "start" or active["operation"] != operation or active["source"] != sha
                         or active["journal"] != record or active["target"] != direct.TARGET):
                     raise ValueError("missing Reef approval receipt")
+                if inspect_reef:
+                    from pathlib import Path
+                    pair = direct.interrupted_reef(direct.reef_rental_rows())
+                    if entries or direct.reef_copy_files(Path(target_work)) != {"hold": "absent", "receipt": "absent"}:
+                        raise ValueError("Reef archive evidence changed")
+                    run_env = ssh_env(outputs, env)
+                    reef_prepare_inputs(built, pair, run_env, rs, mint=False)
+                    return reef_inspect_hosts(pair, run_env)
                 binding = direct.prepared_reef(entries) if transferring else direct.reef_binding(entries)
                 if built.get("server_id") != binding["old"]["server_id"]:
                     raise ValueError("original host changed")
