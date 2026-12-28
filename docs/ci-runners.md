@@ -5,7 +5,14 @@ One repository variable, `PLATFORM_CI_RUNNER`, picks a paid or other runner for
 every runner. `PLATFORM_CI_BOX=on` overrides this value and sends the heavy lanes
 to our own box. `security-fast` then runs on GitHub.
 
-Boat is kept for jobs that need big images or a long setup, not to save minutes
+With Blacksmith selected, an operator can give the two Boat-ready lanes
+priority on Boat by setting `PLATFORM_CI_BOAT_UNTIL` to a Unix timestamp in
+seconds up to ten minutes ahead. Renew only after checking included credit.
+Missing, invalid or expired timestamps keep new jobs on Blacksmith. Delete
+the timestamp to stop this preference. Already assigned jobs stay put.
+The workstation is a last resort and requires separate activation.
+
+In the standalone Boat modes, Boat is kept for jobs that need big images or a long setup, not to save minutes
 on ordinary lanes. A Boat value moves only the sign-in lane (browser, Keycloak
 and mail server) and the security monitoring lane (Wazuh manager install). Every
 other lane stays on GitHub. The native package build and the Support Lab have
