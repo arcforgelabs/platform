@@ -1,1 +1,0 @@
-import{u as _}from"./page-DRDI1gWz.js";var $=_;export{$ as component};

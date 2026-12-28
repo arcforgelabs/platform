@@ -1,0 +1,1 @@
+import{t as _}from"./general-CB7AO21b.js";var $=_;export{$ as component};

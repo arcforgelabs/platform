@@ -325,8 +325,11 @@ describe('Agents page', () => {
       .spyOn(navigator.clipboard, 'writeText')
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error('Blocked'))
+    expect(page.getByText(/Remote access is on/).elements()).toHaveLength(0)
     await copy.click()
-    await expect.element(page.getByText('Error details copied')).toBeVisible()
+    await expect
+      .element(page.getByText('Error details copied'))
+      .toHaveClass('sr-only')
     expect(write).toHaveBeenCalledWith(
       [
         'Arc Forge Console — Local agent — Remote unavailable',
