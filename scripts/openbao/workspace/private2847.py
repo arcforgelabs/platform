@@ -88,7 +88,29 @@ class Packet:
             self.close()
 
 
-def send_once(packet, *, approved, release, owner_continuation):
+def operation(packet, action, approved, release):
+    """Match a sealed order to the independently approved action before SSH."""
+    require(action in ("install", "withdraw"))
+    require(re.fullmatch("[0-9a-f]{40}", release) and packet.source == release)
+    require(re.fullmatch("[0-9a-f]{64}", approved) and packet.approval == approved)
+    require(packet._body and time.time() < packet.deadline)
+    require(hmac.compare_digest(hashlib.sha256(packet._body).digest(), packet._seal))
+    envelope = json.loads(packet._body)
+    order = envelope["order"]
+    require(digest(order) == approved and order["source"] == release)
+    require(order["issue"] == 2847 and order["action"] == action)
+    require(order["start"] <= time.time() < order["end"] <= order["start"] + 300)
+    if action == "withdraw":
+        require(envelope["inputs"] is None)
+        require(set(order) == {"issue", "action", "source", "start", "end", "node",
+                               "cluster", "group_record", "review", "installation", "identity"})
+        require(all(re.fullmatch("[a-f0-9]{64}", order[k]) for k in ("installation", "identity")))
+        return "workspace-withdraw", "#2847 Withdraw Workspace"
+    require(type(envelope["inputs"]) is dict and digest(envelope["inputs"]) == order["package"])
+    return "workspace-install", "#2847 Install Workspace login"
+
+
+def send_once(packet, *, approved, release, owner_continuation, action="install"):
     """Attended Windows process only. No default provider and no retries.
 
     The original owner must already have verified the independent approval.
@@ -97,26 +119,24 @@ def send_once(packet, *, approved, release, owner_continuation):
     """
     try:
         require(os.name == "nt" and callable(owner_continuation))
-        require(re.fullmatch("[0-9a-f]{40}", release) and packet.source == release)
-        require(re.fullmatch("[0-9a-f]{64}", approved) and packet.approval == approved)
-        require(packet._body and time.time() < packet.deadline)
+        step, purpose = operation(packet, action, approved, release)
         launcher = Path.home() / ".ssh" / "gateway-ssh.ps1"
         shell = Path("C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
         require(launcher.is_file() and shell.is_file())
         command = ["sudo", "-n", "/usr/local/sbin/platform-openbao",
-                   "workspace-install", release, approved]
+                   step, release, approved]
         with subprocess.Popen([str(shell), "-NoProfile", "-File", str(launcher),
-                               "-Purpose", "#2847 Install Workspace login",
+                               "-Purpose", purpose,
                                "-Data", "Private OpenBao setup",
                                "-Profile", "gateway-samuel", "-NoTty",
                                "-RemoteCommand", " ".join(command)],
                               stdin=subprocess.PIPE, close_fds=True) as session:
-            with session.stdin as pipe:
-                packet.deliver(pipe, approved=approved, release=release)
-                owner_continuation(pipe)
             try:
+                with session.stdin as pipe:
+                    packet.deliver(pipe, approved=approved, release=release)
+                    owner_continuation(pipe)
                 require(session.wait(timeout=360) == 0)
-            except subprocess.TimeoutExpired:
+            except BaseException:
                 session.kill()
                 raise
     finally:
