@@ -1,1 +1,0 @@
-import{r as _}from"./general-Bx6Etk0P.js";var $=_;export{$ as component};
