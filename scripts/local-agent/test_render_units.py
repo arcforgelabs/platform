@@ -39,6 +39,45 @@ class LocalAgent(unittest.TestCase):
             with self.subTest(index=index), self.assertRaises(ValueError):
                 units(*args)
 
+    def test_two_rootless_gateways_keep_distinct_connections(self):
+        sibling = "456789ab-1234-4123-8888-123456789abc"
+        first = units(*ARGS, docker_socket="/home/agent/scout/docker.sock")
+        other = units("b" * 64, ARGS[1], sibling, ARGS[3],
+                      docker_socket="/home/agent/luna/docker.sock")
+        self.assertTrue(set(first).isdisjoint(other))
+        for files, cid, pairing, slot, excluded in (
+            (first, CONTAINER, PAIRING, "scout", "luna"),
+            (other, "b" * 64, sibling, "luna", "scout"),
+        ):
+            name = "arcforge-local-" + pairing
+            output = "".join(files.values())
+            self.assertNotIn(excluded, output)
+            self.assertNotIn("podman", output)
+            self.assertIn("WantedBy=default.target", files[name + ".target"])
+            engine = f"/usr/bin/docker --host unix:///home/agent/{slot}/docker.sock"
+            commands = [line for line in output.splitlines() if line.startswith("Exec")]
+            self.assertEqual(len(commands), 4)
+            for command in commands:
+                self.assertIn(engine + " ", command)
+                self.assertIn(cid, command)
+            self.assertIn(f"{engine} start --attach {cid}", output)
+            self.assertIn(f"{engine} stop --time 20 {cid}", output)
+            self.assertIn(f"{engine} exec {cid} /runtime/cloudflared", output)
+            self.assertIn(f"arcforge-local-ready.mjs {ARGS[1]} {pairing} ", output)
+
+    def test_standard_per_user_socket(self):
+        files = units(*ARGS, docker_socket="/run/user/1000/docker.sock")
+        self.assertIn("--host unix:///run/user/1000/docker.sock",
+                      files[NAME + "-gateway.service"])
+
+    def test_no_implicit_or_shared_docker_socket(self):
+        for path in ("", "/run/docker.sock", "/var/run/docker.sock",
+                     "tcp://example.test", "/home/agent/../docker.sock",
+                     "/home/agent/x%u/docker.sock", "/run/user/0/slot/docker.sock",
+                     "/home/agent/x/docker.sock\nExecStart=/bin/false"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                units(*ARGS, docker_socket=path)
+
     @unittest.skipUnless(shutil.which("systemd-analyze") and Path("/usr/bin/podman").exists(),
                          "requires systemd and Podman")
     def test_systemd_accepts_target_and_siblings(self):

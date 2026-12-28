@@ -1,8 +1,11 @@
 import { type ComponentProps, type ReactNode, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMe } from '@/lib/api'
-import { localGatewayRequest } from '@/lib/local-gateways-api'
+import {
+  localGatewayRequest,
+  localGatewaysQuery,
+} from '@/lib/local-gateways-api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CreateAgent } from '../gateways/create-agent'
@@ -28,6 +31,7 @@ export function HostOrder({
 }) {
   const [pairing, setPairing] = useState(false)
   const navigate = useNavigate()
+  const client = useQueryClient()
   const enabled = useMe().data?.arcForgeHost === true
   const path = '/api/accounts/' + encodeURIComponent(account) + '/host-orders'
   const catalog = useQuery({
@@ -97,6 +101,9 @@ export function HostOrder({
       <CreateAgent
         onDone={async (orderId, revision) => {
           await acknowledge(orderId, revision)
+          await client.invalidateQueries({
+            queryKey: localGatewaysQuery(account).queryKey,
+          })
           await navigate({ to: '/agents' })
         }}
         accountId={account}

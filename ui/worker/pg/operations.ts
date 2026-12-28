@@ -3,13 +3,29 @@ import { enter, toPostgres, type Pool } from '../db'
 import { gatewayRecords } from '../gateways/storage'
 
 export function gatewayTransaction(pool: Pool, accountId: string) {
-  return <T>(run: (tx: ReturnType<typeof gatewayRecords>) => Promise<T>) =>
+  return <T>(
+    run: (
+      tx: ReturnType<typeof gatewayRecords> & {
+        previouslyAssigned?(gatewayId: string): Promise<boolean>
+      }
+    ) => Promise<T>
+  ) =>
     pool.transaction(async (query) => {
       // Serialization failures propagate. Never replay a provider operation here.
       await query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', [])
       await enter(query, { role: 'system' })
-      return run(
-        gatewayRecords(accountId, {
+      return run({
+        async previouslyAssigned(gatewayId) {
+          const { rows } = await query(
+            `SELECT 1 FROM gateway_operations
+             WHERE account_id = $1 AND operation_key LIKE '["job",%'
+               AND payload::jsonb #>> '{quote,placement,kind}' = 'local'
+               AND payload::jsonb #>> '{host,gatewayId}' = $2 LIMIT 1`,
+            [accountId, gatewayId]
+          )
+          return rows.length > 0
+        },
+        ...gatewayRecords(accountId, {
           async read(sql, values) {
             const { rows } = await query(toPostgres(sql), values)
             return rows.length ? { payload: String(rows[0].payload) } : null
@@ -17,8 +33,8 @@ export function gatewayTransaction(pool: Pool, accountId: string) {
           async write(sql, values) {
             await query(toPostgres(sql), values)
           },
-        })
-      )
+        }),
+      })
     })
 }
 

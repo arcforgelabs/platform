@@ -42,6 +42,8 @@ type Job = {
 }
 type Order = Job | { quote: Quote; accepted: boolean }
 type Transaction = {
+  // Persistent stores may contain Local jobs from before the claim index.
+  previouslyAssigned?(gatewayId: string): Promise<boolean>
   get<T>(key: string): Promise<T | undefined>
   put<T>(key: string, value: T): Promise<void>
 }
@@ -304,6 +306,26 @@ export function provisioning(enabled: boolean, services: Services) {
           current.operationId !== job.operationId
         )
           throw new Error('conflict')
+        // A new Local Gateway always gets a fresh box. Persist the claim in
+        // the same transaction as the job, before either order can dispatch.
+        if (
+          current.state === 'accepted' &&
+          current.quote.placement.kind === 'local' &&
+          change.host
+        ) {
+          const claim = JSON.stringify([
+            'local-box-v1',
+            accountId,
+            change.host.gatewayId,
+          ])
+          const owner = await tx.get<string>(claim)
+          if (
+            owner !== undefined ||
+            (await tx.previouslyAssigned?.(change.host.gatewayId))
+          )
+            throw new Error('conflict')
+          await tx.put(claim, current.jobId)
+        }
         const next = { ...current, ...change }
         await tx.put(key, next)
         return next

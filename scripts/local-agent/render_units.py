@@ -1,4 +1,4 @@
-"""Render an opt-in systemd target for an already enrolled Podman gateway."""
+"""Render an opt-in systemd target for an already enrolled local gateway."""
 
 import argparse
 from pathlib import Path
@@ -6,10 +6,11 @@ import re
 from uuid import UUID
 
 
-def units(container, account, enrollment, home, connector="cloudflared"):
+def units(container, account, enrollment, home, connector="cloudflared", *,
+          docker_socket=None):
     # None of these values may add systemd directives, specifiers or arguments.
     if not re.fullmatch(r"[0-9a-f]{64}", container):
-        raise ValueError("Use the full Podman container ID")
+        raise ValueError("Use the full container ID")
     if not re.fullmatch(r"c[0-9a-hjkmnp-tv-z]{5}", account):
         raise ValueError("Invalid account")
     if str(UUID(enrollment)) != enrollment:
@@ -23,10 +24,22 @@ def units(container, account, enrollment, home, connector="cloudflared"):
     gateway = f"{name}-gateway.service"
     # Run in the existing container as its configured service user. The
     # connector and reporter can restart without interrupting the gateway.
-    execute = f"/usr/bin/podman exec {container}"
+    engine = "/usr/bin/podman"
+    install = "multi-user.target"
+    if docker_socket is not None:
+        # An operator-supplied socket, never an order field or a default context.
+        # Each already provisioned engine has its own root and service account.
+        if not re.fullmatch(
+            r"/(?:home/[a-z_][a-z0-9_-]*|run/user/[1-9][0-9]*)"
+            r"(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*/docker[.]sock", docker_socket
+        ):
+            raise ValueError("Expected an absolute path to the private Docker socket")
+        engine = f"/usr/bin/docker --host unix://{docker_socket}"
+        install = "default.target"
+    execute = f"{engine} exec {container}"
     private = f"{home}/.arcforge-local/delivery"
     commands = {
-        "gateway": f"/usr/bin/podman start --attach {container}",
+        "gateway": f"{engine} start --attach {container}",
         "tunnel": (
             f"{execute} /runtime/{connector} tunnel --no-autoupdate "
             f"--protocol quic run --token-file {private}/token"
@@ -56,7 +69,7 @@ AccuracySec=1s
             wants.append(f"{name}-{role}.service")
             policy = "Type=exec\nRestart=always\nRestartSec=5"
             if role == "gateway":
-                policy += f"\nExecStop=/usr/bin/podman stop --time 20 {container}"
+                policy += f"\nExecStop={engine} stop --time 20 {container}"
         result[f"{name}-{role}.service"] = f"""[Unit]
 Description=Arc Forge local agent {role}
 PartOf={name}.target
@@ -75,7 +88,7 @@ Description=Arc Forge paired local agent
 Wants={' '.join(wants)}
 
 [Install]
-WantedBy=multi-user.target
+WantedBy={install}
 """
     return result
 
@@ -88,8 +101,11 @@ def main():
     parser.add_argument("home")
     parser.add_argument("directory", type=Path)
     parser.add_argument("--connector", default="cloudflared")
+    parser.add_argument("--rootless-docker-socket", metavar="PATH",
+                        help="Render user units for a dedicated rootless Docker engine")
     args = parser.parse_args()
-    files = units(args.container, args.account, args.enrollment, args.home, args.connector)
+    files = units(args.container, args.account, args.enrollment, args.home, args.connector,
+                  docker_socket=args.rootless_docker_socket)
     args.directory.mkdir(mode=0o700)
     for filename, text in files.items():
         (args.directory / filename).write_text(text, encoding="utf-8")

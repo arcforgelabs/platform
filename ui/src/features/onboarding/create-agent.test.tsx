@@ -240,7 +240,10 @@ describe('Create an agent page', () => {
       offerId: 'team',
     }
     const orders: unknown[] = []
+    const first = { id: 'g1', name: 'Luna', paired_at: 1 }
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/c7k2mq/local-gateways'))
+        return Response.json([first, { id: 'g2', name: 'Scout', paired_at: 2 }])
       if (!url.endsWith('/host-orders')) return Response.json({ products: [] })
       if (!init?.body)
         return Response.json({
@@ -271,6 +274,10 @@ describe('Create an agent page', () => {
       claws: [],
       me: { ...me([account('c7k2mq', 'Acme')]), arcForgeHost: true },
     })
+    screen.router.options.context.queryClient.setQueryData(
+      ['local-gateways', 'c7k2mq'],
+      [first]
+    )
     await screen.getByLabelText('Agent name (optional)').fill('Scout')
     await screen.getByRole('button', { name: 'Local', exact: true }).click()
     await expect
@@ -292,6 +299,12 @@ describe('Create an agent page', () => {
     await expect.element(screen.getByText(/Order accepted/)).toBeVisible()
     expect(orders).toHaveLength(2)
     await screen.getByRole('button', { name: 'View agents' }).click()
+    await expect
+      .element(screen.getByRole('heading', { name: 'Luna' }))
+      .toBeVisible()
+    await expect
+      .element(screen.getByRole('heading', { name: 'Scout' }))
+      .toBeVisible()
     expect(orders).toEqual([
       expect.objectContaining({
         name: 'Scout',

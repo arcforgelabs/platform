@@ -9,6 +9,19 @@ Use this once per existing **Linux systemd and Podman** installation. The host s
 - Use the existing pairing key in the service home's `.arcforge-local` directory. The enrolled tunnel's private `token` and `report.json` must already be in its `delivery` subdirectory. Keep those files owner-only. Check the account, enrollment and container match the original delivery. Never put their secrets in the units.
 - Arrange startup for the existing model provider and any local adapters separately. Readiness checks the gateway and tunnel. Verify the model with a fresh reply.
 
+## Rootless Docker on WSL2
+
+For a Host-managed Docker container, use the same pairing, connector and check-in as Podman. Render a separate set of **user** units for each enrollment. Supply the full container ID and the private socket of its already provisioned engine. The system Podman installation steps below do not apply to these units.
+
+~~~sh
+python3 scripts/local-agent/render_units.py "$CONTAINER_ID" "$ACCOUNT" "$ENROLLMENT" "$SERVICE_HOME" "$stage/units" --rootless-docker-socket "$SLOT_HOME/docker.sock"
+systemd-analyze --user verify "$stage/units/"*
+~~~
+
+The renderer only writes files. The Host must first confirm rootless mode, the expected engine storage, a non-root container user, a private home and a dedicated network namespace with no published ports. The path alone cannot prove any of these. Each connector and check-in runs inside its own Gateway container, so every Gateway can listen on its own loopback port 18789. Never share the Docker socket with the Gateway or a sandbox.
+
+Keep the engine under the Host's resource limits. Start the user target after the engine and stop the target before stopping the engine. The Windows sign-in script below controls system units only. Creating a new Gateway, installing the units and enrolling its private route are separate steps.
+
 ## Install on Linux
 
 From the repository root, set `CONTAINER_ID`, `ACCOUNT`, `ENROLLMENT` and `SERVICE_HOME` to the existing full container ID, account ID, pairing UUID and absolute home inside the container. Use a new private staging directory. Review the rendered commands before installing. Stop if another service already manages this pairing.

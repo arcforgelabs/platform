@@ -44,6 +44,7 @@ it('uses Console ownership and verified machine identity across database restart
     generation: 1,
     label: 'Office PC',
   }
+  let reserved = 'b00001'
   let active = true,
     owner = true
   let pools = await testPools(dir)
@@ -76,7 +77,7 @@ it('uses Console ownership and verified machine identity across database restart
       assignments: async () => (active && owner ? [assignment] : []),
       billing,
       allowed: async () => true,
-      local: { allowed: async () => true, reserve: async () => 'b00001' },
+      local: { allowed: async () => true, reserve: async () => reserved },
       current: async () => true,
       directory: async () => ({
         source: { kind: 'template', id: 'default', revision: '1' },
@@ -86,8 +87,13 @@ it('uses Console ownership and verified machine identity across database restart
         ],
       }),
       dispatch: async () => {},
-      inspect: async () => 'pending',
-      verify: async () => null,
+      inspect: async (job) => job.host ?? 'pending',
+      verify: async (job) =>
+        job.host && {
+          ...job.host,
+          agentId: 'agent-' + job.host.gatewayId,
+          upstreamAgentId: 'main',
+        },
     })
   }
   let host = open()
@@ -178,30 +184,43 @@ it('uses Console ownership and verified machine identity across database restart
       state: 'connected',
       computerId,
     })
-    const offer = await (
-      await api({
-        action: 'quote',
-        source: { kind: 'template', id: 'default', revision: '1' },
-        grantRevision: '1',
-        requestId: crypto.randomUUID(),
-        name: 'Scout',
-        placement: {
-          kind: 'local',
-          computerId,
-          generation: 1,
-          offerId: 'team',
-        },
-      })
-    ).json<{ orderId: string; quoteRevision: string }>()
-    expect(
-      await (
+    async function create(name: string) {
+      const offer = await (
         await api({
-          action: 'accept',
-          orderId: offer.orderId,
-          revision: offer.quoteRevision,
+          action: 'quote',
+          source: { kind: 'template', id: 'default', revision: '1' },
+          grantRevision: '1',
+          requestId: crypto.randomUUID(),
+          name,
+          placement: {
+            kind: 'local',
+            computerId,
+            generation: 1,
+            offerId: 'team',
+          },
         })
-      ).json()
-    ).toBe('accepted')
+      ).json<{ orderId: string; quoteRevision: string }>()
+      expect(
+        await (
+          await api({
+            action: 'accept',
+            orderId: offer.orderId,
+            revision: offer.quoteRevision,
+          })
+        ).json()
+      ).toBe('accepted')
+      expect(
+        (
+          await api({
+            action: 'acknowledge',
+            orderId: offer.orderId,
+            revision: offer.quoteRevision,
+          })
+        ).status
+      ).toBe(200)
+      return offer
+    }
+    const offer = await create('Scout')
     const tick = () => host.advance(account, offer.orderId)
     await tick()
     await tick()
@@ -216,6 +235,25 @@ it('uses Console ownership and verified machine identity across database restart
       computer_id: computerId,
     })
     await restart()
+    const second = await create('Luna')
+    const next = () => host.advance(account, second.orderId)
+    // A stale allocator result cannot make a second order own Scout's box.
+    await expect(next()).rejects.toThrow('conflict')
+    // An earlier release may have persisted only the job, without a claim.
+    await gatewayTransaction(
+      pools.system,
+      account
+    )((tx) =>
+      tx.put(JSON.stringify(['job', account, 'legacy']), {
+        quote: { placement: { kind: 'local' } },
+        host: { gatewayId: 'b00003' },
+      })
+    )
+    reserved = 'b00003'
+    await expect(next()).rejects.toThrow('conflict')
+    reserved = 'b00002'
+    await next()
+    await next()
     expect((await poll()).order).toEqual(order)
     expect(
       (await relay('staged', jwt, { ...order, box_id: 'b00002' })).status
@@ -225,12 +263,47 @@ it('uses Console ownership and verified machine identity across database restart
     owner = true
     expect((await relay('staged', jwt, order)).status).toBe(200)
     await restart()
+    const { order: sibling } = await poll()
+    expect(sibling).toMatchObject({
+      account_id: account,
+      computer_id: computerId,
+      box_id: 'b00002',
+    })
+    expect(sibling.operation_id).not.toBe(order.operation_id)
+    expect((await relay('staged', jwt, order)).status).toBe(200)
+    expect((await poll()).order).toEqual(sibling)
+    expect((await relay('staged', jwt, sibling)).status).toBe(200)
     expect((await poll()).order).toBeNull()
+    await host.allocator.complete(sibling, 'allocated')
+    expect((await next()).state).toBe('configuring')
+    expect((await tick()).state).toBe('provisioning')
     expect(await host.allocator.authorize(order)).toEqual(order)
     active = false
     await expect(host.allocator.authorize(order)).rejects.toThrow('denied')
     expect((await relay('poll')).status).toBe(403)
     active = true
+    await host.allocator.complete(order, 'allocated')
+    expect((await tick()).state).toBe('configuring')
+    for (const advance of [next, tick]) {
+      expect((await advance()).state).toBe('configuring')
+      expect((await advance()).state).toBe('verifying')
+    }
+    await restart()
+    for (const [advance, gatewayId] of [
+      [tick, order.box_id],
+      [next, sibling.box_id],
+    ] as const) {
+      expect(await advance()).toMatchObject({
+        state: 'ready',
+        target: {
+          computerId,
+          generation: 1,
+          gatewayId,
+          agentId: 'agent-' + gatewayId,
+          upstreamAgentId: 'main',
+        },
+      })
+    }
     assignment.generation++
     expect((await relay('poll')).status).toBe(403)
     expect((await catalog()).computers).toHaveLength(0)
