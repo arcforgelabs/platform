@@ -10,7 +10,14 @@ priority on Boat by setting `PLATFORM_CI_BOAT_UNTIL` to a Unix timestamp in
 seconds up to ten minutes ahead. Renew only after checking included credit.
 Missing, invalid or expired timestamps keep new jobs on Blacksmith. Delete
 the timestamp to stop this preference. Already assigned jobs stay put.
-The workstation is a last resort and requires separate activation.
+The workstation is the last resort. With Blacksmith selected, a protected
+operator dispatch with the exact main commit, zero hybrid slots and
+`recovery_provider=local` starts preflight on the restricted runner group.
+Eligible jobs then use disposable workstation guests. The two Boat lanes can
+still use a fresh allowance. Remaining hosted jobs need GitHub capacity.
+The watcher uses this path only on evidence of a Blacksmith spend block.
+A dispatch with `recovery_provider=blacksmith` skips Boat for that run.
+Neither option changes the repository selector or moves existing jobs.
 
 In the standalone Boat modes, Boat is kept for jobs that need big images or a long setup, not to save minutes
 on ordinary lanes. A Boat value moves only the sign-in lane (browser, Keycloak
