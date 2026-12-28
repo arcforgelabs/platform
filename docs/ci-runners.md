@@ -5,10 +5,14 @@ One repository variable, `PLATFORM_CI_RUNNER`, picks a paid or other runner for
 every runner. `PLATFORM_CI_BOX=on` overrides this value and sends the heavy lanes
 to our own box. `security-fast` then runs on GitHub.
 
-With Blacksmith selected, an operator can give the two Boat-ready lanes
-priority on Boat by setting `PLATFORM_CI_BOAT_UNTIL` to a Unix timestamp in
+With Blacksmith selected, an operator can give Boat priority for all
+Blacksmith jobs after preflight by setting `PLATFORM_CI_BOAT_UNTIL` to a Unix timestamp in
 seconds up to ten minutes ahead. Renew only after checking included credit.
-Missing, invalid or expired timestamps keep new jobs on Blacksmith. Delete
+Preflight stays on Blacksmith to check expiry before choosing a provider.
+Missing, invalid or expired timestamps keep new jobs on Blacksmith.
+The firewall test and native package verification keep their GitHub requirements.
+Connected hybrid slots keep their existing reservations. Retries and forks keep
+their existing hosted route. Delete
 the timestamp to stop this preference. Already assigned jobs stay put.
 The workstation is the last resort. With Blacksmith selected, a protected
 operator dispatch with the exact main commit, zero hybrid slots and
@@ -51,8 +55,8 @@ does not.
 
 ## Boat notes
 
-Boat's image lacks `yq` and `shellcheck`, so the two lanes install the versions of
-GitHub's image first. A Boat pass of either lane counts for unchanged inputs on
+Boat's image lacks `yq` and `shellcheck`, so eligible tests install the versions of
+GitHub's image first. Role checks require a matching provider label for reuse. A Boat pass of sign-in or monitoring counts for unchanged inputs on
 any later runner, so a sign-in pass on Ubuntu 24.04 can stand in for GitHub's
 newer image.
 
