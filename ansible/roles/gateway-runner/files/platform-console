@@ -897,7 +897,10 @@ def binding_summary(version, result):
                      "hyperdrive": "id", "service": "service"}
     for binding in result["resources"]["bindings"]:
         name, kind = binding["name"], binding["type"]
-        if (not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", name) or name in bindings
+        # tofu/console/self-hosted.tf appends the lowercase gateway UUID without hyphens.
+        local_gateway = re.fullmatch(
+            r"SELF_HOSTED_(?:ORIGIN|PUBLIC_HOST|PILOT|REPORT_AUD|REPORT_CLIENT_ID)_[0-9a-f]{32}", name)
+        if (not (local_gateway or re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", name)) or name in bindings
                 or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", kind)):
             raise Refused("invalid Worker binding metadata")
         bindings[name] = dict(type=kind)

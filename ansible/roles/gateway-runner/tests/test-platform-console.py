@@ -135,6 +135,24 @@ class History(unittest.TestCase):
 
 
 class ReleaseStatus(unittest.TestCase):
+    def test_local_gateway_binding_suffix(self):
+        suffix = "_0123456789abcdef0123456789abcdef"
+        kinds = {"ORIGIN": "vpc_service", "PUBLIC_HOST": "plain_text", "PILOT": "plain_text",
+                 "REPORT_AUD": "plain_text", "REPORT_CLIENT_ID": "secret_text"}
+        rows = [{"name": "SELF_HOSTED_" + key + suffix, "type": kind, "text": "private"}
+                for key, kind in kinds.items()]
+
+        def summary(items):
+            return m.binding_summary("v", {"id": "v", "resources": {"bindings": items}})
+
+        self.assertEqual(summary(rows)["bindings"],
+                         {row["name"]: {"type": row["type"]} for row in rows})
+        for name in ("OTHER" + suffix, "SELF_HOSTED_UNKNOWN" + suffix,
+                     "SELF_HOSTED_ORIGIN" + suffix[:-1], "SELF_HOSTED_ORIGIN" + suffix + "a",
+                     "SELF_HOSTED_ORIGIN" + suffix.replace("a", "g"), rows[0]["name"]):
+            with self.subTest(name=name), self.assertRaises(m.Refused):
+                summary(rows + [{"name": name, "type": "vpc_service"}])
+
     def test_fixed_read_only_version_and_redaction(self):
         version = "11111111-2222-4333-8444-555555555555"
         other = "22222222-2222-4333-8444-555555555555"
