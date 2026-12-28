@@ -1312,6 +1312,33 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         with self.assertRaises(ValueError):
             direct.reef_refresh(row, True, "8.8.4.4")
 
+    def test_reef_original_observations_are_bound_to_01(self):
+        direct = rs.load("reef_old", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        prefix = 'module.team_cloud["cw42km"].'
+        old = dict(id="old", label="prod-gw-cw42km-01", main_ip="8.8.8.8")
+        before = dict(id="t", connections=[dict(id="stale", origin_ip="8.8.8.8")])
+        after = dict(id="t", connections=[dict(id="live", origin_ip="8.8.8.8")])
+        row = dict(mode="managed", address=prefix + "module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway",
+                   change=dict(actions=["update"], before=before, after=after))
+        self.assertTrue(direct.reef_refresh(row, True, observed_host=old))
+        self.assertFalse(direct.reef_refresh(row, False, observed_host=old))
+        with mock.patch.dict(old, main_ip="8.8.4.4"), self.assertRaises(ValueError):
+            direct.reef_refresh(row, True, observed_host=old)
+        before = dict(id="b" * 8 + "-1111-2222-3333-" + "a" * 12, attached_to_instance="old")
+        after = dict(before, attached_to_instance_label=old["label"], attached_to_instance_ip=old["main_ip"])
+        row.update(address=prefix + "vultr_block_storage.worktrees",
+                   change=dict(actions=["update"], before=before, after=after))
+        with mock.patch.object(direct, "reef_vultr", return_value=dict(after)) as provider:
+            self.assertTrue(direct.reef_refresh(row, True, observed_host=old))
+            provider.assert_called_once_with("block", before["id"])
+            for key in ("attached_to_instance", "id", "attached_to_instance_ip", "attached_to_instance_label"):
+                with mock.patch.dict(after, {key: "different"}):
+                    self.assertFalse(direct.reef_refresh(row, True, observed_host=old))
+            with mock.patch.dict(before, attached_to_instance_label="different"):
+                self.assertFalse(direct.reef_refresh(row, True, observed_host=old))
+            provider.return_value = dict(after, attached_to_instance="new")
+            self.assertFalse(direct.reef_refresh(row, True, observed_host=old))
+
     def test_reef_reconciliation_only_closes_the_one_failed_postcheck(self):
         direct = rs.load("reef_reconcile", os.path.join(HERE, "..", "files", "platform-role-direct"))
         journal = rs.load("reef_log", os.path.join(HERE, "..", "files", "platform-operator-command"))
