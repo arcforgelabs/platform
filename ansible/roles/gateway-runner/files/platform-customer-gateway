@@ -2093,6 +2093,8 @@ def overlay_customers(code: str, data: str) -> None:
 def reef_build_options(mode, binding):
     if mode == "reef-prepare":
         tags = ["--tags", "preflight,base"]
+    elif mode == "reef-start":
+        tags = ["--tags", "preflight,reef-start"]
     elif mode == "archive-restore":
         # The build name cannot supply production monitoring or run the
         # production connector. Keep ordinary service and file checks.
@@ -2578,7 +2580,7 @@ def reef_prepare_inputs(built, binding, run_env, rs, *, mint=True):
 
 
 def main(argv: list[str]) -> int:
-    if (len(argv) == 3 and argv[:2] in (["reef-compare", "cw42km"], ["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"], ["reef-preserve", "cw42km"])
+    if (len(argv) == 3 and argv[:2] in (["reef-start", "cw42km"], ["reef-compare", "cw42km"], ["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"], ["reef-preserve", "cw42km"])
             and re.fullmatch("[0-9a-f]{40}", argv[2]) and os.geteuid() == 0
             and "SUDO_USER" not in os.environ and "SUDO_UID" not in os.environ):
         return run_gateway(*argv)
@@ -2747,7 +2749,9 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
     compare = (mode == "reef-compare" and client == "cw42km" and not (maintenance or team or point or data)
                and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
-    if prepare or inspect_reef or preserve or compare:
+    standby = (mode == "reef-start" and client == "cw42km" and not (maintenance or team or point or data)
+               and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
+    if prepare or inspect_reef or preserve or compare or standby:
         modes = (*modes, mode)
     archive_job = mode in ARCHIVE_MODES
     final = archive_job and point.partition(":")[0] == "archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac"
@@ -3081,7 +3085,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
                 monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
-            if prepare or transferring or inspect_reef or preserve or compare:
+            if prepare or transferring or inspect_reef or preserve or compare or standby:
                 if (repo != "arcforgelabs/platform" or approved.selected() != sha or args[2] != sha
                         or account != client or login != "arcforge" or job is None):
                     raise ValueError("unverified Reef source")
@@ -3097,6 +3101,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     operation, record = "reef-inspect", "reef-2779-state"
                 if preserve:
                     operation, record = "reef-preserve", "reef-2779-preserve"
+                if standby:
+                    operation, record = "reef-start", "reef-2779-start"
                 if compare:
                     operation, record = "reef-compare", "reef-2779-compare"
                 if final:
@@ -3105,6 +3111,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     raise ValueError("missing Reef approval owner")
                 direct = rs.load("reef_owner", launcher)
                 ledger = direct.REEF_INSPECT_ACCOUNT if inspect_reef or preserve or final else direct.REEF_STAGE_ACCOUNT
+                if standby:
+                    ledger = direct.REEF_START_ACCOUNT
                 if compare:
                     ledger = direct.REEF_COMPARE_ACCOUNT
                 owner = direct.JournalOwner(rs, direct.trusted_file, ledger)
@@ -3137,7 +3145,14 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     if preserve:
                         return reef_preserve_online(pair, run_env, Path(dest))
                     return reef_inspect_hosts(pair, run_env)
-                if final:
+                if standby:
+                    from pathlib import Path
+                    if entries or direct.reef_copy_files(Path(target_work), direct.REEF_FINAL_NAMESPACE) != {
+                            "hold": "absent", "receipt": "absent"}:
+                        raise ValueError("unexpected Reef evidence")
+                    direct.reef_stopped_comparison(direct.reef_rental_rows(direct.REEF_INSPECT_ACCOUNT))
+                    binding = direct.interrupted_reef(direct.reef_rental_rows())
+                elif final:
                     direct.reef_preserved(entries)
                     binding = direct.interrupted_reef(direct.reef_rental_rows())
                 else:
@@ -3153,6 +3168,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                             raise ValueError("Reef archive evidence changed")
                     if reef_preserve_online(binding, ssh_env(outputs, env), Path(dest), check=True):
                         raise ValueError("Reef final preflight failed")
+                if standby:
+                    if reef_preserve_online(binding, ssh_env(outputs, env), Path(dest), check=True):
+                        raise ValueError("Reef start requires idle replacement and live original")
+                    built = {**built, **binding["new"]}
                 if replacement:
                     reader = rs.load("reef_verified_archive", f"{rs.LIBEXEC}/platform-order-runner")
                     namespace = direct.REEF_FINAL_NAMESPACE if final else direct.REEF_NAMESPACE
@@ -3164,10 +3183,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 box_users = keycloak_box_users(account, client)
             secrets = {}
             if mode not in ("support", "users", "archive-cancel"):
-                keys = reef_keys if (prepare or replacement) else (backup_keys(client, server=built.get("server_id"), required_generation=mode == "archive-restore")
+                keys = reef_keys if (prepare or replacement or standby) else (backup_keys(client, server=built.get("server_id"), required_generation=mode == "archive-restore")
                         if built.get("server_id") is not None or mode == "archive-restore" else backup_keys(client))
                 secrets = {"tunnel_token": tunnel_token(outputs, client), **keys,
-                           **customer_backup(client, initialize=mode != "check" and not archive_job and not prepare),
+                           **customer_backup(client, initialize=mode != "check" and not archive_job and not prepare and not standby),
                            **router_key(client), **twilio_box(client)}
             if mode != "users" and account == "c235hc" and client == "b2ka0z":
                 host = ((outputs.get("host_secrets") or {}).get("value") or {}).get(client) or {}
@@ -3278,10 +3297,12 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
         if mode == "users":
             playbook = "playbooks/team-gateway-users.yml" if team else "playbooks/customer-gateway-users.yml"
+        if standby:
+            extra["reef_private_start"] = True
         cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra), *users_args]
         if mode == "check":
             cmd += ["--check", "--diff"]
-        if prepare or replacement:
+        if prepare or replacement or standby:
             # The build connector is the only route until the separate DNS cut.
             cmd += reef_build_options(mode, binding)
             run_env["ANSIBLE_SSH_ARGS"] = "-o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none"

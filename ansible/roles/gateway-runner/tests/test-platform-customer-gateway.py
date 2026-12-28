@@ -2703,6 +2703,43 @@ class ReefBuild(unittest.TestCase):
                 scope["preserve"]()
             self.assertTrue((live / "other").is_file())
 
+    def test_reef_private_boot_is_single_point_and_never_on_public_network(self):
+        import runpy
+        import re
+        import socket
+        boot = runpy.run_path(str(Path(ROOT) / "ansible/roles/openclaw-gateway/files/reef-private.py"))
+        options = pcg.reef_build_options("reef-start", {"new": {"server_id": "02"}})
+        self.assertEqual(options[:2], ["--tags", "preflight,reef-start"])
+        with mock.patch.object(socket, "if_nameindex", return_value=[(1, "lo"), (2, "eth0")]), self.assertRaises(ValueError):
+            boot["serve"]({})
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            saved = home / ".arcforge-reef-2779-before-restore"
+            saved.mkdir()
+            (saved / "unknown").touch()
+            root = home / "private"
+            tool = runpy.run_path(str(Path(ROOT) / "ansible/roles/openclaw-gateway/files/restore-test.py"))
+            trial = boot["TRIAL"]
+            self.assertEqual(trial, "archive-da6ab1ff-055c-4697-942a-32566cda8bae")
+            def fetch(namespace, point, cli, target, env):
+                self.assertEqual((namespace, point), (trial, "test"))
+                state = Path(target) / "state"
+                state.mkdir(parents=True)
+                (state / "openclaw.json").write_text('{"agents":{"entries":{"main":{}}},"channels":{"test":{}}}')
+            tool.update(POINT=re.compile("test"), fetch_point=fetch,
+                        inspect_archive=lambda t, portable: (Path(t) / "state", dict(knowledge_stores=1)),
+                        sync_filesystem=mock.Mock(),
+                        run=mock.Mock(return_value=json.dumps(dict(namespace=trial, backups=[dict(key="test", storedBytes=1)]))))
+            with mock.patch.dict(boot["stage"].__globals__, HOME=home, ROOT=root, STATE=root / "state"):
+                boot["stage"](tool, "storage")
+                with self.assertRaises(ValueError):
+                    boot["stage"](tool, "storage")
+            config = json.loads((root / "state/openclaw.json").read_text())
+            self.assertEqual(config["channels"], {})
+            self.assertFalse(config["cron"]["enabled"])
+            self.assertEqual(config["gateway"]["bind"], "loopback")
+            self.assertTrue((saved / "unknown").exists())
+
     def test_reef_stopped_inventory_redacts_and_does_not_change_files(self):
         import runpy
         tool = runpy.run_path(str(Path(ROOT) / "ansible/roles/openclaw-gateway/files/restore-test.py"))
