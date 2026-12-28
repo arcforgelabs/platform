@@ -1,6 +1,7 @@
 """Exercise the real dispatch database, Console policy and signed retirement together."""
 from dataclasses import replace
 from pathlib import Path
+import hashlib
 import runpy
 import sqlite3
 import sys
@@ -35,6 +36,13 @@ class Delivery(unittest.TestCase):
         self.engine = sample.engine
         self.reserve(sample.order)
 
+    def delivery(self, run=101, job=201, challenge="d"*64):
+        expires = int(time.time()) + 55
+        proof = dict(scope_sha256=self.order.scope, workflow_sha="e"*40, run_id=str(run),
+                     challenge_sha256=challenge, expires_at=str(expires))
+        return journal.Delivery(run, job, proof["workflow_sha"], challenge, expires,
+                                hashlib.sha256(journal.encoded(proof)).hexdigest())
+
     def reserve(self, candidate):
         lease = self.enterContext(self.auth.exclusive(self.args[2], journal.reservation(candidate),
                                                       target=route.TARGET))
@@ -42,7 +50,7 @@ class Delivery(unittest.TestCase):
         self.attempt = lease.attempt
         self.key_id = route.attempt(self.order)
         self.grant = journal.Admission(self.order.scope, self.attempt.identity, self.order.state,
-                                       "5"*64, int(time.time()), self.attempt.deadline)
+                                       "5"*64, int(time.time()), self.attempt.deadline, self.delivery())
         self.engine.independent_readback.return_value = replace(self.engine.independent_readback.return_value,
                                                                key=self.key_id)
         self.reopen(lease)
@@ -111,6 +119,19 @@ class Delivery(unittest.TestCase):
             self.assertFalse(self.store.prepare_once(self.order))
             self.auth.release(self.attempt, "8"*64, self.sign)
 
+    def test_job_proof_must_match_this_order_before_start(self):
+        route.prepare(self.engine, self.order)
+        grant = self.grant
+        for change in (dict(run=True), dict(job=0), dict(run=102), dict(workflow_sha="9"*40),
+                       dict(challenge="1"*64), dict(expires=0), dict(digest="0"*64)):
+            self.grant = replace(grant, delivery=replace(grant.delivery, **change))
+            with self.assertRaisesRegex(ValueError, "journal refused"):
+                self.store.consume_and_start(self.order, self.key_id)
+        self.grant = replace(grant, delivery=self.delivery(run=self.order.run))
+        with self.assertRaisesRegex(ValueError, "journal refused"):
+            self.store.consume_and_start(self.order, self.key_id)
+        self.assertFalse(self.store.started(self.key_id))
+
     def test_signed_failure_only_allows_a_fresh_linked_repair(self):
         route.prepare(self.engine, self.order)
         self.engine.apply_saved.return_value = 1
@@ -143,10 +164,17 @@ class Delivery(unittest.TestCase):
             self.auth.release(self.attempt, "8"*64, self.sign)
         self.reserve(fresh)
         self.assertTrue(self.store.prepare_once(self.order))
+        self.grant = replace(self.grant, delivery=self.delivery(102, 202, "c"*64))
         with self.assertRaises(sqlite3.IntegrityError):
             self.store.consume_and_start(self.order, self.key_id)
         self.assertFalse(self.store.started(self.key_id))
-        self.grant = replace(self.grant, receipt="f"*64)
+        # A fresh Staff receipt and digest cannot reuse any job, run or challenge.
+        for run, job, challenge in ((101, 202, "c"*64), (102, 201, "c"*64), (102, 202, "d"*64)):
+            self.grant = replace(self.grant, receipt="f"*64, delivery=self.delivery(run, job, challenge))
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.store.consume_and_start(self.order, self.key_id)
+            self.assertFalse(self.store.started(self.key_id))
+        self.grant = replace(self.grant, delivery=self.delivery(102, 202, "c"*64))
         self.assertTrue(self.store.consume_and_start(self.order, self.key_id))
 
     def test_failure_signature_cannot_override_a_later_hold(self):

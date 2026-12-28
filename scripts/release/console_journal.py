@@ -39,7 +39,8 @@ def install(authority):
         db.execute("""CREATE TABLE console_orders(
             generation INTEGER PRIMARY KEY, pause TEXT NOT NULL, scope TEXT UNIQUE NOT NULL,
             deploy TEXT UNIQUE NOT NULL, run INTEGER UNIQUE NOT NULL, plan TEXT UNIQUE NOT NULL,
-            body BLOB NOT NULL, permit TEXT UNIQUE, started INTEGER, result TEXT, verified TEXT, failed TEXT)""")
+            body BLOB NOT NULL, permit TEXT UNIQUE, delivery_run INTEGER UNIQUE, job INTEGER UNIQUE,
+            challenge TEXT UNIQUE, proof TEXT UNIQUE, started INTEGER, result TEXT, verified TEXT, failed TEXT)""")
         db.execute("""CREATE TABLE console_reads(
             generation INTEGER NOT NULL, outcome TEXT NOT NULL, proof TEXT NOT NULL, baseline BLOB)""")
         # A signed failure transfers the hold to forward recovery, never restore.
@@ -66,6 +67,28 @@ def install(authority):
 
 
 @dataclass(frozen=True)
+class Delivery:
+    """Authenticated first-attempt job and independently published challenge."""
+    run: int
+    job: int
+    workflow_sha: str
+    challenge: str
+    expires: int
+    digest: str
+
+    def matches(self, order, now, deadline):
+        if not (type(self.run) is type(self.job) is int and 0 < self.run < 2**63
+                and 0 < self.job < 2**63 and self.run != order.run
+                and type(self.expires) is int and now < self.expires <= min(deadline, now + 60)
+                and type(self.workflow_sha) is str and re.fullmatch("[0-9a-f]{40}", self.workflow_sha)
+                and type(self.challenge) is str and re.fullmatch("[0-9a-f]{64}", self.challenge)):
+            return False
+        proof = dict(scope_sha256=order.scope, workflow_sha=self.workflow_sha, run_id=str(self.run),
+                     challenge_sha256=self.challenge, expires_at=str(self.expires))
+        return type(self.digest) is str and self.digest == hashlib.sha256(encoded(proof)).hexdigest()
+
+
+@dataclass(frozen=True)
 class Admission:
     """Result of the installed Staff verifier, never serialized job input."""
     scope: str
@@ -74,6 +97,7 @@ class Admission:
     receipt: str
     issued: int
     expires: int
+    delivery: Delivery
 
 
 class Journal:
@@ -137,9 +161,14 @@ class Journal:
                     and re.fullmatch("[a-f0-9]{64}", grant.receipt)
                     and type(grant.issued) is type(grant.expires) is int
                     and grant.issued <= now < grant.expires <= self.attempt.deadline
-                    and grant.issued >= self.attempt.deadline - 1800)
-            return db.execute("UPDATE console_orders SET permit=?,started=? WHERE " + condition,
-                              (grant.receipt, int(now), *args)).rowcount == 1
+                    and grant.issued >= self.attempt.deadline - 1800
+                    and isinstance(grant.delivery, Delivery)
+                    and grant.delivery.matches(order, now, self.attempt.deadline))
+            job = grant.delivery
+            return db.execute("UPDATE console_orders SET permit=?,delivery_run=?,job=?,challenge=?,"
+                              "proof=?,started=? WHERE " + condition,
+                              (grant.receipt, job.run, job.job, job.challenge, job.digest,
+                               int(now), *args)).rowcount == 1
 
     def _started(self, db, pause, key):
         self._match(db, pause, key)
