@@ -61,7 +61,7 @@ resource "cloudflare_zero_trust_access_application" "order_runner" {
 variable "staff_preview_api" {
   type        = bool
   description = "Create the dedicated GET-only Staff request lookup service."
-  default     = false
+  default     = true
 }
 
 locals {

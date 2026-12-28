@@ -20,14 +20,15 @@ mock_provider "cloudflare" {
 # Every switch is off here, whatever its default is: each run turns on what
 # it tests. tests/live.tftest.hcl plans the defaults, as the gateway does.
 variables {
-  state_passphrase = "test-passphrase-that-is-long-enough-000"
-  customers_dir    = "tests/fixtures/customers"
-  order_db         = false
-  order_db_bound   = false
-  order_runner_api = false
-  checkout_open    = false
-  credits          = false
-  box_exports      = false
+  state_passphrase  = "test-passphrase-that-is-long-enough-000"
+  customers_dir     = "tests/fixtures/customers"
+  order_db          = false
+  order_db_bound    = false
+  order_runner_api  = false
+  staff_preview_api = false
+  checkout_open     = false
+  credits           = false
+  box_exports       = false
   # No Worker and no address, as before the first deployment.
   console_bundle_dir = ""
   serve_hostname     = false
@@ -309,7 +310,7 @@ run "runner_api_behind_its_own_service_token" {
   }
   assert {
     condition     = length(cloudflare_zero_trust_access_application.staff_preview) == 0 && length(cloudflare_zero_trust_access_service_token.staff_preview) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STAFF_PREVIEW_CLIENT_ID")
-    error_message = "Preview stays disabled by default."
+    error_message = "Preview must stay disabled when explicitly off."
   }
 }
 

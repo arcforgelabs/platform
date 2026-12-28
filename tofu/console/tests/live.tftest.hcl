@@ -46,7 +46,12 @@ run "the_switches_as_they_stand" {
   }
 
   assert {
-    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "RUNNER_ACCESS_AUD", "RUNNER_CLIENT_ID", "CHECKOUT_DB", "CHECKOUT_LIMITER", "CHECKOUT_ORIGIN", "CHECKOUT_CATALOGUE", "STRIPE_PUBLISHABLE_KEY", "CHECKOUT_COUPONS", "STRIPE_TAX", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "SENTRY_DSN", "CONSOLE_ORIGIN", "STEP_UP_AUD", "CONSOLE_PG_ADMIN", "PG_APP_A_PASSWORD", "PG_APP_B_PASSWORD", "PG_SYSTEM_A_PASSWORD", "PG_SYSTEM_B_PASSWORD"])
+    condition     = length(cloudflare_zero_trust_access_service_token.staff_preview) == 1 && cloudflare_zero_trust_access_application.staff_preview[0].domain == "platform.arcforge.au/api/runner/staff-preview" && length(cloudflare_zero_trust_access_policy.staff_preview[0].include) == 1
+    error_message = "The preview needs its own service, single policy and lookup subtree."
+  }
+
+  assert {
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "RUNNER_ACCESS_AUD", "RUNNER_CLIENT_ID", "STAFF_PREVIEW_ACCESS_AUD", "STAFF_PREVIEW_CLIENT_ID", "CHECKOUT_DB", "CHECKOUT_LIMITER", "CHECKOUT_ORIGIN", "CHECKOUT_CATALOGUE", "STRIPE_PUBLISHABLE_KEY", "CHECKOUT_COUPONS", "STRIPE_TAX", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "SENTRY_DSN", "CONSOLE_ORIGIN", "STEP_UP_AUD", "CONSOLE_PG_ADMIN", "PG_APP_A_PASSWORD", "PG_APP_B_PASSWORD", "PG_SYSTEM_A_PASSWORD", "PG_SYSTEM_B_PASSWORD"])
     error_message = "With no apply-env values, the Worker gets the runner API, the order database, the checkout bindings and Stripe Tax, the staff step-up audience, the Postgres setup config and four login passwords (console_pg_setup on), and no credits or fixed GST binding."
   }
 

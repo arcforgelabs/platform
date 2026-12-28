@@ -230,6 +230,30 @@ holds `TF_VAR_stripe_secret_key` (register row
 `TF_VAR_checkout_coupons`, placed with `place-key`
 (`platform-console stripe-values` places all but the Stripe key).
 
+## Staff preview lookup
+
+With both `order_runner_api` and `staff_preview_api` enabled, the Console
+has a dedicated Access service for GET requests under
+`/api/runner/staff-preview/`. The approved Console change creates one
+service token, one non-identity policy and one Access application. The
+Worker receives only its audience and secret client ID. Keep other
+applications, customer listings, order token and Worker content unchanged.
+The only new output is the sensitive preview pair. Stop on unrelated
+changes or replacements. Release #2766 must finish on its pinned source
+with previews off. Its plan checker deliberately rejects this change.
+Queue a separate release through Gateway 2. If the main Worker bundle
+differs from production, reconcile its release first. Never apply a
+combined update under the preview order. Verify the installed Worker
+already supports the lookup before applying the bindings.
+
+Record live expiry against `staff-preview-api-service-token`. Keep the
+pair in encrypted state until [attended placement](../../docs/stack-keys.md#console-read-only-identity).
+An operator must confirm the identity and deny tests before use. The
+preview service cannot authorize a build. To withdraw, pause previews,
+revoke the dedicated token and reconcile any stored copy. Review the
+removal plan with `staff_preview_api` disabled. A source revert alone
+does not withdraw credentials or undo a read.
+
 ## Order runner API
 
 ```text
