@@ -214,6 +214,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("reef-copy", digest, "reef-2779-copy"),
                           ("reef-prepare", digest, "reef-2779-prepare"),
                           ("roboforge-recovery", digest, "roboforge-drill-a7d43421", r"[0-9a-f]{64}"),
+                          ("arc-recovery", digest, "arc-drill-cb30197b", r"[0-9a-f]{64}"),
                           ("recover", digest, journal, journal))
         if fergus or replacement or org_actions or not any(
                 len(argv) == len(form) and all(re.fullmatch(pattern, arg) for pattern, arg in zip(form, argv))

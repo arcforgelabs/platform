@@ -1574,6 +1574,47 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         self.assertEqual(direct.parse_request(["recover", SHA, "prior-reef", "review-reef"]),
                          (SHA, "review-reef", "prior-reef"))
 
+    def test_arc_recovery_selects_only_latest_and_pins_recipient(self):
+        d = rs.load("arc_direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        args = [d.ARC_RECOVERY, SHA, d.ARC_JOURNAL, d.ARC_RECIPIENT]
+        for invalid in (args[:3], args[:3] + ["a" * 64], args[:2] + [d.ROBOFORGE_JOURNAL, args[3]]):
+            with self.assertRaises(ValueError):
+                d.parse_request(invalid)
+        for wire in (args, ["status", d.ARC_JOURNAL]):
+            self.assertEqual(d.Approval(None, None, None, wire).account, "samuel-direct-arc-drill")
+        mint = mock.Mock(ACCOUNT_ID="a" * 32)
+        minter, api, customer = mock.Mock(), mock.Mock(), mock.Mock()
+        mint.Api.side_effect = [minter, api]
+        parent = {"id": "b" * 32, "value": "synthetic"}
+        minter.request.side_effect = [{"result": []}, {"result": parent}]
+        api.request.return_value = {"result": {"accessKeyId": "read", "secretAccessKey": "temporary",
+                                               "sessionToken": "session"}}
+        customer.customer_backup.return_value = {"backup_passphrase": "synthetic"}
+        prefix = "openclaw/backups/prod-gw-b2ka0z-01/"
+        point = "20261227T060000Z-0123abcd.tar.gz"
+        xml = ('<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+               f'<Name>b2ka0z-gw-backups</Name><Prefix>{prefix}</Prefix><IsTruncated>false</IsTruncated>'
+               f'<Contents><Key>{prefix}{point}</Key></Contents>'
+               f'<Contents><Key>{prefix}20261226T060000Z-0123abcd.tar.gz</Key></Contents>'
+               f'<Contents><Key>{prefix}other/20261228T060000Z-0123abcd.tar.gz</Key></Contents>'
+               '</ListBucketResult>').encode()
+        mint.purge_run.side_effect = [b"denied\n403", xml + b"\n200"]
+        with mock.patch.object(d.time, "sleep"):
+            result = d.roboforge_read_config(mint, customer, arc=True)
+        self.assertEqual(mint.purge_run.call_count, 2)
+        mint.purge_run.side_effect = None
+        self.assertEqual(result["point"], point)
+        customer.customer_backup.assert_called_once_with("b2ka0z", initialize=False)
+        self.assertEqual(mint.token_body.call_args.args[3], ["b2ka0z-gw-backups"])
+        request = api.request.call_args.args[2]
+        self.assertEqual(request["objects"], ["openclaw/openclaw-storage.json", prefix + point])
+        self.assertEqual(request["permission"], "object-read-only")
+        self.assertEqual(request["bucket"], "b2ka0z-gw-backups")
+        for bad in (xml.replace(b"false", b"true"), xml.replace(b"b2ka0z", b"other"), b"<bad"):
+            mint.purge_run.return_value = bad + b"\n200"
+            with self.assertRaises(ValueError):
+                d.arc_point(mint, parent)
+
     def test_roboforge_recovery_binds_recipient_and_exposes_only_the_named_objects(self):
         direct = rs.load("direct_recovery_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         args = [direct.ROBOFORGE_RECOVERY, SHA, direct.ROBOFORGE_JOURNAL, "a" * 64]
