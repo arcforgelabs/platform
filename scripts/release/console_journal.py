@@ -39,10 +39,15 @@ def install(authority):
         db.execute("""CREATE TABLE console_orders(
             generation INTEGER PRIMARY KEY, pause TEXT NOT NULL, scope TEXT UNIQUE NOT NULL,
             deploy TEXT UNIQUE NOT NULL, run INTEGER UNIQUE NOT NULL, plan TEXT UNIQUE NOT NULL,
-            body BLOB NOT NULL, permit TEXT UNIQUE, started INTEGER, result TEXT, verified TEXT)""")
+            body BLOB NOT NULL, permit TEXT UNIQUE, started INTEGER, result TEXT, verified TEXT, failed TEXT)""")
         db.execute("""CREATE TABLE console_reads(
-            generation INTEGER NOT NULL, outcome TEXT NOT NULL, proof TEXT NOT NULL)""")
-        # Even the generic release path must carry the exact latest verified
+            generation INTEGER NOT NULL, outcome TEXT NOT NULL, proof TEXT NOT NULL, baseline BLOB)""")
+        # A signed failure transfers the hold to forward recovery, never restore.
+        db.execute("""CREATE TRIGGER console_restore BEFORE INSERT ON attempts
+            WHEN NEW.target='*' AND (SELECT failed FROM console_orders WHERE started IS NOT NULL
+                                    ORDER BY generation DESC LIMIT 1) IS NOT NULL
+            BEGIN SELECT RAISE(ABORT, 'Console repair pending'); END""")
+        # Even the generic release path must carry the exact latest authenticated
         # observation, signed by the authority's independent retirement auditor.
         db.execute("""CREATE TRIGGER console_release BEFORE UPDATE OF released ON attempts
             WHEN OLD.target='console-production' AND OLD.released IS NULL AND NEW.released IS NOT NULL
@@ -51,9 +56,11 @@ def install(authority):
               SELECT CASE WHEN NOT EXISTS (
                 SELECT 1 FROM console_reads WHERE rowid=(
                   SELECT max(rowid) FROM console_reads WHERE generation=OLD.generation)
-                AND outcome='verified' AND proof=json_extract(CAST(NEW.evidence AS TEXT),'$.completion')
+                AND outcome IN ('verified','failed') AND proof=json_extract(CAST(NEW.evidence AS TEXT),'$.completion')
               ) THEN RAISE(ABORT, 'Console observation required') END;
-              UPDATE console_orders SET verified=json_extract(CAST(NEW.evidence AS TEXT),'$.completion')
+              UPDATE console_orders SET (verified,failed)=(
+                SELECT CASE WHEN outcome='verified' THEN proof END, CASE WHEN outcome='failed' THEN proof END
+                FROM console_reads WHERE generation=OLD.generation ORDER BY rowid DESC LIMIT 1)
                 WHERE generation=OLD.generation;
             END""")
 
@@ -88,10 +95,24 @@ class Journal:
                 and self.lease.open is True and time.monotonic() < self.lease.until
                 and time.time() < self.attempt.deadline)
 
+    @staticmethod
+    def _lineage(db, order):
+        previous = db.execute("""SELECT generation, scope, body, failed FROM console_orders
+            WHERE started IS NOT NULL ORDER BY generation DESC LIMIT 1""").fetchone()
+        if not previous or previous[3] is None:
+            require(order.recovery_of is None)
+            return
+        generation, scope, body, failed = previous
+        baseline, = db.execute("""SELECT baseline FROM console_reads WHERE generation=?
+            AND outcome='failed' AND proof=? ORDER BY rowid DESC LIMIT 1""", (generation, failed)).fetchone()
+        require(order.recovery_of == scope and order.desired.source != json.loads(body)["desired"]["source"]
+                and baseline == encoded([asdict(order.prior), order.baseline_version, order.state]))
+
     def prepare_once(self, order):
         with self.authority.transaction() as (db, pause):
             self._match(db, pause, order)
             self._live()
+            self._lineage(db, order)
             require(reservation(order) == self.attempt.scope)
             return db.execute("""INSERT INTO console_orders(generation,pause,scope,deploy,run,plan,body)
                 VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""", (order.generation, pause, order.scope,
@@ -107,6 +128,7 @@ class Journal:
             if not db.execute("SELECT 1 FROM console_orders WHERE " + condition, args).fetchone():
                 return False
             self._live()
+            self._lineage(db, order)
             grant = self.verify_start(order, self.attempt)
             self._live()
             now = time.time()
@@ -139,7 +161,19 @@ class Journal:
         with self.authority.transaction() as (db, pause):
             require(self._started(db, pause, key) and outcome in ("verified", "held")
                     and re.fullmatch("[a-f0-9]{64}", proof))
-            db.execute("INSERT INTO console_reads VALUES (?,?,?)", (key.generation, outcome, proof))
+            db.execute("INSERT INTO console_reads(generation,outcome,proof) VALUES (?,?,?)", (key.generation, outcome, proof))
         if outcome == "held":
             return True
+        return self.authority.release(self.attempt, proof, self.auditor)
+
+    def handoff(self, key, observation):
+        """Independent auditor must rederive the domain-separated failure digest."""
+        baseline = encoded([asdict(observation.artifacts), observation.version, observation.state_after])
+        proof = hashlib.sha256(encoded(["console-failed-v1", asdict(observation)])).hexdigest()
+        with self.authority.transaction() as (db, pause):
+            require(self._started(db, pause, key) and observation.key == key)
+            latest = db.execute("""SELECT outcome FROM console_reads WHERE generation=?
+                ORDER BY rowid DESC LIMIT 1""", (key.generation,)).fetchone()
+            require(latest == ("held",))
+            db.execute("INSERT INTO console_reads VALUES (?,?,?,?)", (key.generation, "failed", proof, baseline))
         return self.authority.release(self.attempt, proof, self.auditor)

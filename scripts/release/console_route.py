@@ -192,6 +192,7 @@ class Journal(Protocol):
     def started(self, key: Attempt) -> bool:
         """Exact unresolved attempt still owns the durable target fence."""
         ...
+    def handoff(self, key: Attempt, observation: "Observation") -> bool: ...
     def observe(self, key: Attempt, outcome: str, proof: str) -> bool:
         """CAS on unresolved fenced key. Only verified can atomically release its fence."""
         ...
@@ -273,6 +274,30 @@ def apply(engine: Engine, order: Order) -> str:
     return reconcile(engine, order)
 
 
+EVIDENCE = ("provider", "state", "signout", "cumulative-audit", "credential-retirement", "cleanup")
+
+
+def handoff_failure(engine: Engine, order: Order) -> str:
+    """Read-only supervisor path. Never treat absent evidence as a failed apply."""
+    with engine.exclusive(TARGET):
+        require(engine.identity() == order.engine and engine.backend() == BACKEND, "wrong recovery route")
+        key = attempt(order)
+        require(engine.journal.started(key) is True, "no matching attempt")
+        probe = engine.independent_readback(order, key)
+        require(probe.key == key and probe.state_before == order.state
+                and re.fullmatch("[0-9a-f]{64}", probe.state_after)
+                and re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", probe.version)
+                and canonical(probe.traffic) == canonical({probe.version: 100})
+                and all(probe.checks.get(name) is True for name in POSTCHECKS), "ambiguous failure baseline")
+        require((probe.artifacts.worker, probe.artifacts.ui) != (order.desired.worker, order.desired.ui),
+                "reconcile the desired artifacts")
+        require(all(re.fullmatch("[0-9a-f]{64}", probe.evidence.get(kind, ""))
+                    and engine.proof_verified(key, kind, probe) is True for kind in (*EVIDENCE, "failure")),
+                "unverified failure")
+        require(engine.journal.handoff(key, probe) is True, "failure handoff refused")
+        return "repair-required"
+
+
 def reconcile(engine: Engine, order: Order) -> str:
     """Independent provider and state readback only. Never rerun an uncertain write."""
     with engine.exclusive(TARGET):
@@ -281,9 +306,8 @@ def reconcile(engine: Engine, order: Order) -> str:
         require(engine.journal.started(key) is True, "no matching attempt")
         probe = engine.independent_readback(order, key)
         require(probe.key == key, "unrelated observation")
-        required = ("provider", "state", "signout", "cumulative-audit", "credential-retirement", "cleanup")
         proof = all(re.fullmatch("[0-9a-f]{64}", probe.evidence.get(kind, ""))
-                    and engine.proof_verified(key, kind, probe) is True for kind in required)
+                    and engine.proof_verified(key, kind, probe) is True for kind in EVIDENCE)
         verified = (proof and probe.state_before == order.state
                     and re.fullmatch("[0-9a-f]{64}", probe.state_after) and probe.state_after != order.state
                     and probe.artifacts == order.desired and probe.version != order.baseline_version

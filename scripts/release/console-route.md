@@ -125,12 +125,26 @@ dependencies installed. This exercises a temporary database and local test keys.
 The installed Staff verifier, observer and exclusive production route remain
 required before activation.
 
-### Activation hold for failed writes
+### Hand a failed write to a forward repair
 
-This journal implements only successful retirement and read-only reconciliation.
-If an apply definitely made no change or left a partial result, the attempt
-stays locked even when an observer can prove the failure. This also blocks
-restore and a new forward repair. Before installation, require a separately
-reviewed, independently signed failure transition for that exact attempt and
-a fenced handoff to the approved forward repair. Never report a failed apply
-as verified or free its lock based on a generic held read.
+Keep the original lock when the outcome is unknown. First reconcile the
+original attempt. Only after a held result can the independent supervisor
+call `handoff_failure`. This reads the live baseline again. Require proof of
+failure for that exact attempt, a complete serving version, verified state,
+all postchecks, shutdown, audit, sign-out and retired access. Never classify
+missing evidence, partial traffic or the desired files as a failed write.
+
+The independent auditor must reconstruct the SHA-256 of the canonical JSON
+array containing `console-failed-v1` and the complete fresh observation.
+It must authenticate the failure and the observed baseline independently
+before signing that completion for the original dispatch challenge. The
+transaction records failure separately from success. A later hold blocks
+release. Keep the original order, proof and signed retirement record.
+
+After signed failure, only a new order linked to the failed scope can start
+Console. Bind it to the observed artifacts, version and state. Require a new
+source, Deploy, confirmation run, plan and hardware approval. An abandoned
+reservation cannot erase the link. Restore stays blocked pending repair.
+No automated retry, credential reuse, rollback of state or live enrollment
+is provided. If the baseline cannot pass the checks, keep the hold for
+independent investigation. Install this schema only at first provisioning.
