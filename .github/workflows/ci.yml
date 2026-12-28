@@ -1303,6 +1303,15 @@ jobs:
         node --test --test-concurrency=1 test/scripts/pr-review-artifacts.node.mjs test/scripts/pr-cache-deferral.node.mjs scripts/github-alignment/test-pr-transport.mjs scripts/github-alignment/test-pr-provision.mjs scripts/github-alignment/test-pr-hosted-gates.mjs scripts/github-alignment/test-pr-watcher.mjs
         python3 -I test/scripts/pr-cache-lifetime-process.test.py
         python3 -I test/scripts/pr-darwin-process-identity.test.py
+    # Only pip HTTP downloads. Always create a fresh venv and verify the wheel
+    # against versions.yaml, including on a hit. Only main seeds the cache.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: role-downloads
+      if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/role-downloads/pip/http-v2
+        key: role-pip-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('versions.yaml', 'scripts/install-ansible') }}
     - name: Install the versions.yaml Ansible core by checksum
       env:
         MATRIX_PART: ${{ matrix.part }}
@@ -1334,8 +1343,14 @@ jobs:
         else
           echo "all apt packages already installed; skipping apt"
         fi
-        python3 scripts/install-ansible "$RUNNER_TEMP/venv"
+        XDG_CACHE_HOME="$RUNNER_TEMP/role-downloads" python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'snapshots' && steps.role-downloads.outputs.cache-hit != 'true' && steps.role-downloads.outputs.cache-primary-key != ''
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/role-downloads/pip/http-v2
+        key: ${{ steps.role-downloads.outputs.cache-primary-key }}
     - name: platform-role-self takes one commit on main and runs a fixed command
       if: matrix.part == 'gateway'
       run: |
@@ -1357,16 +1372,6 @@ jobs:
     - name: Check real tool sources and callers on implementation-only edits
       if: matrix.part == 'tool-shelf-list'
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py ShelfList
-    - name: Get the previous reviewed checkout for the offline shelf upgrade test
-      if: startsWith(matrix.part, 'tool-shelf-') && matrix.part != 'tool-shelf-list'
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        ref: aba85749b4943efe44e22c89d4331be5f578fefd
-        path: .test-shelf-1607
-        sparse-checkout: |
-          ansible/roles/gateway-runner
-          scripts
-        persist-credentials: false
     - name: Each role run fills its own tool shelf before it moves current
       # Root, because the shelf tasks make root-owned files; only in a temporary folder.
       # Each runner takes a disjoint slice of every unittest class.
@@ -1464,7 +1469,7 @@ jobs:
       run: python3 -I scripts/openbao/test-unseal-ceremony.py
     - name: OpenBao audit upload uses its own R2 credentials
       if: matrix.part == 'snapshots'
-      run: python3 -I ansible/roles/openbao/tests/test-r2-audit.py
+      run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
     - name: Pinned Jinja and PyYAML environment (OpenBao Agent and customer gateway tests)
       if: matrix.part == 'deployment' || matrix.part == 'openbao-server'
       run: |
@@ -1575,9 +1580,12 @@ jobs:
     - name: Gateway package pin and nonactivation configuration contract
       if: matrix.part == 'deployment'
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-cloudflared-package.py'
-    - name: OpenBao audit uploads use a separate R2 key and endpoint
+    - name: Workspace ownership, installation and withdrawal (offline)
       if: matrix.part == 'snapshots'
-      run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
+      run: |
+        test -f scripts/openbao/workspace/test_workspace_owner.py
+        test -f scripts/openbao/workspace/test_withdraw2847.py
+        python3 -I -B -m unittest discover -s scripts/openbao/workspace -p 'test_*.py'
     - name: OpenBao three-voter check (offline)
       if: matrix.part == 'snapshots'
       run: python3 -I scripts/openbao/test-raft-check.py

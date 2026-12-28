@@ -160,6 +160,20 @@ class Boat(unittest.TestCase):
                 HEAD_REPO=route.REPO,GITHUB_RUN_ID="42",GITHUB_SHA="abcdef",COPY="a")
   self.worker=dict(name="boat 42 abcdef a",labels=["boat-large"],status="completed",conclusion="success",
                    steps=[dict(name=s,conclusion="success") for s in ("Check exact source",route.BUILD,route.VERIFY,route.STAGE)])
+ def test_optional_pr_filter_covers_native_inputs_and_selector(self):
+  workflow=(ROOT/".github/workflows/native-boat.yml").read_text()
+  pr,push=workflow.split("  push:"+chr(10),1)
+  self.assertNotIn("paths:",push.split("permissions:",1)[0])
+  filters=[line.strip()[3:-1] for line in pr.splitlines() if line.strip().startswith("- '")]
+  scopes=scope.split_workflow((ROOT/".github/workflows/ci.yml").read_text())[2]
+  for path in [*scopes[scope.NATIVE],*scope.CI_FILES]:
+   self.assertTrue(any(path==g or (g.endswith("/**") and path.startswith(g[:-2])) for g in filters),path)
+ def test_failed_preflight_stops_optional_polling(self):
+  for verdict in ("failure","skipped","cancelled"):
+   with patch.object(route,"jobs",return_value=[dict(name="preflight",conclusion=verdict)]):
+    self.assertIs(route.requested(42),False)
+  with patch.object(route,"jobs",return_value=[dict(name="preflight",conclusion="success")]):
+   self.assertIsNone(route.requested(42))
  def receive(self,worker,env=None):
   with patch.dict(route.os.environ,env or self.env,clear=True),patch.object(route,"peer",return_value=123),patch.object(route,"jobs",return_value=[worker]),patch.object(route.time,"monotonic",side_effect=[0,1,46]),patch.object(route.time,"sleep"):
    return route.route(False)

@@ -189,10 +189,30 @@ jobs:
       - name: Stage trusted scripts with Platform status names
         run: bash .github/scripts/stage-security-review.sh upstream --with-runtime
 
+      # Only registry bytes. The pinned action still runs npm ci in a new
+      # directory and checks the trusted lockfile on every review.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: policy-downloads
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/policy-npm/_cacache
+          key: policy-npm-v1-${{ steps.upstream.outputs.sha }}-${{ hashFiles('.github/actions/setup-security-review/package-lock.json') }}
+
       - name: Setup trusted policy runtime
         id: runtime
+        env:
+          npm_config_cache: ${{ runner.temp }}/policy-npm
+          npm_config_prefer_offline: "true"
         timeout-minutes: 3
         uses: ./.github/actions/setup-security-review # zizmor: ignore[self-repository] staged from upstream at the vendor commit, as upstream uses it
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.policy-downloads.outputs.cache-hit != 'true' && steps.policy-downloads.outputs.cache-primary-key != ''
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/policy-npm/_cacache
+          key: ${{ steps.policy-downloads.outputs.cache-primary-key }}
 
       # Preparation is limited to direct PR events. CI-completion and command
       # reviews retain their own fresh enforcement/publication step.

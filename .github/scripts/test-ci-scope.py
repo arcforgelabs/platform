@@ -453,6 +453,28 @@ class RealWorkflow(unittest.TestCase):
     """The checked-in ci.yml reads, and its gate fails a skipped selected job."""
     text = (HERE.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
+    def test_workspace_and_upload_proofs_have_a_single_owner(self):
+        _, jobs, _, _ = s.split_workflow(self.text)
+        roles = jobs["checks-roles"]
+        for command in ("ansible/roles/openbao/tests/test-r2-audit.py",
+                        "unittest discover -s scripts/openbao/workspace"):
+            self.assertEqual(roles.count(command), 1)
+            step = roles.split(command)[0].rsplit("    - name:", 1)[1]
+            self.assertIn("if: matrix.part == 'snapshots'", step)
+        self.assertNotIn(".test-shelf-1607", roles)
+
+    def test_only_confirmed_newer_head_stops_pr_fanout(self):
+        ref = "refs/pull/42/merge"
+        get = mock.Mock(return_value={"head": {"sha": "a" * 40}})
+        self.assertFalse(s.superseded(ref, "a" * 40, get))
+        get.assert_called_once_with("pulls/42")
+        self.assertTrue(s.superseded(ref, "b" * 40, get))
+        self.assertFalse(s.superseded("refs/heads/main", "b" * 40, get))
+        get.return_value = {"head": {"sha": "bad"}}
+        self.assertFalse(s.superseded(ref, "a" * 40, get))
+        get.side_effect = OSError()
+        self.assertFalse(s.superseded(ref, "a" * 40, get))
+
     def test_role_selection_at_the_gate(self):
         _, _, scopes, _ = s.split_workflow(self.text)
         env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
@@ -477,7 +499,16 @@ class RealWorkflow(unittest.TestCase):
             ([role + "tests/test-tool-shelf.py"], base + shelf),
             ([role + "templates/sudoers-operators.j2"], base + shelf),
             (["scripts/install-ansible"], base + shelf),
-            (["scripts/openbao/test-raft-check.py"], base + shelf + bao),
+            (["scripts/openbao/test-raft-check.py"], ["snapshots"]),
+            (["ansible/roles/openbao/tests/test-r2-audit.py"], ["snapshots"]),
+            (["scripts/openbao/test-raft-check.py", "versions.yaml"], base + shelf + bao),
+            (["scripts/openbao/workspace/workspace_owner.py",
+              "scripts/openbao/workspace/test_workspace_owner.py"], base + bao),
+            (["scripts/openbao/workspace/test_withdraw2847.py",
+              "scripts/openbao/workspace/withdraw2847.py"], base + bao),
+            (["scripts/openbao/workspace/private2847.py", "scripts/openbao/staff-login.py"], base + shelf + bao),
+            (["scripts/openbao/workspace/new.py"], base + shelf + bao),
+            (["scripts/openbao/test-reef-support-approval.py"], base + shelf + bao),
             ([".github/scripts/ci-scope.py"], base + shelf + bao),
             (None, base + shelf + bao),
         ]:
@@ -643,6 +674,7 @@ class ToolShelfInputs(unittest.TestCase):
         defaults = (root / "ansible/roles/gateway-runner/defaults/main.yml").read_text()
         sources = re.findall(r"src: ([^,}\s]+)", defaults)
         self.assertGreater(len(sources), 10)
+        self.assertFalse(set(sources) & (s.WORKSPACE_FILES | s.SNAPSHOT_TESTS))
         for src in sources + ["ansible/playbooks/gateway-runner.yml",
                               "ansible/roles/gateway-runner/tests/test-tool-shelf.py",
                               "ansible/roles/gateway-runner/tasks/shelf.yml"]:

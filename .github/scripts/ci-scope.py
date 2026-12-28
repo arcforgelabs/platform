@@ -557,6 +557,15 @@ GATEWAY_INPUTS = {
 }
 
 
+# Only isolated edits of these existing test owners qualify. Mixed diffs,
+# unknown paths and changes to shared fixtures keep their normal scope.
+SNAPSHOT_TESTS = {"scripts/openbao/test-raft-check.py", "ansible/roles/openbao/tests/test-r2-audit.py"}
+WORKSPACE_FILES = {"scripts/openbao/workspace/" + name for name in (
+    "README.md", "workspace_owner.py", "test_workspace_owner.py",
+    "audit2847.py", "private2847.py", "test_withdraw2847.py", "withdraw2847.py",
+)}
+
+
 def affected_roles(diff, scopes):
     if diff is None:
         return set(BASE_PARTS)
@@ -650,11 +659,26 @@ def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHEL
     return [part for part in parts if part not in passed]
 
 
+def superseded(ref, head, get):
+    """Only a confirmed replacement can stop preflight. API uncertainty runs CI."""
+    match = re.fullmatch(r"refs/pull/([0-9]+)/merge", ref)
+    if not match or not SHA.fullmatch(head):
+        return False
+    try:
+        current = get("pulls/" + match[1])["head"]["sha"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return isinstance(current, str) and bool(SHA.fullmatch(current)) and current != head
+
+
 def main():
     scopes = json.loads(os.environ["SCOPES"])
     event = os.environ.get("EVENT")
     base, head = os.environ.get("BASE", ""), os.environ.get("HEAD", "")
     repo, token = os.environ.get("REPO", ""), os.environ.get("GH_TOKEN", "")
+    # Never pass a gate on an untested commit. Concurrency handles later pushes.
+    if event == "pull_request" and token and superseded(os.environ.get("PR_REF", ""), head, role_api):
+        sys.exit("PR head superseded before lane selection")
     # A push to a release branch (release/YYYY.M.N) is the one check of a
     # deploy run's picks, as upstream validates a release branch head: it runs
     # every lane and reuses nothing.
@@ -717,6 +741,15 @@ def main():
         keys = role_keys(scopes, files or tracked(), whole_tree=selector_edit)
         allow = reuse_on and (not every or selector_edit)
         needed = affected_roles(None if every else diff, scopes)
+        # Keep broad receipt keys. A Workspace edit still needs snapshots
+        # (including the repository-wide leadership check) and live role proofs.
+        if not every and diff:
+            if set(diff) <= SNAPSHOT_TESTS:
+                selected -= {"roles-openbao", "roles-tool-shelf"}
+                selected.add("checks-roles")
+                needed = {"snapshots"}
+            elif set(diff) <= WORKSPACE_FILES:
+                selected.discard("roles-tool-shelf")
         shelf_parts = SHELF_PARTS
         if not every and WORKFLOW not in diff and "roles-tool-shelf" in selected:
             shelf = [regex(g) for g in scopes["roles-tool-shelf"]]
