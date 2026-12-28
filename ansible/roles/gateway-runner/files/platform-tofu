@@ -3497,7 +3497,7 @@ try:
 except Exception as error:
     # Only a line number from the installed checker, never provider text.
     import traceback
-    lines = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename == sys.argv[1]]
+    lines = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename == sys.argv[1] and f.name != "reef_stop"]
     sys.exit("Reef saved plan refused at check " + (str(lines[-1]) if lines else "input"))
 ' "$TOOLS/sbin/platform-role-direct" "$1"
 }

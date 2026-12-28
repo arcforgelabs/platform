@@ -1219,6 +1219,25 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                 with mock.patch.dict(observation["change"]["before"], plan="different"), self.assertRaises(ValueError):
                     direct.reef_switch_plan(plan)
 
+        hidden = "private-value-DO-NOT-PRINT"
+        extra = dict(mode="managed", address=prefix + hidden, type="cloudflare_zero_trust_access_policy",
+                     change=dict(actions=["update"], before={"include": [], hidden: hidden},
+                                 after={"include": [{"group": hidden}]},
+                                 after_unknown={"include": [{"group": False}], "id": True}))
+        for address, expected_label in ((prefix + hidden, "01 dependency"), (hidden, "outside scope")):
+            extra["address"] = address
+            log = io.StringIO()
+            with mock.patch.dict(plan, resource_changes=[*rows, extra]), mock.patch("sys.stderr", log):
+                with self.assertRaises(ValueError):
+                    direct.reef_switch_plan(plan)
+            self.assertIn(expected_label + " cloudflare_zero_trust_access_policy update fields include,other unknown id",
+                          log.getvalue())
+            self.assertNotIn(hidden, log.getvalue())
+        log = io.StringIO()
+        with mock.patch.dict(config, actions=["no-op"]), mock.patch("sys.stderr", log):
+            with self.assertRaises(ValueError):
+                direct.reef_switch_plan(plan)
+        self.assertIn("missing expected update 02 ingress", log.getvalue())
         for subject, mutation in ((rows[-2]["change"]["after"], dict(content="different")),
                                   (config, dict(actions=["delete", "create"])),
                                   (rows[0]["change"], dict(actions=["delete"])),

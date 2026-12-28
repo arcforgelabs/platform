@@ -1590,6 +1590,58 @@ def reef_binding(entries):
     return binding
 
 
+def reef_switch_report(plan, expected, dns, route):
+    """Explain the scope mismatch without exposing provider values or arbitrary keys."""
+    labels = dict(zip(dns, ("main DNS", "widget DNS", "hook DNS"), strict=True))
+    labels[route] = "02 ingress"
+    kinds = set("""cloudflare_zero_trust_access_policy cloudflare_zero_trust_access_application
+        cloudflare_zero_trust_access_group cloudflare_zero_trust_tunnel_cloudflared
+        cloudflare_zero_trust_tunnel_cloudflared_config cloudflare_dns_record cloudflare_r2_bucket
+        vultr_instance vultr_block_storage vultr_firewall_rule vultr_firewall_group random_bytes
+        cloudflare_zero_trust_access_short_lived_certificate""".split())
+    fields = set("""account_id activation_email allow_authenticate_via_warp allowed_bandwidth allowed_idps
+        app_launcher_visible aud auto_redirect_to_identity backups block_type comment config connections
+        content created_at date_modified decision destinations domain enable_ipv6 exclude firewall_group_id
+        hostname http_only_cookie_attribute id include ip_type kvm label live main_ip modified_on name
+        os_id pending_charges plan policies precedence proxied region require service_auth_401_redirect
+        session_duration size_gb status tags ttl tunnel_id type updated_at user_data zone_id""".split())
+    changed = set()
+    for phase, rows in (("plan", plan["resource_changes"]), ("refresh", plan.get("resource_drift", []))):
+        for row in rows:
+            change, addr = row["change"], row["address"]
+            if row.get("mode") != "managed" or change["actions"] == ["no-op"]:
+                continue
+            if phase == "plan":
+                changed.add(addr)
+            kind = row.get("type")
+            label = labels.get(addr, kind if kind in kinds else "other resource")
+            if addr.startswith('module.team_cloud["cw42km"].module.edge.') and addr not in labels:
+                suffix = addr.rsplit(".", 1)[-1]
+                if suffix in ("staff", "support", "build[0]", "ssh[0]", "ssh_support[0]", "gateway"):
+                    label += " " + suffix
+                elif addr.endswith('["cw42km-ssh.arcforge.space"]'):
+                    label = "01 SSH DNS"
+            scope = ("requested" if addr in expected else "01 dependency"
+                     if addr.startswith('module.team_cloud["cw42km"].') else
+                     "02 dependency" if '.reef_move[' in addr else "outside scope")
+            action = {("update",): "update", ("delete",): "delete", ("create",): "create",
+                      ("delete", "create"): "replace", ("create", "delete"): "replace"}.get(
+                          tuple(change["actions"]), "unrecognized")
+            before, after = change.get("before") or {}, change.get("after") or {}
+            mask = change.get("after_unknown", {})
+            def names(keys):
+                return ",".join(sorted({key if key in fields else "other" for key in keys})) or "none"
+            delta = names(k for k in before.keys() | after.keys()
+                          if k not in before or k not in after or before[k] != after[k])
+            unknown = names(k for k, v in mask.items() if not reef_known(v, after.get(k))) if (
+                isinstance(mask, dict)) else "none" if mask is False else "unknown"
+            print("Reef", phase, scope, label, action, "fields", delta, "unknown", unknown, file=sys.stderr)
+    for addr in sorted(expected - changed):
+        print("Reef missing expected update", labels[addr], file=sys.stderr)
+    print("Hold routing. Compare named fields against the current configuration and queue. "
+          "Keep the active writer unchanged.", file=sys.stderr)
+
+
 def reef_switch_plan(plan, *, empty=False):
     prefix = 'module.team_cloud["cw42km"].module.edge.'
     route = 'cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]'
@@ -1598,7 +1650,9 @@ def reef_switch_plan(plan, *, empty=False):
     rows = plan["resource_changes"]
     changes = {row["address"] for row in rows if row["mode"] == "managed"
                and row["change"]["actions"] != ["no-op"]}
-    if changes != (set() if empty else {route, *dns}):
+    expected = set() if empty else {route, *dns}
+    if changes != expected:
+        reef_switch_report(plan, expected, dns, route)
         reef_stop("conflict")
     observed, checked = {}, []
     for row in rows:
