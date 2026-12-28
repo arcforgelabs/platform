@@ -273,8 +273,7 @@
     - /var/lib/platform-operator-journal/samuel-direct-console
     - /var/lib/platform-operator-journal/samuel-direct-console-release
     - /var/lib/platform-operator-journal/samuel-direct-sure
-    - /var/lib/platform-operator-journal/samuel-direct-sender-2059
-    - /var/lib/platform-operator-journal/samuel-direct-sender-2059-after
+    - /var/lib/platform-operator-journal/samuel-direct-inspect-2059
     - /var/lib/platform-operator-journal/samuel-direct-roboforge
   when: inventory_hostname == 'prod-forge-gateway' and platform_direct_role_enabled | bool
 
@@ -312,3 +311,67 @@
 - name: Configure the dedicated OpenClaw certificate operator
   ansible.builtin.import_tasks: operator-cert.yml
 
+
+- name: Inspect the retired 2059 sender links without following them
+  ansible.builtin.stat:
+    path: "{{ platform_libexec_dir }}/{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop:
+    - reporter2059.py
+    - sender2059.py
+  register: sender2059_links
+  when: inventory_hostname == 'prod-forge-gateway'
+
+- name: Refuse to remove a replacement at either sender path
+  ansible.builtin.assert:
+    that:
+      - item.stat.islnk | default(false)
+      - item.stat.uid == 0
+      - item.stat.lnk_target == platform_tools_dir ~ '/current/libexec/platform-runner/' ~ item.item
+  loop: "{{ sender2059_links.results }}"
+  when: inventory_hostname == 'prod-forge-gateway' and item.stat.exists
+
+- name: Unlink only the inspected sender links and keep the private journals
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -IB
+      - -c
+      - |
+        import os, stat, sys
+        path, target, device, inode = sys.argv[1:]
+        info = os.lstat(path)
+        if (not stat.S_ISLNK(info.st_mode) or info.st_uid != 0
+                or (info.st_dev, info.st_ino) != (int(device), int(inode))
+                or os.readlink(path) != target):
+            raise SystemExit("Sender link changed after inspection")
+        os.unlink(path)
+      - "{{ platform_libexec_dir }}/{{ item.item }}"
+      - "{{ platform_tools_dir }}/current/libexec/platform-runner/{{ item.item }}"
+      - "{{ item.stat.dev | string }}"
+      - "{{ item.stat.inode | string }}"
+  loop: "{{ sender2059_links.results }}"
+  when: inventory_hostname == 'prod-forge-gateway' and item.stat.exists
+  changed_when: true
+
+- name: Show each sender link pending removal in check mode
+  ansible.builtin.debug:
+    msg: "Would unlink the verified {{ item.item }} link"
+  loop: "{{ sender2059_links.results }}"
+  when: inventory_hostname == 'prod-forge-gateway' and ansible_check_mode and item.stat.exists
+  changed_when: true
+
+- name: Confirm both sender paths are absent including dangling links
+  ansible.builtin.stat:
+    path: "{{ platform_libexec_dir }}/{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop:
+    - reporter2059.py
+    - sender2059.py
+  register: sender2059_after
+  failed_when: sender2059_after.stat.exists
+  when: inventory_hostname == 'prod-forge-gateway' and not ansible_check_mode

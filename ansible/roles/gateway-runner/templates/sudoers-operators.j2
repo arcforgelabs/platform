@@ -63,8 +63,7 @@ samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^roboforge-reco
 Cmnd_Alias SURE_PRIVATE_APPROVAL = /usr/local/sbin/platform-stack-setup ^(keys|revoke-staging) clawrouter-staging [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^sure-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^runner-canary-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^clawrouter-staging-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-stack-setup ^keys sure-host [0-9a-f]{40}$
 Defaults!SURE_PRIVATE_APPROVAL !use_pty, !log_input, !log_output
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^([0-9a-f]{40}|status) [a-z0-9][a-z0-9-]{2\,63}$
-samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^sender-2059 [0-9a-f]{40} sender-2059-once$
-samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^sender-2059-after [0-9a-f]{40} sender-2059-after$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^inspect-2059 [0-9a-f]{40} inspect-2059$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-prepare [0-9a-f]{40} reef-2779-prepare$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^(check|tools) [0-9a-f]{40} [a-z0-9][a-z0-9-]{2\,63}$
