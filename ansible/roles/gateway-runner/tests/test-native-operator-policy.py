@@ -144,6 +144,18 @@ class RehearsalPolicy(unittest.TestCase):
         hardware = dict(name="samuel", ssh_public_key="verify-required sk-ssh-ed25519@openssh.com AAAA")
         return hardware
 
+    def test_sender_native_form(self):
+        argv = ["sender-2059", SHA, "sender-2059-once"]
+        with mock.patch.object(owner, "load"), mock.patch.object(
+                owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
+            for fixed in (argv, ["sender-2059-after", SHA, "sender-2059-after"]):
+                with self.assertRaisesRegex(ValueError, "checking installed owner"):
+                    owner.native_admission(fixed, direct_role=True)
+                self.assertTrue(verify.call_args.args[0].endswith("/sbin/platform-role-direct"))
+            for bad in (["sender-2059-after", SHA, argv[2]], argv[:2], argv + ["extra"], argv[:2] + ["other"], [argv[0], "main", argv[2]]):
+                with self.assertRaisesRegex(ValueError, "invalid fixed direct role"):
+                    owner.native_admission(bad, direct_role=True)
+
     def test_console_plan_admission_pins_order_and_exact_source_form(self):
         sha = SHA
         order = "console-2766-release"
@@ -259,6 +271,8 @@ class NativePolicy(unittest.TestCase):
                                        platform_mint_scripts=[], inventory_hostname=host,
                                        platform_direct_role_enabled=enabled)
                 self.assertEqual(route in sudo, offered)
+                self.assertEqual(route + " ^sender-2059 [0-9a-f]{40} sender-2059-once$" in sudo, offered)
+                self.assertEqual(route + " ^sender-2059-after [0-9a-f]{40} sender-2059-after$" in sudo, offered)
                 self.assertEqual(route + " ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)

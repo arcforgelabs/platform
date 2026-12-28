@@ -235,6 +235,8 @@ platform_sbin_dir: /usr/local/sbin
 platform_direct_role_enabled: false
 platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-sure-capacity, dir: sbin, dest: platform-sure-capacity, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/sender2059.py, dir: libexec, dest: sender2059.py, mode: "0600"}
+  - {src: ansible/roles/gateway-runner/files/reporter2059.py, dir: libexec, dest: reporter2059.py, mode: "0600"}
   - {src: ansible/roles/gateway-runner/files/platform-role-direct, dir: sbin, dest: platform-role-direct, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-reef-native-approval, dir: libexec, dest: platform-reef-native-approval, mode: "0644"}
   - {src: ansible/roles/gateway-runner/files/platform-grafana-key-dates, dir: libexec, dest: platform-grafana-key-dates, mode: "0644"}

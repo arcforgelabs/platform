@@ -162,6 +162,10 @@ GRAFANA_WRITE = "grafana-key-dates"
 GRAFANA_RECONCILE = "grafana-key-dates-reconcile"
 REEF_WRITE = "reef-support-apply"
 REEF_CHECK = "reef-support-approval-check"
+SENDER = "sender-2059"
+SENDER_ORDER = "sender-2059-once"
+SENDER_READ = "sender-2059-after"
+SENDER_ACCOUNT = "samuel-direct-sender-2059"
 REEF_PREPARE = "reef-prepare"
 REEF_COPY = "reef-copy"
 REEF_NAMESPACE = "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
@@ -189,12 +193,18 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
+    SENDER_READ: ("#2059 Check only the five original sender exits", SENDER_READ),
+    SENDER: ("#2059 Run one temporary reporter on all five main OpenBao hosts and verify removal", SENDER),
     REEF_PREPARE: ("Prepare Reef prod-gw-cw42km-02 and its backup key, keep 01 live", REEF_PREPARE),
     ROBOFORGE_RECOVERY: ("Approve the Robo Forge backup drill", ROBOFORGE_RECOVERY),
 }
 
 
 def parse_request(argv):
+    if argv and argv[0] == SENDER_READ and (len(argv) != 3 or argv[-1] != SENDER_READ):
+        raise ValueError("wrong sender readback order")
+    if argv and argv[0] == SENDER and (len(argv) != 3 or argv[-1] != SENDER_ORDER):
+        raise ValueError("wrong sender order")
     if argv and argv[0] == REEF_COPY and argv[-1] != "reef-2779-copy":
         raise ValueError("wrong Reef copy journal")
     if argv and argv[0] == REEF_PREPARE and argv[-1] != "reef-2779-prepare":
@@ -412,6 +422,10 @@ class Approval(JournalOwner):
         if self.mode in (REEF_PREPARE, REEF_COPY) or argv in (
                 ["status", "reef-2779-prepare"], ["status", "reef-2779-copy"]):
             self.account = REEF_STAGE_ACCOUNT
+        if self.mode == SENDER or argv == ["status", SENDER_ORDER]:
+            self.account = SENDER_ACCOUNT
+        if self.mode == SENDER_READ or argv == ["status", SENDER_READ]:
+            self.account = SENDER_ACCOUNT + "-after"
         self.approved = None
         self.rehearsal_finished = False
         self.session = None
@@ -570,6 +584,8 @@ class Approval(JournalOwner):
             if not SHA.fullmatch(sha):
                 raise ValueError("direct journal has an invalid source")
             status["installation"] = self.role.installed_status(sha)
+        if self.account in (SENDER_ACCOUNT, SENDER_ACCOUNT + "-after"):
+            status["reports"] = [e["report"] for e in entries if e["event"] == "report"]
         if self.journal == ROBOFORGE_JOURNAL:
             for entry in entries:
                 if entry.get("sealed_config") and entry["expires_at"] > time.time():
@@ -675,7 +691,112 @@ def reef_stop(reason):
     raise ValueError("Reef plan refused")
 
 
-def reef_stage_plan(plan, *, empty=False):
+def reef_original(events, display, initial, state):
+    """Verify the original in an independent read-only plan. Never apply it."""
+    prefix = 'module.team_cloud["cw42km"].'
+    host, disk = prefix + "vultr_instance.gateway", prefix + "vultr_block_storage.worktrees"
+    fields = {host: {"kvm"}, disk: {"pending_charges"},
+              prefix + "module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway":
+                  {"conns_active_at", "conns_inactive_at", "status"}}
+    if state["lineage"] != initial["lineage"] or state["version"] != 4:
+        reef_stop("identity")
+
+    def records(snapshot):
+        protected = {}
+        for record in snapshot["resources"]:
+            if record.get("module", "").startswith(prefix[:-1]) and record["mode"] == "managed":
+                address = record["module"] + "." + record["type"] + "." + record["name"]
+                if address in protected:
+                    reef_stop("identity")
+                protected[address] = record
+        return protected
+
+    source = records(initial)
+    if records(state) != source:
+        reef_stop("conflict")
+    refreshed, drift, summary = {}, set(), None
+    stream = iter(events)
+    version = next(stream)
+    if (version["type"], version["tofu"], version["ui"]) != ("version", "1.13.1", "1.2"):
+        reef_stop("unknown")
+    for row in stream:
+        kind = row["type"]
+        if kind == "refresh_complete":
+            hook = row["hook"]
+            addr = hook["resource"]["addr"]
+            if addr in refreshed:
+                reef_stop("identity")
+            refreshed[addr] = hook.get("id_value")
+        elif kind == "resource_drift":
+            change = row["change"]
+            addr = change["resource"]["addr"]
+            if addr not in fields or change["action"] != "update" or addr in drift:
+                reef_stop("refresh")
+            drift.add(addr)
+        elif kind == "diagnostic":
+            warning = row["diagnostic"]
+            if warning["severity"] != "warning" or warning["summary"] != "Resource targeting is in effect":
+                reef_stop("unknown")
+        elif kind in ("apply_start", "apply_progress", "apply_complete"):
+            hook = row["hook"]
+            if hook["action"] != "read" or not hook["resource"]["addr"].startswith("data."):
+                reef_stop("scope")
+        elif kind == "change_summary" and summary is None:
+            summary = row["changes"]
+        elif kind == "outputs":
+            if any(v["action"] != "noop" for v in row["outputs"].values()):
+                reef_stop("outputs")
+        elif kind not in {"refresh_start", "refresh_progress"}:
+            reef_stop("unknown")
+    if summary != {"operation": "plan", "add": 0, "change": 0, "remove": 0, "import": 0, "forget": 0}:
+        reef_stop("conflict")
+
+    observed, current = {}, None
+    for line in display.splitlines():
+        if line.startswith("  # "):
+            title = re.fullmatch(r"  # (\S+) has changed", line)
+            if not title or current or title[1] not in drift or title[1] in observed:
+                reef_stop("refresh")
+            current = title[1]
+            observed[current] = set()
+        elif current and line == "    }":
+            current = None
+        elif current and line.startswith("  ~ resource "):
+            continue
+        elif re.match(r"^\s*[+~!-]", line):
+            field = re.fullmatch(r"      [~+-] ([a-z_]+)\s+= (.+)", line)
+            if not current or not field or field[1] not in fields[current]:
+                label = field[1] if field and field[1] in {
+                    "plan", "status", "attached_to_instance", "features", "tags", "os", "date_modified",
+                    "power_status", "server_status", "kvm", "pending_charges", "main_ip", "id"} else "other"
+                print("Reef original differs at", label, file=sys.stderr)
+                reef_stop("refresh")
+            if field[1] in observed[current] or "(known after apply)" in field[2]:
+                reef_stop("unknown")
+            observed[current].add(field[1])
+    if current or set(observed) != drift or not all(observed.values()) or not drift.issubset(refreshed):
+        reef_stop("refresh")
+    original = {}
+    for addr in (host, disk):
+        instance, = source[addr]["instances"]
+        attrs = instance["attributes"]
+        if ("deposed" in instance or instance.get("status") == "tainted" or "index_key" in instance
+                or not attrs.get("id") or attrs["id"] != refreshed.get(addr)):
+            reef_stop("identity")
+        original[addr] = attrs
+    server, volume = original[host], original[disk]
+    name = "prod-gw-cw42km-01"
+    if (server["label"] != name or server["hostname"] != name or server["plan"] != "vx1-m-2c-16g-120s"
+            or server["region"] != "syd" or volume["region"] != "syd" or volume["size_gb"] != 40
+            or volume["block_type"] != "high_perf" or volume["attached_to_instance"] != server["id"]
+            or volume["label"] != name + "-worktrees"):
+        reef_stop("identity")
+    print("Reef 01 verified read-only. Computed fields:",
+          ",".join(sorted(set().union(*observed.values()))) or "unchanged", file=sys.stderr)
+    return original
+
+
+def reef_stage_plan(plan, *, empty=False, original=None):
     """Permit only the reviewed staging additions. Never emit raw plan values."""
     if plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes"):
         reef_stop("unknown")
@@ -702,7 +823,7 @@ def reef_stage_plan(plan, *, empty=False):
             "cloudflare_zero_trust_access_application", "cloudflare_zero_trust_access_policy",
             "vultr_instance", "vultr_block_storage")
     } | {"vultr_firewall_group.reef_move[0]", "vultr_firewall_rule.reef_move[0]"}
-    changes, seen = {}, set()
+    changes, seen = {}, set(original or {})
     for row in plan["resource_changes"]:
         addr, change = row["address"], row["change"]
         if (addr in seen or row.get("previous_address") or row.get("deposed")
@@ -758,11 +879,12 @@ def reef_stage_plan(plan, *, empty=False):
         reef_stop("conflict")
 
 
-def reef_handoff(plan):
+def reef_handoff(plan, *, original=None):
     """Bind the backup and copy job to the two observed servers and their own disks."""
-    reef_stage_plan(plan, empty=True)
+    reef_stage_plan(plan, empty=True, original=original)
     rows = {r["address"]: r["change"]["after"] for r in plan["resource_changes"]
             if r["mode"] == "managed"}
+    rows.update(original or {})
     result, ids, ips = {}, set(), set()
     for slot, suffix, cpu, instance, volume in (
             ("old", "01", "vx1-m-2c-16g-120s", 'module.team_cloud["cw42km"].vultr_instance.gateway',
@@ -786,7 +908,7 @@ def reef_handoff(plan):
     return result
 
 
-def reef_view(events, display, state, *, empty):
+def reef_view(events, display, state, *, empty, original=None):
     """Check native plan events, saved public settings and matching state identities."""
     stream = iter(events)
     version = next(stream)
@@ -907,8 +1029,8 @@ def reef_view(events, display, state, *, empty):
                          change=dict(actions=["create"], before=None, after=fields, after_unknown=unknown)))
     evidence = dict(resource_changes=rows)
     if empty:
-        return reef_handoff(evidence)
-    reef_stage_plan(evidence)
+        return reef_handoff(evidence, original=original)
+    reef_stage_plan(evidence, original=original)
 
 
 def reef_stage_receipt(journals, action, sha, digest, status, handoff=None):
@@ -1353,6 +1475,53 @@ def copy_reef(approval, customer, binding):
     return 0
 
 
+def sender_once(approval, launcher):
+    """The launcher's existing native admission and Staff journal own this single use."""
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
+    role.host_lock("openbao")
+    role.host_lock(role.ROLE_LOCK, shared=True)
+    if (SHELVES.parent / "current").resolve(strict=True) != shelf:
+        raise ValueError("sender launcher changed")
+    repo = "arcforgelabs/platform"
+    if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
+        raise ValueError("unexpected sender repository")
+    github = approval.load("sender_github", shelf / "libexec/platform-runner/platform-github-token")
+    token = github.installation_token({"contents": "read"})
+    role.resolve(github.github, repo, token, sha, trains=False)
+    role.ci_gate_passed(repo, sha)
+    selected = role.installed_source()
+    if selected.selected() != sha:
+        raise ValueError("sender requires the active source")
+    snapshot = Path(selected.snapshot(sha))
+    if Path(selected.verify_install(snapshot, sha)) != shelf:
+        raise ValueError("sender requires verified tools")
+    source = snapshot / "ansible/roles/gateway-runner/files"
+    lib = shelf / "libexec/platform-runner"
+    sender, reporter = lib / "sender2059.py", lib / "reporter2059.py"
+    for live in (launcher, sender, reporter, shelf / "sbin/platform-ordinary-provider"):
+        if approval.trusted(live).read_bytes() != approval.trusted(source / live.name).read_bytes():
+            raise ValueError("sender release mismatch")
+    module = approval.load("sender_gateway", sender)
+    host = approval.load("sender_host", reporter)
+    program = approval.trusted(reporter).read_text(encoding="ascii")
+    approval.qualify(github.github, repo, token)
+    if approval.mode == SENDER_READ:
+        original = JournalOwner(role, approval.trusted, SENDER_ACCOUNT)
+        rows = original.journal_owner().journal_entries(SENDER_ACCOUNT, strict=True)
+        if not rows or any(row["event"] == "end" for row in rows):
+            raise ValueError("no incomplete sender run")
+    approval.authorize(TARGET, sha)
+    journals, who = approval.approved
+    def retain(row):
+        journals.journal_append(approval.account, dict(who, event="report", report=row), durable=True)
+    if approval.mode == SENDER_READ:
+        result = module.reconcile(host, program, sha, retain, rows)
+    else:
+        result = module.run(host, program, sha, retain)
+    approval.finish(result)
+    return result
+
+
 def prepare_reef(approval, launcher):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     customer = shelf / "sbin/platform-customer-gateway"
@@ -1470,6 +1639,8 @@ def main(argv):
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
+    if approval.mode in (SENDER, SENDER_READ):
+        return sender_once(approval, launcher)
     if argv[0] in (REEF_PREPARE, REEF_COPY):
         return prepare_reef(approval, launcher)
     if argv[0] == ROBOFORGE_RECOVERY:

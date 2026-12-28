@@ -84,16 +84,9 @@ The fixed order is [Reef staging](https://github.com/arcforgelabs/platform/pull/
 sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 ```
 
-The isolated build is in #2797. Do not run this transfer version to
+The isolated build is in #2804. Do not run this transfer version to
 create a server. It requires the completed build and preparation records.
-
-If the saved-plan JSON renderer fails, use the same encrypted file's native
-display and the structured events from the run that created it. Compare the
-state fingerprint across planning. Require both existing disk and host reads,
-all ten creations, the exact build settings and no extra operations. A rejected
-JSON check never falls back. Refuse any drift in the alternative view.
-The second plan still needs exit zero, no actions and both pairs of verified
-identities. On uncertain completion reconcile the journal before retrying.
+Require a full verified switch preview before copying any data.
 
 ### Prepare the empty Reef replacement
 
@@ -2134,3 +2127,30 @@ It admits only the reviewed official `git`/`git-man` repair on the pinned instan
 It grants no remote shell or generic support-root membership.
 See [the fixed action runbook](support-access.md#one-fixed-c235hc-git-repair-source-only)
 for installation, exact wires, honest notice failures and no-replay handling.
+
+### One-time #2059 sender inventory
+
+The full gateway role installs this direct action for Samuel. Coordinate
+the slot with the existing operator. Verify the installed source, full-role
+receipt and current job status before starting. Use the enrolled workstation
+and the fresh Staff confirmation for the exact release.
+
+`sudo -n /usr/local/sbin/platform-role-direct sender-2059 FULL_SHA sender-2059-once`
+
+The approval is spent before contact with any host. Each main voter runs a
+temporary unprivileged worker. Its system manager limits runtime to eight
+seconds. A second pinned SSH connection checks the original PID, unit,
+transient file and control group are gone. Compare the two path types and
+OpenBao service invocation on each host. These receipts cover the temporary
+sender only. They cannot establish approval, denial or cleanup of recovery
+access. The existing deployment identity stays under its original owner.
+
+Read the private receipt with
+`sudo -n /usr/local/sbin/platform-role-direct status sender-2059-once`.
+On a lost reply, never launch again. For an incomplete run with saved starts
+and the same installed source, the separately approved read-only command is
+`sudo -n /usr/local/sbin/platform-role-direct sender-2059-after FULL_SHA sender-2059-after`.
+Read its receipt using status and the second journal name. A missing start
+stays unresolved. Keep the journal. Retire the two sudo entries and sender
+tools through the reviewed role after verification. Remove only their exact
+fixed links and retain historical releases and evidence.

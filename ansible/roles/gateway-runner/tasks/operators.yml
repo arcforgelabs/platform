@@ -273,6 +273,8 @@
     - /var/lib/platform-operator-journal/samuel-direct-console
     - /var/lib/platform-operator-journal/samuel-direct-console-release
     - /var/lib/platform-operator-journal/samuel-direct-sure
+    - /var/lib/platform-operator-journal/samuel-direct-sender-2059
+    - /var/lib/platform-operator-journal/samuel-direct-sender-2059-after
     - /var/lib/platform-operator-journal/samuel-direct-roboforge
   when: inventory_hostname == 'prod-forge-gateway' and platform_direct_role_enabled | bool
 
