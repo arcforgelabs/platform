@@ -2675,6 +2675,55 @@ class ReefBuild(unittest.TestCase):
         with self.assertRaises(ValueError):
             pcg.reef_build_options("archive-capture", hosts)
 
+    def test_reef_preserve_is_atomic_and_refuses_existing_or_customer_state(self):
+        scope = {"__name__": "offline"}
+        exec(compile(pcg.REEF_ONLINE, "reef-online", "exec"), scope)
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            live, saved, work = home / ".openclaw", home / "held", home / "work"
+            scope.update(home=home, live=live, work=work, saved=saved, idle=mock.Mock())
+            work.mkdir()
+            live.mkdir()
+            original = live.stat()
+            marker = live / "unknown"
+            marker.write_text("untouched")
+            for path in (saved, live / "agents", live / ".arcforge-unarchive.json", work / "existing"):
+                path.touch()
+                with self.assertRaises(ValueError):
+                    scope["preserve"]()
+                self.assertTrue(path.exists())
+                path.unlink()
+            scope["preserve"]()
+            self.assertFalse(live.exists())
+            self.assertTrue(os.path.samestat(original, saved.stat()))
+            self.assertEqual((saved / "unknown").read_text(), "untouched")
+            live.mkdir()
+            (live / "other").touch()
+            with self.assertRaises(ValueError):
+                scope["preserve"]()
+            self.assertTrue((live / "other").is_file())
+
+    def test_reef_online_backup_uses_only_pinned_hosts_and_fixed_reasons(self):
+        pair = {slot: dict(server_id=f"00000000-0000-4000-8000-00000000000{i}")
+                for i, slot in enumerate(("old", "new"), 1)}
+        with mock.patch.object(pcg, "bounded_exchange") as read, mock.patch("builtins.print") as log:
+            read.side_effect = [(0, b"ok\n"), (0, b"ok\n")]
+            self.assertEqual(pcg.reef_preserve_online(pair, {}, Path(ROOT)), 0)
+            for call, slot in zip(read.call_args_list, ("new", "old")):
+                args = call.args[0]
+                self.assertIn("StrictHostKeyChecking=yes", args)
+                self.assertIn(pair[slot]["server_id"], args[-1])
+                self.assertIn("-u openclaw", args[-1])
+                self.assertEqual(call.kwargs["input_data"], pcg.REEF_ONLINE.encode())
+            read.reset_mock()
+            read.side_effect = [(1, b"private\n")]
+            self.assertEqual(pcg.reef_preserve_online(pair, {}, Path(ROOT)), 1)
+            self.assertEqual(read.call_count, 1)
+            self.assertNotIn("private", str(log.call_args_list))
+            read.side_effect = [(0, b"ok\n"), (1, b"manifest\n")]
+            self.assertEqual(pcg.reef_preserve_online(pair, {}, Path(ROOT)), 1)
+            log.assert_called_with("Reef", "backup", "manifest", flush=True)
+
     def test_reef_inspection_has_only_bounded_fixed_results(self):
         pair = dict(old=dict(server_id="first"), new=dict(server_id="second"))
         first = b"prod-gw-cw42km-01\nfirst\n1\n1\n1\n1\n1\n"
