@@ -84,22 +84,18 @@ The fixed order is [Reef staging](https://github.com/arcforgelabs/platform/pull/
 sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
 ```
 
-This build replaces the failed #2794 plan. It uses the same staging source,
-with fixed targets for the original and replacement work disks and their
-dependencies. Both hosts and disks must be present after the build. The
-pending staff SSH pilot stays outside this operation. Require exactly ten
-additions and zero changes or deletes, then an empty plan for those same
-targets. This does not show that the full customer stack is clean.
-Never run a build with the later handoff source. The switch needs the
-closed build receipt and both exact server and disk identities.
+The saved apply targets only the replacement work disk and its dependencies.
+The existing work disk has a separate refresh-only observation before approval
+and after creation. Never apply the observation. Compare both old IDs, disk
+attachment, size, region and the old module state. Only the established console
+link, pending charges and tunnel activity fields may refresh. Unknown differences
+stop this operation. Staff SSH enrollment remains separate.
 
-If the saved-plan JSON renderer fails, use the same encrypted file's native
-display and the structured events from the run that created it. Compare the
-state fingerprint across planning. Require both existing disk and host reads,
-all ten creations, the exact build settings and no extra operations. A rejected
-JSON check never falls back. Refuse any drift in the alternative view.
-The second plan still needs exit zero, no actions and both pairs of verified
-identities. On uncertain completion reconcile the journal before retrying.
+If the saved-plan JSON renderer fails, require the same encrypted file's native
+display and structured events. Check exactly ten additions and no edits, deletes
+or output changes. A rejected JSON check never falls back. The second scoped
+plan must be empty. Require both verified server and volume pairs before
+preparation. On uncertain completion reconcile the journal before retrying.
 
 ### Prepare the empty Reef replacement
 

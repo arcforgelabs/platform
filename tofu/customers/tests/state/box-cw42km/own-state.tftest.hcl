@@ -102,7 +102,7 @@ run "the_build_does_not_require_the_pending_ssh_pilot" {
     support_ssh_roster_file = "../../customers/support-ssh.json"
   }
   plan_options {
-    target = [module.team_cloud["cw42km"].vultr_block_storage.worktrees, vultr_block_storage.reef_move["cw42km"]]
+    target = [vultr_block_storage.reef_move["cw42km"]]
   }
   assert {
     condition     = vultr_block_storage.reef_move["cw42km"].size_gb == 40 && length(cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress) == 2

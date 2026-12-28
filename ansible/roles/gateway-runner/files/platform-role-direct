@@ -691,7 +691,112 @@ def reef_stop(reason):
     raise ValueError("Reef plan refused")
 
 
-def reef_stage_plan(plan, *, empty=False):
+def reef_original(events, display, initial, state):
+    """Verify the original in an independent read-only plan. Never apply it."""
+    prefix = 'module.team_cloud["cw42km"].'
+    host, disk = prefix + "vultr_instance.gateway", prefix + "vultr_block_storage.worktrees"
+    fields = {host: {"kvm"}, disk: {"pending_charges"},
+              prefix + "module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway":
+                  {"conns_active_at", "conns_inactive_at", "status"}}
+    if state["lineage"] != initial["lineage"] or state["version"] != 4:
+        reef_stop("identity")
+
+    def records(snapshot):
+        protected = {}
+        for record in snapshot["resources"]:
+            if record.get("module", "").startswith(prefix[:-1]) and record["mode"] == "managed":
+                address = record["module"] + "." + record["type"] + "." + record["name"]
+                if address in protected:
+                    reef_stop("identity")
+                protected[address] = record
+        return protected
+
+    source = records(initial)
+    if records(state) != source:
+        reef_stop("conflict")
+    refreshed, drift, summary = {}, set(), None
+    stream = iter(events)
+    version = next(stream)
+    if (version["type"], version["tofu"], version["ui"]) != ("version", "1.13.1", "1.2"):
+        reef_stop("unknown")
+    for row in stream:
+        kind = row["type"]
+        if kind == "refresh_complete":
+            hook = row["hook"]
+            addr = hook["resource"]["addr"]
+            if addr in refreshed:
+                reef_stop("identity")
+            refreshed[addr] = hook.get("id_value")
+        elif kind == "resource_drift":
+            change = row["change"]
+            addr = change["resource"]["addr"]
+            if addr not in fields or change["action"] != "update" or addr in drift:
+                reef_stop("refresh")
+            drift.add(addr)
+        elif kind == "diagnostic":
+            warning = row["diagnostic"]
+            if warning["severity"] != "warning" or warning["summary"] != "Resource targeting is in effect":
+                reef_stop("unknown")
+        elif kind in ("apply_start", "apply_progress", "apply_complete"):
+            hook = row["hook"]
+            if hook["action"] != "read" or not hook["resource"]["addr"].startswith("data."):
+                reef_stop("scope")
+        elif kind == "change_summary" and summary is None:
+            summary = row["changes"]
+        elif kind == "outputs":
+            if any(v["action"] != "noop" for v in row["outputs"].values()):
+                reef_stop("outputs")
+        elif kind not in {"refresh_start", "refresh_progress"}:
+            reef_stop("unknown")
+    if summary != {"operation": "plan", "add": 0, "change": 0, "remove": 0, "import": 0, "forget": 0}:
+        reef_stop("conflict")
+
+    observed, current = {}, None
+    for line in display.splitlines():
+        if line.startswith("  # "):
+            title = re.fullmatch(r"  # (\S+) has changed", line)
+            if not title or current or title[1] not in drift or title[1] in observed:
+                reef_stop("refresh")
+            current = title[1]
+            observed[current] = set()
+        elif current and line == "    }":
+            current = None
+        elif current and line.startswith("  ~ resource "):
+            continue
+        elif re.match(r"^\s*[+~!-]", line):
+            field = re.fullmatch(r"      [~+-] ([a-z_]+)\s+= (.+)", line)
+            if not current or not field or field[1] not in fields[current]:
+                label = field[1] if field and field[1] in {
+                    "plan", "status", "attached_to_instance", "features", "tags", "os", "date_modified",
+                    "power_status", "server_status", "kvm", "pending_charges", "main_ip", "id"} else "other"
+                print("Reef original differs at", label, file=sys.stderr)
+                reef_stop("refresh")
+            if field[1] in observed[current] or "(known after apply)" in field[2]:
+                reef_stop("unknown")
+            observed[current].add(field[1])
+    if current or set(observed) != drift or not all(observed.values()) or not drift.issubset(refreshed):
+        reef_stop("refresh")
+    original = {}
+    for addr in (host, disk):
+        instance, = source[addr]["instances"]
+        attrs = instance["attributes"]
+        if ("deposed" in instance or instance.get("status") == "tainted" or "index_key" in instance
+                or not attrs.get("id") or attrs["id"] != refreshed.get(addr)):
+            reef_stop("identity")
+        original[addr] = attrs
+    server, volume = original[host], original[disk]
+    name = "prod-gw-cw42km-01"
+    if (server["label"] != name or server["hostname"] != name or server["plan"] != "vx1-m-2c-16g-120s"
+            or server["region"] != "syd" or volume["region"] != "syd" or volume["size_gb"] != 40
+            or volume["block_type"] != "high_perf" or volume["attached_to_instance"] != server["id"]
+            or volume["label"] != name + "-worktrees"):
+        reef_stop("identity")
+    print("Reef 01 verified read-only. Computed fields:",
+          ",".join(sorted(set().union(*observed.values()))) or "unchanged", file=sys.stderr)
+    return original
+
+
+def reef_stage_plan(plan, *, empty=False, original=None):
     """Permit only the reviewed staging additions. Never emit raw plan values."""
     if plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes"):
         reef_stop("unknown")
@@ -718,7 +823,7 @@ def reef_stage_plan(plan, *, empty=False):
             "cloudflare_zero_trust_access_application", "cloudflare_zero_trust_access_policy",
             "vultr_instance", "vultr_block_storage")
     } | {"vultr_firewall_group.reef_move[0]", "vultr_firewall_rule.reef_move[0]"}
-    changes, seen = {}, set()
+    changes, seen = {}, set(original or {})
     for row in plan["resource_changes"]:
         addr, change = row["address"], row["change"]
         if (addr in seen or row.get("previous_address") or row.get("deposed")
@@ -774,11 +879,12 @@ def reef_stage_plan(plan, *, empty=False):
         reef_stop("conflict")
 
 
-def reef_handoff(plan):
+def reef_handoff(plan, *, original=None):
     """Bind the backup and copy job to the two observed servers and their own disks."""
-    reef_stage_plan(plan, empty=True)
+    reef_stage_plan(plan, empty=True, original=original)
     rows = {r["address"]: r["change"]["after"] for r in plan["resource_changes"]
             if r["mode"] == "managed"}
+    rows.update(original or {})
     result, ids, ips = {}, set(), set()
     for slot, suffix, cpu, instance, volume in (
             ("old", "01", "vx1-m-2c-16g-120s", 'module.team_cloud["cw42km"].vultr_instance.gateway',
@@ -802,7 +908,7 @@ def reef_handoff(plan):
     return result
 
 
-def reef_view(events, display, state, *, empty):
+def reef_view(events, display, state, *, empty, original=None):
     """Check native plan events, saved public settings and matching state identities."""
     stream = iter(events)
     version = next(stream)
@@ -923,8 +1029,8 @@ def reef_view(events, display, state, *, empty):
                          change=dict(actions=["create"], before=None, after=fields, after_unknown=unknown)))
     evidence = dict(resource_changes=rows)
     if empty:
-        return reef_handoff(evidence)
-    reef_stage_plan(evidence)
+        return reef_handoff(evidence, original=original)
+    reef_stage_plan(evidence, original=original)
 
 
 def reef_stage_receipt(journals, action, sha, digest, status, handoff=None):

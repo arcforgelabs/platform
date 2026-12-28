@@ -947,6 +947,37 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         row["address"] = 'vultr_block_storage.reef_move["other"]'
         self.assertFalse(direct.reef_refresh(row, True))
 
+    def test_reef_original_is_separate_and_read_only(self):
+        direct = rs.load("reef_original", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        module = 'module.team_cloud["cw42km"]'
+        name = "prod-gw-cw42km-01"
+        host = dict(id="server", hostname=name, label=name, region="syd", plan="vx1-m-2c-16g-120s")
+        disk = dict(id="disk", label=name + "-worktrees", region="syd", size_gb=40,
+                    attached_to_instance="server", block_type="high_perf")
+        state = dict(lineage="example", version=4, resources=[])
+        events = [dict(type="version", tofu="1.13.1", ui="1.2")]
+        for kind, key, attrs in [("vultr_instance", "gateway", host), ("vultr_block_storage", "worktrees", disk)]:
+            state["resources"].append(dict(mode="managed", module=module, type=kind, name=key,
+                                           instances=[dict(attributes=attrs)]))
+            resource = dict(addr=module + "." + kind + "." + key)
+            events.append(dict(type="refresh_complete", hook=dict(resource=resource, id_value=attrs["id"])))
+        server = events[1]["hook"]["resource"]
+        drift = dict(resource=server, action="update")
+        events.append(dict(type="resource_drift", change=drift))
+        events.append(dict(type="change_summary", changes={"operation": "plan", "add": 0, "remove": 0,
+                                                           "change": 0, "import": 0, "forget": 0}))
+        display = ("  # " + server["addr"] + ' has changed\n  ~ resource "vultr_instance" "gateway" {\n'
+                   '      ~ kvm = "one" -> "two"\n    }')
+        self.assertEqual(direct.reef_original(events, display, state, state)[server["addr"]], host)
+        for text in ("", display.replace("kvm", "main_ip"), display.replace("kvm", "plan"),
+                     display.replace("two", "(known after apply)"), display + "\n  + extra = true"):
+            with self.assertRaises(ValueError):
+                direct.reef_original(events, text, state, state)
+        for obj, values in [(events[1]["hook"], dict(id_value="different")), (drift, dict(action="delete")),
+                            (disk, dict(attached_to_instance="other")), (events[-1]["changes"], dict(add=1))]:
+            with mock.patch.dict(obj, values), self.assertRaises(ValueError):
+                direct.reef_original(events, display, state, state)
+
     def test_reef_stage_protects_current_writer_and_checks_convergence(self):
         direct = rs.load("reef_plan", os.path.join(HERE, "..", "files", "platform-role-direct"))
         domain = "cw42km-02-build.arcforge.space"
