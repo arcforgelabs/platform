@@ -1037,6 +1037,23 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(stream.read().splitlines(),
                              ["AWS_ACCESS_KEY_ID=preserved", f"{field}=[]"])
 
+    def test_first_reply_requires_exact_enrollment_and_staff_slot(self):
+        field = "TF_VAR_local_gateways"
+        pairing = "45150245-bc56-4729-8cc9-e25e0173f701"
+        entry = {"account": "chqdyg", "owner": "owner@example.net"}
+        value = json.dumps({pairing: entry}, separators=(",", ":"))
+        target = "apply/console.env"
+        self.assertTrue(pk.infrastructure_slot(target, field))
+        for path in ("plan/console.env", target):
+            pk.check_name(path, field)
+            pk.check_value(path, field, value)
+        with self.assertRaises(SystemExit):
+            pk.check_name("apply/customers.env", field)
+        for bad in (value.replace("chqdyg", "c0test"), value.replace("45150245", "12345678"),
+                    value + "\n", "{}", "null", value.replace("owner@", "owner@bad @")):
+            with self.assertRaises(SystemExit):
+                pk.check_value(target, field, bad)
+
     def test_local_gateway_pilot_input_is_one_enrollment_in_the_console_stack(self):
         field = "TF_VAR_self_hosted_pilot"
         pilot = {"account": "c0test", "id": "d4dcd7ca-3b9a-469b-a280-791ab85e9c3b",

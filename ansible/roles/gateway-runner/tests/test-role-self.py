@@ -1419,7 +1419,9 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_first_reply_requires_active_source_and_same_session_through_write(self):
         direct = rs.load("delivery_checks", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(direct.sys, "stdout", new=mock.Mock()) as stream:
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(direct.sys, "stdout", new=mock.Mock()) as stream, \
+                mock.patch.object(direct.tempfile, "TemporaryDirectory", return_value=mock.MagicMock()) as work:
+            work.return_value.__enter__.return_value = folder
             shelf = Path(folder, "current")
             shelf.mkdir()
             direct.SHELVES = Path(folder, "releases")

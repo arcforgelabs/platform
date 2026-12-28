@@ -68,8 +68,13 @@ The pairing proof in #1580 uses the pilot Owner’s Windows PC and existing acco
 
 ### First Reply Test
 
-The First Reply fixture uses the additional enrollment map in
-`tofu/console/first-reply.auto.tfvars.json`. It has no access to the original
+Place the single additional enrollment in the two private Console environment
+files through `place-key plan/console.env TF_VAR_local_gateways` and
+`place-key apply/console.env TF_VAR_local_gateways`. Use the existing private
+hardware operator and Staff approval for each placement. Supply compact JSON
+on stdin with the enrollment as the only key and its account and owner fields
+in that order. Never put the Owner address in a tracked variables file.
+Do not replace an existing map. This setting has no access to the original
 pilot. Pair the isolated Linux container first. Verify that the signed confirmation,
 the Owner’s Local list and the reviewed entry all name the same enrollment.
 Stop if any other entry is affected. Review the plan for one new Local route
@@ -92,6 +97,6 @@ and connector public key against the signed-in Owner view before placing
 the tunnel token and three-field report file. Reject an existing delivery.
 Keep the Gateway on loopback and require normal OpenClaw authentication.
 Verify denial before enabling, then test the exact host and a fresh reply.
-Pause access and verify denial and socket closure. Remove only this enrollment
-from the map through a separately reviewed cleanup and retire its handoff
+Pause access and verify denial and socket closure. Remove the two fixture slots only after checking that no other routes use them
+through a separately reviewed cleanup and retire its handoff
 once the trial ends.
