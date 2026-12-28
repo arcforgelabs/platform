@@ -467,11 +467,48 @@ def link_policy_digest(text):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+LINK_BASE = "480f6029cfee8f0b8ed086206f4302c86bb3ebcb7ec931fedb898612b1c399dd"
+
+
+def link_equal(left, right):
+    return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
+
+
+def link_unknown(change):
+    mask = change.get("after_unknown", {})
+    return not isinstance(mask, dict) or any(value is not False for value in mask.values())
+
+
+def link_refresh(plan, live):
+    """Only a representation change of the original #2627 ACL can join this cut."""
+    drift = plan.get("resource_drift", [])
+    if drift == []:
+        return
+    if not isinstance(drift, list) or len(drift) != 1:
+        raise ValueError("network refresh count differs")
+    row = drift[0]
+    if (row.get("address") != "tailscale_acl.policy" or row.get("type") != "tailscale_acl"
+            or row.get("mode") != "managed" or row.get("module_address") or "index" in row):
+        raise ValueError("network refresh outside policy")
+    change = row["change"]
+    if (row.get("previous_address") or row.get("deposed") or change.get("importing") is not None
+            or change.get("actions") != ["update"] or link_unknown(change)):
+        raise ValueError("network refresh operation differs")
+    old, new = change["before"], change["after"]
+    if (not link_equal(new, live) or not isinstance(old.get("id"), str) or not old["id"]
+            or old["id"] != new.get("id")):
+        raise ValueError("network refresh identity or live value differs")
+    if not link_equal(dict(old, acl=None), dict(new, acl=None)):
+        raise ValueError("network refresh changes other fields")
+    if (old["acl"] == new["acl"] or link_policy_digest(old["acl"]) != LINK_BASE
+            or link_policy_digest(new["acl"]) != LINK_BASE):
+        raise ValueError("network refresh is not original policy formatting")
+
+
 def link_plan(plan):
-    if (plan.get("resource_drift") or any(
-            row.get("previous_address") or row.get("deposed") or row["change"].get("importing") is not None
-            for row in plan["resource_changes"])):
-        raise ValueError("unexpected state change")
+    for row in plan["resource_changes"]:
+        if row.get("previous_address") or row.get("deposed") or row["change"].get("importing") is not None:
+            raise ValueError("network move, deposed object or import")
     rows = [r for r in plan["resource_changes"] if r["change"]["actions"] != ["no-op"]]
     if (len(rows) != 1 or rows[0]["address"] != "tailscale_acl.policy"
             or rows[0]["type"] != "tailscale_acl" or rows[0]["mode"] != "managed"
@@ -480,10 +517,11 @@ def link_plan(plan):
         raise ValueError("expected one policy change")
     change = rows[0]["change"]
     before, after = change["before"], change["after"]
+    link_refresh(plan, before)
     if (change["actions"] != ["update"] or change.get("importing")
-            or any(change.get("after_unknown", {}).values())
-            or dict(before, acl=None) != dict(after, acl=None)
-            or link_policy_digest(before["acl"]) != "480f6029cfee8f0b8ed086206f4302c86bb3ebcb7ec931fedb898612b1c399dd"
+            or link_unknown(change)
+            or not link_equal(dict(before, acl=None), dict(after, acl=None))
+            or link_policy_digest(before["acl"]) != LINK_BASE
             or link_policy_digest(after["acl"]) != "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432"):
         raise ValueError("network order differs")
 
