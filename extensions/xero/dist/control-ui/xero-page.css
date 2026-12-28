@@ -19,3 +19,7 @@
 .af-xero button:disabled { opacity:.6; cursor:wait }
 .af-xero .af-option { display:flex; align-items:start; gap:10px; font-weight:400; font-size:14px }
 .af-xero .af-option input { width:17px; height:17px; flex-shrink:0; margin:2px 0 }
+.af-xero fieldset { border:1px solid color-mix(in srgb,currentColor 25%,transparent); padding:12px 18px 18px; border-radius:12px; min-width:0 }
+.af-xero legend { font-weight:600; padding:0 6px }
+.af-xero .af-option:has(input:disabled) { opacity:.6 }
+.af-xero .af-option input { accent-color:#007e99 }

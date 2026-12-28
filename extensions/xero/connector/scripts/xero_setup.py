@@ -1,4 +1,4 @@
-"""Operator-only, read-only PKCE enrolment for the OpenClaw settings page."""
+"""Operator-only, PKCE enrolment for the OpenClaw settings page."""
 import json
 import os
 from pathlib import Path
@@ -17,6 +17,14 @@ REPORTS = "accounting.reports.profitandloss.read accounting.reports.balancesheet
 ATTACHMENTS = "accounting.attachments.read"
 
 
+# Freeze the page's grant sets independently of future CLI defaults.
+READ = (SCOPES + " " + REPORTS + " " + ATTACHMENTS +
+        " accounting.manualjournals.read accounting.reports.trialbalance.read accounting.budgets.read")
+FULL = (READ + " accounting.settings accounting.invoices accounting.contacts accounting.banktransactions"
+        " accounting.payments accounting.manualjournals accounting.attachments")
+LEVELS = {"basic": SCOPES, "read": READ, "full": FULL}
+
+
 class SetupError(Exception):
     pass
 
@@ -25,7 +33,7 @@ def emit(**message):
     print(json.dumps(message), flush=True)
 
 
-def verify_grant(tokens, requested=SCOPES + " " + REPORTS + " " + ATTACHMENTS):
+def verify_grant(tokens, requested, *, stored=False):
     scope = tokens.get("scope")
     if scope is None:
         # Xero can omit scope from the token response. Only read the scope
@@ -45,7 +53,11 @@ def verify_grant(tokens, requested=SCOPES + " " + REPORTS + " " + ATTACHMENTS):
     if isinstance(scope, list) and all(isinstance(item, str) for item in scope):
         scope = " ".join(scope)
     granted = set(scope.split()) if isinstance(scope, str) else set()
-    if "accounting.settings.read" not in granted or granted - set(requested.split()) or not tokens.get("refresh_token"):
+    expected = set(requested.split())
+    required = {item for item in expected if item.startswith("accounting.")}
+    if stored:
+        required = {"accounting.settings.read"}
+    if not required <= granted or granted - expected or not tokens.get("refresh_token"):
         raise SetupError("scope")
     tokens["scope"] = " ".join(sorted(granted))
 
@@ -70,17 +82,57 @@ def ensure_available(store, email, client):
             raise SetupError("email")
 
 
-def connect(store, client, email, redirect, *, reports=False, attachments=False):
-    scopes = SCOPES
-    if reports is True:
-        scopes += " " + REPORTS
-    if attachments is True:
-        scopes += " " + ATTACHMENTS
+def access_level(payload):
+    # Recognise older page grants, including either optional read group.
+    for level, scopes in LEVELS.items():
+        try:
+            verify_grant(payload, scopes)
+            return level
+        except SetupError:
+            continue
+    try:
+        verify_grant(payload, READ, stored=True)
+        return "custom"
+    except SetupError as exc:
+        raise SetupError("existing") from exc
+
+
+def current_connection(store, redirect):
+    payload = store.load()
+    core.assert_stored_identity_is_approved(payload)
+    tenant = core.resolve_tenant_id(payload)
+    configured, _ = core.resolve_client_id_info()
+    if not configured or payload.get("client_id") != configured:
+        raise SetupError("client")
+    app = json.loads(core.public_oauth_config_paths()[0].read_text(encoding="utf-8"))
+    if app.get("client_id") != configured or redirect not in app.get("redirect_uris", []):
+        raise SetupError("client")
+    if [row.get("tenantId") for row in payload["tenants"]] != [tenant]:
+        raise SetupError("one")
+    return payload
+
+
+def connect(store, client, email, redirect, *, reports=False, attachments=False, level="basic", upgrade=False):
+    if level not in LEVELS:
+        raise SetupError("input")
+    scopes = LEVELS[level]
+    if level == "basic":
+        if reports is True:
+            scopes += " " + REPORTS
+        if attachments is True:
+            scopes += " " + ATTACHMENTS
+    if upgrade:
+        original = current_connection(store, redirect)
+        access_level(original)
+        if not set(original["scope"].split()) <= set(scopes.split()):
+            raise SetupError("scope")
+        client, email = original["client_id"], original["xero_user_email"]
     if not (re.fullmatch(r"[A-Fa-f0-9]{32}", client) and
             re.fullmatch(r"[^#\s@]+@[^#\s@]+", email) and
             re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/xero/oauth/callback", redirect)):
         raise SetupError("input")
-    ensure_available(store, email, client)
+    if not upgrade:
+        ensure_available(store, email, client)
     state, verifier = core.create_state(), core.create_code_verifier()
     query = urllib.parse.urlencode(dict(response_type="code", client_id=client, redirect_uri=redirect,
                                       scope=scopes, state=state, code_challenge_method="S256",
@@ -104,13 +156,24 @@ def connect(store, client, email, redirect, *, reports=False, attachments=False)
     if len(tenants) != 1 or not tenants[0].get("tenantId"):
         raise SetupError("one")
     tenant = tenants[0]["tenantId"]
+    if upgrade and tenant != original["active_tenant_id"]:
+        raise SetupError("organisation")
     name = check_organisation(tokens, tenant)
+    granted = access_level(tokens)
     confirmation = core.create_state()
-    emit(state="confirm", organisation=name, confirmation=confirmation)
+    emit(state="confirm", organisation=name, confirmation=confirmation, level=granted)
     if sys.stdin.readline().strip() != confirmation:
         raise SetupError("denied")
     tokens.update(xero_user_email=email, tenants=tenants, active_tenant_id=tenant)
     with core.xero_operation_lock.state_guard(store.path):
+        if upgrade:
+            current = current_connection(store, redirect)
+            access_level(current)
+            if current != original:
+                raise SetupError("changed")
+            store.save(tokens)
+            emit(state="ready", organisation=name, level=granted)
+            return
         ensure_available(store, email, client)
         created = []
 
@@ -139,7 +202,7 @@ def connect(store, client, email, redirect, *, reports=False, attachments=False)
                     except OSError:
                         pass
             raise
-    emit(state="ready", organisation=name)
+    emit(state="ready", organisation=name, level=granted)
 
 
 def main():
@@ -155,19 +218,29 @@ def main():
             return
         payload = store.load()
         try:
-            verify_grant(payload)
+            access_level(payload)
         except SetupError:
             emit(state="existing")
             return
         tenant = core.resolve_tenant_id(payload)
-        tokens = core.ensure_access_token(store)
-        verify_grant(tokens)
-        if core.resolve_tenant_id(tokens) != tenant:
-            raise SetupError("organisation")
-        emit(state="ready", organisation=check_organisation(tokens, tenant))
+        try:
+            tokens = core.ensure_access_token(store)
+            level = access_level(tokens)
+            if core.resolve_tenant_id(tokens) != tenant:
+                raise SetupError("organisation")
+            name = check_organisation(tokens, tenant)
+        except (core.XeroCliError, OSError):
+            # A second Xero login may have revoked the saved refresh token.
+            # Only offer recovery for a locally verified app, login and pin.
+            saved = current_connection(store, request.get("redirect", ""))
+            emit(state="retry", level=access_level(saved))
+            return
+        emit(state="ready", organisation=name, level=level)
+    elif request["action"] == "upgrade":
+        connect(store, None, None, request["redirect"], level=request["level"], upgrade=True)
     elif request["action"] == "start":
         connect(store, request["client"], request["email"].strip().casefold(), request["redirect"],
-                reports=request.get("reports"), attachments=request.get("attachments"))
+                reports=request.get("reports"), attachments=request.get("attachments"), level=request.get("level", "basic"))
 
 
 if __name__ == "__main__":

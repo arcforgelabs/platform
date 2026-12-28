@@ -449,7 +449,7 @@ test("administrator setup starts one fixed worker and resumes a pending sign-in 
   let launches = 0;
   const handle = setupHandler("/connector", {}, (command, args, options) => {
     assert.equal(command, "python3");
-    assert.deepEqual(args, ["-E", "/connector/scripts/xero_setup.py"]);
+    assert.deepEqual(args, ["-E", path.join("/connector", "scripts", "xero_setup.py")]);
     assert.equal(options.stdio[2], "ignore");
     launches++;
     return child;
@@ -460,6 +460,7 @@ test("administrator setup starts one fixed worker and resumes a pending sign-in 
   const start = { action: "start", client: "a".repeat(32), email: "operator@example.test",
     redirect: "https://box.example.test/xero/oauth/callback", scope: "accounting.invoices" };
   assert.equal((await call({ ...start, redirect: "http://invalid" })).reason, "input");
+  assert.equal((await call({ action: "upgrade", level: "admin", redirect: start.redirect })).reason, "input");
   const pending = call(start);
   assert.equal(JSON.parse(child.stdin.read()).scope, undefined);
   const url = "https://login.xero.com/identity/connect/authorize?state=test";
@@ -515,8 +516,19 @@ test("the Xero setup page shows the exact callback and submits only operator inp
     nodes.find(n => n.tag === "form").onsubmit({ preventDefault() {} });
     await Promise.resolve();
     assert.deepEqual(calls[1], { method: "xero.setup", action: "start", client: client.value,
-      email: email.value, redirect: callback, reports: false, attachments: false });
+      email: email.value, redirect: callback, level: "basic" });
     assert.equal(nodes.at(-1).textContent, "Continue to Xero ↗");
+    host.request = async (_, data) => {
+      calls.push(data);
+      return { state: "ready", organisation: "Example", level: "basic" };
+    };
+    await nodes.find(n => n.textContent === "Check connection").onclick();
+    nodes.find(n => n.textContent === "Manage permissions").onclick();
+    assert.ok(client.disabled && email.disabled);
+    for (const n of nodes.filter(n => n.type === "radio")) n.checked = n.value === "full";
+    nodes.find(n => n.tag === "form").onsubmit({ preventDefault() {} });
+    await Promise.resolve();
+    assert.deepEqual(calls.at(-1), { action: "upgrade", redirect: callback, level: "full" });
   } finally {
     view?.dispose();
     globalThis.document = documentBefore;

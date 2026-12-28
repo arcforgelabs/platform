@@ -33,12 +33,29 @@ upgrade. If you configured an external connector, update it too.
 3. Enter the Client ID and the email you use to sign in to Xero. The app
    owner may use a different address. Check agent tool access first. One
    connection is shared across this Gateway.
-4. Choose **Connect to Xero** and **Continue to Xero**. Sign in at Xero,
-   select one organisation and review the read-only permissions. Reports and
-   attachments are optional. Return to
-   OpenClaw within ten minutes. Confirm the organisation name to save the connection after
-   a successful organisation check. The setup check reads no financial reports.
-   Reports also require permission in Xero. Never paste a password, code or token into chat.
+4. Choose **Basic** to read settings, invoices, contacts, bank transactions and payments.
+   **Full read** adds manual journals, budgets, attachments, profit and loss,
+   balance sheet, aged reports and trial balance. **Full access** adds supported
+   changes to invoices, payments, bank transactions, manual journals, contacts,
+   attachments and settings. Payroll requires separate CLI consent. Your Xero
+   role and each agent’s tools still limit access. Require a matching preview and
+   operator confirmation before posting changes.
+5. Choose **Connect to Xero** and **Continue to Xero**. Sign in, select one
+   organisation and review the permissions. Return within ten minutes and
+   confirm the organisation and level. The connection check reads organisation
+   details. Reports require permission in Xero. Never paste a password, code
+   or token into chat.
+
+## Manage permissions from 2026.12.6
+
+Open **Pages → Xero → Manage permissions** to increase access on an existing
+connection. Use the same Xero account, registered callback and organisation.
+The Gateway checks the grant and asks for confirmation before saving it.
+[Xero adds permissions](https://developer.xero.com/documentation/guides/oauth2/scopes)
+on repeat sign-in. To reduce access, disconnect this app in Xero Connected Apps
+and have the operator reset the local connection before signing in again.
+Signing in again may invalidate the previous login even if you cancel locally.
+Check the connection after any interrupted change.
 
 Cancel stops local setup. It cannot undo consent already given in Xero.
 If you picked the wrong organisation, open that organisation in Xero,
@@ -50,9 +67,8 @@ If a reverse proxy serves OpenClaw under a path prefix, also forward
 Preserve the query string and keep it out of access logs. Opening that URL
 without parameters should show “Missing or invalid OAuth state.”
 
-The page requires the Gateway-managed Xero service and encrypted storage. It cannot replace existing credentials
-or add anyone to an existing login allowlist. It grants no write scopes.
-The separate operator CLI below requests broader permissions by default.
+The page requires the Gateway-managed Xero service and encrypted storage. It cannot change the approved login, app or pinned organisation during an upgrade.
+Use the operator CLI for other scope combinations. Its default is Full access.
 
 ## Upgrading to 2026.12.3
 
