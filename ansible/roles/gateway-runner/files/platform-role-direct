@@ -707,8 +707,53 @@ def reef_disk_instant(value):
             (stamp[2] or "").rstrip("0"))
 
 
-def reef_disk_clock(before, after, live):
-    """Match only the original disk's computed display, never infer a timezone."""
+def reef_rental_rows():
+    import runpy
+    import types
+    path = trusted_file(Path(__file__).with_name("platform-role-self"))
+    role = types.SimpleNamespace(load=runpy.run_path(str(path))["load"])
+    journals = JournalOwner(role, trusted_file, REEF_STAGE_ACCOUNT).journal_owner()
+    return journals.journal_entries(REEF_STAGE_ACCOUNT, strict=True)
+
+
+def reef_rental_clock(before, after, rows):
+    """Constrain a common provider clock independently using the second disk rental."""
+    from datetime import timedelta
+    pair = reef_reconciled(rows[:4])
+    second = pair["new"]["disk_id"]
+    if (not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", second)
+            or any(d.get("id") != pair["old"]["disk_id"]
+                   or d.get("attached_to_instance") != pair["old"]["server_id"] for d in (before, after))):
+        return False
+    witness = reef_vultr("block", second)
+    other = witness.get("date_created")
+    if (witness.get("id") != second or witness.get("attached_to_instance") != pair["new"]["server_id"]
+            or witness.get("label") != "prod-gw-cw42km-02-worktrees" or witness.get("region") != "syd"
+            or witness.get("block_type") != "high_perf" or witness.get("size_gb") != 40
+            or not isinstance(witness.get("mount_id"), str) or not witness["mount_id"].strip()
+            or witness["mount_id"] == before["mount_id"]):
+        print("Reef 02 disk identity differs. Check the rental receipt.", file=sys.stderr)
+        return False
+    if (not isinstance(other, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}", other)
+            or other[10] != after["date_created"][10]):
+        print("Reef disks use different date formats. Verify provider clocks.", file=sys.stderr)
+        return False
+    start, end = (reef_disk_instant(r["at"])[0] for r in rows[1:3])
+    if not timedelta() <= end - start < timedelta(minutes=15):
+        return False
+    clock = reef_disk_instant(other + "Z")[0]
+    offsets = [timedelta(minutes=m) for m in range(-720, 841, 15)
+               if start <= clock - timedelta(minutes=m) <= end]
+    if len(offsets) != 1:
+        print("Reef 02 clock outside rental window. Verify the provider time.", file=sys.stderr)
+        return False
+    original, fraction = reef_disk_instant(before["date_created"])
+    return (not fraction and original < start
+            and reef_disk_instant(after["date_created"] + "Z")[0] - offsets[0] == original)
+
+
+def reef_disk_clock(before, after, live, rental=None):
+    """Require exact UTC agreement or a separately witnessed provider offset."""
     prior, current = before.get("date_created"), after["date_created"]
     plain = r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}"
 
@@ -726,17 +771,17 @@ def reef_disk_clock(before, after, live):
     left, right = shape(prior), shape(current)
     print("Reef 01 disk date formats:", left, "to", right, file=sys.stderr)
     if "wall-clock" in (left, right):
-        # Require one explicit UTC reference and *exactly* the same calendar
-        # fields. A bare time is never shifted to fit another timezone.
         mount = before.get("mount_id")
         if (not isinstance(mount, str) or not mount.strip() or mount != after.get("mount_id")
                 or mount != live.get("mount_id")):
             print("Reef 01 mount identity unverified. Compare the original disk receipt.", file=sys.stderr)
             return False
         bare, reference = (prior, current) if left == "wall-clock" else (current, prior)
-        if not isinstance(reference, str) or not reference.endswith(("Z", "+00:00", "+0000", " UTC")):
-            return False
-        return reef_disk_instant(bare + "Z") == reef_disk_instant(reference)
+        if (isinstance(reference, str) and reference.endswith(("Z", "+00:00", "+0000", " UTC"))
+                and reef_disk_instant(bare + "Z") == reef_disk_instant(reference)):
+            return True
+        return bool(rental and left == "offset" and right == "wall-clock"
+                    and reef_rental_clock(before, after, rental()))
     stamp = reef_disk_instant(current)
     return left == "absent" or reef_disk_instant(prior) == stamp
 
@@ -804,8 +849,8 @@ def reef_refresh(row, staged, replacement_ip=None, observed_host=None):
                     print("Reef 01 disk differs from Vultr. Recheck identity and creation date.", file=sys.stderr)
                     return False
                 try:
-                    if not reef_disk_clock(before, after, live):
-                        print("Reef 01 disk creation instant changed. Check the disk receipt.", file=sys.stderr)
+                    if not reef_disk_clock(before, after, live, reef_rental_rows):
+                        print("Reef 01 disk creation time unverified. Check the disk receipt.", file=sys.stderr)
                         return False
                 except (ValueError, OverflowError):
                     print("Reef 01 disk date format unknown. Check provider timestamp format.", file=sys.stderr)

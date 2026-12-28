@@ -1364,6 +1364,34 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                 provider.return_value = dict(after, **{field: "different"})
                 self.assertFalse(direct.reef_refresh(row, True, observed_host=old))
 
+    def test_reef_witnessed_clock_is_independent_of_old_disk(self):
+        direct = rs.load("reef_witness", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        second = "22222222-2222-2222-2222-222222222222"
+        pair = dict(old=dict(server_id="host", disk_id="disk"), new=dict(server_id="new", disk_id=second))
+        rows = [{}, dict(at="2026-12-28T02:50:00Z"), dict(at="2026-12-28T02:52:00Z"), {}]
+        before = dict(id="disk", attached_to_instance="host", mount_id="first", date_created="2026-11-24T02:20:00Z")
+        after = dict(before, date_created="2026-11-23 21:20:00")
+        witness = dict(id=second, attached_to_instance="new", mount_id="second", date_created="2026-12-27 21:51:00",
+                       size_gb=40, block_type="high_perf", label="prod-gw-cw42km-02-worktrees", region="syd")
+        with mock.patch.object(direct, "reef_reconciled", return_value=pair) as receipt, \
+                mock.patch.object(direct, "reef_vultr", return_value=witness) as read:
+            def check(old=before):
+                return direct.reef_disk_clock(old, after, after, lambda: rows)
+
+            self.assertTrue(check())
+            receipt.assert_called_once_with(rows)
+            read.assert_called_once_with("block", second)
+            for delta in (dict(id="other"), dict(date_created="2026-11-24T02:20:01Z"),
+                          dict(date_created="2026-11-24T02:20:00.1Z")):
+                self.assertFalse(check(dict(before, **delta)))
+            for delta in (dict(id="other"), dict(mount_id="first"), dict(attached_to_instance="host"),
+                          dict(date_created="2026-12-27 21:52:01"), dict(date_created="2026-12-27 20:51:00"),
+                          dict(date_created="2026-12-27T21:51:00Z")):
+                with mock.patch.dict(witness, delta):
+                    self.assertFalse(check())
+            rows[2]["at"] = "2026-12-28T03:05:00Z"
+            self.assertFalse(check())
+
     def test_reef_wall_clock_requires_same_mount_and_explicit_utc_reference(self):
         direct = rs.load("reef_clock", os.path.join(HERE, "..", "files", "platform-role-direct"))
         before = dict(date_created="2026-01-01 12:13:14", mount_id="verified-mount")
