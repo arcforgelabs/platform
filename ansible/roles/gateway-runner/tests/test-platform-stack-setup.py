@@ -590,6 +590,9 @@ class Effects(unittest.TestCase):
                     m.exclusive(original, data)
                     if kind == "public":
                         original.chmod(0o640)
+                    if kind == "no-newline":
+                        # Exercise a read across an access-time boundary without sleeping.
+                        os.utime(original, ns=(1, original.stat().st_mtime_ns))
                 before = original.lstat() if os.path.lexists(original) else None
                 with patch.object(m, "SECRETS", root), patch.object(m, "JOB", job), \
                      patch.object(m.subprocess, "Popen") as never:
@@ -600,7 +603,16 @@ class Effects(unittest.TestCase):
                 never.assert_not_called()
                 self.assertFalse((job / "retire-read-key.resend-attempt").exists())
                 self.assertFalse((root / "plan/retire.env").exists())
-                self.assertEqual(original.lstat() if os.path.lexists(original) else None, before)
+                if before is None:
+                    self.assertFalse(os.path.lexists(original))
+                else:
+                    # Reading may update atime. Even a subsecond rewrite must still fail.
+                    after = original.lstat()
+                    for field in ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid",
+                                  "st_size", "st_mtime_ns", "st_ctime_ns"):
+                        self.assertEqual(getattr(after, field), getattr(before, field), field)
+                    if kind not in ("symlink", "dangling", "directory"):
+                        self.assertEqual(original.read_bytes(), data)
                 # The original route never treats any existing marker as permission to reset it.
                 if before is not None:
                     with patch.object(m, "SECRETS", root), patch.object(m, "JOB", job), \
