@@ -605,6 +605,15 @@ class RoleParts(unittest.TestCase):
         with mock.patch.object(s, "role_api", self.api.__getitem__), contextlib.redirect_stderr(io.StringIO()):
             return s.role_matrix({"checks-roles", "roles-tool-shelf"}, reuse, self.keys)
 
+    def test_boat_roles_reuse_only_matching_boat_passes(self):
+        os.environ["ROLE_RUNNER"] = "boat"
+        self.assertEqual(self.pending(), self.parts)
+        for job in self.jobs:
+            job["labels"] = ["boat"]
+        self.assertEqual(self.pending(), [])
+        os.environ["ROLE_RUNNER"] = "blacksmith-2vcpu-ubuntu-2604"
+        self.assertEqual(self.pending(), self.parts)
+
     def test_merged_pr_with_cleared_run_links_requires_unique_reverse_link(self):
         self.run["pull_requests"] = []
         self.assertEqual(self.pending(), [])
