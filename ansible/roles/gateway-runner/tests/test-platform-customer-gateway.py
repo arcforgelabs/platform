@@ -2703,6 +2703,32 @@ class ReefBuild(unittest.TestCase):
                 scope["preserve"]()
             self.assertTrue((live / "other").is_file())
 
+    def test_reef_stopped_inventory_redacts_and_does_not_change_files(self):
+        import runpy
+        tool = runpy.run_path(str(Path(ROOT) / "ansible/roles/openclaw-gateway/files/restore-test.py"))
+        scope = {"__name__": "offline"}
+        exec(compile(pcg.REEF_ONLINE, "reef-online", "exec"), scope)
+        with tempfile.TemporaryDirectory() as folder:
+            live, restored = Path(folder) / "live", Path(folder) / "copy"
+            for path in (live, restored):
+                (path / "workspace").mkdir(parents=True)
+                (path / "openclaw.json").write_text("{}")
+                (path / "workspace/private").write_text(path.name)
+            import sqlite3
+            scope["home"] = Path(folder)
+            for path in (live, restored):
+                db = sqlite3.connect(path / "state.sqlite")
+                db.execute("PRAGMA journal_mode=WAL")
+                db.execute("CREATE TABLE example (x INTEGER)")
+                db.close()
+            (live / "private-name").mkdir()
+            (restored / "private-file").touch()
+            (restored / "tmp").mkdir()
+            self.assertEqual(scope["compare_trees"](tool, restored, live, "test"), {
+                ("changed", "workspace", "file"), ("missing", "other", "empty"), ("extra", "other", "file")})
+            self.assertEqual((live / "workspace/private").read_text(), "live")
+            self.assertEqual(list(live.glob("state.sqlite-*")), [])
+
     def test_reef_online_backup_uses_only_pinned_hosts_and_fixed_reasons(self):
         pair = {slot: dict(server_id=f"00000000-0000-4000-8000-00000000000{i}")
                 for i, slot in enumerate(("old", "new"), 1)}
@@ -2710,6 +2736,8 @@ class ReefBuild(unittest.TestCase):
             read.side_effect = [(0, b"ok\n"), (0, b"ok\n")]
             self.assertEqual(pcg.reef_preserve_online(pair, {}, Path(ROOT), check=True), 0)
             self.assertTrue(all(call.args[0][-1].endswith(" check") for call in read.call_args_list))
+            read.side_effect = [(0, b"ok\n"), (0, b"not-ok\n")]
+            self.assertEqual(pcg.reef_preserve_online(pair, {}, Path(ROOT), check=True, compare=True), 1)
             read.reset_mock()
             read.side_effect = [(0, b"ok\n"), (0, b"ok\n")]
             self.assertEqual(pcg.reef_preserve_online(pair, {}, Path(ROOT)), 0)

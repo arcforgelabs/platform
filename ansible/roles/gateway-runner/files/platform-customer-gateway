@@ -2269,6 +2269,105 @@ def preserve():
     require(os.path.samestat(before, saved.lstat()) and missing(live))
     idle()
 
+def compare():
+    global phase
+    phase = "checker"
+    checker = Path("/usr/local/bin/openclaw-restore-test")
+    info = checker.lstat()
+    require(info.st_uid == 0 and stat.S_ISREG(info.st_mode) and not info.st_mode & 0o022
+            and hashlib.sha256(checker.read_bytes()).hexdigest() ==
+            "bb6555e5a5dbd5745891902029b7e47f0e8f98d002936717900294703906c8fa")
+    tool = runpy.run_path(str(checker))
+    key = "archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac"
+    phase = "list"
+    data = json.loads(tool["run"](["backup", "list", "--from", "offsite", "--namespace", key, "--json"]))
+    require(data["namespace"] == key)
+    item, = data["backups"]
+    require(tool["POINT"].fullmatch(item["key"]))
+    phase = "capacity"
+    require(0 < item["storedBytes"] < shutil.disk_usage(home).free)
+    phase = "download"
+    with tempfile.TemporaryDirectory(prefix=".openclaw-inspect-", dir=home) as scratch:
+        tool["fetch_point"](key, item["key"], tool["CLI"], scratch)
+        phase = "tree"
+        root, _ = tool["inspect_archive"](scratch, portable=True)
+        differences = compare_trees(tool, root, live, key)
+    phase = "service"
+    running()
+    for difference in sorted(differences):
+        print(*difference)
+
+def compare_trees(tool, root, source, key):
+    workspaces = tool["workspace_paths"](source)
+    def inventory(base, excluded):
+        def failed(exc):
+            raise exc
+        result = {}
+        for parent, folders, files in os.walk(base, onerror=failed, followlinks=False):
+            for name in folders[:] + files:
+                path = Path(parent) / name
+                rel = path.relative_to(base)
+                if path == excluded or (tool["regenerable"](rel) and not any(
+                        rel.is_relative_to(w) or w.is_relative_to(rel) for w in workspaces)):
+                    if name in folders:
+                        folders.remove(name)
+                    continue
+                if (name.endswith(("-wal", "-shm", "-journal")) and name.rsplit("-", 1)[0]
+                        and tool["sqlite_file"](path.with_name(name.rsplit("-", 1)[0]))):
+                    continue
+                if path.is_symlink():
+                    result[rel] = ("link", os.readlink(path))
+                elif path.is_dir():
+                    result[rel] = ("folder", None)
+                else:
+                    require(path.is_file())
+                    if tool["sqlite_file"](path):
+                        # mode=ro can still create -shm and -wal beside a live database.
+                        # Read bytes only, compare logical contents in private scratch.
+                        def snapshot(files):
+                            return [(s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+                                    for s in (file.lstat() for file in files)]
+                        wal = path.with_name(path.name + "-wal")
+                        files = [path, wal] if not missing(wal) else [path]
+                        require(all(stat.S_ISREG(file.lstat().st_mode) for file in files))
+                        with tempfile.TemporaryDirectory(prefix=".openclaw-compare-", dir=home) as tmp:
+                            before = snapshot(files)
+                            for file in files:
+                                with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW), "rb") as src:
+                                    with (Path(tmp) / file.name).open("xb") as dest:
+                                        shutil.copyfileobj(src, dest)
+                            if before != snapshot(files) or (wal in files) != (not missing(wal)):
+                                result[rel] = ("sqlite", object())
+                            else:
+                                result[rel] = ("sqlite", tool["sqlite_contents"](Path(tmp) / path.name))
+                    else:
+                        with path.open("rb") as stream:
+                            result[rel] = ("file", hashlib.file_digest(stream, "sha256").digest())
+        return result
+    restored = inventory(root, tool["worktree_payload_path"](root, key))
+    original = inventory(source, None)
+    changes = set()
+    for name in original.keys() | restored.keys():
+        if original.get(name) == restored.get(name):
+            continue
+        reason = "extra" if name not in original else "missing" if name not in restored else "changed"
+        group = name.parts[0]
+        if group == "workspace" or any(name.is_relative_to(w) for w in workspaces):
+            group = "workspace"
+        elif "sessions" in name.parts:
+            group = "sessions"
+        elif group.startswith("openclaw.json"):
+            group = "config"
+        elif group.startswith("."):
+            group = "metadata"
+        elif group not in ("agents", "extensions", "credentials", "cache", "logs", "cron", "devices", "plugins"):
+            group = "other"
+        kind = (original.get(name) or restored[name])[0]
+        if kind == "folder" and not any(((source if name in original else root) / name).iterdir()):
+            kind = "empty"
+        changes.add((reason, group, kind))
+    return changes
+
 def trial_backup():
     global phase
     phase = "service"
@@ -2334,7 +2433,7 @@ def main():
     require(missing(Path("/var/lib/arcforge-archive-worktrees.json")))
     for suffix in (".pending.json", ".json", ".worktrees.tar"):
         require(missing(home / ".arcforge" / (namespace + suffix)))
-    if len(sys.argv) == 4 and sys.argv[3] == "check":
+    if len(sys.argv) == 4 and sys.argv[3] in ("check", "compare"):
         for suffix in (".pending.json", ".json", ".worktrees.tar"):
             require(missing(home / ".arcforge" / ("archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac" + suffix)))
         phase = "service"
@@ -2349,6 +2448,8 @@ def main():
         else:
             require(sys.argv[1] == "01")
             running()
+            if sys.argv[3] == "compare":
+                compare()
     elif sys.argv[1] == "02":
         preserve()
     elif sys.argv[1] == "01":
@@ -2366,10 +2467,12 @@ if __name__ == "__main__":
 """
 
 
-def reef_preserve_online(pair, run_env, dest, *, check=False):
+def reef_preserve_online(pair, run_env, dest, *, check=False, compare=False):
     import hashlib
     import shlex
     digest = hashlib.sha256((dest / "ansible/roles/openclaw-gateway/files/restore-test.py").read_bytes()).hexdigest()
+    if compare and not check:
+        raise ValueError("comparison requires check mode")
     print("Reef pair ok", flush=True)
     for slot, suffix, host, action in (("new", "02", "cw42km-02-build.arcforge.space", "preserve"),
                                        ("old", "01", "cw42km-ssh.arcforge.space", "backup")):
@@ -2379,18 +2482,28 @@ def reef_preserve_online(pair, run_env, dest, *, check=False):
         command = ('test "$(/usr/bin/hostnamectl --static)" = prod-gw-cw42km-' + suffix +
                    ' && test "$(/usr/bin/cloud-init query instance_id)" = ' + expected +
                    " && " + shlex.join(["/usr/bin/sudo", "-n", "-H", "-u", "openclaw", "/usr/bin/python3",
-                                       "-I", "-B", "-", suffix, digest] + (["check"] if check else [])))
+                                       "-I", "-B", "-", suffix, digest] + (["compare" if compare else "check"] if check else [])))
         args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no",
                 "-T", "-i", DEPLOY_KEY, "arcforge@" + host, command]
         code, output = bounded_exchange(args, run_env, timeout=7800 if slot == "old" else 90,
-                                        input_data=REEF_ONLINE.encode())
+                                        input_data=REEF_ONLINE.encode(), limit=16384 if compare else 256)
+        if compare:
+            action = "compare" if slot == "old" else "check"
+            if slot == "old" and code == 0 and output.splitlines()[-1:] == [b"ok"]:
+                for row in output.splitlines()[:-1]:
+                    if not re.fullmatch(rb"(missing|extra|changed) (workspace|agents|sessions|extensions|credentials|"
+                                        rb"config|cache|logs|cron|devices|plugins|metadata|other) "
+                                        rb"(folder|empty|file|link|sqlite)", row):
+                        return 1
+                    print("Reef", row.decode("ascii"), flush=True)
+                output = b"ok\n"
         if code != 0 or output != b"ok\n":
             reason = output.strip() if re.fullmatch(
                 rb"(identity|mount|service|markers|folder|move|sync|checker|capacity|worktrees|knowledge|"
-                rb"history|sqlite|payload|upload|format|download|manifest|verify)\n", output) else b"transport"
+                rb"history|sqlite|payload|upload|format|download|manifest|verify|list|tree)\n", output) else b"transport"
             print("Reef", action, reason.decode("ascii") if reason != b"ok" else "unknown", flush=True)
             return 1
-        print("Reef", "check" if check else action, "ok", flush=True)
+        print("Reef", "check" if check and not compare else action, "ok", flush=True)
     return 0
 
 
@@ -2465,7 +2578,7 @@ def reef_prepare_inputs(built, binding, run_env, rs, *, mint=True):
 
 
 def main(argv: list[str]) -> int:
-    if (len(argv) == 3 and argv[:2] in (["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"], ["reef-preserve", "cw42km"])
+    if (len(argv) == 3 and argv[:2] in (["reef-compare", "cw42km"], ["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"], ["reef-preserve", "cw42km"])
             and re.fullmatch("[0-9a-f]{40}", argv[2]) and os.geteuid() == 0
             and "SUDO_USER" not in os.environ and "SUDO_UID" not in os.environ):
         return run_gateway(*argv)
@@ -2632,7 +2745,9 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
     preserve = (mode == "reef-preserve" and client == "cw42km" and not (maintenance or team or point or data)
                 and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
-    if prepare or inspect_reef or preserve:
+    compare = (mode == "reef-compare" and client == "cw42km" and not (maintenance or team or point or data)
+               and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
+    if prepare or inspect_reef or preserve or compare:
         modes = (*modes, mode)
     archive_job = mode in ARCHIVE_MODES
     final = archive_job and point.partition(":")[0] == "archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac"
@@ -2723,7 +2838,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     or mode not in READ_MODES and
                     (not archive_job or held_namespace != point.partition(":")[0])):
                 raise ValueError("the box is held for its confirmed archive operation")
-        if mode in READ_MODES or diagnostics is not None or inspect_reef or preserve:
+        if mode in READ_MODES or diagnostics is not None or inspect_reef or preserve or compare:
             # Read-only runs share the box lock, so each gets its own checkout, removed at the end.
             dest = tempfile.mkdtemp(prefix=f"{sha}.read-", dir=target_work)
             made.append((dest, False))
@@ -2966,7 +3081,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
                 monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
-            if prepare or transferring or inspect_reef or preserve:
+            if prepare or transferring or inspect_reef or preserve or compare:
                 if (repo != "arcforgelabs/platform" or approved.selected() != sha or args[2] != sha
                         or account != client or login != "arcforge" or job is None):
                     raise ValueError("unverified Reef source")
@@ -2982,18 +3097,32 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     operation, record = "reef-inspect", "reef-2779-state"
                 if preserve:
                     operation, record = "reef-preserve", "reef-2779-preserve"
+                if compare:
+                    operation, record = "reef-compare", "reef-2779-compare"
                 if final:
                     operation, record = "reef-final", "reef-2779-final"
                 if context.invocation(parent, launcher) != [operation, sha, record]:
                     raise ValueError("missing Reef approval owner")
                 direct = rs.load("reef_owner", launcher)
                 ledger = direct.REEF_INSPECT_ACCOUNT if inspect_reef or preserve or final else direct.REEF_STAGE_ACCOUNT
+                if compare:
+                    ledger = direct.REEF_COMPARE_ACCOUNT
                 owner = direct.JournalOwner(rs, direct.trusted_file, ledger)
                 entries = owner.journal_owner().journal_entries(owner.account, strict=True)
                 active = entries.pop()
                 if (active["event"] != "start" or active["operation"] != operation or active["source"] != sha
                         or active["journal"] != record or active["target"] != direct.TARGET):
                     raise ValueError("missing Reef approval receipt")
+                if compare:
+                    from pathlib import Path
+                    if entries or direct.reef_copy_files(Path(target_work), direct.REEF_FINAL_NAMESPACE) != {
+                            "hold": "absent", "receipt": "absent"}:
+                        raise ValueError("unexpected Reef evidence")
+                    direct.reef_stopped_comparison(direct.reef_rental_rows(direct.REEF_INSPECT_ACCOUNT))
+                    pair = direct.interrupted_reef(direct.reef_rental_rows())
+                    run_env = ssh_env(outputs, env)
+                    reef_prepare_inputs(built, pair, run_env, rs, mint=False)
+                    return reef_preserve_online(pair, run_env, Path(dest), check=True, compare=True)
                 if inspect_reef or preserve:
                     from pathlib import Path
                     pair = direct.interrupted_reef(direct.reef_rental_rows())

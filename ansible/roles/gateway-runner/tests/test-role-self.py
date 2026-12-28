@@ -1463,6 +1463,15 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                         job="trial", source="145047a217ed965b2cd845513f21281d16cfbd27")
         complete = rows + [dict(restored, event="start"), dict(restored, event="end", exit=0, result="done")]
         direct.reef_preserved(complete)
+        stopped = dict(operation="reef-final", source="8900b0502056858f54fb05f3fcd1f62bfabc4c63",
+                       target=direct.TARGET, event="start", at="2026-12-28T14:35:37Z", journal="reef-2779-final")
+        direct.reef_stopped_comparison(complete + [stopped])
+        for extra in ([], [stopped, end], [dict(stopped, source="x")], [dict(stopped, event="end")]):
+            with self.assertRaises(ValueError):
+                direct.reef_stopped_comparison(complete + extra)
+        self.assertEqual(direct.parse_request(["reef-compare", "a" * 40, "reef-2779-compare"])[0], "a" * 40)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-compare", "a" * 40, "reef-2779-final"])
         for bad in (complete[:-1], complete + [end], complete[:-1] + [dict(complete[-1], exit=1)],
                     complete[:-1] + [dict(complete[-1], job="other")]):
             with self.assertRaises(ValueError):
