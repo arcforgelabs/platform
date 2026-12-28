@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
 CONNECTOR = ROOT / "connector"
-TOP_LEVEL = ("package.json", "openclaw.plugin.json", "README.md", "LICENSE", "core.js", "index.js", "shared-service.js", "oauth-app.example.json", "scripts/run-xero-mcp", "skills", "assets/icon.png")
+TOP_LEVEL = ("package.json", "openclaw.plugin.json", "README.md", "LICENSE", "core.js", "setup.js", "dist/control-ui", "index.js", "shared-service.js", "oauth-app.example.json", "scripts/run-xero-mcp", "skills", "assets/icon.png")
 FORBIDDEN_DOCS = {
     "ap-buildout-plan.md",
     "billing-tool-gap-review.md",
@@ -104,7 +104,7 @@ def stage(output: Path):
     manifest_version = json.loads((output / "openclaw.plugin.json").read_text()).get("version")
     if manifest_version != package.get("version") or not re.fullmatch(r"\d{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)(?:-(?:beta\.)?[1-9]\d*)?", str(package.get("version"))):
         raise ValueError("package.json and openclaw.plugin.json must carry the same YYYY.M.PATCH version")
-    package["files"] = ["connector", "core.js", "index.js", "shared-service.js", "skills", "scripts", "openclaw.plugin.json", "README.md", "LICENSE", "assets/icon.png", "PROVENANCE.json"]
+    package["files"] = ["connector", "core.js", "setup.js", "dist/control-ui", "index.js", "shared-service.js", "skills", "scripts", "openclaw.plugin.json", "README.md", "LICENSE", "assets/icon.png", "PROVENANCE.json"]
     (output / "package.json").write_text(json.dumps(package, indent=2) + "\n")
     provenance = {"sourceCommit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(), "sourcePath": "extensions/xero", "files": {str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(output.rglob("*")) if p.is_file()}}
     (output / "PROVENANCE.json").write_text(json.dumps(provenance, indent=2) + "\n")

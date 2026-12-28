@@ -2,10 +2,15 @@
   "id": "arcforgelabs-xero",
   "name": "Xero",
   "description": "Native OpenClaw Gateway bridge for the Arc Forge Xero connector.",
-  "version": "2026.12.4",
+  "version": "2026.12.5",
   "skills": [
     "./skills"
   ],
+  "uiCapabilities": ["page", "navigation"],
+  "controlUi": {
+    "entry": "dist/control-ui/xero-page.js",
+    "styles": ["dist/control-ui/xero-page.css"]
+  },
   "activation": {
     "onStartup": true,
     "onCommands": [
