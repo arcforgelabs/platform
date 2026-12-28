@@ -2199,18 +2199,28 @@ for installation, exact wires, honest notice failures and no-replay handling.
 After a full role installation, use the approved workstation launcher in a
 private foreground terminal. The named operator alone can run
 `sudo -n /usr/local/sbin/platform-role-direct stage-restore FULL_SHA stage-2835-restore`.
-Use the active 40-character commit with passing CI. Supply the private source
-descriptor and backup passphrase directly at the two hidden prompts. Never
-put these in arguments, scripts, transcripts or chat. Check the destination
-and archive before Staff approval. The SSH touch is separate.
+Check the previous journal first. Use the active 40-character commit with
+passing CI. Supply only the private source descriptor at the hidden prompt.
+The SSH touch and Staff approval remain separate. Never send the backup
+passphrase. Unlock the backup locally on the original with its native
+restore operation. Stage only the reviewed data inventory in a private
+folder. Exclude host credentials, auth profiles and service configuration.
+Check the exact compressed archive digest and extracted file inventory
+against the reviewed pins before opening the attended session.
 
 Only the fixed box state and its live provider identities qualify. The setup
 host key uses first contact on the dedicated build route followed by strict
-pinning. A locked staging account extracts the verified archive under
-`/var/lib/stage-2835/offline`. The read grant covers the storage manifest and
-one archive for 90 minutes. The gateway deletes the four-hour bucket reader
-after extraction, including on handled transfer failure. No new durable
-credential is created.
+pinning. The locked destination user generates a temporary age identity in
+private memory-backed storage. Use the public recipient printed on the trusted
+terminal to seal the compressed bundle on the original. Upload the ciphertext
+alone to `stage-2835/<public-recipient>.age` under the bound storage prefix.
+Confirm upload size and enter that same public recipient within 40 minutes.
+
+The gateway issues a 90-minute reader for that exact object and deletes its
+four-hour parent after download, including on handled transfer failure.
+The destination verifies the compressed archive hash before extraction
+under `/var/lib/stage-2835/offline`. Remove the temporary sealed object and
+source staging copies after verification. Keep the original backup.
 
 Compare the complete file and link digest and the database checks before
 accepting the receipt. The counts cover conversations, messages, summaries,
