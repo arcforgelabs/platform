@@ -1364,6 +1364,27 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                 provider.return_value = dict(after, **{field: "different"})
                 self.assertFalse(direct.reef_refresh(row, True, observed_host=old))
 
+    def test_reef_copy_status_only_reports_fixed_local_evidence(self):
+        direct = rs.load("reef_files", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(direct, "private_journal"), \
+                mock.patch.object(direct, "trusted_file", side_effect=lambda p: p):
+            root = Path(folder)
+            receipts = root / "archive-receipts"
+            receipts.mkdir()
+            self.assertEqual(direct.reef_copy_files(root), {"hold": "absent", "receipt": "absent"})
+            hold = root / "archive-hold"
+            hold.write_bytes((direct.REEF_NAMESPACE + "\n").encode())
+            (receipts / (direct.REEF_NAMESPACE + ".json")).write_text("private")
+            self.assertEqual(direct.reef_copy_files(root), {"hold": "present", "receipt": "present"})
+            hold.write_text("private")
+            self.assertEqual(direct.reef_copy_files(root)["hold"], "different")
+        role = mock.Mock()
+        role.Refused = RuntimeError
+        role.host_lock.side_effect = [42, RuntimeError()]
+        with mock.patch.object(direct.os, "close") as close:
+            self.assertEqual(direct.reef_copy_status(role), {"evidence": "unavailable"})
+            close.assert_called_once_with(42)
+
     def test_reef_witnessed_clock_is_independent_of_old_disk(self):
         direct = rs.load("reef_witness", os.path.join(HERE, "..", "files", "platform-role-direct"))
         second = "22222222-2222-2222-2222-222222222222"
