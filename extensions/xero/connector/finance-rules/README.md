@@ -52,7 +52,7 @@ evidence. Use `--max-batch-size` to lower the bound for conservative runs.
 The template also includes a generic `conventions` block. It is not a private
 bookkeeping policy; it gives local installs a place to encode reusable review
 rules such as draft-first document defaults, missing-reference review,
-negative-total review, evidence expectations, and API-prework-before-CDP
+negative-total review, evidence expectations, and API preparation for manual
 reconciliation. `audit dry-run` applies the supported review rules and reports
 the reason each candidate needs review.
 

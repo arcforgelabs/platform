@@ -5,20 +5,16 @@ Last updated: 2026-10-06.
 ## Intent
 
 Build a reusable Xero plugin that gives an installed local agent a full-power
-Xero MCP/CLI surface without requiring each user to create a Xero developer app.
+Xero MCP/CLI surface using the customer’s own Xero developer app.
 The core plugin uses Xero's public API for deterministic accounting operations.
-Browser/CDP automation is reserved for Xero UI workflows that the public API
-does not expose, especially final bank-statement-line reconciliation.
 
 ## Product Shape
 
-The plugin has two layers:
+The plugin includes:
 
 - `xero-core`: the default installable MCP/CLI, backed by the customer's own
   Xero app and local user authorization.
-- `xero-reconciliation`: an optional companion that connects to a
-  user-provided, already authenticated browser/CDP session to finish UI-only
-  reconciliation work.
+- The Xero skill describes browser-only bank reconciliation for the operator.
 
 This is not a multi-tenant SaaS. Each installation runs locally for the current
 operator and stores only that operator's Xero token state on their own machine.
@@ -43,16 +39,10 @@ xero-plugin/
     audits/
     dry-runs/
 
-  reconciliation/
-    api-prework/
-    cdp-finalizer/
-    workflows/
-
   docs/
     auth.md
     limits.md
     bookkeeping-conventions.md
-    reconciliation.md
     workflow-playbooks.md
 ```
 
@@ -62,7 +52,6 @@ In this repo, the first implementation should land as:
 - `extensions/xero/connector/src/` or `components/mcp/xero-official-wrapper/`: reusable
   TypeScript implementation around Xero's official MCP server.
 - `extensions/xero/connector/cli/`: auth, token, tenant, smoke, and diagnostic commands.
-- `extensions/xero/connector/reconciliation/`: CDP finalizer scripts and docs.
 - `extensions/xero/skills/xero-plugin/`: the xero skill that points at these
   tools without embedding private bookkeeping defaults.
 
@@ -178,24 +167,6 @@ Lab Flow is the source of the first lessons:
 - Persistent mapping rules that improve over time.
 - Batch dry-run and proof reports.
 
-## Reconciliation Layer
-
-The public API can create the accounting-side records that make books correct.
-It cannot reliably clear all imported bank statement lines from Xero's Reconcile
-tab. The reconciliation companion therefore does the smallest possible UI work:
-
-- Inspect imported statement lines in the Reconcile tab.
-- Accept Xero suggestions when they match expected API-created records.
-- Match statement lines to existing transactions/payments/transfers.
-- Create or confirm UI-only reconciliation actions when there is no API
-  equivalent.
-- Produce an audit report showing what was matched, accepted, skipped, or
-  escalated.
-
-The Xero plugin must not package login automation, MFA retrieval, credential
-entry, or Cloudflare/security-control bypass behavior. It may connect to a
-browser/CDP endpoint that the user has already opened and authenticated.
-
 ## Rate Limit Requirements
 
 The core client must enforce Xero limits before dispatch. The current prototype
@@ -270,10 +241,6 @@ The plugin should support:
 - Claude Desktop MCP config.
 - CLI-only use for auth, smoke tests, exports, and dry-runs.
 
-The core install should not require a browser automation dependency. CDP
-reconciliation dependencies are optional and installed only with the
-reconciliation companion.
-
 ## Completion Criteria
 
 The core MVP is complete when:
@@ -286,11 +253,3 @@ The core MVP is complete when:
 - The official Xero MCP API surface is available through the wrapper/fork.
 - Rate-limit status is visible and pre-dispatch throttling is active.
 - Read-only smoke tests pass against a connected tenant.
-
-The reconciliation companion is complete when:
-
-- It can attach to a user-provided logged-in browser/CDP session.
-- It can enumerate pending Reconcile tab statement lines.
-- It can match or accept a known API-created transaction.
-- It records a dry-run and applied audit report.
-- It never stores or automates login credentials.

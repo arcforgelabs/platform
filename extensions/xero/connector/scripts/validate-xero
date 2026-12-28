@@ -25,7 +25,6 @@ XERO_CLI = MODULE_ROOT / "cli" / "xero"
 XERO_SMOKE = MODULE_ROOT / "cli" / "xero-smoke"
 XERO_MCP = MODULE_ROOT / "mcp" / "xero-mcp-local"
 XERO_PLUGIN_MCP = MODULE_ROOT / "mcp" / "xero-workflows-mcp"
-XERO_RECONCILE = MODULE_ROOT / "reconciliation" / "xero-reconcile"
 TESTS = MODULE_ROOT / "tests" / "test_xero_core.py"
 TESTS_SINGLE_CONNECTION = MODULE_ROOT / "tests" / "test_xero_single_connection.py"
 RULES = MODULE_ROOT / "finance-rules" / "templates" / "default-rules.json"
@@ -116,19 +115,8 @@ ARCHITECTURE_REQUIREMENTS: list[dict[str, Any]] = [
         "area": "api-layer",
         "description": "API/MCP coverage is mapped for reference data, documents, payments, bank objects, journals, reports, evidence, and audit checks.",
         "paths": [
-            "extensions/xero/connector/docs/api-vs-cdp-map.md",
             "extensions/xero/connector/docs/plugin-architecture.md",
             "extensions/xero/connector/docs/official-docs.json",
-        ],
-    },
-    {
-        "id": "cdp_reconciliation_boundary",
-        "area": "reconciliation",
-        "description": "Reconciliation extension is CDP-gated, uses only explicit user-provided logged-in browser sessions, and has no login automation.",
-        "paths": [
-            "extensions/xero/connector/reconciliation/xero-reconcile",
-            "extensions/xero/connector/scripts/xero_reconciliation.py",
-            "extensions/xero/connector/reconciliation/README.md",
         ],
     },
     {
@@ -292,7 +280,6 @@ def build_readiness(report: dict[str, Any]) -> dict[str, Any]:
     lock = step_payload(report, "lock_status")
     mcp = step_payload(report, "mcp_status")
     protocol = step_payload(report, "mcp_protocol_smoke")
-    reconcile = step_payload(report, "reconciliation_status")
     live_smoke = step_payload(report, "xero_smoke_live")
 
     mcp_checks = mcp.get("checks") if isinstance(mcp.get("checks"), dict) else {}
@@ -332,8 +319,6 @@ def build_readiness(report: dict[str, Any]) -> dict[str, Any]:
         "mcp_protocol_ready": bool(protocol.get("ok")),
         "rate_governor_status_ready": bool(rate.get("ok")),
         "operation_lock_ready": bool(lock.get("ok")),
-        "reconciliation_extension_ready": bool(reconcile.get("ok")),
-        "live_cdp_ready": bool(reconcile.get("live_cdp_ready")),
         "live_smoke_ready": live_smoke_ready,
         "live_validation_pending": not live_smoke_ready,
         "next_steps": canonical_next_steps(next_steps),
@@ -446,7 +431,6 @@ def build_release_readiness(*, release: bool) -> dict[str, Any]:
 def build_architecture_coverage(report: dict[str, Any]) -> dict[str, Any]:
     mcp_status = step_payload(report, "mcp_status")
     mcp_surface = step_payload(report, "mcp_surface")
-    reconcile = step_payload(report, "reconciliation_status")
     plugin_mcp = step_payload(report, "plugin_mcp_self_test")
     app_config = step_payload(report, "auth_app_config")
     rate = step_payload(report, "rate_status")
@@ -457,8 +441,6 @@ def build_architecture_coverage(report: dict[str, Any]) -> dict[str, Any]:
     xero_app = app_config.get("xero_app") if isinstance(app_config.get("xero_app"), dict) else {}
     mcp_patch = mcp_status.get("patch") if isinstance(mcp_status.get("patch"), dict) else {}
     plugin_tools = plugin_mcp.get("required_present") if isinstance(plugin_mcp.get("required_present"), list) else []
-    reconcile_actions = reconcile.get("apply_actions") if isinstance(reconcile.get("apply_actions"), list) else []
-    reconcile_implemented = reconcile.get("implemented") if isinstance(reconcile.get("implemented"), list) else []
     mutation_safety = mcp_surface.get("mutation_safety") if isinstance(mcp_surface.get("mutation_safety"), dict) else {}
 
     derived_evidence: dict[str, bool] = {
@@ -552,14 +534,6 @@ def build_architecture_coverage(report: dict[str, Any]) -> dict[str, Any]:
             )
         ),
         "api_layer_category_map": category_ok and bool(official_docs.get("ok")),
-        "cdp_reconciliation_boundary": bool(
-            reconcile.get("ok") is True
-            and reconcile.get("requires_cdp_endpoint") is True
-            and reconcile.get("login_automation") is False
-            and reconcile.get("credential_collection") is False
-            and "dry-run-suggested-apply-plan" in reconcile_implemented
-            and {"accept-suggestion", "create", "match", "transfer"}.issubset(set(reconcile_actions))
-        ),
         "plugin_install_docs_and_skill": bool(step_payload(report, "plugin_validate") or (PLUGIN / ".codex-plugin" / "plugin.json").exists()),
         "single_connection_tenant_pin": bool(
             file_contains(
@@ -615,7 +589,6 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
         "mode": "xero-connector-validate",
         "generated_at": utc_seconds(),
         "live_api": bool(args.live_api),
-        "cdp": bool(args.cdp_endpoint),
         "login_automation": False,
         "credential_collection": False,
         "steps": [],
@@ -635,7 +608,6 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
     add_step(report, "mcp_surface", [str(XERO_MCP), "surface", "--strict"])
     for harness in ("generic", "claude-desktop", "codex"):
         add_step(report, f"mcp_print_config_{harness}", [str(XERO_MCP), "print-config", "--harness", harness])
-    add_step(report, "reconciliation_status", [str(XERO_RECONCILE), "status"])
 
     if PLUGIN_VALIDATOR.exists() and PLUGIN.exists():
         add_step(report, "plugin_validate", ["python3", str(PLUGIN_VALIDATOR), str(PLUGIN)])
@@ -680,12 +652,6 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
 
     if args.live_api:
         live_command = [str(XERO_SMOKE), "--live-api", "--accounts-limit", str(args.accounts_limit)]
-        if args.cdp_endpoint:
-            live_command.extend(["--cdp-endpoint", args.cdp_endpoint])
-        if args.target_id:
-            live_command.extend(["--target-id", args.target_id])
-        if args.expected:
-            live_command.extend(["--expected", args.expected])
         if args.out_dir:
             live_command.extend(["--out-dir", args.out_dir])
         add_step(report, "xero_smoke_live", live_command, required=True)
@@ -719,9 +685,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--live-api", action="store_true", help="After local gates, run live read-only API and MCP smoke using local OAuth state")
     parser.add_argument("--release", action="store_true", help="Require a distributable plugin release with no bundled OAuth app config")
     parser.add_argument("--accounts-limit", type=int, default=5, help="Maximum accounts returned by live accounts smoke")
-    parser.add_argument("--cdp-endpoint", help="User-provided already-authenticated CDP endpoint for optional reconciliation smoke")
-    parser.add_argument("--target-id", help="Specific CDP page target id from xero-reconcile inspect")
-    parser.add_argument("--expected", help="Expected reconciliation JSON for optional CDP dry-run matching")
     parser.add_argument("--out-dir", help="Override smoke artifact directory for live smoke")
     args = parser.parse_args(argv)
     report = build_report(args)

@@ -5527,7 +5527,7 @@ def command_ap_batch_pay(args: argparse.Namespace) -> int:
                 "Verify the real bank transfer has cleared.",
                 f"Run `xero evidence audit` within {_BATCH_PAY_UNMATCHED_ALERT_DAYS} days to "
                 "confirm the statement line matches this recorded payment.",
-                "Run `xero reconcile` to clear the matching statement line via CDP.",
+                "Review the matching statement line in Xero in your browser.",
             ],
         }
     )
@@ -5605,13 +5605,13 @@ def build_unmatched_payment_alerts(
             alert_msg = (
                 f"Recorded payment is >{alert_days} days old and Xero did not return an "
                 "IsReconciled flag for it — verify a matching statement line was cleared "
-                "via the CDP reconcile engine."
+                "in Xero in your browser."
             )
         else:
             alert_msg = (
                 f"Recorded payment is >{alert_days} days old and is NOT reconciled in Xero "
                 "(no matching statement line) — investigate the bank movement or clear it "
-                "via the CDP reconcile engine."
+                "in Xero in your browser."
             )
         alerts.append(
             {
@@ -5671,7 +5671,7 @@ def command_ap_check_unmatched_payments(args: argparse.Namespace) -> int:
                 "that Xero reports as not reconciled (IsReconciled==false). A reconciled "
                 "payment already has a matching statement line and is excluded. Payments with "
                 "no parsable date are surfaced under skipped_undateable, not dropped. Definitive "
-                "statement-line matching is confirmed by the CDP reconcile engine."
+                "statement-line matching requires review in Xero in your browser."
             ),
         }
     )

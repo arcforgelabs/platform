@@ -4,7 +4,6 @@
 The runner is explicit about boundaries:
 - Local checks do not require a Xero login.
 - Live API checks run only with --live-api and use the local OAuth token store.
-- CDP checks run only with a user-provided already-authenticated endpoint.
 """
 
 from __future__ import annotations
@@ -25,7 +24,6 @@ REPO_ROOT = MODULE_ROOT.parents[2]
 XERO_CLI = MODULE_ROOT / "cli" / "xero"
 XERO_MCP = MODULE_ROOT / "mcp" / "xero-mcp-local"
 XERO_PLUGIN_MCP = MODULE_ROOT / "mcp" / "xero-workflows-mcp"
-XERO_RECONCILE = MODULE_ROOT / "reconciliation" / "xero-reconcile"
 DEFAULT_SMOKE_DIR = Path.home() / ".config" / "arc-forge-tools" / "xero" / "smoke"
 PLUGIN_VALIDATOR = Path("/home/samuel/.codex-accounts/shared/skills/.system/plugin-creator/scripts/validate_plugin.py")
 XERO_PLUGIN = REPO_ROOT / "extensions" / "xero"
@@ -104,7 +102,6 @@ def build_smoke_report(args: argparse.Namespace) -> dict[str, Any]:
         "mode": "xero-smoke",
         "generated_at": utc_seconds(),
         "live_api": bool(args.live_api),
-        "cdp": bool(args.cdp_endpoint),
         "login_automation": False,
         "credential_collection": False,
         "steps": [],
@@ -129,41 +126,6 @@ def build_smoke_report(args: argparse.Namespace) -> dict[str, Any]:
         add_step(report, "smoke_accounts", [str(XERO_CLI), "smoke", "accounts", "--limit", str(args.accounts_limit)], required=True)
         add_step(report, "mcp_live_organisation", [str(XERO_MCP), "live-smoke", "--strict"], required=True)
 
-    if args.cdp_endpoint:
-        capture_out = smoke_dir(args.out_dir) / f"reconcile_capture_{utc_seconds()}.json"
-        inspect_command = [str(XERO_RECONCILE), "inspect", "--cdp-endpoint", args.cdp_endpoint]
-        capture_command = [
-            str(XERO_RECONCILE),
-            "capture-lines",
-            "--cdp-endpoint",
-            args.cdp_endpoint,
-            "--out",
-            str(capture_out),
-        ]
-        if args.target_id:
-            capture_command.extend(["--target-id", args.target_id])
-        add_step(report, "reconcile_inspect", inspect_command, required=True)
-        add_step(report, "reconcile_capture_lines", capture_command, required=True)
-        if args.expected:
-            dry_run_out = smoke_dir(args.out_dir) / f"reconcile_dry_run_{utc_seconds()}.json"
-            add_step(
-                report,
-                "reconcile_dry_run",
-                [
-                    str(XERO_RECONCILE),
-                    "dry-run",
-                    "--cdp-endpoint",
-                    args.cdp_endpoint,
-                    "--expected",
-                    args.expected,
-                    "--statement-lines",
-                    str(capture_out),
-                    "--out",
-                    str(dry_run_out),
-                ],
-                required=True,
-            )
-
     failed_required = [step for step in report["steps"] if step["required"] and not step["ok"]]
     report["ok"] = not failed_required
     report["summary"] = {
@@ -187,9 +149,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--live-api", action="store_true", help="Run live read-only Xero API smoke checks using local OAuth state")
     parser.add_argument("--prepare", action="store_true", help="Run MCP package prepare; may download npm package")
     parser.add_argument("--accounts-limit", type=int, default=5, help="Maximum accounts returned by live accounts smoke")
-    parser.add_argument("--cdp-endpoint", help="User-provided already-authenticated CDP endpoint for reconciliation smoke")
-    parser.add_argument("--target-id", help="Specific CDP page target id from xero-reconcile inspect")
-    parser.add_argument("--expected", help="Expected reconciliation JSON for optional CDP dry-run matching")
     parser.add_argument("--out", help="Write smoke report to this JSON file")
     parser.add_argument("--out-dir", help="Override smoke artifact directory")
     return parser

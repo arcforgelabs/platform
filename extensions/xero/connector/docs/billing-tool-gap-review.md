@@ -17,8 +17,8 @@ verification method in §8). No code was changed for this review.
 
 ## 1. Executive summary
 
-1. **Current state:** the connector is a mature *reconciliation* engine (PKCE auth, encrypted
-   token stores, rate governors, dry-run/preflight/apply-ledger safety, CDP BankRec finalizer,
+1. **Current state:** the connector is an accounting connector (PKCE auth, encrypted
+   token stores, rate governors, dry-run/preflight/apply-ledger safety,
    multi-business token isolation) sitting on top of an essentially **unused AP layer** — the live
    books have 1 bill ever (ATO $95, `HasAttachments=false`), 0 credit notes, 0 repeating bills,
    and **zero attachments anywhere**; everything is bank-first spend-money coding at reconcile time.
@@ -38,7 +38,7 @@ verification method in §8). No code was changed for this review.
    work, dry-run-first, but nothing computes due dates from terms, gates approval on policy or
    evidence, or runs an AP review loop (aged payables → schedule → pay → reconcile).
 5. **Recommended shape:** keep the existing safety chassis (dry-run → preflight report → apply →
-   ledger, operation lock, rate governor, CDP-only-for-UI-gaps) and add three layers on top:
+   ledger, operation lock, rate governor) and add three layers on top:
    a per-org **Profile Pack** (machine-readable COA/terms/tax policy compiled from the
    accounting-skill company profile), an **attachments-everywhere subsystem** (audit sweep +
    manifest backfill + authorise gate), and a **bill lifecycle workflow** (ingest → draft →
@@ -88,18 +88,12 @@ duplicate blocks, mapping suggestions, convention review issues, bounded `batch_
 redacted append-only apply ledger. **This is the natural compilation target for per-org profile
 packs** — the schema already holds most of what requirement 4 needs, minus terms/approval policy.
 
-### 2.4 Reconciliation engine — `xero_reconciliation.py` + CDP companion
-Capture-lines (modern markup parser), dry-run matching, explicit-plan apply with per-line guards,
-`--apply-batch` (cap 25), `verify` subcommand (queue/balance/badge assertions), engine watchdog,
-redaction. The 2026-06-10 session proved the full loop live (Wise fully reconciled). **AP payments
-will reuse this unchanged** to clear statement lines after a recorded payment.
-
 ### 2.5 MCP surfaces
 - `xero_mcp_local.py`: patched official `@xeroapi/xero-mcp-server` with the rate-governor proxy
   installed across `accountingApi`, `payrollAuApi/NzApi/UkApi`, `filesApi`, etc., plus a
   `mutation_safety` inventory pointing agents to preflighted local alternatives.
 - `xero_workflows_mcp.py`: companion MCP exposing `xero_documents_*`, `xero_prework_create`,
-  `xero_reference_upsert`, `xero_audit_*`, `xero_snapshots`, `xero_rules`, `xero_reconcile_cdp`
+  `xero_reference_upsert`, `xero_audit_*`, `xero_snapshots`, `xero_rules`
   per business. **Missing from the catalog: an evidence/attachments tool** — the CLI has it, the
   MCP does not (small, high-value addition).
 - `xero_operation_lock.py`: FIFO lease lock for heavy workflows — reuse for backfill batches.
@@ -115,7 +109,7 @@ will reuse this unchanged** to clear statement lines after a recorded payment.
 | 3 | Proper supplier invoicing (ACCPAY, terms/due dates, aged payables, approval) | `documents create bill` (ACCPAY, DueDate passthrough), `documents update --status` for DRAFT→SUBMITTED→AUTHORISED, `reports get aged-payables`, dedup on reference+contact+total | No terms→DueDate computation (API does **not** default from contact terms — verified §8.2); no approval policy (who/threshold); no AP review loop; 1 bill ever entered — the *practice* doesn't exist | **M** |
 | 4 | Inject business profile, COA, conventions per org | finance-rules schema fits; accounting skill has taxonomy + `templates/company-profile.md`; live worked example `arc-forge-finances/accounting/profiles/arc-forge.md` | No link between business registry ↔ accounting profile ↔ finance rules; rules file is global; no COA/tax validation against live org; supplier→account→tax map lives in prose (profile §5), not machine-readable | **M** — mostly schema + compile/validate tooling |
 | 5 | Business-type + location compliance coupling | Accounting skill: AU GST/BAS/PSI refs with verify-URLs; profile carries country/entity/size axes; hard rules (frozen periods) in `reconciliation-gotchas.md` | Connector knows nothing of jurisdiction: no tax-type validation table per country, no BAS-period lock guard in preflight, no compliance-calendar surfacing per org | **M** — AU first; the taxonomy makes other countries additive |
-| 6 | Bill entry AND payment — draft **and** execute | Create/approve bill ✔; `prework create payment` + `batch-payment` record payments and mark bills PAID ✔; CDP engine clears the statement line ✔ | **Honesty boundary:** the Accounting API *records* payments; it cannot move money or emit an ABA file (verified §8.3-8.4). "Execute" = record + match the real bank movement; disbursement stays with the owner/bank (or UI batch→ABA). Needs explicit approval gates + payment-authority policy | **S** for the workflow; the money-movement limit is a platform constant |
+| 6 | Bill entry AND payment — draft **and** execute | Create/approve bill ✔; `prework create payment` + `batch-payment` record payments and mark bills PAID ✔; operator clears the statement line in Xero | **Honesty boundary:** the Accounting API *records* payments; it cannot move money or emit an ABA file (verified §8.3-8.4). "Execute" = record + match the real bank movement; disbursement stays with the owner/bank (or UI batch→ABA). Needs explicit approval gates + payment-authority policy | **S** for the workflow; the money-movement limit is a platform constant |
 | 7 | Payroll + super module (future) | Official MCP exposes payroll list/timesheet tools; governor already wraps `payrollAuApi`; AU Payroll API covers employees/leave/pay items/calendars/pay runs/payslips/timesheets/superfund *registration data* | No payroll scopes requested; **no API for super payment execution, auto-super batches, or STP lodgment** (verified §8.5) — clearing-house payment is UI + SMS-code human authorisation; Payday Super (1 Jul 2026) tightens cadence | **L**, and bounded: prepare/verify only (§5) |
 
 ---
@@ -221,8 +215,7 @@ source doc (PDF/email/manifest)
   → payment scheduling            (PlannedPaymentDate; aged-payables review loop)    [API]
   → money actually moves          (owner pays from bank, or UI batch → ABA download) [HUMAN/UI]
   → xero prework create payment | batch-payment  (records payment; bill → PAID)      [API]
-  → CDP reconcile companion matches the statement line to the payment               [CDP]
-  → xero-reconcile verify         (queue 0 / balanced)                               [CDP]
+  → operator matches the statement line to the payment in Xero                     [UI]
 ```
 
 Design rules:
@@ -249,12 +242,12 @@ snapshots fetch → pack scaffold from the accounting skill's `templates/company
 validate). The onboarding kit *is* requirement 1's "other organisations" story: a new org is a
 registry entry + OAuth consent + a filled profile pack, nothing else.
 
-### 4.6 API vs CDP/UI boundary for AP (extends `api-vs-cdp-map.md`)
+### 4.6 API vs UI boundary for AP
 
 | Action | Lane |
 |---|---|
 | Contacts, bills (create/update/authorise/void), credit notes, payments, batch payments, attachments, history notes, aged payables, snapshots | **API** (deterministic, preflighted) |
-| Statement-line clearing after payment | **CDP companion** (existing engine) |
+| Statement-line clearing after payment | **Manual browser review** |
 | Bills email-address config, emailing a PDF to the org's bills inbox, Hubdoc fetch/extract | **UI/email lane** — no API control (§8.6); document as an *input* channel: drafts it creates are picked up by the API workflow at the dedup/coding step |
 | ABA batch file download, direct bank payments, payment-services config | **UI/human** — never automated |
 | Auto-super registration, batch submission, SMS authorisation | **UI/human only** — explicitly out of automation scope (§5) |
@@ -287,8 +280,7 @@ exposes payroll/timesheet tools in both live namespaces and the governor already
 1. *Prepare:* timesheets → draft pay run via API, profile-pack-driven pay items, preflight +
    approval gate identical to bills.
 2. *Human executes:* files the pay run (STP) and authorises the super batch in the UI.
-3. *Verify:* API reads payslips/super lines, reconciles the wage + super bank movements via the
-   CDP companion, and checks SG accrued vs batches submitted per period.
+3. *Verify:* API reads payslips/super lines, then the operator checks bank movements in Xero.
 4. *Compliance calendar:* **Payday Super starts 1 Jul 2026** (next month) — SG payable each
    payday, not quarterly. Any org hiring after that date needs the per-payday loop from day one;
    the module's reminders/verification must be payday-cadence, which makes the prepare/verify
@@ -304,7 +296,7 @@ exposes payroll/timesheet tools in both live namespaces and the governor already
 | **0. Isolation + packs** (S) | `BUSINESS_FIELDS` extension (rules/snapshots/audit/lock per business); registry `profile_pack` pointer; `xero org sync-profile`/`validate`; Arc Forge pack compiled from `arc-forge-finances/accounting/profiles/arc-forge.md` (its §5 supplier/COA table is already the seed data); minimal pack for a second organisation | — | Everything downstream injects per-org policy; today's shared-rules state is a live cross-org risk with 2 connected orgs |
 | **1. Attachments compliance** (S/M) — *early win* | `xero evidence audit` sweep + report; manifest `attach-batch` (CLI + new MCP tool); `missing_attachment` review rule; authorise gate on `attach_before_authorise`; Arc Forge backfill executed (incl. the 4 pre-BAS tax invoices + ATO bill PDF) | 0 (per-org audit dirs) | Req 2 is the owner's most concrete deliverable; primitives exist; fixes a live BAS-evidence obligation |
 | **2. Bill lifecycle v1** (M) — *early win* | Terms→DueDate computation; approval policy gate; lifecycle orchestration (§4.4) over existing `documents`/`prework`; aged-payables review loop; recorded-payment↔statement-line alerting; idempotency keys; `/xero` skill + `workflow-playbooks.md` AP sections | 0; 1 for the authorise gate | Req 3+6 core; converts Arc Forge from bank-first to bill-first where bills are warranted |
-| **3. Ingestion + batch pay** (M) | Source-doc → candidate-payload parsing (local PDF/email extraction into the manifest/payload shape); bills-email + Hubdoc documented as UI input lanes feeding the dedup step; batch-payment workflow incl. one-statement-line matching via CDP | 2 | Volume features; useless before the lifecycle exists |
+| **3. Ingestion + batch pay** (M) | Source-doc → candidate-payload parsing (local PDF/email extraction into the manifest/payload shape); bills-email + Hubdoc documented as UI input lanes feeding the dedup step; batch-payment workflow incl. one-statement-line matching by the operator | 2 | Volume features; useless before the lifecycle exists |
 | **4. Multi-org onboarding kit** (S/M) | `xero org onboard` end-to-end; a second organisation as the first full external org (profile pack, attachments audit, AP policy); per-country module interface documented | 0–2 | Req 1 generalisation proof on a real second org |
 | **5. Payroll/super (prepare+verify)** (L) | Payroll scopes; timesheet→draft-pay-run prep; payslip/SG verification; payday-super calendar + reminders; explicit UI-handoff docs for STP filing + super SMS authorisation | 0, 2; an org with employees; plan-tier check; AU-binding check on official MCP payroll tools | Req 7; bounded by the platform constraints in §5 |
 
@@ -327,7 +319,7 @@ lodged BAS periods. The tool must keep flagging these, never resolve them.
 **Security / payment authority:**
 - The agent must never hold money-movement authority: no bank credentials, no ABA upload, no SMS
   codes, no payment-service config. "Execute payment" is strictly ledger-side; enforce in docs,
-  tool descriptions, and by *not building* CDP flows for banking screens.
+  tool descriptions, and by *not building* browser automation for banking screens.
 - Approval gates: `ap-policy.json` approver + threshold is policy, but the hard control remains
   the existing preflight-report requirement and the apply ledger. Consider requiring
   `--approved-by <name>` on `documents update --status AUTHORISED` so the ledger records human

@@ -8,7 +8,7 @@ clearly-named backends:
                     through the Arc Forge local OAuth token provider + rate
                     governance. Launched via extensions/xero/connector/mcp/xero-mcp-local.
   xero-workflows  — Arc Forge Python companion server for finance-rule checks,
-                    dry-run/audit, snapshots, and CDP reconciliation. Launched
+                    dry-run/audit and snapshots. Launched
                     via extensions/xero/connector/mcp/xero-workflows-mcp.
 
 Tool names are flat and unprefixed:
@@ -61,8 +61,7 @@ BACKEND_KINDS: list[dict[str, Any]] = [
         "label": "xero-workflows",
         "argv": [str(_MODULE_ROOT / "mcp" / "xero-workflows-mcp"), "run"],
         "desc": (
-            "Arc Forge companion: finance-rule checks, dry-run/audit, snapshots, "
-            "CDP reconciliation (Python)."
+            "Arc Forge companion: finance-rule checks, dry-run/audit and snapshots (Python)."
         ),
     },
 ]

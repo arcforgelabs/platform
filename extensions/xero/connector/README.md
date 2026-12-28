@@ -5,7 +5,7 @@ The install home is `extensions/xero`. This folder is the engine that plugin bun
 Status: `prototype-core`
 
 Connector and plugin plan for Xero Accounting API, local user OAuth, MCP/CLI
-workflows, finance-rule helpers, and minimum CDP reconciliation finalization.
+workflows, finance-rule helpers, and manual bank reconciliation guidance.
 
 ## Direction
 
@@ -13,11 +13,6 @@ Use the official Xero MCP server as the API foundation, but wrap or fork its
 auth client so local users can sign in with their own Xero account through
 their own Xero app (auth code with PKCE, no client secret). Arc Forge ships no
 shared Xero app.
-
-The core plugin should be valuable without browser automation. CDP/Playwright
-belongs in an optional reconciliation companion that attaches to an already
-logged-in browser session and only handles Xero UI gaps such as final
-Reconcile-tab statement-line matching.
 
 ## Current Sources
 
@@ -34,7 +29,6 @@ PKCE auth, token storage, rate governance, and CLI helpers.
 ## Design Docs
 
 - [Plugin architecture](docs/plugin-architecture.md)
-- [API vs CDP responsibility map](docs/api-vs-cdp-map.md)
 - [Implementation plan](docs/implementation-plan.md)
 - [Install and MCP config](docs/install.md)
 - [OAuth, MFA, and user login](docs/oauth-mfa.md)
@@ -42,7 +36,6 @@ PKCE auth, token storage, rate governance, and CLI helpers.
 - [Workflow playbooks](docs/workflow-playbooks.md)
 - [Invoice browser workflows](docs/invoice-browser-workflows.md)
 - [Source migration notes](docs/source-migration-notes.md)
-- [Reconciliation companion](reconciliation/README.md)
 
 ## Plugin Package
 
@@ -138,7 +131,7 @@ state, plugin manifest state, and the last rate-limit snapshot. Use
 `doctor --strict` when a harness should fail fast unless the local MCP is ready
 to run against an authenticated tenant.
 `xero-smoke` writes one report across local readiness, MCP wrapper checks,
-optional live read-only API smoke, and optional CDP reconciliation capture.
+and optional live read-only API smoke.
 
 `auth token` intentionally emits a live bearer token for trusted local wrapper
 processes. Do not paste that output into prompts, logs, tickets, or shell
@@ -234,7 +227,7 @@ the expected official tool names before doing live OAuth/API validation.
 
 The plugin workflow companion is available at
 `extensions/xero/connector/mcp/xero-workflows-mcp`. It exposes local dry-run/audit/pre-work
-and CDP reconciliation helper tools as MCP tools while delegating execution to
+helper tools as MCP tools while delegating execution to
 the trusted local CLI:
 
 ```bash
@@ -249,33 +242,12 @@ that proxies two backends:
 - `xero-official`: official Xero MCP tool surface with local OAuth tokens.
 - `xero-workflows`: local plugin workflow tools such as
   `xero_prework_create`, `xero_audit_dry_run`, `xero_reference_upsert`,
-  `xero_documents_action`, and `xero_reconcile_cdp`.
+  and `xero_documents_action`.
 
 Use the `xero_backends` MCP tool to inspect backend status and which tool
 comes from which backend.
 
-## Optional Reconciliation Companion
-
-The first reconciliation companion scaffold is available at
-`extensions/xero/connector/reconciliation/xero-reconcile`.
-
-```bash
-extensions/xero/connector/reconciliation/xero-reconcile status
-extensions/xero/connector/reconciliation/xero-reconcile inspect --cdp-endpoint ws://127.0.0.1:9222/devtools/browser/<id>
-extensions/xero/connector/reconciliation/xero-reconcile capture-lines --cdp-endpoint ws://127.0.0.1:9222/devtools/browser/<id>
-extensions/xero/connector/reconciliation/xero-reconcile dry-run --cdp-endpoint ws://127.0.0.1:9222/devtools/browser/<id>
-extensions/xero/connector/reconciliation/xero-reconcile apply --cdp-endpoint ws://127.0.0.1:9222/devtools/browser/<id> --plan ./apply-plan.json --confirm-apply
-```
-
-It refuses to run without an explicit user-provided CDP endpoint and does not
-launch a browser, log in, collect MFA, or store browser session material.
-`inspect` reads only the DevTools target list and redacts page URL query strings
-before writing output.
-`capture-lines` reads visible page text only from an already-open target and
-parses statement-line candidates without accessing cookies or browser storage.
-`apply` is gated by an explicit JSON plan plus `--confirm-apply`; the current
-action language covers row-scoped suggestion/match clicks and multi-step match
-dialog actions, but live selector proof against Xero markup is still pending.
+See the [Xero skill](../skills/xero-plugin/SKILL.md) for manual bank reconciliation.
 
 Official docs:
 

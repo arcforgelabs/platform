@@ -46,15 +46,13 @@ Verify with live requests (email-in and Peppol, each on an organisation that use
    `HasAttachments`? source PDF fetchable? draft updatable?
 2. Peppol eInvoice into a Peppol-registered organisation → same checks; does structured data populate
    InvoiceNumber/lines more completely than OCR?
-3. Is the "bills to review" panel a pre-draft state invisible to the Invoices API (⇒ CDP
-   assist) or already DRAFT ACCPAY?
+3. Is the "bills to review" panel a pre-draft state invisible to the Invoices API or already DRAFT ACCPAY?
 4. `GET Organisation` → are `PeriodLockDate`/`EndOfYearLockDate` present (readable)? Confirm
    setting them is UI-only.
 5. Contacts: does the **list** endpoint return `PaymentTerms` + `PurchasesDefaultAccountCode`,
    or single-GET only? Does a per-contact purchase **tax** default exist in the public API at
    all, or does tax ride on the account's default tax rate?
 6. Org-default bill due date settable via API? (likely UI-only)
-- **Output:** verified rows in `docs/api-vs-cdp-map.md`; design notes updated.
 - **Done =** every question answered with a live request/response citation.
 
 ### Phase 1 — Source-of-truth migration (S, low-risk early win)
@@ -113,13 +111,13 @@ Phase 2's full QA machinery and Phase 4 are volume-scale — don't build them fo
   crosscheck "correction" touching GST is flag-only, never auto.
 - Spike-gated: review-panel API visibility; PeriodLockDate readability; Contacts list vs GET
   for PaymentTerms; per-contact purchase tax default existence; org-default due-date API.
-- Hubdoc has no public API — if an org leans on it, publish-to-Xero stays human/CDP; prefer
+- Hubdoc has no public API — if an org leans on it, publish-to-Xero stays manual; prefer
   steering volume to Peppol/email-in.
 - LLM privacy/cost: supplier PDFs processed locally; extraction artifacts stay in the private
   finances repo (`evidence/` pattern); redaction conventions apply.
 
 ## Skill updates this build will need
-- **`/xero` skill:** the capture API/CDP boundary (Phase 0 findings), the bill-first +
+- **`/xero` skill:** the capture API boundary (Phase 0 findings), the bill-first +
   reconcile-as-match workflow, eInvoicing notes.
 - **`/accounting` skill:** AP best-practice (bill-first; accrual-aware vs cash P&L; cashflow
   needs entered bills; evidence/audit), as a `bookkeeping/` addition.
