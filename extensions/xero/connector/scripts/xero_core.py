@@ -2186,13 +2186,20 @@ def build_doctor_report(args: argparse.Namespace) -> dict[str, Any]:
     if not wrapper.exists():
         next_steps.append("Restore or install the local MCP wrapper at extensions/xero/connector/mcp/xero-mcp-local.")
 
-    manifest = plugin_manifest_path()
+    native = MODULE_ROOT.parent / "openclaw.plugin.json"
+    # Source checkouts ship the Codex files. The staged OpenClaw package
+    # includes its MCP configuration directly in the native manifest.
+    source_layout = MODULE_ROOT == REPO_ROOT / "extensions" / "xero" / "connector"
+    manifest = native if native.is_file() and not source_layout else plugin_manifest_path()
     manifest_ok = False
     manifest_name = None
     if manifest.is_file():
         try:
             manifest_payload = parse_json(manifest.read_text(encoding="utf-8"))
-            manifest_ok = isinstance(manifest_payload, dict) and manifest_payload.get("name") == "xero"
+            manifest_ok = isinstance(manifest_payload, dict) and (
+                manifest_payload.get("id") == "arcforgelabs-xero" if manifest == native
+                else manifest_payload.get("name") == "xero"
+            )
             manifest_name = manifest_payload.get("name") if isinstance(manifest_payload, dict) else None
         except OSError:
             manifest_ok = False
@@ -2209,7 +2216,12 @@ def build_doctor_report(args: argparse.Namespace) -> dict[str, Any]:
         next_steps.append("Validate the repo-local plugin manifest under extensions/xero.")
 
     mcp_config = plugin_mcp_config_path()
-    checks.append(doctor_check("plugin_mcp_config", mcp_config.is_file(), "required", str(mcp_config)))
+    if manifest == native:
+        servers = manifest_payload.get("mcpServers") if manifest_ok else None
+        checks.append(doctor_check("plugin_mcp_config", isinstance(servers, dict) and "xero" in servers,
+                                   "required", str(native)))
+    else:
+        checks.append(doctor_check("plugin_mcp_config", mcp_config.is_file(), "required", str(mcp_config)))
 
     template = finance_rules_template_path()
     checks.append(doctor_check("finance_rules_template", template.is_file(), "required", str(template)))

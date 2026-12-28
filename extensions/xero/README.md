@@ -19,6 +19,41 @@ Remove obsolete reconciliation grants and restart the Gateway and any
 separately managed Xero service. Check a fresh agent session after the
 upgrade. If you configured an external connector, update it too.
 
+## Connect to Xero in OpenClaw
+
+1. Enable the plugin, restart the Gateway, and reload OpenClaw. As a Gateway
+   administrator open **Pages → Xero** on your HTTPS Gateway. If the page is
+   missing, check that custom plugin UI is allowed or use the CLI below.
+2. Copy the redirect URL shown there. In [Xero Developer](https://developer.xero.com/app/manage)
+   select **New app → Multiple organisations → Mobile or desktop apps, or AI
+   assistants (PKCE)**. Register that URL, review the terms and copy the
+   **Client ID** from Configuration. Use a dedicated PKCE app for
+   each Gateway. Repeating sign-in with the same app and login can disconnect
+   the other installation.
+3. Enter the Client ID and the email you use to sign in to Xero. The app
+   owner may use a different address. Check agent tool access first. One
+   connection is shared across this Gateway.
+4. Choose **Connect to Xero** and **Continue to Xero**. Sign in at Xero,
+   select one organisation and review the read-only permissions. Reports and
+   attachments are optional. Return to
+   OpenClaw within ten minutes. Confirm the organisation name to save the connection after
+   a successful organisation check. The setup check reads no financial reports.
+   Reports also require permission in Xero. Never paste a password, code or token into chat.
+
+Cancel stops local setup. It cannot undo consent already given in Xero.
+If you picked the wrong organisation, open that organisation in Xero,
+go to **Connected Apps**, and disconnect the dedicated app you registered
+for this Gateway before retrying. Keep other integrations connected.
+
+If a reverse proxy serves OpenClaw under a path prefix, also forward
+`GET /xero/oauth/callback` at the HTTPS origin root to the same Gateway.
+Preserve the query string and keep it out of access logs. Opening that URL
+without parameters should show “Missing or invalid OAuth state.”
+
+The page requires the Gateway-managed Xero service and encrypted storage. It cannot replace existing credentials
+or add anyone to an existing login allowlist. It grants no write scopes.
+The separate operator CLI below requests broader permissions by default.
+
 ## Upgrading to 2026.12.3
 
 Run a fresh preview with the target organisation connected. Use its complete

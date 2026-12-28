@@ -1,3 +1,4 @@
+import { setupHandler } from "./setup.js";
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -232,7 +233,7 @@ function oauthPendingDir() {
 }
 
 function oauthCallbackHtml() {
-  return "<!doctype html><meta charset=\"utf-8\"><title>Xero</title><p>Xero authorization captured. You can close this tab.</p>";
+  return "<!doctype html><meta charset=\"utf-8\"><title>Xero</title><p>Return to the Xero page in OpenClaw to check the result. You can close this tab.</p>";
 }
 
 async function handleOAuthCallback(req, res) {
@@ -395,7 +396,16 @@ function gatewayHandler(run) {
   };
 }
 
-function registerGateway(api, config) {
+function registerGateway(api, config, service, env) {
+  const setup = setupHandler(connectorRoot(config), env);
+  api.registerGatewayMethod("xero.setup", async (request) => {
+    const health = await probeSharedService();
+    const child = service.child;
+    if (!child?.pid || child.exitCode !== null || child.pid !== health?.pid) {
+      return request.respond(true, { state: "error", reason: "service" });
+    }
+    return setup(request);
+  }, { scope: "operator.admin" });
   api.registerGatewayMethod("xero.status", gatewayHandler(() => readStatus(config)), { scope: "operator.read" });
   api.registerGatewayMethod("xero.oauth.contract", gatewayHandler(() => readOauthContract(config)), { scope: "operator.read" });
   api.registerGatewayMethod("xero.connection", gatewayHandler(() => readConnection(config)), { scope: "operator.read" });
@@ -446,17 +456,15 @@ export default {
   description: "Native OpenClaw Gateway bridge for the Arc Forge Xero connector.",
   register(api) {
     const config = api.pluginConfig || {};
-    registerGateway(api, config);
+    const env = childEnvironment();
+    const service = createSharedService({
+      connectorRoot: connectorRoot(config),
+      env,
+      autoStart: config.sharedServiceAutoStart !== false,
+    });
+    registerGateway(api, config, service, env);
     registerCli(api, config);
-    if (typeof api.registerService === "function") {
-      api.registerService(
-        createSharedService({
-          connectorRoot: connectorRoot(config),
-          env: childEnvironment(),
-          autoStart: config.sharedServiceAutoStart !== false,
-        }),
-      );
-    }
+    api.registerService?.(service);
     api.registerHttpRoute({
       path: "/xero/oauth/callback",
       auth: "plugin",
