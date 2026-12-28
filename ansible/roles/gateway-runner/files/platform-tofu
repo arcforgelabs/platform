@@ -3797,8 +3797,10 @@ PY
   else
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   fi
-  if [ "$name" = customers ] && [ -z "$reef_digest" ]; then
-    archive_plan_gate reject "$tmp/tfplan" || die "use the verified Platform Archive request"
+  if [ "$name" = customers ]; then
+    if [ -z "$reef_digest" ]; then
+      archive_plan_gate reject "$tmp/tfplan" || die "use the verified Platform Archive request"
+    fi
   fi
   if [ "$check" = check_leak_guard_plan ]; then
     preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
