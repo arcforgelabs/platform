@@ -1,5 +1,5 @@
-# Only the three service names move. The original stays fenced with
-# its own build connection. The new build name still requires Access.
+# Temporary second host for the reviewed cw42km handoff. Nothing here is
+# part of gateways or host_secrets. No customer or support ingress.
 locals {
   reef_move     = terraform.workspace == "box-cw42km" ? { cw42km = "prod-gw-cw42km-02" } : {}
   reef_move_ssh = "cw42km-02-build.${var.zone_name}"
@@ -62,19 +62,6 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "reef_move" {
   config = {
     ingress = [
       { hostname = local.reef_move_ssh, service = "ssh://localhost:2222" },
-      {
-        hostname = "cw42km.${var.zone_name}"
-        service  = "http://localhost:18789"
-        origin_request = {
-          access = {
-            required  = true
-            team_name = var.team_name
-            aud_tag   = [module.team_cloud[each.key].access_aud]
-          }
-        }
-      },
-      { hostname = "cw42km-widgets.${var.zone_name}", service = "http://localhost:18790" },
-      { hostname = "cw42km-hooks.${var.zone_name}", path = "^/hubspot/webhook$", service = "http://localhost:18789" },
       { service = "http_status:404" }
     ]
   }
