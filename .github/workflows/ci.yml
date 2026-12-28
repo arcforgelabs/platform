@@ -30,6 +30,12 @@ on:
         description: Protected main SHA for a quota recovery run from the workstation
         type: string
         required: false
+      recovery_provider:
+        description: Provider for a quota recovery on the exact protected main revision
+        type: choice
+        options: [auto, blacksmith, local]
+        default: auto
+        required: false
       hybrid_slots:
         description: Connected workstation slots reserved by the launcher (leave at 0 for normal CI)
         type: number
@@ -65,7 +71,7 @@ jobs:
            (inputs.hybrid_slots == 0 || (vars.PLATFORM_CI_RUNNER == 'blacksmith' &&
             contains(fromJSON('[1,2,3,4]'), inputs.hybrid_slots))) &&
            (vars.PLATFORM_CI_BOX == 'off' || vars.PLATFORM_CI_BOX == '')) &&
-          (vars.PLATFORM_CI_RUNNER == 'blacksmith' && inputs.hybrid_slots == 0 &&
+          (vars.PLATFORM_CI_RUNNER == 'blacksmith' && inputs.hybrid_slots == 0 && inputs.recovery_provider != 'local' &&
            'blacksmith-2vcpu-ubuntu-2604' ||
            (vars.PLATFORM_CI_RUNNER == 'off' || vars.PLATFORM_CI_RUNNER == '' ||
             vars.PLATFORM_CI_RUNNER == 'blacksmith') &&
@@ -158,6 +164,7 @@ jobs:
       # stays queued: set the variable to off, cancel and re-run all jobs.
       env:
         RECOVERY: ${{ inputs.fallback_sha == github.sha && inputs.hybrid_slots == 0 && github.event_name == 'workflow_dispatch' && runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-slot-') }}
+        SKIP_BOAT: ${{ github.event_name == 'workflow_dispatch' && inputs.fallback_sha == github.sha && inputs.recovery_provider == 'blacksmith' }}
         BOAT_UNTIL: ${{ vars.PLATFORM_CI_BOAT_UNTIL }}
         BOX: ${{ vars.PLATFORM_CI_BOX }}
         RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
@@ -176,10 +183,11 @@ jobs:
         box=false; blacksmith=false; boat=
         if [ "$first" = true ] && [ "$BOX" = on ]; then box=true
         elif [ "$first" = true ] && [ "$RUNNER" = blacksmith ]; then
-          blacksmith=true
+          # A verified local preflight must never send work back to a blocked provider.
+          if [ "$RECOVERY" != true ]; then blacksmith=true; fi
           # A short allowance check can override only the two Boat-ready lanes.
           now=$(date +%s)
-          if [[ "$BOAT_UNTIL" =~ ^[1-9][0-9]{9}$ ]] && (( BOAT_UNTIL > now && BOAT_UNTIL <= now + 600 )); then
+          if [[ "$SKIP_BOAT" != true && "$BOAT_UNTIL" =~ ^[1-9][0-9]{9}$ ]] && (( BOAT_UNTIL > now && BOAT_UNTIL <= now + 600 )); then
             boat=boat
           fi
         elif [ "$first" = true ] && { [ "$RUNNER" = boat-small ] || [ "$RUNNER" = boat ]; }; then boat=$RUNNER
