@@ -1708,6 +1708,36 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         self.assertEqual(direct.parse_request(["recover", SHA, "prior-reef", "review-reef"]),
                          (SHA, "review-reef", "prior-reef"))
 
+    def test_arc_reader_blocks_residue_and_wrong_identity(self):
+        d = rs.load("arc_reader_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        api = mock.Mock()
+        api.tokens.return_value = [{"name": d.ARC_JOURNAL}]
+        with self.assertRaises(ValueError):
+            d.arc_reader_absent(api)
+        for status, identity in (("disabled", "a"), ("active", "b")):
+            api.request.return_value = {"result": {"status": status, "id": identity}}
+            with self.assertRaises(ValueError):
+                d.arc_reader_active(api, "a")
+        api.refused = False
+        api.request.side_effect = SystemExit(1)
+        with self.assertRaises(SystemExit):
+            d.arc_reader_active(api, "a")
+
+    def test_arc_no_handoff_checks_removal_without_replaying_post(self):
+        d = rs.load("arc_failed_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        mint, customer, minter, api = mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
+        mint.Api.side_effect = [minter, api]
+        minter.tokens.return_value = []
+        parent = {"id": "b" * 32, "value": "synthetic"}
+        minter.request.side_effect = [{"result": []}, {"result": parent}, {"success": True}]
+        customer.customer_backup.return_value = {"backup_passphrase": "synthetic"}
+        api.request.side_effect = [{"result": {"id": parent["id"], "status": "active"}}, SystemExit(1)]
+        with mock.patch.object(d, "arc_point", return_value="point"), self.assertRaises(SystemExit):
+            d.roboforge_read_config(mint, customer, arc=True)
+        self.assertEqual(api.request.call_count, 2)
+        minter.request.assert_called_with("DELETE", "user/tokens/" + parent["id"])
+        self.assertEqual(minter.tokens.call_count, 2)
+
     def test_arc_recovery_selects_only_latest_and_pins_recipient(self):
         d = rs.load("arc_direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         args = [d.ARC_RECOVERY, SHA, d.ARC_JOURNAL, d.ARC_RECIPIENT]
@@ -1721,8 +1751,11 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         mint.Api.side_effect = [minter, api]
         parent = {"id": "b" * 32, "value": "synthetic"}
         minter.request.side_effect = [{"result": []}, {"result": parent}]
-        api.request.return_value = {"result": {"accessKeyId": "read", "secretAccessKey": "temporary",
-                                               "sessionToken": "session"}}
+        minter.tokens.return_value = []
+        api.refused = True
+        api.request.side_effect = [
+            SystemExit(1), {"result": {"id": parent["id"], "status": "active"}},
+            {"result": {"accessKeyId": "read", "secretAccessKey": "temporary", "sessionToken": "session"}}]
         customer.customer_backup.return_value = {"backup_passphrase": "synthetic"}
         prefix = "openclaw/backups/prod-gw-b2ka0z-01/"
         point = "20261227T060000Z-0123abcd.tar.gz"
@@ -1735,6 +1768,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         mint.purge_run.side_effect = [b"denied\n403", xml + b"\n200"]
         with mock.patch.object(d.time, "sleep"):
             result = d.roboforge_read_config(mint, customer, arc=True)
+        self.assertEqual(api.request.call_args_list[:2], [mock.call("GET", "user/tokens/verify")] * 2)
         self.assertEqual(mint.purge_run.call_count, 2)
         mint.purge_run.side_effect = None
         self.assertEqual(result["point"], point)
