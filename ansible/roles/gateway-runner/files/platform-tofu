@@ -3502,6 +3502,21 @@ except Exception as error:
 ' "$TOOLS/sbin/platform-role-direct" "$1"
 }
 
+link_record() {
+  python3 -I - "$TOOLS" "$@" <<'PYTHON'
+import runpy, sys, types
+root, action, sha, digest, status = sys.argv[1:]
+owner = runpy.run_path(root + "/sbin/platform-role-direct")
+role = runpy.run_path(root + "/sbin/platform-role-self")
+source = role["installed_source"]()
+if source.selected() != sha or source.verify_install(source.snapshot(sha), sha) != root:
+    sys.exit("network source no longer active")
+journal = owner["JournalOwner"](types.SimpleNamespace(load=role["load"]), owner["trusted_file"],
+                                owner["LINK_ACCOUNT"]).journal_owner()
+owner["link_receipt"](journal, action, sha, digest, int(status))
+PYTHON
+}
+
 reef_stage_record() {
   python3 -I - "$TOOLS" "$@" "$tmp" <<'PYTHON'
 import os, runpy, stat, sys, types
@@ -3705,6 +3720,7 @@ json.dump({"alloy_hosts": sorted(hosts)}, sys.stdout)
 PY
     target+=("-var-file=$tmp/hosts.tfvars.json")
   fi
+  local link_digest= link_exit=0
   local console_digest= console_exit=0 reef_digest= reef_exit=0 reef_view_kind=
   if [ "$name" = clawrouter-staging ]; then
     # Do not print live refresh IDs. Show the saved plan before any write prompt.
@@ -3761,6 +3777,24 @@ PY
     echo "reef-2779-switch $sha: 0 additions, 4 updates, 0 deletions."
     echo "Reef main, widgets and hooks to 02 and matching tunnel ingress. Both SSH names retained."
     echo "Plan SHA256 $reef_digest"
+  elif [ "$stack" = tofu/tailscale ] &&
+      [ "$(sha256sum <policy.hujson)" = "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f  -" ]; then
+    [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
+      die "attended network operator required"
+    exec 6>"$LOCK_DIR/gateway-tools.lock"
+    flock -s -n 6 || die "network publication busy"
+    trusted "$TOOLS/sbin/platform-role-direct"
+    trusted "$TOOLS/sbin/platform-role-self"
+    tofu plan -input=false -out="$tmp/tfplan" || die "network preview unavailable"
+    link_digest="$(sha256sum <"$tmp/tfplan")"
+    link_digest="${link_digest%% *}"
+    tofu show -json "$tmp/tfplan" 2>/dev/null | python3 -I -c '
+import json, runpy, sys
+runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin))
+' "$TOOLS/sbin/platform-role-direct" || die "network comparison failed"
+    link_record open "$sha" "$link_digest" 0 || die "network receipt unavailable"
+    link_record review "$sha" "$link_digest" 0 || die "network order held"
+    echo "#2059 recovery-2059-links-2860 $sha 0/1/0 policy only. SHA256 $link_digest"
   elif [ "$stack" = tofu/console ] &&
       [ "$(sha256sum <bundle/dist-worker/index.js)" = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61  -" ]; then
     [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
@@ -3886,6 +3920,22 @@ for row in json.load(sys.stdin)["resource_changes"]:
     reef_stage_record end "$sha" "$reef_digest" "$reef_exit" || die "Reef receipt missing; reconcile"
     [ "$reef_exit" = 0 ] || die "Reef switch incomplete. Check the three routes and both tunnels against the journal. Keep the original writer stopped."
     echo "reef-2779-switch complete. Empty scoped follow-up plan. Original host retained."
+    return
+  fi
+  if [ -n "$link_digest" ]; then
+    [ "$(sha256sum <"$tmp/tfplan")" = "$link_digest  -" ] || die "network plan changed"
+    link_record start "$sha" "$link_digest" 0 || die "network start refused"
+    set +e
+    ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >/dev/null 2>&1
+    link_exit=$?
+    set -e
+    link_record end "$sha" "$link_digest" "$link_exit" || die "network end missing; reconcile"
+    [ "$link_exit" = 0 ] || die "network apply failed; reconcile"
+    tofu plan -input=false -detailed-exitcode >/dev/null 2>&1 || link_exit=$?
+    link_record verify "$sha" "$link_digest" "$link_exit" || die "network readback missing"
+    [ "$link_exit" = 0 ] || die "network readback not clean; reconcile"
+    link_record close "$sha" "$link_digest" 0 || die "network closure missing"
+    echo "#2059 policy applied and fresh plan empty. No client enrolled by this job."
     return
   fi
   if [ -n "$console_digest" ]; then

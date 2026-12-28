@@ -153,6 +153,11 @@ def reef_apply(argv):
             and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
 
 
+def link_apply(argv):
+    return (len(argv) == 3 and argv[:2] == ["apply", "tofu/tailscale"]
+            and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
+
+
 def console_apply(argv):
     return (len(argv) == 3 and argv[:2] == ["apply", "tofu/console"]
             and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
@@ -373,7 +378,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         raise ValueError("native authentication floor changed during admission")
     if hashlib.sha256(root_file(SSH_DROPIN).read_bytes()).hexdigest() != policy["ssh_policy_sha256"]:
         raise ValueError("native trust changed during admission")
-    if console_apply(argv) or reef_apply(argv):
+    if console_apply(argv) or reef_apply(argv) or link_apply(argv):
         # main() requires Samuel when the copied source is the reviewed cut.
         return account.pw_name
     if fleet_snapshot(argv):
@@ -421,6 +426,11 @@ def main(argv):
                     os.path.join(dest, "tofu/customers/reef-move.tf")):
                 if admitted != "samuel":
                     raise ValueError("Reef staging requires Samuel's hardware account")
+                env["SUDO_USER"] = admitted
+            if link_apply(argv) and hashlib.sha256(Path(dest, "tofu/tailscale/policy.hujson").read_bytes()).hexdigest() == (
+                    "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f"):
+                if admitted != "samuel":
+                    raise ValueError("network release requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted
             if console_release(argv, dest):
                 if admitted != "samuel":
