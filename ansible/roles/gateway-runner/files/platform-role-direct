@@ -289,6 +289,41 @@ def private_journal(path, trusted):
             raise ValueError("direct journal is not private")
 
 
+def reef_copy_files(root):
+    """Only state labels. Never return the archive point, digest, or file content."""
+    hold = root / "archive-hold"
+    receipt = root / "archive-receipts" / (REEF_NAMESPACE + ".json")
+    for path in (hold, receipt):
+        private_journal(path, trusted_file)
+    state = {}
+    for name, path in (("hold", hold), ("receipt", receipt)):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            state[name] = "absent"
+            continue
+        trusted_file(path)
+        state[name] = "present"
+        if name == "hold":
+            with path.open("rb") as stream:
+                if stream.read(128) != (REEF_NAMESPACE + "\n").encode():
+                    state[name] = "different"
+    return state
+
+
+def reef_copy_status(role):
+    locks = []
+    try:
+        for name in ("reef-2779-prepare", "customer-cw42km"):
+            locks.append(role.host_lock(name, shared=True, wait=0))
+        return reef_copy_files(Path("/var/lib/platform-customer-gateway/cw42km"))
+    except (OSError, ValueError, role.Refused):
+        return {"evidence": "unavailable"}
+    finally:
+        for fd in reversed(locks):
+            os.close(fd)
+
+
 def archive_journal(journalctl, *filters):
     return subprocess.run([
         journalctl, "--quiet", "--no-pager", "--since=-30 days", "--case-sensitive=yes",
@@ -598,6 +633,9 @@ class Approval(JournalOwner):
         status = {"journal": self.journal,
                   "entries": [{key: entry[key] for key in keys if key in entry} for entry in entries]}
         start = next((entry for entry in entries if entry["event"] == "start" and entry["journal"] == self.journal), None)
+        if (self.journal == "reef-2779-copy" and self.account == REEF_STAGE_ACCOUNT
+                and start is not None and start.get("operation") == REEF_COPY):
+            status["archive_files"] = reef_copy_status(self.role)
         if start is not None and self.account == ACCOUNT:
             sha = start["source"]
             if not SHA.fullmatch(sha):
