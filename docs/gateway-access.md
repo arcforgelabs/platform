@@ -94,7 +94,9 @@ the same attachment and the displayed value matches. Never log values.
 The new build tunnel may gain computed connections only when every origin IP
 matches the verified public address of 02. Reject changes to any other
 connection fields outside the pinned provider schema, access or routing.
-Neither file can be applied. Keep
+For 02 only, verify the computed bandwidth reading against both stored
+and live numbers within the 5120 GB plan limit. The plan itself must stay
+unchanged. Neither file can be applied. Keep
 the failed end record. Append one reconciliation close only for the exact
 original source, order and digest. On mismatch keep 01 serving and inspect
 the records. Never repeat the rental.

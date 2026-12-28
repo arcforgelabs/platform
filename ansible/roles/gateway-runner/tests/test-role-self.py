@@ -1211,6 +1211,23 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                     approval.finish.assert_called_once_with(0)
                 self.assertEqual([call.args[0][1] for call in invoke.call_args_list], expected)
 
+    def test_reef_allowance_requires_state_and_vultr_match(self):
+        direct = rs.load("reef_allowance", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        addr = 'vultr_instance.reef_move["cw42km"]'
+        display = ('  # ' + addr + ' has changed\n  ~ resource "vultr_instance" "reef_move" {\n'
+                   '      ~ allowed_bandwidth = 0 -> 7\n    }')
+        self.assertEqual(direct.reef_computed(display, {"allowed_bandwidth": (0, 7)}), {addr})
+        for proof in (None, (1, 7), (0, 8), (0, True), (0, "7"), (False, 7)):
+            with self.assertRaises(ValueError):
+                direct.reef_computed(display, {"allowed_bandwidth": proof})
+        for bad in (display.replace("0 -> 7", "0 -> 5121"), display.replace("0 -> 7", "0 -> (known after apply)"),
+                    display.replace("~ allowed", "- allowed"), display.replace("allowed_bandwidth", "plan"),
+                    display.replace(addr, 'vultr_block_storage.reef_move["cw42km"]')):
+            with self.assertRaises(ValueError):
+                direct.reef_computed(bad, {"allowed_bandwidth": (0, 7)})
+        with self.assertRaises(ValueError):
+            direct.reef_allowance("0 -> 5121", (0, 5121))
+
     def test_reef_connections_only_on_verified_replacement(self):
         direct = rs.load("reef_connections", os.path.join(HERE, "..", "files", "platform-role-direct"))
         addr = direct.REEF_BUILD_TUNNEL
