@@ -25,20 +25,31 @@ export function setupHandler(root, env, launch = spawn) {
       return respond(true, resume ? { ...last, url: loginUrl } : last);
     }
     const request = { action };
+    const signing = action === "start" || action === "upgrade";
+    if (signing) {
+      const level = params.level === undefined ? "basic" : params.level;
+      if (!["basic", "read", "full"].includes(level) ||
+          typeof params.redirect !== "string" || params.redirect.length > 512 ||
+          !/^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/xero\/oauth\/callback$/i.test(params.redirect)) {
+        return respond(true, { state: "error", reason: "input" });
+      }
+      Object.assign(request, { level, redirect: params.redirect });
+    }
     if (action === "start") {
       const { client, email, redirect } = params;
       if (typeof client !== "string" || !/^[A-F0-9]{32}$/i.test(client) ||
-          typeof email !== "string" || email.length > 254 || !/^[^#@\s]+@[^#@\s]+$/.test(email) ||
-          typeof redirect !== "string" || redirect.length > 512 ||
-          !/^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/xero\/oauth\/callback$/i.test(redirect)) {
+          typeof email !== "string" || email.length > 254 || !/^[^#@\s]+@[^#@\s]+$/.test(email)) {
         return respond(true, { state: "error", reason: "input" });
       }
       Object.assign(request, { client, email, redirect,
         reports: params.reports === true, attachments: params.attachments === true });
-    } else if (action !== "check") {
+    } else if (!signing && action !== "check") {
       return respond(true, { state: "error", reason: "input" });
     }
 
+    if (action === "check" && typeof params.redirect === "string" && params.redirect.length <= 512) {
+      request.redirect = params.redirect;
+    }
     const failed = { state: "error", reason: "failed" };
     let child;
     try {
@@ -72,21 +83,24 @@ export function setupHandler(root, env, launch = spawn) {
       if (active !== child) return;
       try {
         const data = JSON.parse(line);
-        if (data.state === "waiting" && action === "start" &&
+        const access = ["basic", "custom", "read", "full"].includes(data.level) ? { level: data.level } : {};
+        if (data.state === "waiting" && signing &&
             data.url.startsWith("https://login.xero.com/identity/connect/authorize?")) {
           last = { state: "waiting" };
           loginUrl = data.url;
           reply({ ...last, url: loginUrl });
         } else if (data.state === "confirm" && typeof data.organisation === "string" &&
-                   typeof data.confirmation === "string" && action === "start") {
+                   typeof data.confirmation === "string" && signing) {
           loginUrl = undefined;
-          last = { state: "confirm", organisation: data.organisation, confirmation: data.confirmation };
+          last = { state: "confirm", ...access, organisation: data.organisation, confirmation: data.confirmation };
         } else if (data.state === "ready" && typeof data.organisation === "string") {
-          last = { state: "ready", organisation: data.organisation };
+          last = { state: "ready", ...access, organisation: data.organisation };
+        } else if (data.state === "retry" && action === "check" && access.level) {
+          last = { state: "retry", ...access };
         } else if (["empty", "existing"].includes(data.state) && action === "check") {
           last = { state: data.state };
         } else {
-          const allowed = ["input", "existing", "client", "email", "denied", "one", "scope", "organisation", "encryption"];
+          const allowed = ["input", "changed", "existing", "client", "email", "denied", "one", "scope", "organisation", "encryption"];
           last = allowed.includes(data.reason) ? { state: "error", reason: data.reason } : failed;
         }
       } catch {

@@ -54,11 +54,78 @@ class OperatorSetup(unittest.TestCase):
         self.assertEqual(self.emails.read_text().strip(), EMAIL)
         self.assertEqual(self.store.load()["active_tenant_id"], "org")
         self.assertTrue(self.store.describe()["encrypted"])
-        self.assertEqual(self.events[-1], {"state": "ready", "organisation": "Example"})
+        self.assertEqual(self.events[-1], {"state": "ready", "organisation": "Example", "level": "basic"})
         self.assertNotIn("example-access", json.dumps(self.events))
         self.assertNotIn("example-refresh", self.store.path.read_text())
         with self.assertRaisesRegex(setup.SetupError, "existing"):
             self.connect()
+
+    def upgrade(self, level="full"):
+        setup.connect(self.store, None, None, CALLBACK, level=level, upgrade=True)
+
+    def test_restore_after_interrupted_login(self):
+        import io
+        self.connect()
+        request = json.dumps(dict(action="check", redirect=CALLBACK))
+        with patch.object(setup.os, "umask"), patch.object(core, "token_store_path", return_value=self.store.path), patch.object(
+            setup.sys, "stdin", io.StringIO(request)
+        ), patch.object(core.xero_single_connection, "assert_single_connection"), patch.object(
+            core, "ensure_access_token", side_effect=core.XeroCliError("expired")
+        ):
+            setup.main()
+        self.assertEqual(self.events[-1], dict(state="retry", level="basic"))
+        self.upgrade("basic")
+        self.assertEqual(self.events[-1]["level"], "basic")
+
+    def test_partial_legacy_read_grant(self):
+        self.connect()
+        old = dict(self.store.load(), scope="accounting.settings.read accounting.contacts.read")
+        self.store.save(old)
+        self.assertEqual(setup.access_level(old), "custom")
+        self.response["scope"] = setup.FULL
+        self.upgrade()
+        self.assertEqual(self.events[-1]["level"], "full")
+
+    def test_upgrade_preserves_pin_and_verifies_every_scope(self):
+        self.connect()
+        for level, scope in [("read", setup.READ), ("full", setup.FULL)]:
+            self.response["scope"] = scope
+            self.upgrade(level)
+            self.assertEqual(self.events[-1]["level"], level)
+            self.assertEqual(self.events[-2]["level"], level)
+            self.assertEqual(self.store.load()["active_tenant_id"], "org")
+            self.assertEqual(set(self.store.load()["scope"].split()), set(scope.split()))
+        self.assertEqual(set(setup.FULL.split()), set(core.DEFAULT_SCOPE.split()))
+        with self.assertRaisesRegex(setup.SetupError, "scope"):
+            self.upgrade("read")
+
+    def test_upgrade_denied_or_wrong_identity_leaves_store(self):
+        self.connect()
+        before = self.store.path.read_bytes()
+        with self.assertRaisesRegex(setup.SetupError, "scope"):
+            self.upgrade()
+        self.response["scope"] = setup.FULL
+        with self.assertRaisesRegex(setup.SetupError, "client"):
+            setup.connect(self.store, None, None, CALLBACK.replace("example", "wrong"), level="full", upgrade=True)
+        self.connections.return_value = [{"tenantId": "other"}]
+        with self.assertRaisesRegex(setup.SetupError, "organisation"):
+            self.upgrade()
+        self.connections.return_value = [{"tenantId": "org"}]
+        self.input.readline.side_effect = lambda: "cancel"
+        with self.assertRaisesRegex(setup.SetupError, "denied"):
+            self.upgrade()
+        self.assertEqual(before, self.store.path.read_bytes())
+
+    def test_upgrade_refuses_concurrent_replacement(self):
+        self.connect()
+        self.response["scope"] = setup.FULL
+        def replace():
+            self.store.save(dict(self.store.load(), expires_at=123))
+            return self.events[-1]["confirmation"]
+        self.input.readline.side_effect = replace
+        with self.assertRaisesRegex(setup.SetupError, "changed"):
+            self.upgrade()
+        self.assertEqual(self.store.load()["expires_at"], 123)
 
     def test_missing_scope_uses_verified_claim(self):
         def encode(value):

@@ -1,6 +1,6 @@
 {
   "name": "xero",
-  "version": "2026.12.5",
+  "version": "2026.12.6",
   "description": "Local Xero MCP and CLI plugin with user OAuth, rate governance, finance rules, and manual reconciliation guidance.",
   "author": {
     "name": "Arc Forge"

@@ -1,4 +1,6 @@
+const levels = { basic: "Basic", custom: "Custom read", read: "Full read", full: "Full access" };
 const errors = {
+  changed: "The connection changed during sign-in. Check the connection before trying again.",
   service: "The Gateway’s Xero service is not running yet. Check again shortly. For a separately managed service, use the connector CLI on its host.",
   input: "Check the 32-character Client ID, Xero login email and HTTPS address.",
   existing: "A connection already exists. Check it before making changes.",
@@ -6,7 +8,7 @@ const errors = {
   email: "Use the approved Xero login email and choose that same account at Xero.",
   denied: "No credentials were saved here. If you approved the wrong organisation, open its Connected Apps in Xero and disconnect this dedicated app before retrying.",
   one: "This Gateway needs one organisation. Open Connected Apps in each unwanted Xero organisation and disconnect this dedicated app there before retrying.",
-  scope: "Xero did not confirm a read-only grant with offline access. Check existing permissions in Xero before retrying.",
+  scope: "Xero did not confirm the selected permissions. Check your Xero app’s scopes and existing grants.",
   organisation: "Xero could not confirm the organisation. Check your Xero permissions.",
   encryption: "Ask the host administrator to enable encrypted token storage with Python cryptography.",
   failed: "Could not verify the connection. Check your sign-in, the redirect URL and the host’s network access.",
@@ -31,7 +33,7 @@ function mount(container, { host }) {
     return a;
   }
   const callback = location.origin + "/xero/oauth/callback";
-  add(root, "small", "XERO   /   READ ONLY");
+  add(root, "small", "XERO   /   CONNECTION");
   add(root, "h1", "Connect your organisation");
   add(root, "p", "One Xero organisation per Gateway. Anyone with the right tools on this Gateway can use the connection. Review agent access before signing in.");
   const status = add(root, "div", "Checking your connection…", "af-status");
@@ -58,8 +60,9 @@ function mount(container, { host }) {
   add(guide, "p", "Review Xero’s terms. If you agree, create the app and copy its Client ID from Configuration. You don’t need a client secret.");
   add(setup, "h2", "2. Sign in to Xero");
   const form = add(setup, "form", "");
+  const identity = add(form, "div", "");
   function field(label, type, placeholder) {
-    const wrapper = add(form, "label", label);
+    const wrapper = add(identity, "label", label);
     const el = add(wrapper, "input", "");
     el.type = type;
     el.placeholder = placeholder;
@@ -71,17 +74,31 @@ function mount(container, { host }) {
   client.pattern = "[0-9a-fA-F]{32}";
   client.title = "32 hexadecimal characters";
   const email = field("Xero sign-in email", "email", "Email used to sign in to Xero");
-  add(form, "p", "Use the email that can connect apps for your organisation. It can differ from the app owner’s email. On first setup this becomes the approved login.");
-  add(form, "p", "Read settings, invoices, contacts, payments and bank transactions. Offline access keeps you connected.");
-  function option(label) {
-    const wrapper = add(form, "label", "", "af-option");
-    const input = add(wrapper, "input", "");
-    input.type = "checkbox";
-    wrapper.append(label);
-    return input;
+  add(identity, "p", "Use the email that can connect apps for your organisation. It can differ from the app owner’s email. On first setup this becomes the approved login.");
+  const permissions = add(form, "fieldset", "");
+  add(permissions, "legend", "Choose access for this Gateway");
+  const choices = {};
+  for (const [key, text] of [
+    ["basic", "Read settings, invoices, contacts, payments and bank transactions."],
+    ["read", "Basic plus reports, budgets, manual journals and attachments, including original bills."],
+    ["full", "Full read plus changes to invoices, payments, bank transactions, manual journals, contacts, attachments and settings."],
+  ]) {
+    const label = add(permissions, "label", "", "af-option");
+    const input = add(label, "input", "");
+    input.type = "radio";
+    input.name = "access";
+    input.required = true;
+    input.value = key;
+    input.checked = key === "basic";
+    const caption = add(label, "span", "");
+    add(caption, "strong", levels[key] + " · ");
+    caption.append(text);
+    choices[key] = input;
   }
-  const reports = option("Also read profit and loss, balance sheet and aged reports if your app and Xero role allow them");
-  const attachments = option("Also read attachments, including original bills");
+  add(form, "p", "Offline access keeps you connected. Xero roles and OpenClaw tool rules still apply. Review a matching preview and confirm each change before posting. Payroll is separate.");
+  const notice = add(form, "p", "Sign in with the same Xero account and select only your current organisation. Xero adds permissions. To reduce them, disconnect the app in Xero and ask your operator to reset the connection. Signing in again may invalidate the old login even if you cancel here.");
+  notice.hidden = true;
+  let upgrading = false;
   const go = add(form, "button", "Connect to Xero", "af-primary");
   const pending = add(root, "div", "");
   const refresh = add(root, "button", "Check connection");
@@ -93,19 +110,39 @@ function mount(container, { host }) {
     const turn = ++revision;
     clearTimeout(timer);
     go.disabled = refresh.disabled = true;
-    if (action === "start") status.textContent = "Preparing secure sign-in…";
+    if (action === "start" || action === "upgrade") status.textContent = "Preparing secure sign-in…";
     try {
-      const data = await host.request("xero.setup", { action, ...fields });
+      const data = await host.request("xero.setup", action === "check" ? { action, redirect: callback } : { action, ...fields });
       if (closed || turn !== revision) return;
       const waiting = ["waiting", "busy"].includes(data.state);
       if (!waiting) pending.replaceChildren();
-      if (data.state === "ready") {
+      if (data.state === "ready" || data.state === "retry") {
         setup.hidden = true;
-        status.textContent = "Connected · " + data.organisation + " · Read only. We verified the organisation. Report access is untested and requires Reports permission in Xero.";
+        status.textContent = "Connected · " + data.organisation + " · " + (levels[data.level] || "Check permissions") +
+          ". Organisation verified. Reports also require permission in Xero.";
+        const retry = data.state === "retry";
+        if (retry) status.textContent = "Could not verify Xero. Check again or sign in to restore access for the same login and organisation.";
+        if (data.level && (retry || data.level !== "full")) {
+          const manage = add(pending, "button", retry ? "Sign in again" : "Manage permissions", "af-primary");
+          manage.onclick = () => {
+            upgrading = true;
+            pending.replaceChildren();
+            setup.hidden = notice.hidden = false;
+            identity.hidden = guide.hidden = client.disabled = email.disabled = true;
+            for (const [key, radio] of Object.entries(choices)) {
+              radio.disabled = (key === "basic" && !(retry && data.level === "basic")) ||
+                (key === "read" && (data.level === "full" || (!retry && data.level === "read")));
+              radio.checked = retry ? key === data.level : key === "read" && !radio.disabled;
+            }
+            go.textContent = "Continue to Xero sign-in";
+          };
+        } else if (data.level === "full") {
+          add(pending, "p", "To reduce permissions, disconnect in Xero Connected Apps and ask your operator to reset this connection.");
+        }
         client.value = email.value = "";
       } else if (data.state === "confirm") {
         setup.hidden = true;
-        status.textContent = "Connect " + data.organisation + " to this Gateway? Cancel stops setup here. To undo Xero consent, disconnect this dedicated app in Connected Apps for that organisation.";
+        status.textContent = "Connect " + data.organisation + " with " + levels[data.level] + " on this Gateway? Cancel stops setup here. To undo Xero consent, disconnect this dedicated app in Connected Apps for that organisation.";
         const accept = add(pending, "button", "Connect this organisation", "af-primary");
         const cancel = add(pending, "button", "Cancel");
         for (const [button, choice] of [[accept, "confirm"], [cancel, "cancel"]]) {
@@ -127,7 +164,16 @@ function mount(container, { host }) {
         }
         timer = setTimeout(() => request("status"), 2500);
       } else {
-        setup.hidden = data.reason === "service";
+        if (data.state === "empty") {
+          upgrading = identity.hidden = guide.hidden = client.disabled = email.disabled = false;
+          notice.hidden = true;
+          for (const [key, radio] of Object.entries(choices)) {
+            radio.disabled = false;
+            radio.checked = key === "basic";
+          }
+          go.textContent = "Connect to Xero";
+        }
+        setup.hidden = data.state !== "empty";
         status.textContent = data.state === "empty" ? "Ready to set up" : errors[data.reason] || errors.failed;
       }
     } catch {
@@ -138,8 +184,13 @@ function mount(container, { host }) {
   }
   form.onsubmit = (event) => {
     event.preventDefault();
-    void request("start", { client: client.value.trim(), email: email.value.trim(), redirect: callback,
-      reports: reports.checked === true, attachments: attachments.checked === true });
+    const level = Object.keys(choices).find(key => choices[key].checked && !choices[key].disabled);
+    if (!level) {
+      status.textContent = "Select an access level before continuing.";
+      return;
+    }
+    if (upgrading) void request("upgrade", { redirect: callback, level });
+    else void request("start", { client: client.value.trim(), email: email.value.trim(), redirect: callback, level });
   };
   refresh.onclick = () => request("check");
   if (location.protocol === "https:") void request("check");
