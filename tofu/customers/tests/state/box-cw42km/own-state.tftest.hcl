@@ -72,6 +72,7 @@ run "only_the_three_customer_services_join_build_ssh" {
   command = plan
   assert {
     condition = (
+      length(local.staff_stage) == 0 &&
       keys(output.gateways) == ["cw42km"] &&
       output.gateways["cw42km"].host == "prod-gw-cw42km-01" &&
       module.team_cloud["cw42km"].plan == "vx1-m-2c-16g-120s" &&
