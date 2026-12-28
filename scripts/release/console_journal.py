@@ -1,0 +1,145 @@
+"""Private, in-process Console journal for the shared dispatch_fence.Authority.
+
+Only the authority service owns the database and callbacks. Never load this
+module, its verifier or the independent observer from a release candidate.
+"""
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+import re
+import time
+
+
+TARGET = "console-production"
+OPERATION = "console-artifacts-v1"
+
+
+def require(ok):
+    if not ok:
+        raise ValueError("Console journal refused")
+
+
+def encoded(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def reservation(order):
+    """Bind the request before the shared authority allocates generation and pause."""
+    fields = asdict(order)
+    del fields["generation"], fields["pause_id"]
+    return hashlib.sha256(encoded([TARGET, OPERATION, fields])).hexdigest()
+
+
+def install(authority):
+    """One-time, offline provisioning only. Never initialize on a delivery attempt."""
+    with authority.transaction() as (db, _):
+        require(db.execute("SELECT 1 FROM targets WHERE target=?", (TARGET,)).fetchone())
+        require(not db.execute("SELECT 1 FROM attempts WHERE released IS NULL OR target=?",
+                               (TARGET,)).fetchone())
+        db.execute("""CREATE TABLE console_orders(
+            generation INTEGER PRIMARY KEY, pause TEXT NOT NULL, scope TEXT UNIQUE NOT NULL,
+            deploy TEXT UNIQUE NOT NULL, run INTEGER UNIQUE NOT NULL, plan TEXT UNIQUE NOT NULL,
+            body BLOB NOT NULL, permit TEXT UNIQUE, started INTEGER, result TEXT, verified TEXT)""")
+        db.execute("""CREATE TABLE console_reads(
+            generation INTEGER NOT NULL, outcome TEXT NOT NULL, proof TEXT NOT NULL)""")
+        # Even the generic release path must carry the exact latest verified
+        # observation, signed by the authority's independent retirement auditor.
+        db.execute("""CREATE TRIGGER console_release BEFORE UPDATE OF released ON attempts
+            WHEN OLD.target='console-production' AND OLD.released IS NULL AND NEW.released IS NOT NULL
+              AND EXISTS (SELECT 1 FROM console_orders WHERE generation=OLD.generation AND started IS NOT NULL)
+            BEGIN
+              SELECT CASE WHEN NOT EXISTS (
+                SELECT 1 FROM console_reads WHERE rowid=(
+                  SELECT max(rowid) FROM console_reads WHERE generation=OLD.generation)
+                AND outcome='verified' AND proof=json_extract(CAST(NEW.evidence AS TEXT),'$.completion')
+              ) THEN RAISE(ABORT, 'Console observation required') END;
+              UPDATE console_orders SET verified=json_extract(CAST(NEW.evidence AS TEXT),'$.completion')
+                WHERE generation=OLD.generation;
+            END""")
+
+
+@dataclass(frozen=True)
+class Admission:
+    """Result of the installed Staff verifier, never serialized job input."""
+    scope: str
+    fence: str
+    state: str
+    receipt: str
+    issued: int
+    expires: int
+
+
+class Journal:
+    def __init__(self, authority, attempt, verify_start, auditor, *, lease=None):
+        require(attempt.target == TARGET)
+        self.authority, self.attempt = authority, attempt
+        self.lease = lease
+        self.verify_start, self.auditor = verify_start, auditor
+
+    def _match(self, db, pause, key):
+        a = self.attempt
+        require(key.generation == a.generation and key.pause_id == pause
+                and self.authority.matches(db, pause, a))
+
+    def _live(self):
+        # Lease.check opens a second write transaction. _match already checks
+        # persistent ownership in the caller's BEGIN IMMEDIATE transaction.
+        require(self.lease is not None and self.lease.attempt is self.attempt
+                and self.lease.open is True and time.monotonic() < self.lease.until
+                and time.time() < self.attempt.deadline)
+
+    def prepare_once(self, order):
+        with self.authority.transaction() as (db, pause):
+            self._match(db, pause, order)
+            self._live()
+            require(reservation(order) == self.attempt.scope)
+            return db.execute("""INSERT INTO console_orders(generation,pause,scope,deploy,run,plan,body)
+                VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""", (order.generation, pause, order.scope,
+                order.deploy, order.run, order.plan, encoded(asdict(order)))).rowcount == 1
+
+    def consume_and_start(self, order, key):
+        """One transaction. The local verifier checks fresh Staff, state and runner evidence."""
+        with self.authority.transaction() as (db, pause):
+            self._match(db, pause, key)
+            require(order.scope == key.scope and reservation(order) == self.attempt.scope)
+            args = (key.generation, pause, key.scope, encoded(asdict(order)))
+            condition = "generation=? AND pause=? AND scope=? AND body=? AND started IS NULL"
+            if not db.execute("SELECT 1 FROM console_orders WHERE " + condition, args).fetchone():
+                return False
+            self._live()
+            grant = self.verify_start(order, self.attempt)
+            self._live()
+            now = time.time()
+            require(isinstance(grant, Admission) and grant.scope == key.scope
+                    and grant.fence == self.attempt.identity and grant.state == order.state
+                    and re.fullmatch("[a-f0-9]{64}", grant.receipt)
+                    and type(grant.issued) is type(grant.expires) is int
+                    and grant.issued <= now < grant.expires <= self.attempt.deadline
+                    and grant.issued >= self.attempt.deadline - 1800)
+            return db.execute("UPDATE console_orders SET permit=?,started=? WHERE " + condition,
+                              (grant.receipt, int(now), *args)).rowcount == 1
+
+    def _started(self, db, pause, key):
+        self._match(db, pause, key)
+        return db.execute("""SELECT 1 FROM console_orders WHERE generation=? AND pause=? AND scope=?
+            AND started IS NOT NULL AND verified IS NULL""", (key.generation, pause, key.scope)).fetchone() == (1,)
+
+    def started(self, key):
+        with self.authority.transaction() as (db, pause):
+            return self._started(db, pause, key)
+
+    def record_exit(self, key, result):
+        with self.authority.transaction() as (db, pause):
+            require(self._started(db, pause, key) and result in ("applied", "uncertain"))
+            return db.execute("""UPDATE console_orders SET result=? WHERE generation=? AND result IS NULL
+                AND NOT EXISTS(SELECT 1 FROM console_reads WHERE generation=?)""",
+                (result, key.generation, key.generation)).rowcount == 1
+
+    def observe(self, key, outcome, proof):
+        with self.authority.transaction() as (db, pause):
+            require(self._started(db, pause, key) and outcome in ("verified", "held")
+                    and re.fullmatch("[a-f0-9]{64}", proof))
+            db.execute("INSERT INTO console_reads VALUES (?,?,?)", (key.generation, outcome, proof))
+        if outcome == "held":
+            return True
+        return self.authority.release(self.attempt, proof, self.auditor)
