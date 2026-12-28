@@ -1459,6 +1459,17 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         rows = [start, end, dict(state, event="start", at="2026-12-28T13:32:16Z"),
                 dict(state, event="end", at="2026-12-28T13:32:45Z", result="inspection-incomplete", exit=1)]
         direct.reef_prior_state(rows)
+        restored = dict(operation="reef-preserve", journal="reef-2779-preserve", target=direct.TARGET,
+                        job="trial", source="145047a217ed965b2cd845513f21281d16cfbd27")
+        complete = rows + [dict(restored, event="start"), dict(restored, event="end", exit=0, result="done")]
+        direct.reef_preserved(complete)
+        for bad in (complete[:-1], complete + [end], complete[:-1] + [dict(complete[-1], exit=1)],
+                    complete[:-1] + [dict(complete[-1], job="other")]):
+            with self.assertRaises(ValueError):
+                direct.reef_preserved(bad)
+        self.assertEqual(direct.parse_request(["reef-final", "a" * 40, "reef-2779-final"])[0], "a" * 40)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-final", "a" * 40, "reef-2779-copy"])
         for bad in (rows[:-1], rows + [end], rows[:-1] + [dict(rows[-1], exit=0)]):
             with self.assertRaises(ValueError):
                 direct.reef_prior_state(bad)
@@ -2044,6 +2055,28 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             event = dict(target=direct.TARGET, operation="reef-" + op, job=op,
                          journal="reef-2779-" + op, source=sha)
             entries.extend([dict(event, event="start"), dict(event, event="end", result="done", exit=0)])
+        old = list(entries)
+        entries[-2:] = [dict(entries[-2], source="9753ac31161926a2ec59a899c9333bf413004c0e",
+                             at="2026-12-28T12:03:46Z")]
+        recovery = [{} for _ in range(6)]
+        final = dict(operation="reef-final", journal="reef-2779-final", job="new", target=direct.TARGET, source=sha)
+        with mock.patch.object(direct, "reef_rental_rows", return_value=recovery), mock.patch.object(
+                direct, "reef_preserved"):
+            self.assertTrue(direct.reef_preview(entries, handoff))
+            recovery.append(dict(final, event="start"))
+            self.assertFalse(direct.reef_preview(entries, handoff))
+            with self.assertRaises(ValueError):
+                record("review")
+            recovery.append(dict(final, event="end", exit=0, result="done"))
+            for field in ("job", "source", "operation", "target", "journal"):
+                with mock.patch.dict(recovery[-1], {field: "different"}), self.assertRaises(ValueError):
+                    record("review")
+            record("review")
+            record("start")
+            record("end")
+            with self.assertRaises(ValueError):
+                record("review")
+        entries[:] = old
         self.assertFalse(direct.reef_preview(entries, handoff))
         with mock.patch.dict(entries[-1], dict(exit=1)), self.assertRaises(ValueError):
             record("review")

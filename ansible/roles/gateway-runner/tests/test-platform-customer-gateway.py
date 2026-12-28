@@ -2708,6 +2708,10 @@ class ReefBuild(unittest.TestCase):
                 for i, slot in enumerate(("old", "new"), 1)}
         with mock.patch.object(pcg, "bounded_exchange") as read, mock.patch("builtins.print") as log:
             read.side_effect = [(0, b"ok\n"), (0, b"ok\n")]
+            self.assertEqual(pcg.reef_preserve_online(pair, {}, Path(ROOT), check=True), 0)
+            self.assertTrue(all(call.args[0][-1].endswith(" check") for call in read.call_args_list))
+            read.reset_mock()
+            read.side_effect = [(0, b"ok\n"), (0, b"ok\n")]
             self.assertEqual(pcg.reef_preserve_online(pair, {}, Path(ROOT)), 0)
             for call, slot in zip(read.call_args_list, ("new", "old")):
                 args = call.args[0]

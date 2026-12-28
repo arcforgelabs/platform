@@ -219,6 +219,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("stage-restore", digest, "stage-2835-restore"),
                           ("reef-preserve", digest, "reef-2779-preserve"),
                           ("reef-inspect", digest, "reef-2779-state"),
+                          ("reef-final", digest, "reef-2779-final"),
                           ("reef-copy", digest, "reef-2779-copy"),
                           ("reef-prepare", digest, "reef-2779-prepare"),
                           ("roboforge-recovery", digest, "roboforge-drill-a7d43421", r"[0-9a-f]{64}"),
