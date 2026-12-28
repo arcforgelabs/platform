@@ -2204,6 +2204,181 @@ details()
 """
 
 
+# Fixed service-user program, supplied only by the installed, attended Reef operation.
+REEF_ONLINE = r"""
+import ctypes, hashlib, json, os, runpy, shutil, stat, subprocess, sys, tempfile
+from pathlib import Path
+
+home = Path("/home/openclaw")
+live = home / ".openclaw"
+work = Path("/srv/openclaw-worktrees")
+saved = home / ".arcforge-reef-2779-before-restore"
+runtime = "/run/user/" + str(os.getuid())
+namespace = "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
+trial = "archive-da6ab1ff-055c-4697-942a-32566cda8bae"
+phase = "identity"
+
+def require(ok):
+    if not ok:
+        raise ValueError("unverified")
+
+def missing(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    return False
+
+def idle():
+    result = subprocess.run(["/usr/bin/systemctl", "--user", "show", "openclaw-gateway.service",
+                             "--property=LoadState,ActiveState,UnitFileState,MainPID"],
+                            stdout=subprocess.PIPE, text=True, timeout=10)
+    fields = dict(row.split("=", 1) for row in result.stdout.splitlines() if "=" in row)
+    require(fields.get("LoadState") == "not-found" and fields.get("ActiveState") == "inactive"
+            and fields.get("MainPID") == "0" and not fields.get("UnitFileState"))
+    require(missing(home / ".config/systemd/user/openclaw-gateway.service"))
+
+def running():
+    subprocess.run(["/usr/bin/systemctl", "--user", "is-active", "--quiet", "openclaw-gateway.service"],
+                   check=True, timeout=10)
+
+def preserve():
+    global phase
+    phase = "service"
+    idle()
+    phase = "worktrees"
+    require(not any(work.iterdir()))
+    phase = "folder"
+    before = live.lstat()
+    require(stat.S_ISDIR(before.st_mode) and before.st_uid == os.getuid()
+            and before.st_dev == home.stat().st_dev and any(live.iterdir()) and missing(saved))
+    phase = "markers"
+    for name in (".arcforge-unarchive.json", "openclaw.json", "agents", "knowledge", "workspace",
+                 ".arcforge-" + namespace + "-worktrees.tar"):
+        require(missing(live / name))
+    phase = "move"
+    # Linux RENAME_NOREPLACE retains the entire tree, even if a competing path appears.
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    require(rename(-100, os.fsencode(live), -100, os.fsencode(saved), 1) == 0)
+    phase = "sync"
+    fd = os.open(home, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    require(os.path.samestat(before, saved.lstat()) and missing(live))
+    idle()
+
+def trial_backup():
+    global phase
+    phase = "service"
+    running()
+    phase = "checker"
+    checker = Path("/usr/local/bin/openclaw-restore-test")
+    info = checker.lstat()
+    require(info.st_uid == 0 and stat.S_ISREG(info.st_mode) and not info.st_mode & 0o022
+            and hashlib.sha256(checker.read_bytes()).hexdigest() == sys.argv[2])
+    tool = runpy.run_path(str(checker))
+    phase = "capacity"
+    require(shutil.disk_usage(home).free > 0)
+    phase = "worktrees"
+    tool["check_archive_worktree_mount"](writable=True)
+    tool["check_worktree_root"]()
+    names = tool["worktree_names"](work)
+    if names:
+        tool["worktree_fingerprint"](work, names)
+    phase = "upload"
+    data = tool["run"](["backup", "create", "--to", "offsite", "--namespace", trial, "--verify", "--json"],
+                       timeout=3600)
+    phase = "format"
+    created = json.loads(data)
+    location = created["location"]
+    require(created["verified"] is True and location["namespace"] == trial and location["name"] == "offsite"
+            and type(location["storedBytes"]) is int and location["storedBytes"] > 0
+            and tool["POINT"].fullmatch(location["key"]))
+    phase = "capacity"
+    require(shutil.disk_usage(home).free > location["storedBytes"])
+    phase = "download"
+    with tempfile.TemporaryDirectory(prefix=".openclaw-inspect-", dir=home) as scratch:
+        tool["fetch_point"](trial, location["key"], tool["CLI"], scratch)
+        phase = "manifest"
+        sources = []
+        root, _, outside = tool["state_asset"](scratch, sources)
+        require(not outside and sources == [str(live)])
+        root = tool["restored_path"](Path(scratch), Path(root).relative_to(scratch), directory=True)
+        phase = "knowledge"
+        assets = []
+        require(tool["knowledge_stores"](root, live, assets) > 0)
+        phase = "history"
+        config = json.loads(tool["restored_path"](root, Path("openclaw.json")).read_text())
+        tool["lossless_history"](root, live, config, assets)
+        phase = "sqlite"
+        tool["fingerprint"](root, assets, allow_links=False, durable_only=True)
+        phase = "payload"
+        tool["fingerprint"](root, [root], durable_only=True, workspaces=tool["workspace_paths"](live))
+        phase = "verify"
+        tool["inspect_archive"](scratch, portable=True)
+    phase = "service"
+    running()
+
+def main():
+    global phase
+    require(os.getuid() != 0 and Path.home() == home and home.resolve() == home and home.stat().st_uid == os.getuid())
+    os.chdir(home)
+    os.environ.update(XDG_RUNTIME_DIR=runtime, DBUS_SESSION_BUS_ADDRESS="unix:path=" + runtime + "/bus")
+    phase = "mount"
+    kind, options = subprocess.check_output(
+        ["/usr/bin/findmnt", "-rn", "-M", str(work), "-o", "FSTYPE,OPTIONS"], text=True, timeout=10).split()
+    require(kind == "btrfs" and "rw" in options.split(",") and not work.is_symlink() and os.access(work, os.W_OK))
+    phase = "markers"
+    require(missing(Path("/var/lib/arcforge-archive-worktrees.json")))
+    for suffix in (".pending.json", ".json", ".worktrees.tar"):
+        require(missing(home / ".arcforge" / (namespace + suffix)))
+    if sys.argv[1] == "02":
+        preserve()
+    elif sys.argv[1] == "01":
+        trial_backup()
+    else:
+        raise ValueError("wrong host")
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        print(phase)
+        sys.exit(1)
+    print("ok")
+"""
+
+
+def reef_preserve_online(pair, run_env, dest):
+    import hashlib
+    import shlex
+    digest = hashlib.sha256((dest / "ansible/roles/openclaw-gateway/files/restore-test.py").read_bytes()).hexdigest()
+    print("Reef pair ok", flush=True)
+    for slot, suffix, host, action in (("new", "02", "cw42km-02-build.arcforge.space", "preserve"),
+                                       ("old", "01", "cw42km-ssh.arcforge.space", "backup")):
+        expected = pair[slot]["server_id"]
+        if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", expected):
+            return 1
+        command = ('test "$(/usr/bin/hostnamectl --static)" = prod-gw-cw42km-' + suffix +
+                   ' && test "$(/usr/bin/cloud-init query instance_id)" = ' + expected +
+                   " && " + shlex.join(["/usr/bin/sudo", "-n", "-H", "-u", "openclaw", "/usr/bin/python3",
+                                       "-I", "-B", "-", suffix, digest]))
+        args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no",
+                "-T", "-i", DEPLOY_KEY, "arcforge@" + host, command]
+        code, output = bounded_exchange(args, run_env, timeout=7800 if slot == "old" else 90,
+                                        input_data=REEF_ONLINE.encode())
+        if code != 0 or output != b"ok\n":
+            reason = output.strip() if re.fullmatch(
+                rb"(identity|mount|service|markers|folder|move|sync|checker|capacity|worktrees|knowledge|"
+                rb"history|sqlite|payload|upload|format|download|manifest|verify)\n", output) else b"transport"
+            print("Reef", action, reason.decode("ascii") if reason != b"ok" else "unknown", flush=True)
+            return 1
+        print("Reef", action, "ok", flush=True)
+    return 0
+
+
 def reef_inspect_hosts(pair, run_env):
     import shlex
     success = True
@@ -2275,7 +2450,7 @@ def reef_prepare_inputs(built, binding, run_env, rs, *, mint=True):
 
 
 def main(argv: list[str]) -> int:
-    if (len(argv) == 3 and argv[:2] in (["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"])
+    if (len(argv) == 3 and argv[:2] in (["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"], ["reef-preserve", "cw42km"])
             and re.fullmatch("[0-9a-f]{40}", argv[2]) and os.geteuid() == 0
             and "SUDO_USER" not in os.environ and "SUDO_UID" not in os.environ):
         return run_gateway(*argv)
@@ -2440,7 +2615,9 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                and re.fullmatch("[0-9a-f]{40}", sha) and diagnostics is None)
     inspect_reef = (mode == "reef-inspect" and client == "cw42km" and not (maintenance or team or point or data)
                     and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
-    if prepare or inspect_reef:
+    preserve = (mode == "reef-preserve" and client == "cw42km" and not (maintenance or team or point or data)
+                and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
+    if prepare or inspect_reef or preserve:
         modes = (*modes, mode)
     archive_job = mode in ARCHIVE_MODES
     transferring = archive_job and point.partition(":")[0] == "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
@@ -2530,7 +2707,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     or mode not in READ_MODES and
                     (not archive_job or held_namespace != point.partition(":")[0])):
                 raise ValueError("the box is held for its confirmed archive operation")
-        if mode in READ_MODES or diagnostics is not None or inspect_reef:
+        if mode in READ_MODES or diagnostics is not None or inspect_reef or preserve:
             # Read-only runs share the box lock, so each gets its own checkout, removed at the end.
             dest = tempfile.mkdtemp(prefix=f"{sha}.read-", dir=target_work)
             made.append((dest, False))
@@ -2773,7 +2950,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
                 monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
-            if prepare or transferring or inspect_reef:
+            if prepare or transferring or inspect_reef or preserve:
                 if (repo != "arcforgelabs/platform" or approved.selected() != sha or args[2] != sha
                         or account != client or login != "arcforge" or job is None):
                     raise ValueError("unverified Reef source")
@@ -2787,24 +2964,31 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                                      ("reef-prepare", "reef-2779-prepare"))
                 if inspect_reef:
                     operation, record = "reef-inspect", "reef-2779-state"
+                if preserve:
+                    operation, record = "reef-preserve", "reef-2779-preserve"
                 if context.invocation(parent, launcher) != [operation, sha, record]:
                     raise ValueError("missing Reef approval owner")
                 direct = rs.load("reef_owner", launcher)
-                ledger = direct.REEF_INSPECT_ACCOUNT if inspect_reef else direct.REEF_STAGE_ACCOUNT
+                ledger = direct.REEF_INSPECT_ACCOUNT if inspect_reef or preserve else direct.REEF_STAGE_ACCOUNT
                 owner = direct.JournalOwner(rs, direct.trusted_file, ledger)
                 entries = owner.journal_owner().journal_entries(owner.account, strict=True)
                 active = entries.pop()
                 if (active["event"] != "start" or active["operation"] != operation or active["source"] != sha
                         or active["journal"] != record or active["target"] != direct.TARGET):
                     raise ValueError("missing Reef approval receipt")
-                if inspect_reef:
+                if inspect_reef or preserve:
                     from pathlib import Path
                     pair = direct.interrupted_reef(direct.reef_rental_rows())
-                    direct.reef_prior_inspection(entries)
+                    if preserve:
+                        direct.reef_prior_state(entries)
+                    else:
+                        direct.reef_prior_inspection(entries)
                     if direct.reef_copy_files(Path(target_work)) != {"hold": "absent", "receipt": "absent"}:
                         raise ValueError("Reef archive evidence changed")
                     run_env = ssh_env(outputs, env)
                     reef_prepare_inputs(built, pair, run_env, rs, mint=False)
+                    if preserve:
+                        return reef_preserve_online(pair, run_env, Path(dest))
                     return reef_inspect_hosts(pair, run_env)
                 binding = direct.prepared_reef(entries) if transferring else direct.reef_binding(entries)
                 if built.get("server_id") != binding["old"]["server_id"]:

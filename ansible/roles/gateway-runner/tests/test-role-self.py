@@ -1455,6 +1455,16 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         start = dict(prior, event="start", at="2026-12-28T13:03:23Z")
         end = dict(prior, event="end", at="2026-12-28T13:03:50Z", exit=1, result="inspection-incomplete")
         direct.reef_prior_inspection([start, end])
+        state = dict(prior, journal="reef-2779-state", job="two", source="bd8a2a7129585129986ffbce0fee3a7ee6627f37")
+        rows = [start, end, dict(state, event="start", at="2026-12-28T13:32:16Z"),
+                dict(state, event="end", at="2026-12-28T13:32:45Z", result="inspection-incomplete", exit=1)]
+        direct.reef_prior_state(rows)
+        for bad in (rows[:-1], rows + [end], rows[:-1] + [dict(rows[-1], exit=0)]):
+            with self.assertRaises(ValueError):
+                direct.reef_prior_state(bad)
+        self.assertEqual(direct.parse_request(["reef-preserve", "a" * 40, "reef-2779-preserve"])[0], "a" * 40)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-preserve", "a" * 40, journal])
         for rows in ([], [start], [start, end, start], [start, dict(end, job="other")],
                      [start, dict(end, exit=0)], [dict(start, source="other"), end]):
             with self.assertRaises(ValueError):

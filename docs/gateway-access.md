@@ -146,6 +146,29 @@ labels only. It does not prove an offsite backup, repair, resume, supersede the 
 or grant permission to replay any job. Hold on any unverified result. Reconcile both writers,
 the original receipt and active routing before proposing a separate recovery operation.
 
+### Preserve Reef staging and verify an online backup
+
+Samuel approved preserving the unexpected app folder on 02. This separate phase keeps
+01 online and does not supersede the failed copy or authorize a switch. Read the exact
+`reef-2779-state` incomplete receipt ending 13:32:45 UTC on 28 December 2026 and check
+`reef-2779-copy` for the single recorded start with no hold or receipt. Require the
+installed source and both identity pins. Use the attended Staff approval for
+`sudo -n /usr/local/sbin/platform-role-direct reef-preserve FULL_SHA reef-2779-preserve`.
+Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-preserve`.
+
+The job checks for a missing 02 unit, empty work disk and no known customer markers.
+It renames the app home to the sibling `.arcforge-reef-2779-before-restore` with
+no replacement, syncs the parent and checks the original inode. Leave the folder there
+even on later failure. A reversal requires new review, the same inactive 02 identity
+and absent live home, with the same no-replacement operation in reverse.
+
+On 01 the service account writes a trial offsite backup under a distinct namespace,
+downloads it into temporary storage and checks portability, Knowledge and history.
+It tests worktree serialization separately. The trial is not a stopped snapshot or a
+source for cutover. Require all three success labels and the completed receipt.
+After a partial result retain both hosts, check the fixed stage label, and reconcile
+before another operation. Never replay a started job. No change to 01 boot policy.
+
 ### Transfer Reef once
 
 Install this version only after both disks and hosts have been checked
