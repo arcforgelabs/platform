@@ -1,0 +1,46 @@
+name: Verify Console delivery proof
+on:
+  workflow_dispatch:
+    inputs:
+      scope_sha256:
+        description: SHA-256 of the independently reviewed Console order
+        required: true
+        type: string
+
+      order_expires_at:
+        description: Approved order deadline in Unix seconds
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  authorize:
+    if: >-
+      github.repository == 'arcforgelabs/platform' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      vars.CONSOLE_DELIVERY_ACCESS == 'enabled' &&
+      vars.CONSOLE_DELIVERY_SCOPE != '' &&
+      vars.CONSOLE_DELIVERY_SCOPE == inputs.scope_sha256
+    environment: production-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ vars.CONSOLE_DELIVERY_TAILSCALE_CLIENT_ID }}
+          audience: ${{ vars.CONSOLE_DELIVERY_TAILSCALE_AUDIENCE }}
+          tags: tag:console-delivery-2059
+      - name: Check this job's single OpenBao proof
+        env:
+          DEADLINE: ${{ inputs.order_expires_at }}
+          ORDER: ${{ inputs.scope_sha256 }}
+          EXPECTED_ORDER: ${{ vars.CONSOLE_DELIVERY_SCOPE }}
+        run: python3 -I -B scripts/release/console_proof.py

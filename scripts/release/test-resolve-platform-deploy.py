@@ -318,6 +318,8 @@ class ReleaseCutTests(unittest.TestCase):
 def load_tests(loader, tests, pattern):
     route = runpy.run_path(str(Path(__file__).with_name("test-console-route.py")))
     tests.addTests(loader.loadTestsFromTestCase(route["ConsoleTests"]))
+    proof = runpy.run_path(str(Path(__file__).with_name("test-console-proof.py")))
+    tests.addTests(loader.loadTestsFromTestCase(proof["ProofTests"]))
     return tests
 
 

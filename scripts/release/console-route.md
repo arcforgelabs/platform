@@ -148,3 +148,39 @@ reservation cannot erase the link. Restore stays blocked pending repair.
 No automated retry, credential reuse, rollback of state or live enrollment
 is provided. If the baseline cannot pass the checks, keep the hold for
 independent investigation. Install this schema only at first provisioning.
+
+## Check the protected delivery job
+
+The manual [Console proof job](../../.github/workflows/console-delivery.yml)
+reads one record. It has no apply step. Keep `CONSOLE_DELIVERY_ACCESS` off
+and `CONSOLE_DELIVERY_SCOPE` absent until an independently admitted service
+can reserve and consume the exact order once. A green job alone never
+authorizes a write. A skipped job supplies no evidence.
+
+Require the production-release environment and GitHub-hosted Ubuntu on main.
+Before dispatch, the independent service must check the confirmation, private
+order, deadline, job exclusivity, network path and remaining shared budget.
+Bind the dedicated federated Tailscale client and audience to this repository,
+workflow, environment, event and main branch. Restrict it to the temporary
+`tag:console-delivery-2059` and OpenBao TCP 8200. The environment supplies
+`CONSOLE_DELIVERY_TAILSCALE_CLIENT_ID` and `CONSOLE_DELIVERY_TAILSCALE_AUDIENCE`.
+
+Only the reviewed order digest and its Unix deadline are dispatch inputs.
+Check the sole authorize job, actual run, first attempt, source and inputs
+while waiting for review. The OpenBao owner must independently verify the
+dedicated JWT mount, audience `arcforge-console-delivery-2059`, immutable
+repository and owner IDs, exact workflow and commit, run and GitHub-hosted
+claims. Require a service token limited to one use and at most 60 seconds,
+no inherited grants, no default policy and no renewal authority. Permit
+only the first proof version on the one run path. Require create-only
+publication, retention of only that version and independent inventory checks.
+
+Check the printed digest against the independently created five-field
+record and fresh challenge before expiry. Bind the exact authenticated job
+and result to the private service's atomic admission. A second login must
+never open another permit. Keep the native Staff approval separate. On any
+failure or uncertain result, stop and reconcile the original job. Retire
+access even on cancellation. Disable both repository settings, withdraw the
+role and outstanding credentials, verify denial, retire the proof, client,
+device and network rule, then independently verify cleanup. No state key,
+provider credential, private plan or raw OpenBao response belongs in GitHub.
