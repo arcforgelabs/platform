@@ -2302,6 +2302,36 @@ archive_plan_gate() {
     "$LIBEXEC/platform-order-runner" archive-plan approve "$workspace" "$planfile" "$source" "$nonce" <"$tmp/archive-plan.json"
     return
   fi
+  if [ "$action" = reef-build-reject ]; then
+    # Keep the archive boundary independent. Bind it to the same guarded
+    # file, then independently rule out every delete, including replacements.
+    [ "$workspace" = box-cw42km ] && [ "$planfile" = "$tmp/tfplan" ] &&
+      [[ "$source" =~ ^[0-9a-f]{64}$ ]] && [ "$(sha256sum <"$planfile")" = "$source  -" ] || return 1
+    python3 -I - "$tmp" "$nonce" <<'PYTHON'
+import json, sys
+from pathlib import Path
+try:
+    folder, view = Path(sys.argv[1]), sys.argv[2]
+    if view == "json":
+        rows = json.loads((folder / "reef.json").read_bytes())["resource_changes"]
+        actions = [r["change"]["actions"] for r in rows]
+        if actions.count(["create"]) != 10 or any(a not in (["no-op"], ["read"], ["create"]) for a in actions):
+            sys.exit(1)
+    elif view == "events":
+        with (folder / "reef-events").open() as stream:
+            events = list(map(json.loads, stream))
+        counts = [e["changes"] for e in events if e["type"] == "change_summary"]
+        actions = [e["change"]["action"] for e in events if e["type"] == "planned_change"]
+        if (counts != [dict(operation="plan", add=10, change=0, remove=0, forget=0, **{"import": 0})]
+                or actions.count("create") != 10 or any(a not in ("create", "read") for a in actions)):
+            sys.exit(1)
+    else:
+        sys.exit(1)
+except Exception:
+    sys.exit(1)
+PYTHON
+    return
+  fi
   tofu show -json "$planfile" >"$tmp/archive-plan.json" || die "cannot read the customer plan"
   affected="$(
     python3 -I -c '
@@ -3471,11 +3501,13 @@ except Exception as error:
 reef_build_readback() {
   local phase="$1" plan="$2" events="$3"
   if tofu show -json -plan="$plan" >"$tmp/reef.json" 2>"$tmp/reef-show.log"; then
+    reef_view_kind=json
     reef_stage_check "$phase" <"$tmp/reef.json"
     return
   fi
   # A failed renderer is distinct from a rejected plan. Never retry a
   # rejected JSON check through a different view. Keep both views private.
+  reef_view_kind=events
   echo "Reef JSON renderer failed. Checking native events and encrypted plan display." >&2
   trusted "$LIBEXEC/platform-reef-plan-check" || return 1
   tofu show -no-color -plan="$plan" >"$tmp/reef.display" 2>"$tmp/reef-show.log" ||
@@ -3701,7 +3733,7 @@ json.dump({"alloy_hosts": sorted(hosts)}, sys.stdout)
 PY
     target+=("-var-file=$tmp/hosts.tfvars.json")
   fi
-  local console_digest= console_exit=0 reef_digest= reef_exit=0
+  local console_digest= console_exit=0 reef_digest= reef_exit=0 reef_view_kind=
   if [ "$name" = clawrouter-staging ]; then
     # Do not print live refresh IDs. Show the saved plan before any write prompt.
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 ||
@@ -3737,9 +3769,11 @@ PY
       fi
       die "Reef staging plan unavailable"
     }
-    reef_build_readback before "$tmp/tfplan" "$tmp/reef-events" || die "Reef staging refused"
     reef_digest="$(sha256sum <"$tmp/tfplan")"
     reef_digest="${reef_digest%% *}"
+    reef_build_readback before "$tmp/tfplan" "$tmp/reef-events" || die "Reef staging refused"
+    archive_plan_gate reef-build-reject "$tmp/tfplan" "$reef_digest" "$reef_view_kind" ||
+      die "Reef archive check failed. Verify the saved file and absence of deletes."
     reef_stage_record review "$sha" "$reef_digest" 0 || die "Reef journal unavailable or requires reconciliation"
     echo "reef-2779-stage $sha: 10 additions, 0 changes, 0 deletions. No customer route changes."
     echo "prod-gw-cw42km-02 in syd, vx1-g-2c-8g-120s, firewall, 40 GB high_perf disk."
@@ -3763,7 +3797,7 @@ PY
   else
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
   fi
-  if [ "$name" = customers ]; then
+  if [ "$name" = customers ] && [ -z "$reef_digest" ]; then
     archive_plan_gate reject "$tmp/tfplan" || die "use the verified Platform Archive request"
   fi
   if [ "$check" = check_leak_guard_plan ]; then

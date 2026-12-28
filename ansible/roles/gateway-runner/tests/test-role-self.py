@@ -887,6 +887,36 @@ class RoleSelfTests(unittest.TestCase):
         listing = b"  # cloudflare_workers_kv.claws will be updated in-place\nPlan: 0 to add, 1 to change, 0 to destroy.\n"
         self.assertIn("resources=cloudflare_workers_kv.claws", direct.console_plan_tail(listing))
 
+    def test_reef_archive_gate_reads_only_checked_evidence(self):
+        tofu = (Path(HERE).parent / "files/platform-tofu").read_text()
+        gate = tofu[tofu.index("archive_plan_gate() {"):].split("\n}\n", 1)[0] + "\n}\n"
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "tfplan").write_bytes(b"fixture")
+            digest = hashlib.sha256(b"fixture").hexdigest()
+            def run(view, key=digest):
+                command = gate + """
+tmp="$1"; workspace=box-cw42km
+tofu() { exit 97; }
+archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
+"""
+                return subprocess.run(["bash", "-ec", command, "_", directory, key, view],
+                                      capture_output=True, check=False).returncode
+            adds = [{"change": {"actions": ["create"]}}] * 10
+            events = [dict(type="planned_change", change=dict(action="create"))] * 10
+            events.append(dict(type="change_summary", changes={"operation": "plan", "add": 10, "change": 0,
+                                                              "remove": 0, "import": 0, "forget": 0}))
+            for deletion in (False, True):
+                if deletion:
+                    adds.append(dict(change=dict(actions=["delete", "create"])))
+                    events.insert(0, dict(type="planned_change", change=dict(action="delete")))
+                (folder / "reef.json").write_text(json.dumps(dict(resource_changes=adds)))
+                (folder / "reef-events").write_text("\n".join(map(json.dumps, events)))
+                for view in ("events", "json"):
+                    self.assertEqual(run(view), int(deletion))
+                    self.assertNotEqual(run(view, "0" * 64), 0)
+            self.assertNotEqual(run("other"), 0)
+
     def test_reef_refresh_known_collection_masks(self):
         direct = rs.load("reef_masks", os.path.join(HERE, "..", "files", "platform-role-direct"))
         old = dict(id="same", kvm="old", tags=["customer", "env:prod"], block_devices=[], features=[{"a": 1}])
