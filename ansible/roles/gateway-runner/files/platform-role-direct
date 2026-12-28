@@ -629,7 +629,45 @@ def reef_known(mask, value):
     return False
 
 
-def reef_refresh(row, staged):
+REEF_BUILD_TUNNEL = 'cloudflare_zero_trust_tunnel_cloudflared.reef_move["cw42km"]'
+REEF_CONNECTION_FIELDS = {"client_id", "client_version", "colo_name", "id", "opened_at", "origin_ip", "uuid"}
+
+
+def reef_connections(rows, ip):
+    """Computed connection observations must come from the verified 02 address."""
+    if not isinstance(rows, list) or not rows or not ip or not ipaddress.IPv4Address(ip).is_global:
+        reef_stop("tunnel")
+    seen = set()
+    for row in rows:
+        if (not isinstance(row, dict) or row.keys() - REEF_CONNECTION_FIELDS or row.get("origin_ip") != ip
+                or any(value is not None and not isinstance(value, str) for value in row.values())
+                or not row.get("id") or row["id"] in seen):
+            reef_stop("tunnel")
+        seen.add(row["id"])
+
+
+def reef_connection_display(lines, ip):
+    rows, row = [], None
+    for line in lines:
+        item = line.strip()
+        if item == "]" and row is None:
+            reef_connections(rows, ip)
+            print("Reef build connections verified against 02:", len(rows), file=sys.stderr)
+            return
+        if item == "+ {" and row is None:
+            row = {}
+        elif item in ("},", "}") and row is not None:
+            rows.append(row)
+            row = None
+        else:
+            field = re.fullmatch(r"\+ ([a-z_]+)\s+= (.+)", item)
+            if not field or row is None or field[1] not in REEF_CONNECTION_FIELDS or field[1] in row:
+                reef_stop("tunnel")
+            row[field[1]] = json.loads(field[2])
+    reef_stop("tunnel")
+
+
+def reef_refresh(row, staged, replacement_ip=None):
     # Computed-only provider observations can change between reads. Never
     # exempt identity, attachment, routing, access or billable configuration.
     source = 'module.team_cloud["cw42km"].'
@@ -653,6 +691,11 @@ def reef_refresh(row, staged):
             or not reef_known(change.get("after_unknown", {}), change.get("after"))):
         return False
     before, after = change["before"], change["after"]
+    if staged and addr == REEF_BUILD_TUNNEL and before.get("connections") != after.get("connections"):
+        if before.get("connections") not in (None, []):
+            return False
+        reef_connections(after["connections"], replacement_ip)
+        allowed[addr] = tunnel | {"connections"}
     return (bool(before.get("id")) and before.get("id") == after.get("id")
             and {k: v for k, v in before.items() if k not in allowed[addr]}
             == {k: v for k, v in after.items() if k not in allowed[addr]})
@@ -783,7 +826,11 @@ def reef_stage_plan(plan, *, empty=False, original=None):
     if plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes"):
         reef_stop("unknown")
     for row in plan.get("resource_drift", []):
-        if not reef_refresh(row, empty):
+        ip = None
+        if empty and row.get("address") == REEF_BUILD_TUNNEL:
+            ip = next((r["change"]["after"].get("main_ip") for r in plan.get("resource_changes", [])
+                       if r["address"] == 'vultr_instance.reef_move["cw42km"]'), None)
+        if not reef_refresh(row, empty, ip):
             # Only print reviewed field names. No IDs, addresses or provider values.
             change = row.get("change", {})
             before, after = change.get("before") or {}, change.get("after") or {}
@@ -1363,7 +1410,7 @@ def reef_reconcile(journals, sha, digest, pair):
     journals.journal_append(REEF_STAGE_ACCOUNT, close, durable=True)
 
 
-def reef_computed(display, equivalent=None):
+def reef_computed(display, equivalent=None, replacement_ip=None):
     """Identify the exact fields from a separate refresh-only display. Never apply it."""
     allowed = {
         'vultr_instance.reef_move["cw42km"]': {"kvm"},
@@ -1385,7 +1432,8 @@ def reef_computed(display, equivalent=None):
             if item and item[1] in labels:
                 print("Reef refresh field:", item[1], file=sys.stderr)
     seen, current = {}, None
-    for line in display.splitlines():
+    lines = iter(display.splitlines())
+    for line in lines:
         if line.startswith("  # "):
             title = re.fullmatch(r"  # (\S+) has changed", line)
             if not title or current or title[1] in seen or title[1] not in allowed:
@@ -1402,7 +1450,11 @@ def reef_computed(display, equivalent=None):
                 print("Reef unexpected display structure:", "outside" if not current else current.split(".")[0],
                       "indent", len(line) - len(line.lstrip()), file=sys.stderr)
                 reef_stop("refresh")
-            if field[1] not in allowed[current]:
+            if current == REEF_BUILD_TUNNEL and field[1] == "connections":
+                if field[2] != "[" or line.lstrip().startswith("-"):
+                    reef_stop("tunnel")
+                reef_connection_display(lines, replacement_ip)
+            elif field[1] not in allowed[current]:
                 key = field[1]
                 expected = (equivalent or {}).get(key)
                 if (current != 'vultr_block_storage.reef_move["cw42km"]'

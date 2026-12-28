@@ -15,6 +15,12 @@ class Opener:
  def __init__(self,response):self.response=response
  def open(self,*args,**kw):return self.response
 class PublicInputs(unittest.TestCase):
+ def test_both_public_archives_must_verify(self):
+  lock={k+'_archive_'+field:k+field for k in ['core','go'] for field in ['url','sha256']}
+  with patch.object(c,'download_verified',side_effect=lambda url,sha:(url,sha)):
+   self.assertEqual(c.archives(lock),(('coreurl','coresha256'),('gourl','gosha256')))
+  with patch.object(c,'download_verified',side_effect=c.Refused('mismatch')):
+   with self.assertRaises(c.Refused):c.archives(lock)
  def test_exact_verified_download(self):
   data=b'public synthetic';self.assertEqual(c.download_verified('https://github.com/a',c.digest(data),Opener(Response(data))),data)
  def test_core_safe_links_and_escape_refusal(self):

@@ -1211,6 +1211,33 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                     approval.finish.assert_called_once_with(0)
                 self.assertEqual([call.args[0][1] for call in invoke.call_args_list], expected)
 
+    def test_reef_connections_only_on_verified_replacement(self):
+        direct = rs.load("reef_connections", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        addr = direct.REEF_BUILD_TUNNEL
+        ip = "8.8.8.8"
+        display = ('  # ' + addr + ' has changed\n  ~ resource "cloudflare_zero_trust_tunnel_cloudflared" "reef_move" {\n'
+                   '      ~ connections = [\n          + {\n              + id = "one"\n'
+                   '              + origin_ip = "8.8.8.8"\n          },\n        ]\n'
+                   '      ~ status = "inactive" -> "healthy"\n    }')
+        output = io.StringIO()
+        with mock.patch("sys.stderr", output):
+            self.assertEqual(direct.reef_computed(display, replacement_ip=ip), {addr})
+        self.assertNotIn(ip, output.getvalue())
+        for changed in (display.replace(ip, "8.8.4.4"), display.replace("origin_ip", "other"),
+                        display.replace("status", "config_src"), display.replace("+ {", "- {"),
+                        display.replace("        ]", ""), display.replace("id =", "origin_ip =")):
+            with self.assertRaises(ValueError):
+                direct.reef_computed(changed, replacement_ip=ip)
+        before = dict(id="t", connections=[])
+        after = dict(id="t", connections=[dict(id="one", origin_ip=ip)])
+        row = dict(mode="managed", address=addr, change=dict(actions=["update"], before=before, after=after))
+        self.assertTrue(direct.reef_refresh(row, True, ip))
+        self.assertFalse(direct.reef_refresh(row, False, ip))
+        with mock.patch.dict(after, name="different"):
+            self.assertFalse(direct.reef_refresh(row, True, ip))
+        with self.assertRaises(ValueError):
+            direct.reef_refresh(row, True, "8.8.4.4")
+
     def test_reef_reconciliation_only_closes_the_one_failed_postcheck(self):
         direct = rs.load("reef_reconcile", os.path.join(HERE, "..", "files", "platform-role-direct"))
         journal = rs.load("reef_log", os.path.join(HERE, "..", "files", "platform-operator-command"))

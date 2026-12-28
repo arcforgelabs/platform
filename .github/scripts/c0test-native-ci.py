@@ -2,6 +2,7 @@
 """GitHub Actions only: online public preparation, then two seccomp builds.
 No credentials, providers, backends, deployment, publication or shared cache.
 """
+import concurrent.futures,time
 import argparse,hashlib,io,json,os,pathlib,re,subprocess,sys,tarfile,urllib.parse,urllib.request,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 COMPONENT=ROOT/'scripts/c0test-native'
@@ -67,24 +68,35 @@ def overlay(source):
   require(not (source/part).exists(),'source path collision');shutil.copytree(COMPONENT/part,source/part)
  for name in ['internal/plans/planfile/c0test_wire.go','internal/states/statefile/c0test_bounds.go','internal/states/statefile/c0test_checks.go','internal/states/statefile/c0test_checks_test.go']:
   require(not (source/name).exists(),'source file collision');shutil.copyfile(COMPONENT/name,source/name)
+def archives(lock):
+ # Fetch the two public pins together. Neither is unpacked until both pass.
+ with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+  futures=[pool.submit(download_verified,lock[name+'_archive_url'],lock[name+'_archive_sha256']) for name in ('core','go')]
+  return tuple(f.result() for f in futures)
+
 def public_module_request(sums):
  # Download only concrete module versions with BOTH existing upstream hashes.
  # No go.mod directives may choose an unpinned version or network VCS fallback.
  selected={}
+ metadata={line.split()[0]+" "+line.split()[1] for line in sums.splitlines() if len(line.split())==3}
  for line in sums.splitlines():
   parts=line.split();require(len(parts)==3,'invalid go.sum');path,version,value=parts
   require(value.startswith('h1:'),'unsupported module sum')
   if version.endswith('/go.mod'):continue
   require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._~!/+\-]*',path) and re.fullmatch(r'v[0-9][A-Za-z0-9.+\-]*',version),'module identity refused')
-  require(any(x.startswith(path+' '+version+'/go.mod h1:') for x in sums.splitlines()),'module metadata not pinned')
+  require(path+' '+version+'/go.mod' in metadata,'module metadata not pinned')
   selected[path,version]={'Path':path,'Version':version}
  require(0<len(selected)<=1000,'module count refused');return list(selected.values())
 def run(command,cwd,env,log,timeout=2400):
+ start=time.monotonic()
  try:
   with log.open('wb') as stream:subprocess.run(command,cwd=cwd,env=env,stdout=stream,stderr=subprocess.STDOUT,check=True,timeout=timeout)
  except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
   # Public/synthetic output only, bounded tail for an actionable CI failure.
   print(log.read_text(errors='replace')[-32768:],file=sys.stderr);raise
+
+ finally:
+  print(f'{log.stem} elapsed {time.monotonic()-start:.1f}s',flush=True)
 
 def verify_unit_proof(log,count):
  text=log.read_text();require('Ran '+str(count)+' tests' in text and '\nOK\n' in text and 'skipped' not in text.lower(),'source/artifact unit proof missing or skipped')
@@ -131,12 +143,13 @@ def main():
   print(json.dumps(hashes,sort_keys=True))
   return
  require(not args.work.exists(),'CI scratch must be new');args.work.mkdir(mode=0o700);work=args.work.resolve()
- verify_source(COMPONENT);lock=json.loads((COMPONENT/'source-lock.json').read_bytes());core=download_verified(lock['core_archive_url'],lock['core_archive_sha256']);tool=download_verified(lock['go_archive_url'],lock['go_archive_sha256'])
+ verify_source(COMPONENT);lock=json.loads((COMPONENT/'source-lock.json').read_bytes());core,tool=archives(lock)
  cp=work/'core.tgz';gp=work/'go.zip';cp.write_bytes(core);gp.write_bytes(tool)
  prep=work/'online-preparation';prep.mkdir();source=unpack_core(core,prep);go_root=unpack_go(tool,prep/'toolchain',lock['go_archive_prefix']);require(digest((go_root/'bin/go').read_bytes())==lock['go_binary_sha256'],'Go executable pin mismatch')
  for name,key in [('go.mod','go_mod_sha256'),('go.sum','go_sum_sha256')]:require(digest((source/name).read_bytes())==lock[key],'Core metadata pin mismatch')
  sums=(source/'go.sum').read_text();overlay(source);modules=work/'public-modules';modules.mkdir();env=clean_env(prep,go_root,modules,True)
- env.update(GOMAXPROCS=str(min(8,len(os.sched_getaffinity(0)))),GOGC='100',GOMEMLIMIT='1500MiB')
+ # Overlap network waits for pinned modules. The offline compiler keeps its CPU limit.
+ env.update(GOMAXPROCS='8',GOGC='100',GOMEMLIMIT='1500MiB')
  request=prep/'modules.json';request.write_text(json.dumps(public_module_request(sums)))
  # Explicit versions avoid executing module-selected toolchains and direct VCS.
  requests=json.loads(request.read_text())

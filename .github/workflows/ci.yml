@@ -25,6 +25,12 @@ on:
     - main
     - release/*
   workflow_dispatch:
+    inputs:
+      hybrid_slots:
+        description: Connected workstation slots reserved by the launcher (leave at 0 for normal CI)
+        type: number
+        default: 0
+        required: false
 permissions:
   contents: read
 # A newer push to a pull request cancels its run in progress. A push to main
@@ -1086,6 +1092,17 @@ jobs:
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' ||
+          (github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+           github.repository == 'arcforgelabs/platform' && github.ref == 'refs/heads/main' &&
+           github.ref_protected && github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda' &&
+           (vars.PLATFORM_CI_RUNNER == 'off' || vars.PLATFORM_CI_RUNNER == '') &&
+           (vars.PLATFORM_CI_BOX == 'off' || vars.PLATFORM_CI_BOX == '') &&
+           contains(fromJSON('[1,2,3,4]'), inputs.hybrid_slots) &&
+           ((matrix.part == 'plans' && inputs.hybrid_slots >= 1) ||
+            (matrix.part == 'reset' && inputs.hybrid_slots >= 2) ||
+            (matrix.part == 'contracts' && inputs.hybrid_slots >= 3) ||
+            (matrix.part == 'snapshots' && inputs.hybrid_slots == 4))) &&
+          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
           (vars.PLATFORM_CI_RUNNER == 'local' && vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
