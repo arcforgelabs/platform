@@ -366,6 +366,24 @@ The admitted identity and physical YubiKey gates remain mandatory.
 Use `sudo -n <command>` so that a command off the list fails at once instead
 of waiting at a prompt.
 
+## Close the temporary #2059 sender
+
+Keep both original journal receipts before switching the gateway role. The
+full role removes the sender launch and follow-up rules and both fixed links.
+Keep the private journals and immutable historical releases.
+
+Only for the two missing starts, Samuel can approve one read from the pinned
+workstation with a fresh Staff sign-in after checking the active release.
+
+`sudo -n /usr/local/sbin/platform-role-direct inspect-2059 FULL_SHA inspect-2059`
+
+Read `sudo -n /usr/local/sbin/platform-role-direct status inspect-2059`
+and keep the results before withdrawing this inspection rule in the next
+full role. Each result covers current systemd unit, unit file, transient path
+and control group absence on hosts 1 and 4. Neither original process identity
+nor prior activity can be inferred. Hold missing results and retire the
+inspection rule even on failure. Never repeat the launch.
+
 ## Manual deployment cuts
 
 Merge is source publication, not a deployment trigger (Platform #960).

@@ -211,6 +211,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile|console-d1-004[123](?:-reconcile)?", digest, journal),
                           ("reef-support-apply|reef-support-approval-check", digest, journal, r"[0-9a-f]{64}"),
                           ("reef-copy", digest, "reef-2779-copy"),
+                          ("inspect-2059", digest, "inspect-2059"),
                           ("reef-prepare", digest, "reef-2779-prepare"),
                           ("roboforge-recovery", digest, "roboforge-drill-a7d43421", r"[0-9a-f]{64}"),
                           ("recover", digest, journal, journal))
