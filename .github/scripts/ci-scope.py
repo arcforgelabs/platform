@@ -573,10 +573,57 @@ def affected_roles(diff, scopes):
     return needed
 
 
-def role_matrix(selected, reuse, keys, needed=None):
+UI_PARTS = ("worker-1", "worker-2", "worker-3", "browser", "build")
+CUSTOMER_PARTS = ("setup", "profiles", "config", "settings", "internal", "sandbox", "beta", "octopool")
+CUSTOMER_TESTS = {
+    "setup": ("recommended-setup.sh", "memory-scope.py"),
+    "profiles": ("merge-secrets.py", "team-profile.py", "meeting-capture.py", "desktop.py",
+                 "google-ipv4.py", "deploy-lane.py", "hubspot.py", "bitwarden.py", "restore-test.py"),
+    "config": ("config-candidate.py", "team-layout.py", "staff-role-provisioning.py"),
+    "settings": ("box-settings.py", "plugin-drift.py"),
+    "internal": ("internal-profile.py", "audit-repair.py", "box-profile.py", "default-model.py", "first-setup.py"),
+    "sandbox": ("sandbox-choice.py", "box-stats.py", "memory-scope.py", "short-jobs.py",
+                "audit-repair.py", "users-only.py"),
+    "beta": ("beta-config.sh",),
+    "octopool": ("octopool-check.sh",),
+}
+
+
+def matrix_parts(lane, globs, diff, all_parts):
+    """Only audited leaf inputs may narrow a matrix. Include both sides of moves."""
+    if not diff or WORKFLOW in diff:
+        return all_parts
+    patterns = [regex(g) for g in globs]
+    needed = set()
+    for path in diff:
+        if not any(p.match(path) for p in patterns):
+            continue
+        if lane == "checks-ui" and (
+                (path.startswith("ui/src/styles/") and path.endswith(".css")) or
+                (path.startswith(("ui/src/features/", "ui/src/components/")) and path.endswith(".tsx"))):
+            # The worker imports shared JSON assets. Never narrow those or shared .ts files.
+            needed.update(("browser", "build"))
+        elif lane == "checks-customers-recommended-setup":
+            # Only deploy-lane, team-profile and team-layout consume the
+            # infrastructure sources. This does not filter the OpenTofu jobs.
+            if path.startswith(("tofu/customers/", "tofu/modules/", "tofu/bootstrap/",
+                                "tofu/maintenance-gateway/", "scripts/customers/")):
+                needed.update(("profiles", "config"))
+                continue
+            parts = {part for part, tests in CUSTOMER_TESTS.items() for test in tests
+                     if path == "ansible/roles/openclaw-gateway/tests/test-" + test}
+            if not parts:
+                return all_parts
+            needed.update(parts)
+        else:
+            return all_parts
+    return tuple(p for p in all_parts if p in needed) or all_parts
+
+
+def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHELF_PARTS):
     parts = [p for p in BASE_PARTS if needed is None or p in needed]
     if "roles-tool-shelf" in selected:
-        parts.extend(SHELF_PARTS)
+        parts.extend(shelf_parts)
     if "roles-openbao" in selected:
         parts.extend(BAO_PARTS)
     elif needed and "openbao-runner" in needed:
@@ -586,6 +633,15 @@ def role_matrix(selected, reuse, keys, needed=None):
     if reuse and runner in ("ubuntu-latest", "blacksmith-2vcpu-ubuntu-2604", "boat"):
         try:
             passed, reason = job_passes(parts, keys, runner, role_api)
+            # A busy main can contain multiple merges since its last green push.
+            # Bound the extra API work. Never cross runs on a retry or PR.
+            if os.environ["EVENT"] == "push" and os.environ["GITHUB_RUN_ATTEMPT"] == "1":
+                for sha in [s for s in commits if s != os.environ["HEAD"]][:2]:
+                    missing = [p for p in parts if p not in passed]
+                    if not missing:
+                        break
+                    prior, _ = job_passes(missing, keys, runner, role_api, merge_sha=sha)
+                    passed.update(prior)
         except Exception:
             passed, reason = {}, "lookup-failed"
     for part in parts:
@@ -661,13 +717,32 @@ def main():
         keys = role_keys(scopes, files or tracked(), whole_tree=selector_edit)
         allow = reuse_on and (not every or selector_edit)
         needed = affected_roles(None if every else diff, scopes)
-        pending = role_matrix(selected, allow, keys, needed) if selected & ROLE_LANES else []
+        shelf_parts = SHELF_PARTS
+        if not every and WORKFLOW not in diff and "roles-tool-shelf" in selected:
+            shelf = [regex(g) for g in scopes["roles-tool-shelf"]]
+            touched = {f for f in diff if any(p.match(f) for p in shelf)}
+            # The two installation suites generate their own synthetic tools.
+            # ShelfList reads the real files. Give it a separate receipt so it
+            # cannot certify any of the three full shards on a later push.
+            if touched and all(f in GATEWAY_INPUTS for f in touched):
+                if all("/tests/" in f for f in touched):
+                    selected.remove("roles-tool-shelf")
+                else:
+                    shelf_parts = ("tool-shelf-list",)
+                    keys["tool-shelf-list"] = keys["tool-shelf-1"]
+        pending = role_matrix(selected, allow, keys, needed, shas if event == "push" else (),
+                              shelf_parts) if selected & ROLE_LANES else []
         if pending:
             selected.add("checks-roles")
         else:
             selected -= ROLE_LANES
         print("role_keys=" + json.dumps(keys, separators=(",", ":")))
         print("role_parts=" + json.dumps(pending, separators=(",", ":")))
+    for key, lane, full in (("ui", "checks-ui", UI_PARTS),
+                            ("customer", "checks-customers-recommended-setup", CUSTOMER_PARTS)):
+        subset = matrix_parts(lane, scopes.get(lane, []), None if every else diff, full)
+        print(key + "_parts=" + json.dumps(subset, separators=(",", ":")))
+        print(key + "_full=" + str(subset == full).lower())
     for lane in scopes:
         print(f"{lane.replace('-', '_')}={'true' if lane in selected else 'false'}")
     # platform/ci-gate fails when one of these jobs is skipped: a broken

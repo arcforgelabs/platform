@@ -94,6 +94,10 @@ jobs:
       check_shard: ${{ steps.scope.outputs.check_shard }}
       security_fast: ${{ steps.scope.outputs.security_fast }}
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
+      ui_parts: ${{ steps.scope.outputs.ui_parts }}
+      ui_full: ${{ steps.scope.outputs.ui_full }}
+      customer_parts: ${{ steps.scope.outputs.customer_parts }}
+      customer_full: ${{ steps.scope.outputs.customer_full }}
       role_parts: ${{ steps.scope.outputs.role_parts }}
       role_keys: ${{ steps.scope.outputs.role_keys }}
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
@@ -1350,8 +1354,11 @@ jobs:
         python3 -I scripts/gateway/test-replacement-build-owner.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-job-context.py
         python3 -I ansible/roles/gateway-runner/tests/test-privileged-candidate-holds.py
+    - name: Check real tool sources and callers on implementation-only edits
+      if: matrix.part == 'tool-shelf-list'
+      run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py ShelfList
     - name: Get the previous reviewed checkout for the offline shelf upgrade test
-      if: startsWith(matrix.part, 'tool-shelf-')
+      if: startsWith(matrix.part, 'tool-shelf-') && matrix.part != 'tool-shelf-list'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: aba85749b4943efe44e22c89d4331be5f578fefd
@@ -1363,7 +1370,7 @@ jobs:
     - name: Each role run fills its own tool shelf before it moves current
       # Root, because the shelf tasks make root-owned files; only in a temporary folder.
       # Each runner takes a disjoint slice of every unittest class.
-      if: startsWith(matrix.part, 'tool-shelf-')
+      if: startsWith(matrix.part, 'tool-shelf-') && matrix.part != 'tool-shelf-list'
       env:
         SHELF_PART: ${{ matrix.part }}
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 "SHELF_PART=$SHELF_PART" python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
@@ -1593,9 +1600,11 @@ jobs:
         version="$(apt-cache policy "$package" | awk '/Candidate:/ {print $2}')"
         digest="$(apt-cache show "$package=$version" | awk '/^SHA256:/ {print $2; exit}')"
         [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-        echo "package=$package" >> "$GITHUB_OUTPUT"
-        echo "digest=$digest" >> "$GITHUB_OUTPUT"
-        echo "version=$version" >> "$GITHUB_OUTPUT"
+        {
+          echo "package=$package"
+          echo "digest=$digest"
+          echo "version=$version"
+        } >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: matrix.part == 'snapshots'
       id: promtool-cache
@@ -1647,7 +1656,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [worker-1, worker-2, worker-3, browser, build]
+        part: ${{ fromJSON(needs.preflight.outputs.ui_parts) }}
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
@@ -1944,7 +1953,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [setup, profiles, config, settings, internal, sandbox, beta, octopool]
+        part: ${{ fromJSON(needs.preflight.outputs.customer_parts) }}
     runs-on: >-
       ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
           github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
@@ -2336,13 +2345,13 @@ jobs:
     # on every runner: those lanes run in parts, and only the one result of all
     # its parts says the lane passed.
     needs: [preflight, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (needs.preflight.outputs.blacksmith == 'true' || needs.checks-ui.result == 'success' || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || needs.checks-customers-recommended-setup.result == 'success') }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success') || (needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
     runs-on: ${{ github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') || 'ubuntu-slim' }}
     timeout-minutes: 5
     steps:
     - name: Marker file
       run: ': > "$RUNNER_TEMP/lane-pass"'
-    - if: needs.checks-ui.result == 'success'
+    - if: needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
@@ -2357,7 +2366,7 @@ jobs:
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-ui-sign-in-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui-sign-in'] }}
-    - if: needs.checks-customers-recommended-setup.result == 'success'
+    - if: needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
@@ -2446,7 +2455,7 @@ jobs:
     - checks-workstation
     - pr-failure-report
     if: ${{ always() }}
-    runs-on: ${{ github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
+    runs-on: ${{ github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2404') || 'ubuntu-slim' }}
     timeout-minutes: 5
     steps:
     - name: Report PR failure classification

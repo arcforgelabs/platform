@@ -471,7 +471,10 @@ class RealWorkflow(unittest.TestCase):
             (["scripts/pr-lib/github.mjs"], ["contracts"]),
             (["scripts/support-lab/lab"], []),
             ([role + "files/platform-role-direct", role + "tests/test-role-self.py"],
-             base[:5] + shelf),
+             base[:5] + ["tool-shelf-list"]),
+            ([role + "files/platform-role-direct", role + "tasks/shelf.yml"], base + shelf),
+            ([role + "tests/test-role-self.py"], base[:5]),
+            ([role + "tests/test-tool-shelf.py"], base + shelf),
             ([role + "templates/sudoers-operators.j2"], base + shelf),
             (["scripts/install-ansible"], base + shelf),
             (["scripts/openbao/test-raft-check.py"], base + shelf + bao),
@@ -491,6 +494,43 @@ class RealWorkflow(unittest.TestCase):
                 self.assertEqual("checks-roles" in jobs, bool(expected))
                 if paths == ["scripts/support-lab/lab"]:
                     self.assertIn("checks-extensions", jobs)
+
+    def test_matrix_leaf_inputs_and_marker_safety(self):
+        _, jobs, scopes, _ = s.split_workflow(self.text)
+        env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
+        customer = "ansible/roles/openclaw-gateway/tests/test-"
+        css = "ui/src/styles/theme.css"
+        ui = ["worker-1", "worker-2", "worker-3", "browser", "build"]
+        setup = ["setup", "profiles", "config", "settings", "internal", "sandbox", "beta", "octopool"]
+        for paths, key, expected, full in [
+            (["ui/src/features/claws/index.tsx"], "ui", ["browser", "build"], ui),
+            (["ui/src/components/mascots.json"], "ui", ui, ui),
+            (["tofu/customers/main.tf"], "customer", ["profiles", "config"], setup),
+            (["tofu/customers/main.tf", "ansible/roles/openclaw-gateway/defaults/main.yml"],
+             "customer", setup, setup),
+            ([css], "ui", ["browser", "build"], ui),
+            ([css, "ui/worker/access.ts"], "ui", ui, ui),
+            ([customer + "memory-scope.py"], "customer", ["setup", "sandbox"], setup),
+            ([customer + "audit-repair.py", customer + "hubspot.py"], "customer",
+             ["profiles", "internal", "sandbox"], setup),
+            ([customer + "new.py"], "customer", setup, setup),
+            ([customer + "team-layout.py", "versions.yaml"], "customer", setup, setup),
+            ([css, ".github/scripts/ci-scope.py"], "ui", ui, ui),
+            (None, "customer", setup, setup),
+        ]:
+            with self.subTest(paths=paths), mock.patch.dict(os.environ, env), \
+                    mock.patch.object(s, "changed", return_value=paths), \
+                    mock.patch.object(s, "tracked", return_value=[]), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                s.main()
+                outputs = dict(line.split("=", 1) for line in out.getvalue().splitlines())
+                self.assertEqual(json.loads(outputs[key + "_parts"]), expected)
+                self.assertEqual(outputs[key + "_full"], str(expected == full).lower())
+                lane = "checks-ui" if key == "ui" else "checks-customers-recommended-setup"
+                self.assertIn(lane, json.loads(outputs["selected_jobs"]))
+                self.assertIn("fromJSON(needs.preflight.outputs." + key + "_parts)", jobs[lane])
+                guard = f"- if: needs.{lane}.result == 'success' && needs.preflight.outputs.{key}_full == 'true'"
+                self.assertIn(guard, jobs["lane-pass-markers"])
 
     def gate_needs(self):
         job = self.text.split("\n  ci-gate:\n", 1)[1].split("\n    if:", 1)[0]
@@ -643,6 +683,21 @@ class RoleParts(unittest.TestCase):
     def pending(self, reuse=True):
         with mock.patch.object(s, "role_api", self.api.__getitem__), contextlib.redirect_stderr(io.StringIO()):
             return s.role_matrix({"checks-roles", "roles-tool-shelf"}, reuse, self.keys)
+
+    def test_push_can_use_an_earlier_green_merge_only_for_exact_inputs(self):
+        newest = "c" * 40
+        os.environ["HEAD"] = newest
+        self.api[f"commits/{newest}/pulls"] = []
+        self.keys["reset"] = "2" * 40
+        with mock.patch.object(s, "role_api", self.api.__getitem__), contextlib.redirect_stderr(io.StringIO()):
+            def pending():
+                return s.role_matrix({"checks-roles"}, True, self.keys, commits=[newest, self.merge])
+            self.assertEqual(pending(), ["reset"])
+            self.run["conclusion"] = "failure"
+            self.assertEqual(pending(), list(s.BASE_PARTS))
+            self.run["conclusion"] = "success"
+            os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+            self.assertEqual(pending(), list(s.BASE_PARTS))
 
     def test_boat_roles_reuse_only_matching_boat_passes(self):
         os.environ["ROLE_RUNNER"] = "boat"

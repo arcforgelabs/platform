@@ -73,8 +73,9 @@ jobs:
     concurrency:
       group: ${{ format('security-review-resolve-{0}', github.run_id) }}
       cancel-in-progress: false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 85
+    # Keep backlog reconciliation and the privileged review on full runners.
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'ubuntu-24.04' || 'ubuntu-slim' }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 85 || 15 }}
     outputs:
       matrix: ${{ steps.event.outputs.matrix }}
       has-prs: ${{ steps.event.outputs.has-prs }}
