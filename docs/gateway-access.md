@@ -135,8 +135,12 @@ Do not replay a mint or accept a changed host key.
 For #2779 only, read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-copy`.
 Require the single start at 12:03:46 UTC on 28 December 2026 and both gateway files absent.
 Keep the source online. With the reviewed full role active and a separate attended Staff approval,
-run `sudo -n /usr/local/sbin/platform-role-direct reef-inspect FULL_SHA reef-2779-inspect`.
-Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-inspect`.
+first read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-inspect`.
+Require the original incomplete inspection ending 13:03:50 UTC. Do not repeat that job.
+Run `sudo -n /usr/local/sbin/platform-role-direct reef-inspect FULL_SHA reef-2779-state`.
+Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-state`. This separate
+read distinguishes service and directory states, including fixed marker presence only.
+An agents directory alone cannot prove customer history. No file contents are inspected.
 The check expects 01 serving with writable storage and 02 inactive and empty. It reports fixed
 labels only. It does not prove an offsite backup, repair, resume, supersede the original journal,
 or grant permission to replay any job. Hold on any unverified result. Reconcile both writers,
