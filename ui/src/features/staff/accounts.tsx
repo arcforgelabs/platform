@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { Building2, ChevronRight, Search, X } from 'lucide-react'
+import { useCreateOrganisation } from '@/lib/create-organisation'
 import { useAccounts } from '@/lib/accounts-api'
 import { type Me, sendJson, useMe, WRITE_OUTCOME_UNKNOWN } from '@/lib/api'
 import {
@@ -154,29 +155,7 @@ export function AccountSearch() {
 export function CreateEmptyAccount() {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
-  const create = useMutation({
-    mutationFn: async (accountName: string) => {
-      const result = await sendJson<{
-        id: string
-        name: string
-        pending: boolean
-      }>('POST', '/api/accounts', { name: accountName }).catch(
-        (error: unknown) => {
-          if (error instanceof TypeError) throw new Error(WRITE_OUTCOME_UNKNOWN)
-          throw error
-        }
-      )
-      if (
-        typeof result?.id !== 'string' ||
-        !result.id ||
-        typeof result.name !== 'string' ||
-        !result.name ||
-        result.pending !== true
-      )
-        throw new Error(WRITE_OUTCOME_UNKNOWN)
-      return result
-    },
-  })
+  const create = useCreateOrganisation()
   const outcomeUnknown = create.error?.message === WRITE_OUTCOME_UNKNOWN
 
   if (create.data)

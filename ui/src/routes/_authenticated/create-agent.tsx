@@ -11,6 +11,7 @@ import { Personality } from '@/features/customize/template-browser'
 import { AgentsPage } from '@/features/gateways/pilot'
 import { BuyBox, PlanArt } from '@/features/onboarding/buy-box'
 import { CloudAgent } from '@/features/onboarding/cloud-agent'
+import { FirstOrganisation } from '@/features/onboarding/first-organisation'
 import { HostOrder } from '@/features/onboarding/host-order'
 import { LocalGateway } from '@/features/onboarding/local-gateway'
 import { NewAgent, type Identity } from '@/features/onboarding/new-agent'
@@ -18,7 +19,14 @@ import { readPurchaseSelection } from '@/features/onboarding/purchase-intent'
 import { TemplateContext } from '@/features/onboarding/template-draft'
 
 export const Route = createFileRoute('/_authenticated/create-agent')({
-  validateSearch: (search: Record<string, unknown>): { account?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>
+  ): { account?: string; invitation?: string } => ({
+    invitation:
+      typeof search.invitation === 'string' &&
+      /^c[0-9a-hjkmnp-tv-z]{5}$/.test(search.invitation)
+        ? search.invitation
+        : undefined,
     account: typeof search.account === 'string' ? search.account : undefined,
   }),
   component: function CreateAgent() {
@@ -29,6 +37,14 @@ export const Route = createFileRoute('/_authenticated/create-agent')({
 function AgentSetup() {
   const { data: accounts, isError } = useAccounts()
   const { active, requested } = useOrganisation()
+  const { invitation, account } = Route.useSearch()
+  if (
+    invitation &&
+    account === invitation &&
+    accounts &&
+    active?.role !== 'owner'
+  )
+    return <FirstOrganisation invitation={invitation} />
   const message = isError
     ? 'Account unavailable.'
     : !accounts
@@ -43,6 +59,9 @@ function AgentSetup() {
         <p role='status'>{message}</p>
       </>
     )
+  // A previous first purchase still needs its original request and name.
+  if (!active && !readPurchaseSelection(undefined)?.sku)
+    return <FirstOrganisation />
   return <Setup key={active?.id} account={active?.id} name={active?.name} />
 }
 function Setup({ account, name }: { account?: string; name?: string }) {

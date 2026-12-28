@@ -1,1 +1,0 @@
-import{g as _}from"./index-D_ugoSCF.js";var $=_;export{$ as component};
