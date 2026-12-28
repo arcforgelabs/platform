@@ -157,3 +157,11 @@ Proposed acceptance checks. Private Staff remains until every dependency has a t
 - **Final exit** — Check every dependency → Observe issuer traffic → Expire old access → Verify alternate recovery → Seek separate retirement approval
 
 <!-- replica:end -->
+
+## Review context
+
+This snapshot follows the 28 December 2026 migration record. Linode switched to Workspace and Cloudflare Access. The OpenBao directory pilot has no attached grants in the phase-one record. The target views are proposals.
+
+- [Key verification observations](https://github.com/arcforgelabs/platform/issues/2831)
+- [OpenBao pilot](https://github.com/arcforgelabs/platform/issues/2847)
+- [Staff application design](../../../plans/staff-application-sign-in.md)
