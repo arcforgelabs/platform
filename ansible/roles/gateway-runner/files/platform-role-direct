@@ -734,19 +734,22 @@ def reef_original(initial, state, read=reef_vultr):
 
 
 def reef_pair_read(server, volume, read=reef_vultr):
+    verified = {}
     if server["id"] == volume["id"] or not server.get("main_ip") or not server.get("firewall_group_id"):
         reef_stop("identity")
     for kind, expected, fields in (
             ("instance", server, ("hostname", "plan", "main_ip", "firewall_group_id")),
             ("block", volume, ("attached_to_instance", "size_gb", "block_type"))):
         actual = read(kind, expected["id"])
+        verified[kind] = actual
         for field in ("id", "label", "region", *fields):
             if actual.get(field) != expected[field]:
                 print("Reef provider differs:", kind, field, file=sys.stderr)
                 reef_stop("identity")
+    return verified
 
 
-def reef_replacement(state, pair, read=reef_vultr):
+def reef_replacement(state, pair=None, read=reef_vultr):
     def attributes(kind):
         row, = [r for r in state["resources"] if r["mode"] == "managed" and not r.get("module")
                 and r["type"] == kind and r["name"] == "reef_move"]
@@ -756,11 +759,23 @@ def reef_replacement(state, pair, read=reef_vultr):
         return instance["attributes"]
 
     host, disk = attributes("vultr_instance"), attributes("vultr_block_storage")
-    if (host["id"] != pair["new"]["server_id"] or disk["id"] != pair["new"]["disk_id"]
-            or [host["main_ip"]] != pair["new"]["public_ips"] or disk["attached_to_instance"] != host["id"]):
+    if (any(not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", obj["id"])
+            for obj in (host, disk)) or disk["attached_to_instance"] != host["id"]
+            or host["label"] != "prod-gw-cw42km-02" or host["hostname"] != host["label"]
+            or disk["label"] != host["label"] + "-worktrees" or disk["region"] != "syd"
+            or host["region"] != "syd" or host["plan"] != "vx1-g-2c-8g-120s"
+            or disk["size_gb"] != 40 or disk["block_type"] != "high_perf"):
         reef_stop("identity")
-    reef_pair_read(host, disk, read)
-    print("Reef 02 server, firewall group and attached disk verified at Vultr.", file=sys.stderr)
+    expected = dict(server_id=host["id"], disk_id=disk["id"], public_ips=[host["main_ip"]])
+    if pair is not None and expected != pair["new"]:
+        reef_stop("identity")
+    actual = reef_pair_read(host, disk, read)
+    print("Reef 02 verified at Vultr: Sydney 8 GB, firewall group and attached 40 GB disk.", file=sys.stderr)
+    # Only redundant attachment metadata backed by both live reads can be equivalent.
+    labels = {"attached_to_instance_ip": host["main_ip"], "attached_to_instance_label": host["label"]}
+    equivalent = {key: value for key, value in labels.items()
+                  if actual["block"].get(key) == value and disk.get(key) in (None, "", value)}
+    return expected, equivalent
 
 
 def reef_stage_plan(plan, *, empty=False, original=None):
@@ -1348,7 +1363,7 @@ def reef_reconcile(journals, sha, digest, pair):
     journals.journal_append(REEF_STAGE_ACCOUNT, close, durable=True)
 
 
-def reef_computed(display):
+def reef_computed(display, equivalent=None):
     """Identify the exact fields from a separate refresh-only display. Never apply it."""
     allowed = {
         'vultr_instance.reef_move["cw42km"]': {"kvm"},
@@ -1357,6 +1372,18 @@ def reef_computed(display):
         'cloudflare_zero_trust_tunnel_cloudflared.reef_move["cw42km"]':
             {"status", "conns_active_at", "conns_inactive_at"},
     }
+    labels = set("""account_id account_tag activation_email allowed_bandwidth app_id attached_to_instance
+        attached_to_instance_ip attached_to_instance_label backups block_type bootable config config_src connections
+        conns_active_at conns_inactive_at content cost created_at date_created date_modified ddos_protection
+        default_password deleted_at description disk enable_ipv6 features firewall_group_id gateway_v4 hostname id
+        image_id internal_ip kvm label live main_ip metadata mount_id name netmask_v4 os os_id pending_charges plan
+        power_status ram region remote_config reserved_ip_id script_id server_status size_gb snapshot_id status tags
+        tun_type user_data user_scheme v6_main_ip v6_network v6_network_size vcpu_count vpc_ids""".split())
+    for line in display.splitlines():
+        if re.match(r"^\s*[+~!-]", line):
+            item = re.match(r"^\s*[+~!-]\s+([a-z_0-9]+)\s*=", line)
+            if item and item[1] in labels:
+                print("Reef refresh field:", item[1], file=sys.stderr)
     seen, current = {}, None
     for line in display.splitlines():
         if line.startswith("  # "):
@@ -1370,12 +1397,22 @@ def reef_computed(display):
         elif current and line.startswith("  ~ resource "):
             continue
         elif re.match(r"^\s*[+~!-]", line):
-            field = re.fullmatch(r"      [~+-] ([a-z_]+)\s+= (.+)", line)
-            if not current or not field or field[1] not in allowed[current]:
-                known = {"status", "main_ip", "attached_to_instance", "power_status", "server_status",
-                         "os", "tags", "features", "plan", "id", "region", "date_modified", "block_devices"}
-                print("Reef read differs at", field[1] if field and field[1] in known else "other", file=sys.stderr)
+            field = re.fullmatch(r"      [~+-] ([a-z_0-9]+)\s+= (.+)", line)
+            if not current or not field:
+                print("Reef unexpected display structure:", "outside" if not current else current.split(".")[0],
+                      "indent", len(line) - len(line.lstrip()), file=sys.stderr)
                 reef_stop("refresh")
+            if field[1] not in allowed[current]:
+                key = field[1]
+                expected = (equivalent or {}).get(key)
+                if (current != 'vultr_block_storage.reef_move["cw42km"]'
+                        or key not in {"attached_to_instance_ip", "attached_to_instance_label"}
+                        or not expected or field[2] not in {json.dumps(expected), '"" -> ' + json.dumps(expected),
+                                                            'null -> ' + json.dumps(expected)}
+                        or line.lstrip().startswith("-")):
+                    print("Reef conflict:", current.split(".")[0], key if key in labels else "unknown",
+                          "check provider against the rental before preparation", file=sys.stderr)
+                    reef_stop("refresh")
             if field[1] in seen[current] or "(known after apply)" in field[2]:
                 reef_stop("unknown")
             seen[current].add(field[1])
