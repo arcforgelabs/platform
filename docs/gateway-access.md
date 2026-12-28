@@ -88,7 +88,10 @@ This version only reconciles the #2807 rental. The attended command above
 returns before any apply. It requires an empty replacement plan, checks the
 unchanged state fingerprint and compares both server and volume pairs at
 Vultr. For native events, compare any drift with a separate refresh-only
-display of the named computed fields. Neither file can be applied. Keep
+display of the named computed fields. The disk may also report its attached
+host label or IP for the first time if the state and both live reads prove
+the same attachment and the displayed value matches. Never log values.
+Neither file can be applied. Keep
 the failed end record. Append one reconciliation close only for the exact
 original source, order and digest. On mismatch keep 01 serving and inspect
 the records. Never repeat the rental.

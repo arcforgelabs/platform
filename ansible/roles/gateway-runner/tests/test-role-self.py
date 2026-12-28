@@ -1125,6 +1125,22 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             direct.reef_view(observed, "No changes.", parsed, empty=True, computed=computed)
         with mock.patch.dict(new, firewall_group_id="group"):
             direct.reef_replacement(completed, binding, lambda kind, identity: new if kind == "instance" else disk)
+            metadata = dict(attached_to_instance_ip=new["main_ip"], attached_to_instance_label=new["label"])
+            _, verified = direct.reef_replacement(
+                completed, binding, lambda kind, identity: new if kind == "instance" else dict(disk, **metadata))
+            self.assertEqual(verified, metadata)
+            addr = 'vultr_block_storage.reef_move["cw42km"]'
+            attachment = ('  # ' + addr + ' has changed\n  ~ resource "vultr_block_storage" "reef_move" {\n'
+                          '      + attached_to_instance_ip = "8.8.8.8"\n    }')
+            self.assertEqual(direct.reef_computed(attachment, verified), {addr})
+            for text, proof in ((attachment, {}), (attachment.replace("8.8.8.8", "8.8.4.4"), verified),
+                                (attachment.replace("+ ", "- "), verified),
+                                (attachment.replace("attached_to_instance_ip", "attached_to_instance"), verified)):
+                log = io.StringIO()
+                with mock.patch("sys.stderr", log), self.assertRaises(ValueError):
+                    direct.reef_computed(text, proof)
+                self.assertNotIn("8.8.", log.getvalue())
+
             with self.assertRaises(ValueError):
                 direct.reef_replacement(completed, binding, lambda kind, identity: dict(new, main_ip="8.8.4.4"))
 
