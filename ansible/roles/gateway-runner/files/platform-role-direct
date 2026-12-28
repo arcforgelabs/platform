@@ -617,6 +617,17 @@ REEF_STAGE_ORDER = "reef-2779-stage"
 REEF_STAGE_STACK = "tofu/customers@box-cw42km"
 
 
+def reef_known(mask, value):
+    """OpenTofu keeps nested false flags even for completely known collections."""
+    if mask is False:
+        return True
+    if isinstance(mask, dict) and isinstance(value, dict):
+        return all(k in value and reef_known(v, value[k]) for k, v in mask.items())
+    if isinstance(mask, list) and isinstance(value, list):
+        return len(mask) == len(value) and all(reef_known(m, v) for m, v in zip(mask, value))
+    return False
+
+
 def reef_refresh(row, staged):
     # Computed-only provider observations can change between reads. Never
     # exempt identity, attachment, routing, access or billable configuration.
@@ -637,7 +648,8 @@ def reef_refresh(row, staged):
     addr, change = row.get("address"), row.get("change", {})
     if (addr not in allowed or row.get("mode") != "managed" or row.get("previous_address")
             or row.get("deposed") or change.get("actions") != ["update"]
-            or change.get("importing") is not None or change.get("after_unknown")):
+            or change.get("importing") is not None
+            or not reef_known(change.get("after_unknown", {}), change.get("after"))):
         return False
     before, after = change["before"], change["after"]
     return (bool(before.get("id")) and before.get("id") == after.get("id")
@@ -647,10 +659,22 @@ def reef_refresh(row, staged):
 
 def reef_stage_plan(plan, *, empty=False):
     """Permit only the reviewed staging additions. Never emit raw plan values."""
-    if (plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes")
-            or any(not reef_refresh(row, empty) for row in plan.get("resource_drift", []))
-            or any(row.get("actions") != ["no-op"] for row in plan.get("output_changes", {}).values())):
-        raise ValueError("Reef plan contains drift, deferred work or output changes")
+    if plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes"):
+        raise ValueError("Reef plan incomplete")
+    for row in plan.get("resource_drift", []):
+        if not reef_refresh(row, empty):
+            # Only print reviewed field names. No IDs, addresses or provider values.
+            change = row.get("change", {})
+            before, after = change.get("before") or {}, change.get("after") or {}
+            fields = {"status", "kvm", "pending_charges", "date_modified", "conns_active_at",
+                      "conns_inactive_at", "region", "tags", "features", "block_devices", "plan",
+                      "attached_to_instance", "power_status", "server_status", "os", "id"}
+            changed = sorted({key if key in fields else "other" for key in before.keys() | after.keys()
+                              if key not in before or key not in after or before[key] != after[key]})
+            print("Reef refresh refused. Fields:", ",".join(changed) or "metadata", file=sys.stderr)
+            raise ValueError("Reef refresh outside scope")
+    if any(row.get("actions") != ["no-op"] for row in plan.get("output_changes", {}).values()):
+        raise ValueError("Reef output changes")
     expected = {
         kind + '.reef_move["cw42km"]' for kind in (
             "random_bytes", "cloudflare_zero_trust_tunnel_cloudflared",
