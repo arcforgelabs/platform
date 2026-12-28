@@ -216,8 +216,12 @@ def load_role_self(path: str = ROLE_SELF):
     return module
 
 
+WORKSPACE = ("workspace-install", "workspace-withdraw")
+WORKSPACE_APPROVAL = tuple(step + "-approval" for step in WORKSPACE)
+
+
 def parse(argv: list[str]) -> tuple[str, str]:
-    if (len(argv) == 3 and argv[0] in ("runner-first", "runner-first-approval") and re.fullmatch("[0-9a-f]{40}", argv[1])
+    if (len(argv) == 3 and argv[0] in ("runner-first", "runner-first-approval", *WORKSPACE, *WORKSPACE_APPROVAL) and re.fullmatch("[0-9a-f]{40}", argv[1])
             and re.fullmatch("[0-9a-f]{64}", argv[2])):
         return argv[0], argv[1]
     if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish", "runner-enroll") or not REF.fullmatch(argv[1]) \
@@ -295,8 +299,10 @@ def first_approval(rs, argv):
     pickup = rs.load("first_pickup", rs.LIBEXEC + "/platform-device-pickup")
     deliver = pickup.first_terminal(rs, argv)
     claim = rs.load("first_claim", rs.TOOLS + "/sbin/platform-go-claim")
-    wire = claim.owner_wire("platform-openbao", ["runner-first", *argv[1:]])
-    if wire != "2059 openbao-runner-first " + " ".join(argv[1:]):
+    step = argv[0].removesuffix("-approval")
+    wire = claim.owner_wire("platform-openbao", [step, *argv[1:]])
+    prefix = "2847 openbao-" + step if step in WORKSPACE else "2059 openbao-runner-first"
+    if wire != prefix + " " + " ".join(argv[1:]):
         raise ValueError("first grant route not installed")
     encoded = base64.urlsafe_b64encode(wire.encode("ascii")).decode("ascii").rstrip("=")
     with subprocess.Popen([rs.TOOLS + "/sbin/platform-key-window", "-", "-", encoded],
@@ -309,22 +315,25 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    enrollment = step in ("runner-first", "runner-enroll")
-    if (enrollment or step == "runner-first-approval") and os.environ.get("SUDO_USER") != "samuel":
+    enrollment = step in ("runner-first", "runner-enroll", *WORKSPACE)
+    if (enrollment or step in ("runner-first-approval", *WORKSPACE_APPROVAL)) and os.environ.get("SUDO_USER") != "samuel":
         raise SystemExit("only the admitted human operator can launch enrollment")
-    if step == "runner-first" and os.isatty(0):
+    if step in ("runner-first", *WORKSPACE) and os.isatty(0):
         raise SystemExit("first grant requires a private non-PTY pipe")
     if step == "publish":
         return publish_all(sha)
     rs = load_role_self()
-    if step == "runner-first-approval":
+    if step in ("runner-first-approval", *WORKSPACE_APPROVAL):
         try:
             return first_approval(rs, argv)
         except Exception:
             print("Private Staff approval unavailable. Check window status.", file=sys.stderr)
             return 1
     try:
-        if enrollment or step in CLIENT_STEPS or rs.operation_requires_go("platform-openbao", argv):
+        if step in WORKSPACE:
+            # Consume exactly one hardware grant before locking or reading inputs.
+            rs.require_owner_go("platform-openbao", argv)
+        elif enrollment or step in CLIENT_STEPS or rs.operation_requires_go("platform-openbao", argv):
             rs.require_owner_go("platform-openbao", argv)
         openbao_lock = rs.host_lock("openbao")  # target first: a waiter holds no role lock
         staff_write = step in ("staff", "raft-staff")
@@ -338,7 +347,7 @@ def main(argv: list[str]) -> int:
         strict_main = enrollment or step in CLIENT_STEPS or step in ("gateway-role", "runner-github")
         sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if strict_main
                else rs.resolve(token_tool.github, repo, token, sha))
-        if step == "runner-first" and sha != rs.resolve(token_tool.github, repo, token, "main", trains=False):
+        if step in ("runner-first", *WORKSPACE) and sha != rs.resolve(token_tool.github, repo, token, "main", trains=False):
             raise rs.Refused("first grant requires the current reviewed main")
         if step in CLIENT_STEPS:
             rs.not_older(token_tool.github, repo, token, sha)
@@ -346,7 +355,9 @@ def main(argv: list[str]) -> int:
             # Credential changes must not run from an older installed source.
             rs.not_older(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
-        if step == "runner-first":
+        if step in WORKSPACE:
+            dest = os.path.join(WORK, "workspace-2847-source", step, sha)
+        elif step == "runner-first":
             # The supervised unit must keep its immutable checkout even if
             # the SSH client goes away and another job uses the same SHA.
             dest = os.path.join(WORK, "runner-first-source", sha)
@@ -355,6 +366,20 @@ def main(argv: list[str]) -> int:
             shutil.rmtree(dest, ignore_errors=True)
         os.makedirs(dest, 0o700)
         rs.installed_source().checkout(sha, dest)
+        if step in WORKSPACE:
+            if sha != argv[1]:
+                raise rs.Refused("approved Workspace source changed")
+            # The owner process inherits the exclusive lock until cleanup.
+            command = ["/usr/bin/bash", "scripts/openbao/staff-setup.sh", "--" + step]
+            result = subprocess.run(command, cwd=dest, start_new_session=True,
+                                    env={"PATH": rs.PATH, "LANG": "C.UTF-8", "HOME": "/root",
+                                         "WORKSPACE_SOURCE": sha, "WORKSPACE_DIGEST": argv[2]},
+                                    pass_fds=(openbao_lock,), stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+            print("Workspace operation finished. Verify audit and session closure independently."
+                  if result.returncode == 0 else "Workspace uncertain. Reconcile before any further operation.",
+                  file=sys.stderr)
+            return result.returncode
         if step == "runner-first":
             if sha != argv[1]:
                 raise rs.Refused("approved source changed")

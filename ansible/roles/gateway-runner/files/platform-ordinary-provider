@@ -181,7 +181,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
     context = load("native_proc", root + "/libexec/platform-runner/platform-job-context")
     if first_approval:
         if (any((fergus, replacement, org_actions, direct_role, keycloak, sure_setup))
-                or len(argv) != 3 or argv[0] != "runner-first-approval"
+                or len(argv) != 3 or argv[0] not in ("runner-first-approval", "workspace-install-approval", "workspace-withdraw-approval")
                 or not re.fullmatch("[0-9a-f]{40}", argv[1])
                 or not re.fullmatch("[0-9a-f]{64}", argv[2])):
             raise ValueError("invalid first approval")
