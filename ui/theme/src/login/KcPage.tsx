@@ -38,6 +38,45 @@ export default function KcPage({ kcContext }: { kcContext: KcContext }) {
     Template,
     doUseDefaultCss: false,
   }
+  // Keycloak sends many unrelated notices through info.ftl. Only replace
+  // the English membership confirmation, with its original action intact.
+  if (
+    kcContext.pageId === 'info.ftl' &&
+    kcContext.messageHeader &&
+    kcContext.actionUri &&
+    !kcContext.skipLink &&
+    !kcContext.pageRedirectUri &&
+    !kcContext.requiredActions?.length &&
+    kcContext.message.type !== 'error'
+  ) {
+    const header = i18n.advancedMsgStr(kcContext.messageHeader)
+    const stored = /^You are about to join organization (.+)$/.exec(header)?.[1]
+    if (
+      stored &&
+      kcContext.message.summary ===
+        i18n.msgStr('organization.confirm-membership', stored)
+    ) {
+      // The directory appends one unique account ID. Preserve any
+      // parentheses in the original name and render it as text.
+      const name = stored.replace(/ \(c[0-9a-hjkmnp-tv-z]{5}\)$/, '')
+      return (
+        <Template
+          {...common}
+          kcContext={kcContext}
+          displayMessage={false}
+          headerNode={<span className='wrap-anywhere'>Join {name}</span>}
+        >
+          <p className={lead}>
+            Accept this invitation to join the organisation. Then return to
+            Arc Forge to continue.
+          </p>
+          <a href={kcContext.actionUri} className={primaryButton}>
+            Accept invitation
+          </a>
+        </Template>
+      )
+    }
+  }
   return (
     <Suspense>
       {(() => {

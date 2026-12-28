@@ -47,14 +47,15 @@ async function uidOf(username: string) {
   return u.id
 }
 
-// The invite mail's link, then "Click here to proceed". The link itself
+// The invite email link, then the explicit acceptance action. The link itself
 // proves the email; Keycloak adds the member.
-async function accept(page: import('@playwright/test').Page, link: string) {
+async function accept(page: import('@playwright/test').Page, link: string, account: { id: string; name: string }) {
   await page.goto(link)
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(
-    'You are about to join'
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    `Join ${account.name}`
   )
-  await page.getByText('Click here to proceed').click()
+  await expect(page.locator('body')).not.toContainText(`(${account.id})`)
+  await page.getByRole('link', { name: 'Accept invitation' }).click()
   await page.waitForURL((u) => !u.href.includes('action-token'))
 }
 
@@ -84,7 +85,7 @@ test('a new account, its Owner, an Admin and a box user', async ({
 
   await test.step('the creator confirms by email and becomes the Owner', async () => {
     const page = await freshPage(browser)
-    await accept(page, await lastMailLink(`${owner.username}@example.test`))
+    await accept(page, await lastMailLink(`${owner.username}@example.test`), made)
     expect(await dir.roleOf(made.id, ownerId)).toBe('owner')
     expect(await dir.accountsOf(ownerId)).toEqual([
       { id: made.id, name: made.name, role: 'owner' },
@@ -124,7 +125,7 @@ test('a new account, its Owner, an Admin and a box user', async ({
     expect(mail.Text).toContain('report it to support@arcforge.au')
     expect(mail.HTML).toContain(`Join ${made.name}`)
     const page = await freshPage(browser)
-    await accept(page, mail.link)
+    await accept(page, mail.link, made)
     expect(await dir.roleOf(made.id, teammateId)).toBe('member')
   })
 
@@ -198,8 +199,8 @@ test('a new account, its Owner, an Admin and a box user', async ({
     await dir.accountsOf(teammateId)
     expect(await ruleRoles(teammateId)).toEqual([SECURITY_KEY_ROLE])
     // In two accounts, the strictest rule counts.
-    const other = await dir.createAccount(teammateId, 'Other', { email: `${teammate.username}@example.test` })
-    await accept(await freshPage(browser), await lastMailLink(`${teammate.username}@example.test`))
+    const other = await dir.createAccount(teammateId, 'Other (Studio)', { email: `${teammate.username}@example.test` })
+    await accept(await freshPage(browser), await lastMailLink(`${teammate.username}@example.test`), other)
     expect(await dir.roleOf(other.id, teammateId)).toBe('owner')
     await dir.setSigninRule(other.id, 'second-step')
     expect(await ruleRoles(teammateId)).toEqual([SECURITY_KEY_ROLE])
