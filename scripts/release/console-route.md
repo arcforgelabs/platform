@@ -73,3 +73,22 @@ Run the offline checks with
 The fixture engine tests the target policy only. Production qualification
 requires an installed authenticated engine, independent recovery, approval
 and journal receipts, and separate live authorization.
+
+## Read the GitHub confirmation
+
+From the trusted engine checkout with current remote refs, use the private
+order's run number, workflow commit, target, resolved channel and source commit.
+Use the full commit hashes. The reader needs GitHub read access and local Git
+objects. It does not execute the selected release.
+
+```sh
+python3 -I -B scripts/release/read-confirmation.py "$run" "$workflow" console-production "$channel" "$source"
+```
+
+Compare the printed SHA-256 with the order's canonical confirmation digest.
+The reader verifies the hosted run, protection and reviewer, both artifact
+downloads, and the release owner's source, publication and bundle checks.
+It refuses a changed workflow or resolver, a changed environment or expired
+artifacts. Keep this check inside the exclusive lease when connecting the
+engine. It cannot reserve an order, authorize a write or establish that an
+earlier approval is unused.
