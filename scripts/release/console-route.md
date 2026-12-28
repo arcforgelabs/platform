@@ -184,3 +184,16 @@ access even on cancellation. Disable both repository settings, withdraw the
 role and outstanding credentials, verify denial, retire the proof, client,
 device and network rule, then independently verify cleanup. No state key,
 provider credential, private plan or raw OpenBao response belongs in GitHub.
+
+## Consume the delivery proof
+
+At first provisioning, the private journal requires both a Staff receipt and
+a Delivery from the trusted verifier. Before returning it, authenticate the
+exact authorized GitHub job, run, main workflow commit, approved environment
+and digest against the independent publisher. Never derive the expected
+challenge or expiry from the job. Recheck the deadline at start. The journal
+recomputes the digest for this order and consumes the delivery run, job,
+challenge and proof in the same transaction as the Staff receipt and start.
+Repeated logins cannot start another order with those identifiers. A unique
+constraint failure blocks the attempt and requires reconciliation. This
+does not install the verifier or make an OpenBao login single-use.
