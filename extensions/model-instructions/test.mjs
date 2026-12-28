@@ -67,3 +67,12 @@ test('exclude conflicting per-model API and endpoint overrides', async()=>{
   } finally {providers.workstation=data}
  }
 })
+
+test('CLI preload receives large snapshots over stdin', async()=>{
+ const {execFileSync}=await import('node:child_process')
+ const {fileURLToPath}=await import('node:url')
+ const args=['config','set','example','x'.repeat(160000),'--expect-current-json','y'.repeat(160000)]
+ const file=fileURLToPath(new URL('./cli-input.mjs',import.meta.url))
+ const out=execFileSync(process.execPath,['--import',new URL('./cli-input.mjs',import.meta.url).href,'-e','console.log(process.argv.at(-1).length)',file],{input:JSON.stringify(args)})
+ assert.equal(String(out).trim(),'160000')
+})

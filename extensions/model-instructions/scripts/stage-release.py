@@ -8,7 +8,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PATH = 'extensions/model-instructions'
-PAYLOAD = ('package.json', 'index.mjs', 'picker.mjs', 'openclaw.plugin.json', 'README.md', 'LICENSE')
+PAYLOAD = ('package.json', 'index.mjs', 'picker.mjs', 'cli-input.mjs', 'openclaw.plugin.json', 'README.md', 'LICENSE')
 spec = importlib.util.spec_from_file_location(
     'platform_plugin_stage', ROOT.parent / 'fergus/scripts/stage-release.py')
 shared = importlib.util.module_from_spec(spec)

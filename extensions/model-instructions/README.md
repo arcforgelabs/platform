@@ -18,6 +18,6 @@ Set the following entry under `plugins.entries`, using the desired agent ID.
 }
 ```
 
-Run `node picker.mjs main` from the plugin directory as the gateway operator. The editor needs the openclaw CLI in PATH. It lists configured models present in the loopback Ollama inventory. Choose a row, type one line, then press Enter at the number prompt and confirm. An empty instruction removes a rule. Offline entries are preserved. To disable all guidance, disable this plugin.
+Run `node picker.mjs main` from the plugin directory as the gateway operator. The editor uses Node 24 or later and the installed openclaw.mjs entry point. It checks PATH on Linux and the standard npm location on Windows. For custom npm prefixes or a shell wrapper, set OPENCLAW_CLI_ENTRYPOINT to the absolute path of openclaw.mjs. It lists configured models present in the loopback Ollama inventory. Choose a row, type one line, then press Enter at the number prompt and confirm. An empty instruction removes a rule. Offline entries are preserved. To disable all guidance, disable this plugin.
 
-Use only local-only Ollama servers. The editor skips models marked remote, cloud tags and OpenRouter. The hook checks configured IDs without fetching tags. A loopback URL alone cannot establish where inference runs. Keep secrets out of instructions, which can appear in prompts, local command arguments and configuration backups.
+Use only local-only Ollama servers. The editor skips models marked remote, cloud tags and OpenRouter. The hook checks configured IDs without fetching tags. A loopback URL alone cannot establish where inference runs. Keep secrets out of instructions, which can appear in prompts, configuration backups.

@@ -18,6 +18,7 @@
   "files": [
     "index.mjs",
     "picker.mjs",
+    "cli-input.mjs",
     "openclaw.plugin.json",
     "LICENSE",
     "README.md",

@@ -1,3 +1,5 @@
+import { delimiter, join } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { createInterface } from 'node:readline/promises'
 import { pathToFileURL } from 'node:url'
@@ -21,10 +23,17 @@ export async function discover(providers, get = fetch) {
 }
 
 function cli(args, options) {
-  if (process.platform !== 'win32') return execFileSync('openclaw', args, options)
   const entry = process.env.OPENCLAW_CLI_ENTRYPOINT ??
-    process.env.APPDATA + '/npm/node_modules/openclaw/openclaw.mjs'
-  return execFileSync(process.execPath, [entry, ...args], options)
+    (process.platform === 'win32' ? join(process.env.APPDATA, 'npm/node_modules/openclaw/openclaw.mjs')
+      : (process.env.PATH ?? '').split(delimiter).filter(Boolean)
+        .map(dir => join(dir, 'openclaw')).find(file => existsSync(file)))
+  if (!entry) throw Error('Set OPENCLAW_CLI_ENTRYPOINT to the installed openclaw.mjs')
+  const target = realpathSync(entry)
+  if (!target.endsWith('.mjs')) throw Error('Set OPENCLAW_CLI_ENTRYPOINT to the installed openclaw.mjs')
+  // The CLI only supports optimistic concurrency on single-path writes.
+  // Supply both snapshots through stdin before the CLI processes its arguments.
+  return execFileSync(process.execPath, ['--import', new URL('./cli-input.mjs',import.meta.url).href, target],
+    {...options, input:JSON.stringify(args), stdio:['pipe',...options.stdio.slice(1)]})
 }
 
 function read(path) {
@@ -68,11 +77,11 @@ async function main() {
     if (profiles.length > 128) throw Error('Too many rules')
     if (await ui.question('Save these rules on this gateway? Type yes to save: ') !== 'yes') return
     cli(['config','set',path,JSON.stringify({agentId,profiles}),
-      '--strict-json','--expect-current-json',JSON.stringify(config)],{stdio:'inherit',timeout:45000})
+      '--strict-json','--expect-current-json',JSON.stringify(config)],{stdio:['pipe','inherit','inherit'],timeout:45000})
     console.log('Saved. Wait for the gateway to reload before testing.')
   } finally { ui.close() }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   main().catch(error => {
-    if (/^(Configure an explicit|No explicit configured)/.test(error.message)) console.error(error.message)
+    if (/^(Configure an explicit|No explicit configured|Set OPENCLAW_CLI_ENTRYPOINT)/.test(error.message)) console.error(error.message)
     console.error('Check agent ID, OpenClaw config access and local Ollama availability. Check saved rules before retrying.'); process.exitCode=1 })
