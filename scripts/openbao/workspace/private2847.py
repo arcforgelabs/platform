@@ -14,10 +14,10 @@ import subprocess
 from pathlib import Path
 import time
 
+import workspace_pilot as pilot
+
 PROJECT = "arcforge-openbao-identity"
 ACCOUNT = "openbao-directory-reader@" + PROJECT + ".iam.gserviceaccount.com"
-READER = "openbao-reader@arcforge.au"
-GROUP = "openbao-pilot@arcforge.au"
 CALLBACK = "http://localhost:8250/oidc/callback"
 
 
@@ -34,8 +34,11 @@ def digest(value):
     return hashlib.sha256(b"arcforge/2847/workspace/v1\n" + raw(value)).hexdigest()
 
 
-def install(*, web, account, approved_client, approved_key, subject, group_id,
+def install(*, web, account, approved_client, approved_key, subject, reader, group, group_id,
             source, cluster, node, review, start, end):
+    pilot.plan(approved_client, subject, reader, group)
+    require(reader.partition("@")[0] == "openbao-reader")
+    require(group.partition("@")[0] == "openbao-pilot")
     require(web["project_id"] == account["project_id"] == PROJECT)
     require(web["client_id"] == approved_client and web["redirect_uris"] == [CALLBACK])
     require(re.fullmatch(r"[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com", approved_client))
@@ -47,11 +50,11 @@ def install(*, web, account, approved_client, approved_key, subject, group_id,
     require(type(node) is int and 1 <= node <= 5 and re.fullmatch("[0-9a-f]{40}", source))
     require(re.fullmatch("[0-9a-f]{64}", review) and cluster)
     require(type(start) is type(end) is int and start <= time.time() < end <= start + 300)
-    inputs = dict(client=approved_client, subject=subject, reader=READER, group=GROUP,
+    inputs = dict(client=approved_client, subject=subject, reader=reader, group=group,
                   account_email=ACCOUNT, account=account, secret=web["client_secret"])
-    pins = ["oidc-workspace", approved_client, subject, READER, GROUP, ACCOUNT, approved_key]
+    pins = ["oidc-workspace", approved_client, subject, reader, group, ACCOUNT, approved_key]
     order = dict(issue=2847, action="install", source=source, start=start, end=end,
-                 cluster=digest(cluster), node=node, group_record=digest([group_id, GROUP]),
+                 cluster=digest(cluster), node=node, group_record=digest([group_id, group]),
                  review=review, pins=digest(pins), package=digest(inputs))
     return Packet(order, inputs)
 

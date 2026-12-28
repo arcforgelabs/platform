@@ -18,6 +18,7 @@ class Workstation(unittest.TestCase):
                          private_key_id="c"*40, type="service_account", private_key="fixture",
                          token_uri="https://oauth2.googleapis.com/token"),
             approved_client="12-abc.apps.googleusercontent.com", approved_key="c"*40,
+            reader="openbao-reader@" + private.pilot.TENANT, group="openbao-pilot@" + private.pilot.TENANT,
             subject="123456789012", group_id="group12345", source="a"*40,
             cluster="fixture", node=2, review="b"*64, start=now-1, end=now+290)
 
@@ -46,6 +47,9 @@ class Workstation(unittest.TestCase):
         now = int(time.time())
         with self.assertRaises(ValueError):
             audit2847.checks(now-301,now,2)
+        closure = audit2847.checks(now-300,now,2)["queries"]["closure"]
+        self.assertIn('logical="response.data.error"', closure)
+        self.assertGreaterEqual(closure.count('| logical=""'), 8)
         def batch(*rows):
             return dict(metadata=dict(resultsTruncated=False), data=list(rows))
         evidence = dict(writes=batch(*[dict(labels=dict(ph=t),value=3) for t in ("request","response")]),

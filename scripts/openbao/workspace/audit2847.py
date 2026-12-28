@@ -16,7 +16,7 @@ def checks(start, end, node):
     span = f"[{end-start}s]"
     def metric(filters, group="rt"):
         parse = (' | json ph="type", rid="request.id", rt="request.client_token", '
-                 'p="request.path", op="request.operation", err="error" | __error__="" ')
+                 'p="request.path", op="request.operation", err="error", logical="response.data.error" | __error__="" ')
         return f'sum by ({group}) (count_over_time({SELECT}{parse}{filters} {span}))'
     def base_filter(path, op, leader):
         base = (f'| p="{path}" | op=~"{op}" | rid=~"[0-9a-f-]{{36}}" '
@@ -30,7 +30,7 @@ def checks(start, end, node):
         if denied:
             base += '| err=~".*permission denied.*" '
         req = metric(base+'| ph="request"', "rt,rid")
-        resp = metric(base+'| ph="response" '+ ('| err=~".*permission denied.*"' if denied else '| err=""'), "rt,rid")
+        resp = metric(base+'| ph="response" '+ ('| err=~".*permission denied.*"' if denied else '| err="" | logical=""'), "rt,rid")
         return (f'(count by (rt) (({req} == 1) and on(rt,rid) ({resp} == 1)) == 1 '
                 f'and on(rt) ({metric(base)} == 2))')
     writes = [pair(p,"create|update",leader=True) for p in PATHS]
@@ -39,8 +39,10 @@ def checks(start, end, node):
     total = metric('| p=~"(sys/auth|auth)/oidc-workspace(/.*)?" | op=~"create|update|delete|patch"', "ph")
     def stamp(path, op, phase, error, leader=False):
         base = base_filter(path, op, leader)
+        if not error:
+            base += '| logical="" '
         return (f'max_over_time({SELECT} | json stamp="time", ph="type", rt="request.client_token", '
-                f'p="request.path", op="request.operation", rid="request.id", err="error" '
+                f'p="request.path", op="request.operation", rid="request.id", err="error", logical="response.data.error" '
                 f'| __error__="" {base} | ph="{phase}" | err=~"{error}" '
                 '| label_format ns=`{{ unixEpochNanos (toDate "2006-01-02T15:04:05Z07:00" .stamp) }}` '
                 f'| unwrap ns | __error__="" {span}) by (rt)')
