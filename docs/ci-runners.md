@@ -91,6 +91,23 @@ services, metadata or production. Permit only required external dependencies
 through a managed network boundary. Destroy the VM and job disk on completion,
 timeout or failure. An offline image check alone does not admit a runner.
 
+### One hybrid run
+
+From native mode, use the workstation launcher's `hybrid` command to dispatch
+one full CI run on protected main. Leave the browser's `hybrid_slots` input at
+zero. It is a reservation count supplied by the launcher. A positive count
+without connected runners can strand work. Only a first manual attempt by
+IAMSamuelRodda with both provider switches off can use the reservation.
+Push and PR routing do not change.
+
+Each available slot takes one role check in order, up to four. The order is
+plans, reset, contracts, snapshots. The rest of the run uses GitHub, including
+both native builds. With no capacity, dispatch with zero slots. The launcher
+requires native mode and does not select a paid provider. Keep the enterprise
+Actions spending stop at zero. If included minutes run out, hosted jobs and
+the registration workflow can be blocked. Queued jobs keep their target if
+the workstation disconnects. A retry runs on GitHub.
+
 The workstation accepts only first attempts on protected main, from a push
 or a manual CI run by IAMSamuelRodda. PRs, releases and retries stay hosted.
 Start the workstation supervisor before merging or dispatching CI. It checks
