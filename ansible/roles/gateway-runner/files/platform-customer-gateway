@@ -2166,8 +2166,10 @@ def details():
             unit = {"not-found": "missing", "loaded": "inactive"}.get(fields.get("LoadState"), "unknown")
         elif fields.get("ActiveState") == "failed":
             unit = "failed"
-        if fields.get("UnitFileState") in ("enabled", "disabled"):
+        if result.returncode == 0 and fields.get("UnitFileState") in ("enabled", "disabled"):
             mode = fields["UnitFileState"]
+        elif unit == "missing" and fields.get("UnitFileState") == "":
+            mode = "missing"
     except Exception:
         pass
     print(unit)
@@ -2215,7 +2217,7 @@ def reef_inspect_hosts(pair, run_env):
         if (data[:2] != [("prod-gw-cw42km-" + suffix).encode(), pair[slot]["server_id"].encode()]
                 or len(data) != 16 or set(data[2:7]) - {b"0", b"1"}
                 or data[7] not in (b"running", b"inactive", b"missing", b"failed", b"unknown")
-                or data[8] not in (b"enabled", b"disabled", b"unknown")
+                or data[8] not in (b"enabled", b"disabled", b"unknown", b"missing")
                 or data[9] not in (b"empty", b"populated", b"unsafe", b"unknown", b"absent")
                 or set(data[10:]) - {b"present", b"absent", b"unknown"}):
             raise ValueError("unverified Reef observation")
@@ -2226,11 +2228,11 @@ def reef_inspect_hosts(pair, run_env):
                                "knowledge", "workspace"), data[7:]):
             print("Reef", suffix, name, flag.decode("ascii"), flush=True)
         if slot == "new":
-            success = (success and data[7] in (b"inactive", b"missing") and data[8] != b"enabled"
+            success = (success and data[7:9] in ([b"inactive", b"disabled"], [b"missing", b"missing"])
                        and data[9] in (b"absent", b"empty") and set(data[10:]) == {b"absent"})
         else:
             success = (success and data[7:10] == [b"running", b"enabled", b"populated"]
-                       and data[13] == b"absent")
+                       and b"unknown" not in data[10:] and data[13] == b"absent")
     return 0 if success else 1
 
 

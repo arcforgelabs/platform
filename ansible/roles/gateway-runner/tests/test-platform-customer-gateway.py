@@ -2686,7 +2686,12 @@ class ReefBuild(unittest.TestCase):
             read.side_effect = [first, second]
             self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 0)
             self.assertEqual(log.call_count, 28)
-            for bad in (second.replace(b"inactive", b"running"), second.replace(b"empty", b"populated"),
+            read.side_effect = [first.replace(b"absent", b"unknown", 1), second]
+            self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 1)
+            read.side_effect = [first, second.replace(b"inactive", b"missing").replace(b"disabled", b"missing")]
+            self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 0)
+            for bad in (second.replace(b"disabled", b"unknown"), second.replace(b"disabled", b"missing"),
+                        second.replace(b"inactive", b"running"), second.replace(b"empty", b"populated"),
                         second.replace(b"absent", b"present"), second.replace(b"disabled", b"enabled")):
                 read.side_effect = [first, bad]
                 self.assertEqual(pcg.reef_inspect_hosts(pair, {}), 1)
