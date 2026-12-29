@@ -30,7 +30,7 @@
     group: root
     mode: "0644"
   loop: ["platform-order-runner@.service", "platform-order-runner@.timer", "platform-fixed-grant@.timer",
-         "platform-archive-runner.service", "platform-archive-runner.timer"]
+         "platform-archive-runner.service", "platform-archive-runner.timer", "platform-target2-clock.service"]
   register: platform_order_runner_units
 
 # Before the pool there was one runner unit. Its timer must never run beside
