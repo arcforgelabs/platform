@@ -2261,11 +2261,14 @@ class TrialWallet:
                       and row["order_id"] == p["order_id"] and row["account_id"] == p["account_id"] == "cmanat"
                       and row["requested_by"] == "target2-expiry" and time.time() >= p["expires"]
                       and type(row["requested_at"]) is int and row["requested_at"] >= p["expires"] * 1000)
+        self.auth.approved()
         return p["buyer_uid"]
 
     def verify_stop(self, binding, hold, box, rid):
         trial_require(binding == self.binding and hold == self.pin["hold"] and UUID.fullmatch(rid)
                       and BOX_ID.fullmatch(box))
+        if rid == hold:
+            self.auth.approved()
         if rid != hold and self._row()[2] == hold:
             # A confirmed owner ask may win the unique Console insertion
             # before the deadline fence is visible. Re-read under the lease.
@@ -4184,6 +4187,7 @@ def run_trial_clock():
                                 api = RunnerAPI(json.load(stream))
                             phase, box = trial_clock_tick(db, pin)
                             if phase == "due":
+                                InstalledTrial({"api": api}, None, db, pin).approved()
                                 partial = api.trial_expiry(pin, box, pin["hold"]) == "not-built"
                     # Never retain the clock's host or account leases here.
                     if partial:
@@ -4240,6 +4244,7 @@ def sweep_prepaid_trial(wallet, deps):
             # A lost stage 9 response is never a partial build. Only the
             # Console's own committed built record permits the timer ask.
             if time.time() >= p["expires"]:
+                wallet.auth.approved()
                 if deps["api"].trial_expiry(p, box, rid) not in ("recorded", "owner-requested"):
                     raise Wait("trial assignment receipt pending")
             return

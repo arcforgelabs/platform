@@ -3897,10 +3897,12 @@ class SandboxWallet(unittest.TestCase):
               mock.patch.object(r, "tools_moved", return_value=False),
               mock.patch.object(r, "RUNNER_API_TOKEN", str(token)),
               mock.patch.object(r, "RunnerAPI", return_value=api),
+              mock.patch.object(r, "InstalledTrial") as runtime,
               mock.patch.object(time, "sleep", side_effect=finish)):
             self.assertEqual(r.run_trial_clock(), 0)
         self.assertEqual([call.args[0] for call in rs.host_lock.call_args_list],
                          ["role", "order-" + ORDER_A, "order-account-cmanat"])
+        runtime.return_value.approved.assert_called_once_with()
         api.trial_expiry.assert_called_once_with(self.w.pin, self.box, ORDER_B)
 
     def test_clock_early_failure_only_dispatches_the_private_order_after_fence(self):
@@ -3998,6 +4000,19 @@ class SandboxWallet(unittest.TestCase):
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
             self.observe("ready", dict(self.ready, exclusive_sender=False))
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
+
+    def test_expiry_refuses_lost_staff_receipt_after_local_stop(self):
+        a = self.runtime()
+        self.now.return_value = 1200
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',stop=?,grant_key=?", (ORDER_B, json.dumps([ORDER_A])))
+        row = dict(order_id=ORDER_A, account_id="cmanat", box_id="cmanat", removal_id=ORDER_B,
+                   requested_by="target2-expiry", requested_at=1200000)
+        self.assertEqual(a.wallet.expiry_owner(row), BUYER)
+        self.entries.pop()
+        self.assertRaises(Refused, a.wallet.expiry_owner, row)
+        self.assertRaises(Refused, a.wallet.verify_stop, a.wallet.binding, ORDER_B, "cmanat", ORDER_B)
+        self.assertEqual(a.wallet._row()[2], ORDER_B)
 
     def test_partial_requires_unchanged_retirement_and_fresh_halt_status(self):
         a = self.runtime()
