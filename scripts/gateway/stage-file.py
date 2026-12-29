@@ -39,7 +39,7 @@ def send(sha):
            "-Data","One sealed file to brtnrg-01","-RemoteCommand",
            "sudo -n /usr/local/sbin/platform-role-direct stage-restore "+sha+" stage-2835-file"]
     ssh = subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
-    timer = threading.Timer(7200,ssh.kill)
+    timer = threading.Timer(7200, ssh.kill)
     timer.start()
     try:
         sent = receipt = False
@@ -48,6 +48,11 @@ def send(sha):
                 raise ValueError("unexpected output")
             match = re.fullmatch(rb"Ready for sealed file (age1[a-z0-9]{58})",line.strip())
             if match and not sent:
+                # Lock waits and approval must not consume the transfer budget.
+                timer.cancel()
+                timer.join()
+                timer = threading.Timer(4 * 60 * 60, ssh.kill)
+                timer.start()
                 recipient = match[1].decode("ascii")
                 print("Destination ready. Sealing and sending the approved archive.",flush=True)
                 proc = subprocess.Popen(WSL+[ROOT+"/tools/usr/bin/age","-r",recipient,ARCHIVE],

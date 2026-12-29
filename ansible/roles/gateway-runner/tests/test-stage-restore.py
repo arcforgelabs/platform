@@ -120,6 +120,107 @@ class Restore(unittest.TestCase):
             stage["execute"](approval,None)
         approval.role.host_lock.assert_not_called()
 
+    def test_only_destination_locked_during_upload(self):
+        for fail in (False, True):
+            with self.subTest(interrupted=fail):
+                self.check_upload_locks(fail)
+
+    def check_upload_locks(self, fail):
+        import os
+        from unittest.mock import MagicMock
+
+        # Use the production flock implementation against a private directory.
+        locks = runpy.run_path(str(FILES / "platform-role-self"))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shelf = root/"releases"/"old"
+            shelf.mkdir(parents=True)
+            current = root/"current"
+            current.symlink_to(shelf)
+            sha = "a"*40
+            approval = MagicMock(shelf=shelf, sha=sha, account="samuel-direct-stage-2835",
+                                 argv=["stage-restore", sha, stage["ORDER"]])
+            role = approval.role
+            role.TOOLS_LOCK, role.ROLE_LOCK = locks["TOOLS_LOCK"], locks["ROLE_LOCK"]
+            def acquire(name, shared=False):
+                return locks["host_lock"](name, shared=shared, lock_dir=folder, wait=0)
+            role.host_lock.side_effect = acquire
+            role.installed_source.return_value.selected.return_value = sha
+            role.installed_source.return_value.snapshot.return_value = root
+            approval.trusted.return_value.read_bytes.return_value = b'{"repo":"arcforgelabs/platform"}'
+            job = approval.load.return_value.start.return_value.__enter__.return_value
+            job.run.return_value = Mock(returncode=0, stdout=b"{}")
+            approval.admitted_session.return_value = approval.session
+            targets = ("customer-brtnrg", "customers@box-brtnrg")
+            global_locks = (role.TOOLS_LOCK, role.ROLE_LOCK)
+            events = []
+
+            def blocked(names):
+                for name in names:
+                    with self.assertRaises(locks["Refused"]):
+                        os.close(acquire(name))
+
+            def ready(*args):
+                blocked(targets + global_locks)
+                events.append("ready")
+                return b"age1" + b"a"*58
+
+            def upload(peer, recipient):
+                blocked(targets)
+                # Model an unrelated host operation and a full release switch.
+                os.close(acquire("customer-other"))
+                for name in global_locks:
+                    os.close(acquire(name))
+                current.unlink()
+                current.symlink_to(root/"releases"/"new")
+                events.append("upload")
+                if fail:
+                    raise BrokenPipeError("interrupted upload")
+
+            def finish(result):
+                blocked(targets)
+                events.append("receipt")
+
+            approval.finish.side_effect = finish
+            original = tempfile.TemporaryDirectory
+            with patch.dict(stage["execute"].__globals__, start_peer=Mock(), receive=ready,
+                            transfer=upload), patch.object(tempfile, "TemporaryDirectory",
+                            side_effect=lambda **kw: original(dir=root)):
+                with redirect_stdout(io.StringIO()):
+                    result = stage["execute"](approval, shelf/"sbin/platform-role-direct")
+            if fail:
+                self.assertEqual(result, 1)
+                self.assertEqual(events, ["ready", "upload"])
+                approval.finish.assert_not_called()
+            else:
+                self.assertEqual(result, 0)
+                self.assertEqual(events, ["ready", "upload", "receipt"])
+                approval.finish.assert_called_once_with(0)
+            for name in targets + global_locks:
+                os.close(acquire(name))
+
+    def test_sender_restarts_deadline_at_receiver_readiness(self):
+        sender = runpy.run_path(str(FILES.parents[3]/"scripts/gateway/stage-file.py"))
+        ssh, seal = Mock(), Mock()
+        ssh.stdout = io.BytesIO(b"Ready for sealed file age1"+b"a"*58+bytes([10])
+                                + b"Offline only. Counts for comparison, not permission to switch:"
+                                + b" 1"*14+bytes([10]))
+        ssh.wait.return_value = seal.wait.return_value = 0
+        timers = [Mock(), Mock()]
+        def stream(*args):
+            timers[0].cancel.assert_called_once_with()
+            timers[0].join.assert_called_once_with()
+            timers[1].start.assert_called_once_with()
+        proc = Mock()
+        proc.check_output.return_value = sender["EXPECTED"].encode()
+        proc.Popen.side_effect = [ssh, seal]
+        with patch.dict(sender["send"].__globals__, os=Mock(name="platform"), subprocess=proc,
+                        frames=stream), patch("threading.Timer", side_effect=timers) as timer, redirect_stdout(io.StringIO()):
+            sender["send"].__globals__["os"].name = "nt"
+            sender["send"]("a"*40)
+        self.assertEqual([item.args[0] for item in timer.call_args_list], [7200, 14400])
+        timers[1].cancel.assert_called_once_with()
+
     def test_workstation_relay(self):
         import base64
         content = b"age-encryption.org/v1\n" + b"x"*110000
