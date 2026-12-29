@@ -3942,35 +3942,31 @@ class SandboxWallet(unittest.TestCase):
         work = Path(self.dir.name)
         db = sqlite3.connect(work / "private.sqlite")
         self.addCleanup(db.close)
-        keys = {}
-        tool = shutil.which("ssh-keygen")
-        self.assertIsNotNone(tool)
-        patch = mock.patch.object(r, "STAFF_CLAIM_SSH_KEYGEN", tool)
-        patch.start()
-        self.addCleanup(patch.stop)
-        for role in ("control", "usage"):
-            subprocess.run([tool, "-q", "-t", "ed25519", "-N", "", "-f", str(work / role)], check=True)
-            keys[role] = " ".join((work / (role + ".pub")).read_text().split()[:2])
-        pin = dict(self.w.pin, witness_keys=keys, hourly_e8=3600000,
+        import hashlib
+        pin = dict(self.w.pin, approval_source=MAIN, ai_project="proj_fixture", hourly_e8=3600000,
                    usage_product="eb4743f0-04e1-4d47-ad7b-97faa1aa9281", metric="78f6a7d5-1f23-4650-a768-9d2ed8c506e4")
         deps = dict(api=mock.Mock(), halt=str(work / "halt"))
         auth = r.InstalledTrial(deps, lambda: self.dir.name, db, pin)
         auth.prepare(db)
 
-        def sign(kind, values, role=None, **options):
-            role = role or auth.ROLES[kind]
+        digest = hashlib.sha256(" ".join([ORDER_A, BUYER, ORDER_B, auth.digest]).encode()).hexdigest()
+        who = dict(operation="payg-trial-cleanup", journal="payg-trial-cleanup-814", target="prod-forge-gateway",
+                   source=MAIN, job="fixture", staff_subject="staff", proof_sha256="a"*64)
+        self.entries = [dict(who, event="start", command="payg-trial-cleanup " + MAIN + " " + digest),
+                        dict(who, event="end", result="done", exit=0)]
+        patch = mock.patch.object(r, "trial_cleanup_entries", return_value=self.entries)
+        patch.start()
+        self.addCleanup(patch.stop)
+        observations = {}
+        deps["trial_observer"] = lambda kind, pin: observations[kind]
+        def observe(kind, values, **options):
             record = dict(kind=kind, scope=auth.digest, issued=1000, until=1300, data=values)
             record.update(options)
-            text = json.dumps(record, sort_keys=True, separators=(",", ":"))
-            sig = subprocess.run([tool, "-Y", "sign", "-f", str(work / role), "-n",
-                                  "arcforge-target2-" + role + "-v1"], input=text.encode(),
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
-            with db:
-                db.execute("INSERT OR REPLACE INTO trial_evidence VALUES(?,?,?)", (kind, text, sig))
-        self.sign = sign
+            observations[kind] = record
+        self.observe = observe
         self.ready = dict(box="cmanat", until=1200, partial_authorized=True, expiry_enabled=True, exclusive_grant=True,
                           exclusive_sender=True, isolated_sandbox=True, receipts_enabled=True)
-        sign("ready", self.ready)
+        observe("ready", self.ready)
         auth.wallet.arm()
         return auth
 
@@ -3983,13 +3979,24 @@ class SandboxWallet(unittest.TestCase):
             self.assertTrue(wallet.auth.cleanup_ready(a.pin))
             self.assertRaises(Refused, r.installed_trial, stack, a.deps, None, ORDER_B)
             self.assertEqual(load.call_count, 2)
-            self.sign("ready", self.ready, role="usage")
+            end = self.entries.pop()
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
-            self.sign("ready", self.ready, scope="foreign")
+            self.entries.append(dict(end, job="different"))
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
-            self.sign("ready", self.ready, until=1100)
+            self.entries[-1] = end
+            command = self.entries[0]["command"]
+            self.entries[0]["command"] = command + "other"
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
-            self.sign("ready", dict(self.ready, exclusive_sender=False))
+            self.entries[0]["command"] = command
+            with mock.patch.dict(a.deps, trial_observer=None):
+                self.assertRaises(r.Wait, a.cleanup_ready, a.pin)
+            self.observe("ready", self.ready, until=1000)
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.observe("ready", self.ready, scope="foreign")
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.observe("ready", self.ready, until=1100)
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.observe("ready", dict(self.ready, exclusive_sender=False))
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
 
     def test_partial_requires_unchanged_retirement_and_fresh_halt_status(self):
@@ -3999,7 +4006,7 @@ class SandboxWallet(unittest.TestCase):
         self.now.return_value = 1200
         ask = dict(account="cmanat", box="cmanat", build=r.STANDARD, order_id=ORDER_A, removal_id=ORDER_B)
         proof = dict(target=ask, retired_commit=MERGE)
-        self.sign("partial", proof)
+        self.observe("partial", proof)
         tombstone = r.emit("cmanat", {}, removed={"cmanat": dict(order=ORDER_A, removal=ORDER_B)}).encode()
         with mock.patch.object(r, "blob_at", return_value=tombstone) as read:
             self.assertEqual(a.partial(ask), proof)
@@ -4021,23 +4028,36 @@ class SandboxWallet(unittest.TestCase):
             a.db.execute("UPDATE trial SET box='cmanat',stop=?,grant_key=?", (REMOVAL, json.dumps([ORDER_A])))
         common = dict(box="cmanat", removal=REMOVAL, grant=ORDER_A, final=True, reconciled=True, at=1010,
                       sender_reader=["sender", "reader"])
-        vm = dict(common, source="a"*64, end=1070, provider_id="123", removed=True, provider="linode")
-        ai = dict(common, source="b"*64, policy="box_cmanat", drained=True, requests=1, currency="AUD",
+        vm = dict(id=123, label="prod-gw-cmanat-01", created="1970-01-01T00:16:50")
+        get = mock.Mock(return_value=(200, vm))
+        reader = mock.Mock(return_value="fixture")
+        self.assertRaises(r.Wait, a.final, a.pin, "cmanat", REMOVAL, "compute")
+        self.assertRaises(Refused, a.capture_compute, "124", REMOVAL, get=get, reader=reader)
+        self.now.return_value = 1070
+        a.capture_compute("123", REMOVAL, get=get, reader=reader)
+        get.assert_called_with("api.linode.com", "/v4/linode/instances/123", "fixture")
+        self.now.return_value = 1100
+        a.capture_compute("123", REMOVAL, get=get, reader=reader)
+        a.removed = "456"
+        self.assertRaises(Refused, a.final, a.pin, "cmanat", REMOVAL, "compute")
+        a.removed = "123"
+        ai = dict(common, project="proj_fixture", source="b"*64, policy="box_cmanat", drained=True, requests=1, currency="AUD",
                   exclusive=True, final_aud_e8=300)
-        self.sign("compute", vm)
-        self.sign("ai", ai)
+        self.observe("ai", ai)
         scope = (a.pin, "cmanat", REMOVAL)
         self.assertEqual(a.final(*scope, "compute")["amount_e8"], 60000)
         self.assertEqual(a.final(*scope, "ai")["amount_e8"], 300)
         self.assertRaises(Refused, a.final, a.pin, "b12345", REMOVAL, "ai")
-        for kind, row in [("compute", dict(vm, provider_id="124")), ("compute", dict(vm, end=999)),
-                          ("ai", dict(ai, grant=ORDER_B)), ("ai", dict(ai, policy="box_b12345")),
+        for kind, row in [("ai", dict(ai, project="proj_foreign")), ("ai", dict(ai, grant=ORDER_B)), ("ai", dict(ai, policy="box_b12345")),
                           ("ai", dict(ai, requests=0)), ("ai", dict(ai, drained=False)),
                           ("ai", dict(ai, currency="USD"))]:
-            self.sign(kind, row)
+            self.observe(kind, row)
             self.assertRaises(Refused, a.final, *scope, kind)
-        self.sign("debit", dict(box="cmanat", removal=REMOVAL, grant=ORDER_A, total_e8=60300,
-                                 complete=True, transactions=["vm", "ai"]))
+        self.assertRaises(Refused, a.reflected, *scope, ORDER_A, ["vm", "ai"], 60300)
+        with a.db:
+            for service, tx, value in [("compute", "vm", "60000"), ("ai", "ai", "300")]:
+                body = json.dumps(dict(transaction_id=tx, properties=dict(service=service, amount_aud_1e8=value)))
+                a.db.execute("INSERT INTO trial_usage VALUES(?,?,?,?,?)", (service, tx, body, tx, tx))
         self.assertTrue(a.reflected(*scope, ORDER_A, ["vm", "ai"], 60300))
         self.assertRaises(Refused, a.reflected, *scope, ORDER_A, ["vm", "ai"], 60301)
         self.assertRaises(Refused, a.reflected, *scope, ORDER_A, ["vm"], 60300)

@@ -230,6 +230,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("reef-prepare", digest, "reef-2779-prepare"),
                           ("roboforge-recovery", digest, "roboforge-drill-a7d43421", r"[0-9a-f]{64}"),
                           ("payg-store-prepare", digest, "payg-store-prepare-814", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}"),
+                          ("payg-trial-cleanup", digest, "payg-trial-cleanup-814", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}", r"[a-f0-9]{64}"),
                           ("payg-store-retire", digest, "payg-store-retire-814", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}"),
                           ("arc-recovery", digest, "arc-drill-cb30197b", r"[0-9a-f]{64}"),
                           ("recover", digest, journal, journal))

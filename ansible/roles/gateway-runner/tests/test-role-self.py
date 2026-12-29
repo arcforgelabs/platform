@@ -1952,6 +1952,26 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         minter.request.assert_called_with("DELETE", "user/tokens/" + parent["id"])
         self.assertEqual(minter.tokens.call_count, 2)
 
+    def test_target2_cleanup_separate_single_use_approval(self):
+        d = rs.load("cleanup_direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        ids = [str(n) * 8 + "-2222-4333-8444-555555555555" for n in range(1, 4)]
+        args = [d.PAYG_CLEANUP, SHA, d.PAYG_CLEANUP + "-814", *ids, "a" * 64]
+        for invalid in (args[:-1], args[:-1] + ["bad"], args[:3] + [ids[0]] * 3 + args[-1:],
+                        args[:2] + ["payg-store-prepare-814"] + args[3:]):
+            with self.assertRaises(ValueError):
+                d.parse_request(invalid)
+        job = d.Approval(None, None, None, args)
+        self.assertEqual(job.account, "samuel-direct-target2-cleanup")
+        self.assertEqual(d.Approval(None, None, None, ["status", args[2]]).account, job.account)
+        journal = mock.Mock()
+        job.journal_owner = lambda: journal
+        journal.journal_entries.return_value = []
+        job.qualify(None, None, None)
+        journal.journal_entries.return_value = [dict(event="start", job="prior", journal=args[2],
+                                                       operation=args[0])]
+        with self.assertRaises(ValueError):
+            job.qualify(None, None, None)
+
     def test_target2_fixed_store_and_recovery(self):
         import hashlib
         d = rs.load("payg_direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))

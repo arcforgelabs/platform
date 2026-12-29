@@ -3888,21 +3888,17 @@ def trial_database(folder=TRIAL_DIR, *, trusted_uid=0):
 class InstalledTrial:
     """Root-pinned, isolated trial. No credentials or grants in evidence.
 
-    The approved installer supplies public verification keys. Independent
-    witnesses publish signed snapshots in the private ledger. The order
-    runner never enrolls a key, creates an approval or signs a receipt.
+    Staff authorizes only the specified trial before checkout. The
+    sandbox and retirement readers must independently observe the facts.
     """
-    ROLES = {"ready": "control", "partial": "control", "compute": "usage",
-             "ai": "usage", "debit": "usage"}
 
     def __init__(self, deps, root, db, pin):
         import hashlib
         self.deps, self.api, self.db, self.pin = deps, deps["api"], db, dict(pin)
         self.wallet = TrialWallet(self, root)
         self.digest = hashlib.sha256(self.wallet.key.encode("ascii")).hexdigest()
-        keys = self.pin["witness_keys"]
-        trial_require(set(keys) == {"control", "usage"} and len(set(keys.values())) == 2
-                      and all(re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", k) for k in keys.values())
+        trial_require(re.fullmatch("[0-9a-f]{40}", pin["approval_source"])
+                      and re.fullmatch("proj_[A-Za-z0-9_-]{6,128}", pin["ai_project"])
                       and self.pin["usage_product"] == "eb4743f0-04e1-4d47-ad7b-97faa1aa9281"
                       and self.pin["metric"] == "78f6a7d5-1f23-4650-a768-9d2ed8c506e4"
                       and type(pin["hourly_e8"]) is int and 0 < pin["hourly_e8"] <= pin["hold_e8"])
@@ -3911,21 +3907,38 @@ class InstalledTrial:
     def prepare(db):
         TrialUsage.prepare(db)
         with db:
-            db.execute("""CREATE TABLE IF NOT EXISTS trial_evidence(
-                kind TEXT PRIMARY KEY CHECK(kind IN ('ready','partial','compute','ai','debit')),
-                payload TEXT NOT NULL, signature BLOB NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS trial_compute(
+                slot INTEGER PRIMARY KEY CHECK(slot=1), scope TEXT NOT NULL, provider TEXT NOT NULL,
+                removal TEXT NOT NULL, started INTEGER NOT NULL, last_seen INTEGER NOT NULL)""")
+
+    def approved(self):
+        import hashlib
+        p = self.pin
+        op = "payg-trial-cleanup"
+        args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest))
+        command = op + " " + p["approval_source"] + " " + hashlib.sha256(args.encode("ascii")).hexdigest()
+        entries = trial_cleanup_entries()
+        trial_require(len(entries) == 2)
+        first, last = entries
+        trial_require(first["event"] == "start" and first["operation"] == op
+                      and first["journal"] == op + "-814" and first["command"] == command
+                      and first["target"] == "prod-forge-gateway" and first["source"] == p["approval_source"]
+                      and first["staff_subject"] and first["job"] and re.fullmatch("[0-9a-f]{64}", first["proof_sha256"])
+                      and last["event"] == "end" and last["result"] == "done"
+                      and type(last["exit"]) is int and last["exit"] == 0
+                      and all(first[k] == last[k] for k in ("operation", "journal", "target", "source",
+                                                            "job", "staff_subject", "proof_sha256")))
 
     def proof(self, kind):
-        role = self.ROLES[kind]
-        row = self.db.execute("SELECT payload,signature FROM trial_evidence WHERE kind=?", (kind,)).fetchone()
-        if row is None:
-            raise Wait("Target 2 independent receipt pending")
-        text, sig = row
-        trial_require(type(text) is str and len(text) <= 16384 and type(sig) is bytes and 0 < len(sig) <= 2048)
-        verify_trial_signature(text.encode("ascii"), sig, role, self.pin["witness_keys"][role])
-        record = json.loads(text)
-        trial_require(json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False) == text
-                      and record["scope"] == self.digest and record["kind"] == kind
+        trial_require(kind in ("ready", "partial", "ai"))
+        self.approved()
+        # Only installed readers. Do not accept a file of caller-supplied
+        # flags, a second signing service or a shared project aggregate.
+        reader = self.deps.get("trial_observer")
+        if reader is None:
+            raise Wait("Target 2 private observer unavailable")
+        record = reader(kind, dict(self.pin))
+        trial_require(record["scope"] == self.digest and record["kind"] == kind
                       and type(record["issued"]) is int and type(record["until"]) is int
                       and record["issued"] <= time.time() < record["until"]
                       and record["until"] - record["issued"] <= 3600)
@@ -3937,7 +3950,7 @@ class InstalledTrial:
                       and all(ready[k] is True for k in ("partial_authorized", "expiry_enabled",
                           "exclusive_grant", "exclusive_sender", "isolated_sandbox", "receipts_enabled"))
                       and ready["box"] == "cmanat" and not os.path.exists(self.deps["halt"]))
-        for table in ("trial_usage", "trial_evidence"):
+        for table in ("trial_usage", "trial_compute"):
             self.db.execute("SELECT 1 FROM " + table + " LIMIT 1").fetchone()
         return True
 
@@ -3982,47 +3995,85 @@ class InstalledTrial:
         self.deps["retire_router"](ask["box"], ask["account"])
         return True
 
+    def capture_compute(self, identity, rid, *, get=removal_get, reader=removal_token):
+        """Use the plan reader. No billing key and no estimate from the build journal."""
+        from datetime import datetime, timezone
+        grant, box, stop, settled = self.wallet._row()
+        trial_require(grant and box == "cmanat" and stop == rid and settled is None
+                      and UUID.fullmatch(rid) and re.fullmatch("[1-9][0-9]{0,19}", identity))
+        seen = int(time.time())
+        status, row = get("api.linode.com", "/v4/linode/instances/" + identity, reader(STANDARD))
+        trial_require(status == 200 and type(row["id"]) is int and str(row["id"]) == identity
+                      and row["label"] == "prod-gw-cmanat-01"
+                      and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z?", row["created"]))
+        start = int(datetime.fromisoformat(row["created"].rstrip("Z")).replace(tzinfo=timezone.utc).timestamp())
+        trial_require(self.pin["start"] <= start <= seen and start < self.pin["expires"])
+        with self.db:
+            self.db.execute("INSERT INTO trial_compute VALUES(1,?,?,?,?,?) ON CONFLICT(slot) DO NOTHING",
+                            (self.digest, identity, rid, start, seen))
+            saved = self.db.execute("SELECT scope,provider,removal,started FROM trial_compute WHERE slot=1").fetchone()
+            trial_require(tuple(saved) == (self.digest, identity, rid, start))
+
     def final(self, pin, box, rid, service):
+        import hashlib
         trial_require(service in ("compute", "ai") and pin == self.pin and box == "cmanat")
-        raw = self.proof(service)
         grant, target, stop, settled = self.wallet._row()
-        trial_require(grant and target == box and stop == rid and settled is None
-                      and raw["grant"] == json.loads(grant)[-1] and raw["box"] == box
+        trial_require(grant and target == box and stop == rid and settled is None)
+        if service == "compute":
+            # Only the interval witnessed before deletion, bounded by the
+            # quote. Never bill for time spent reconciling a lost response.
+            row = self.db.execute("SELECT scope,provider,removal,started,last_seen FROM trial_compute WHERE slot=1").fetchone()
+            if row is None:
+                raise Wait("trial compute observation pending")
+            scope, provider, removal, at, end = row
+            trial_require((scope, provider, removal) == (self.digest, self.removed, rid)
+                          and type(at) is int and type(end) is int and pin["start"] <= at <= end <= time.time()
+                          and at < pin["expires"])
+            amount = (min(end, pin["expires"]) - at) * pin["hourly_e8"] // 3600
+            source = hashlib.sha256(json.dumps(tuple(row), separators=(",", ":")).encode()).hexdigest()
+            return dict(source=source, at=at, amount_e8=amount)
+        raw = self.proof("ai")
+        trial_require(raw["grant"] == json.loads(grant)[-1] and raw["box"] == box
                       and raw["removal"] == rid and raw["final"] is True
                       and raw["reconciled"] is True and re.fullmatch("[0-9a-f]{64}", raw["source"]))
         at = raw["at"]
-        trial_require(type(at) is int and pin["start"] <= at < pin["expires"] and at <= time.time())
-        if service == "compute":
-            # Round down once, to a hundred-millionth of one trial AUD.
-            end = raw["end"]
-            trial_require(type(end) is int and at <= end <= time.time()
-                          and re.fullmatch("[1-9][0-9]{0,19}", raw["provider_id"])
-                          and self.removed == raw["provider_id"] and raw["provider"] == "linode" and raw["removed"] is True)
-            amount = (min(end, pin["expires"]) - at) * pin["hourly_e8"] // 3600
-        else:
-            trial_require(raw["policy"] == "box_cmanat" and raw["drained"] is True
-                          and raw["currency"] == "AUD" and raw["exclusive"] is True
-                          and type(raw["requests"]) is int and raw["requests"] >= 0)
-            amount = raw["final_aud_e8"]
-            trial_require(type(amount) is int and amount >= 0 and (raw["requests"] > 0 or amount == 0))
+        trial_require(type(at) is int and pin["start"] <= at < pin["expires"] and at <= time.time()
+                      and raw["project"] == pin["ai_project"] and raw["policy"] == "box_cmanat" and raw["drained"] is True
+                      and raw["currency"] == "AUD" and raw["exclusive"] is True
+                      and type(raw["requests"]) is int and raw["requests"] >= 0)
+        amount = raw["final_aud_e8"]
+        trial_require(type(amount) is int and amount >= 0 and (raw["requests"] > 0 or amount == 0))
         return dict(source=raw["source"], at=at, amount_e8=amount)
 
     def authorized(self, pin, box, rid, service, source, properties, stamp, grant, fingerprints):
         from datetime import datetime, timezone
         receipt = self.final(pin, box, rid, service)
-        evidence = self.proof(service)
-        trial_require(receipt["source"] == evidence["source"] == source and evidence["grant"] == grant
+        evidence = self.proof("ai")
+        trial_require(receipt["source"] == source and evidence["grant"] == grant
+                      and (service == "compute" or evidence["source"] == source)
                       and tuple(evidence["sender_reader"]) == fingerprints
                       and properties == dict(service=service, amount_aud_1e8=str(receipt["amount_e8"]))
                       and stamp == datetime.fromtimestamp(receipt["at"], timezone.utc).isoformat().replace("+00:00", "Z"))
         return True
 
     def reflected(self, pin, box, rid, grant, transactions, total):
-        observed = self.proof("debit")
-        trial_require(pin == self.pin and box == "cmanat" and type(observed["total_e8"]) is int
-                      and observed["complete"] is True
-                      and observed == dict(box=box, removal=rid, grant=grant, transactions=transactions,
-                                           total_e8=total, complete=True))
+        # settle() already read both individual events and the resulting
+        # grant balance via the separately scoped Metronome reader.
+        encoded, target, stop, settled = self.wallet._row()
+        trial_require(pin == self.pin and box == target == "cmanat" and stop == rid and settled is None
+                      and json.loads(encoded)[-1] == grant)
+        observed, amount = [], 0
+        rows = self.db.execute("SELECT service,txn,body,confirmed FROM trial_usage ORDER BY service DESC").fetchall()
+        trial_require([r[0] for r in rows] == ["compute", "ai"])
+        for service, tx, body, confirmed in rows:
+            event = json.loads(body)
+            value = int(event["properties"]["amount_aud_1e8"])
+            trial_require(confirmed and event["transaction_id"] == tx and event["properties"]["service"] == service
+                          and value >= 0 and (confirmed == "zero-" + service) == (value == 0))
+            if value:
+                observed.append(tx)
+            amount += value
+        trial_require(observed == transactions and amount == total)
         return True
 
     def reconciled(self, pin, grant, box, rid):
@@ -4034,25 +4085,34 @@ class InstalledTrial:
         if "trial_dispatch" in state:
             ask["trial_retirement"] = state["trial_dispatch"]["retired_commit"]
         observed = verify_removed_host(self.deps["state"], ask, self.deps["provider_witness"])
-        trial_require(self.proof("compute")["provider_id"] == observed)
         self.removed = observed
         return TrialUsage(self.wallet, self).settle(box, rid)
 
 
-def verify_trial_signature(body, signature, role, key):
-    import subprocess
-    import tempfile
+def observe_trial_compute(wallet, identity, rid):
+    # An unavailable billing observation must not strand a paid host.
+    # Its debit stays blocked until independent reconciliation.
+    try:
+        wallet.auth.capture_compute(identity, rid)
+    except Exception as error:
+        print("Target 2 compute settlement on hold:", type(error).__name__)
+
+
+def trial_cleanup_entries():
     from pathlib import Path
-    trial_require(role in ("control", "usage") and re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", key))
-    with tempfile.TemporaryDirectory(prefix="target2-proof-") as folder:
-        allowed = Path(folder) / "allowed"
-        signed = Path(folder) / "receipt"
-        allowed.write_text(role + " " + key + "\n", encoding="ascii")
-        signed.write_bytes(signature)
-        result = subprocess.run([STAFF_CLAIM_SSH_KEYGEN, "-Y", "verify", "-f", str(allowed), "-I", role,
-                                 "-n", "arcforge-target2-" + role + "-v1", "-s", str(signed)],
-                                input=body, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-        trial_require(result.returncode == 0)
+    directory = Path(TRIAL_DIR).parent / "samuel-direct-target2-cleanup"
+    for path in (directory, *directory.parents):
+        info = path.lstat()
+        trial_require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    trial_require(not directory.stat().st_mode & 0o077)
+    path = directory / "journal.jsonl"
+    info = path.lstat()
+    trial_require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+                  and not info.st_mode & 0o077 and info.st_size <= 16384)
+    with path.open("rb") as stream:
+        lines = stream.readlines()
+    trial_require(all(line.endswith(b"\n") for line in lines))
+    return [json.loads(line) for line in lines]
 
 
 def installed_trial(stack, deps, root, order_id):
@@ -4213,6 +4273,7 @@ def sweep_prepaid_trial(wallet, deps):
                 trial_require(removal_host_id(plan, box, STANDARD) == identity)
                 removal_fence(folder, receipt_ask, identity)
                 witness = deps["provider_witness"](ask, identity, gone=False)
+                observe_trial_compute(wallet, identity, rid)
                 if bucket_in_plan(plan, box, STANDARD):
                     bucket = bucket_address(box, STANDARD)
                     entry, = [c for c in plan["resource_changes"] if c["address"] == bucket]
@@ -4345,6 +4406,8 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
         if original is not None:
             removal_fence(deps["state"], ask, original)
             witness = deps["provider_witness"](ask, original, gone=False)
+            if prepaid:
+                observe_trial_compute(deps["prepaid_trial"], original, rid)
         if bucket_in_plan(plan, box, build):
             bucket = bucket_address(box, build)
             check_removal_plan({**plan, "resource_changes": [
