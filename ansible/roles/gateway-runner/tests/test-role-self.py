@@ -1403,7 +1403,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_engine_exact_job_and_reconcile_only(self):
         direct = rs.load("reef_engine", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        direct.parse_request(["reef-engine", SHA, "reef-2779-engine"])
+        direct.parse_request(["reef-engine", SHA, "reef-2779-runtime"])
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-engine", SHA, "reef-2779-forward"])
         sha = "b6c5105afb913679016c963849cc60dc0fc64e41"
@@ -1412,7 +1412,11 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                      plan_sha256="f2fba3143d4fc9356f30c2c0673a5828f66fdb62c0eb1f914e28c5cd251ae10c")
                 for e in ("review", "start", "end")]
         rows[-1].update(result="reconcile", exit=1)
-        direct.reef_rental_rows = mock.Mock(return_value=rows)
+        previous = [dict(event="start", source="ca98259832fea772749fc2ec1b6f78ff251e021a",
+                         at="2026-12-29T13:06:58Z", operation="reef-engine", target=direct.TARGET, journal="reef-2779-engine")]
+        direct.reef_rental_rows = lambda account=None: previous if account == direct.REEF_ENGINE_PRIOR else rows
+        with mock.patch.dict(previous[0], event="end"), self.assertRaises(ValueError):
+            direct.reef_engine_binding()
         direct.reef_forward_history = mock.Mock()
         direct.reef_completed = mock.Mock()
         direct.reef_copy_files = mock.Mock(return_value={"hold": "present", "receipt": "present"})

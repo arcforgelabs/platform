@@ -239,8 +239,10 @@ saved. Applying changes needs a separate reviewed operation.
 
 ### Reef 02 sandbox selection #2779
 
-The one-use Staff action `platform-role-direct reef-engine <installed-sha> reef-2779-engine`
-checks the retained switch and forward receipts. Only the build address of 02 is contacted.
+The one-use Staff action `platform-role-direct reef-engine <installed-sha> reef-2779-runtime`
+checks the retained switch, forward and start-only engine receipts.
+The prior environment stop stays recorded. An absent Docker address permits
+a trial with the verified user socket. An unexpected address always stops it. Only the build address of 02 is contacted.
 The unprivileged probe verifies the instance ID, isolated profile, live service binding,
 local client and rootless daemon. It refuses existing settings. Only a reproduced
 system socket denial and a successful temporary context trial allow a new user
