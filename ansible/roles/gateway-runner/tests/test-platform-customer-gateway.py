@@ -2745,6 +2745,40 @@ class ReefBuild(unittest.TestCase):
             with mock.patch.dict(obj, change), self.assertRaises(SystemExit):
                 ns["home_profile"](cfg)
 
+    def test_reef_home_service_entry_and_release_slot(self):
+        ns = {"__name__": "test"}
+        exec(pcg.REEF_HOME_PROBE, ns)
+        def package(path):
+            return ns["home_package"]("{ path=/usr/bin/node ; argv[]=/usr/bin/node " + str(path) + " gateway --port 1 ; }")
+        with tempfile.TemporaryDirectory() as temp, mock.patch("os.path.samefile", return_value=True):
+            prefix = Path(temp).resolve()
+            root = prefix/"releases/test/lib/node_modules/openclaw"
+            (root/"dist").mkdir(parents=True)
+            for name in ("dist/index.js", "dist/entry.js", "openclaw.mjs"):
+                (root/name).touch()
+                self.assertEqual(package(root/name), root)
+            command = "{ path=/usr/bin/node ; argv[]=/usr/bin/node %s " + str(root/"dist/index.js") + " gateway --port 18789 ; }"
+            self.assertEqual(ns["home_package"](command % "--max-old-space-size=8192"), root)
+            for flag in ("--max-old-space-size=auto", "--max-old-space-size=1 --require=x", "--require=x"):
+                with self.assertRaises(SystemExit):
+                    ns["home_package"](command % flag)
+            launcher = prefix/"openclaw-launcher.mjs"
+            launcher.touch()
+            slot = prefix/"lib/node_modules/openclaw"
+            slot.parent.mkdir(parents=True)
+            slot.symlink_to(root, target_is_directory=True)
+            self.assertEqual(package(launcher), root)
+            (prefix/"openclaw").symlink_to(root, target_is_directory=True)
+            with self.assertRaises(SystemExit):
+                package(launcher)
+            (prefix/"openclaw").unlink()
+            slot.unlink()
+            slot.symlink_to(prefix, target_is_directory=True)
+            with self.assertRaises(SystemExit):
+                package(launcher)
+            with self.assertRaises(SystemExit):
+                ns["home_package"]("argv[]=/usr/bin/node /tmp/x gateway ; argv[]=other")
+
     def test_reef_home_only_known_outputs_and_fixed_result(self):
         ns = {"__name__": "test"}
         exec(pcg.REEF_HOME_PROBE, ns)
