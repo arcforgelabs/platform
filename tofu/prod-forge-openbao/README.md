@@ -131,12 +131,12 @@ OpenBao (#193 item 8).
 Arc's keys (#508 lane A, #221): `sudo platform-openbao arc-keys <commit>`
 (`scripts/openbao/put-arc-keys.sh`) reads the stacks that make them and
 writes `secret/arc/a2a` and, once #558 gives Haven its own Crabbox caller,
-`secret/arc/crabbox`. Each path carries its register id. The same run writes
-the Claude side of the A2A link to `secret/handoff/claude-link`, which only
-`staff-approve` reads and which is unreadable after 1 hour. Samuel pastes it
-into Claude's settings with `scripts/openbao/handoff-paste.sh` (YubiKey sign-in,
-each value on the clipboard for one paste, nothing printed). Then
-`sudo platform-openbao handoff-clear <commit>` removes it.
+`secret/arc/crabbox`. Each path carries its register id. The old Claude transfer is retired.
+Keep the Arc peer and Crabbox credentials in place. After updating the gateway
+and Staff policies, confirm the old transfer path denies reads and writes.
+If an earlier copy remains, the admitted gateway operator can remove only
+that copy and its versions with `sudo platform-openbao handoff-clear <commit>`.
+The cleanup command checks that its metadata is gone.
 
 Vendor parent keys (#244) go in `kv-admin/`. The gateway reads one only after
 a person in `staff-approve` approves (`bao write sys/control-group/authorize

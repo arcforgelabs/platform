@@ -222,7 +222,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("reef-inspect", digest, "reef-2779-state"),
                           ("reef-compare", digest, "reef-2779-compare"),
                           ("reef-start", digest, "reef-2779-start"),
-                          ("reef-engine", digest, "reef-2779-engine"),
+                          ("reef-engine", digest, "reef-2779-runtime"),
                           ("reef-move", digest, "reef-2779-move"),
                           ("reef-snapshot", digest, "reef-2779-snapshot"),
                           ("reef-forward", digest, "reef-2779-forward"),
@@ -447,7 +447,7 @@ def main(argv):
             if link_hash == "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f":
                 raise ValueError("retired witness policy")
             if link_hash == (
-                    "149ee4057ced6f57e9d6fed56ac93de018b3255db54129f78a9d672479bc4e43"):
+                    "a42c471be27971d74c6f4a25702aa5687626f5bca493e40473c63a66f058af6c"):
                 if admitted != "samuel":
                     raise ValueError("network release requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted

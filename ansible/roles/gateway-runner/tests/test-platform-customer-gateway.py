@@ -2726,11 +2726,27 @@ class ReefBuild(unittest.TestCase):
         with self.assertRaises(ValueError):
             pcg.reef_build_options("archive-capture", hosts)
 
+    def test_reef_engine_missing_host_or_bound_but_never_redirected(self):
+        ns = {"__name__": "test"}
+        exec(pcg.REEF_ENGINE_PROBE, ns)
+        home = Path("/home/openclaw")
+        fields = {b"HOME": bytes(home), b"PATH": b"/usr/bin"}
+        endpoint = "unix:///run/user/1001/docker.sock"
+        with mock.patch("shutil.which", return_value="/usr/bin/docker"), mock.patch("os.path.samefile", return_value=True):
+            self.assertEqual(ns["service_binding"](fields, home, endpoint), "missing")
+            fields[b"DOCKER_HOST"] = endpoint.encode()
+            self.assertEqual(ns["service_binding"](fields, home, endpoint), "bound")
+            for key in (b"HOME", b"DOCKER_HOST", b"DOCKER_CONTEXT", b"DOCKER_CONFIG"):
+                with mock.patch.dict(fields, {key: b"unexpected"}), self.assertRaises(SystemExit):
+                    ns["service_binding"](fields, home, endpoint)
+            with mock.patch("shutil.which", return_value=None), self.assertRaises(SystemExit):
+                ns["service_binding"](fields, home, endpoint)
+
     def test_reef_engine_fixed_destination_and_result(self):
         built = dict(server_id="one", host="prod-gw-cw42km-01")
         server = "12345678-1234-1234-1234-123456789abc"
         pair = dict(old=dict(server_id="one"), new=dict(server_id=server))
-        with mock.patch.object(pcg, "bounded_exchange", return_value=(0, b"corrected\n")) as call:
+        with mock.patch.object(pcg, "bounded_exchange", return_value=(0, b"missing-corrected\n")) as call:
             self.assertEqual(pcg.reef_engine_02(built, pair, {}), 0)
             command = call.call_args.args[0]
             self.assertEqual(command[-2], "arcforge@cw42km-02-build.arcforge.space")

@@ -154,3 +154,8 @@ path "sys/storage/raft/configuration" {
 # this writer. The runtime Agent uses stack-key-reader, never this policy.
 path "kv-platform/data/stacks/+/plan" { capabilities = ["create", "read", "update"] }
 path "kv-platform/data/stacks/+/apply" { capabilities = ["create", "read", "update"] }
+
+# Retired Claude transfer. Keep metadata cleanup available to the gateway.
+path "secret/data/handoff/claude-link" {
+  capabilities = ["deny"]
+}
