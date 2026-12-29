@@ -659,14 +659,13 @@ async function openRemovals(db: ConsoleDb) {
 // Stage 8 records removal. Stage 9 records review delivery only. Neither
 // endpoint can delete a backup or shorten the minimum retention period.
 const retentionMs = 30 * 86400 * 1000
-const prepaidRemoval = `EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
- AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
- AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))`
 async function dueReviews(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT id AS removal_id,order_id,account_id,box_id,updated_at AS removed_at FROM box_removals
- WHERE state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND ${prepaidRemoval}
+ WHERE state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
+ AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))
  ORDER BY updated_at,id`
     )
     .bind(Date.now() - retentionMs)
@@ -698,10 +697,12 @@ async function reportRemoval(
     .bind(id)
     .first<{ state: string }>()
   if (!row) return json({ error: 'not found' }, 404)
-  if (state === 'removed' && stage === 9) {
+  if (row.state === 'removed' && state === 'removed' && stage === 9) {
     const result = await db
       .prepare(
-        `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND ${prepaidRemoval}`
+        `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
+ AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))`
       )
       .bind(id, Date.now() - retentionMs)
       .run()

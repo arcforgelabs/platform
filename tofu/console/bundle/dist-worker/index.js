@@ -42447,13 +42447,12 @@ async function openRemovals(db) {
 }
 __name(openRemovals, "openRemovals");
 var retentionMs = 30 * 86400 * 1e3;
-var prepaidRemoval = `EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
- AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
- AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))`;
 async function dueReviews(db) {
   const rows2 = await db.prepare(
     `SELECT id AS removal_id,order_id,account_id,box_id,updated_at AS removed_at FROM box_removals
- WHERE state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND ${prepaidRemoval}
+ WHERE state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
+ AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))
  ORDER BY updated_at,id`
   ).bind(Date.now() - retentionMs).all();
   return rows2.results;
@@ -42468,9 +42467,11 @@ async function reportRemoval(db, id3, value) {
     throw new BadRequest5("stage is a whole number from 0 to 9");
   const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id3).first();
   if (!row) return json({ error: "not found" }, 404);
-  if (state === "removed" && stage === 9) {
+  if (row.state === "removed" && state === "removed" && stage === 9) {
     const result = await db.prepare(
-      `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND ${prepaidRemoval}`
+      `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
+ AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))`
     ).bind(id3, Date.now() - retentionMs).run();
     return result.meta.changes === 1 ? json({ ok: true }) : json({ error: "No due review" }, 409);
   }
