@@ -1952,6 +1952,90 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         minter.request.assert_called_with("DELETE", "user/tokens/" + parent["id"])
         self.assertEqual(minter.tokens.call_count, 2)
 
+    def test_target2_attended_owner_uses_pin_and_fixed_modules(self):
+        import sqlite3
+        d = rs.load("target2_attended", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        snapshot = Path(HERE).parents[3]
+        files = Path(HERE).parent / "files"
+        job = mock.Mock(mode=d.PAYG_OWNER, sha=SHA, shelf=files)
+        ids = [str(n) * 8 + "-2222-4333-8444-555555555555" for n in range(1, 4)]
+        job.argv = [job.mode, SHA, job.mode + "-814", *ids, "b"*64, "1900000000"]
+        job.trusted = lambda path: files / path.name
+        job.admitted_session.return_value = job.session
+        runner, setup = mock.Mock(), mock.Mock()
+        def load(name, path):
+            if name.startswith("evidence_"):
+                return runner if path.name == "platform-order-runner" else setup
+            return rs.load(name, str(path))
+        job.load = load
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE daily_fx(day, rate, observed)")
+        db.execute("INSERT INTO daily_fx VALUES(0, '3/2', 600000)")
+        p = dict(approval_source=SHA, order_id=ids[0], buyer_uid=ids[1], hold=ids[2], account_id="cmanat",
+                 ai_project="proj_1b1wJsNyXWbtiw1oTSPvnDE8", ai_key_id="key_fixture", start=600, expires=4200)
+        runner.trial_database.return_value = (db, p)
+        runtime = runner.InstalledTrial.return_value
+        runtime.pin, runtime.digest = p, "b"*64
+        runtime.wallet._row.return_value = (None,) * 4
+        setup.attended_reporting_key.return_value = b"fixture\n"
+        setup.openai_page.return_value = dict(object="page", has_more=False,
+            data=[dict(object="bucket", start_time=0, end_time=86400, results=[])])
+        with mock.patch("time.time_ns", return_value=700000000000), mock.patch("time.time", return_value=700):
+            self.assertEqual(d.target2_evidence(job, snapshot, None), 0)
+        runner.trial_database.assert_called_once_with(readonly=True)
+        job.authorize.assert_called_once_with(d.TARGET, SHA)
+        job.finish.assert_called_once_with(0)
+        self.assertIn(p["ai_key_id"], job.evidence_scope)
+        self.assertNotIn("supplier_reader", sys.modules)
+
+    def test_target2_evidence(self):
+        d = rs.load("evidence_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        ids = [str(n) * 8 + "-2222-4333-8444-555555555555" for n in range(1, 4)]
+        for task in d.PAYG_EVIDENCE:
+            args = [task, SHA, task + "-814", *ids, "a" * 64]
+            if task == d.PAYG_OWNER:
+                args.append("1900000000")
+            job = d.Approval(None, None, None, args)
+            self.assertEqual(job.account, "samuel-direct-target2-" + task.split("-")[-1])
+            self.assertEqual(d.Approval(None, None, None, ["status", args[2]]).account, job.account)
+            for invalid in (args[:-1], args + ["1"], args[:2] + ["payg-trial-cleanup-814"] + args[3:]):
+                with self.assertRaises(ValueError):
+                    d.parse_request(invalid)
+        import hashlib
+        journal = mock.Mock()
+        job.journal_owner = lambda: journal
+        digest = hashlib.sha256(" ".join(args[3:]).encode()).hexdigest()
+        who = dict(operation=d.PAYG_DAY, journal=args[2], target=d.TARGET, source=SHA, job="prior")
+        entries = [dict(who, event="start", command=f"{d.PAYG_DAY} {SHA} {digest}"),
+                   dict(who, event="end", result="evidence-unconfirmed", exit=1)]
+        journal.journal_entries.return_value = entries
+        job.qualify(None, None, None)
+        for bad in (entries[:1], [entries[0], dict(entries[1], result="done", exit=0)],
+                    [dict(entries[0], command="different"), entries[1]]):
+            journal.journal_entries.return_value = bad
+            self.assertRaises(ValueError, job.qualify, None, None, None)
+        job, runtime, setup = mock.Mock(), mock.Mock(), mock.Mock()
+        runtime.pin = dict(ai_project="project", ai_key_id="id", expires=1999999999)
+        runtime.wallet._row.return_value = (None,) * 4
+        setup.openai_page.return_value = dict(object="page", has_more=False,
+            data=[dict(object="bucket", start_time=86400, end_time=172800, results=[])])
+        setup.attended_reporting_key.return_value = b"fixture\n"
+        reader = d.Target2Reports(job, None, runtime, setup, 86400000)
+        job.approved = None
+        self.assertRaises(ValueError, reader.unused)
+        setup.attended_reporting_key.assert_not_called()
+        job.approved = object()
+        job.admitted_session.return_value = job.session
+        reader.unused()
+        self.assertEqual(setup.openai_page.call_count, 2)
+        setup.openai_page.return_value["data"][0]["results"] = [{}]
+        self.assertRaises(ValueError, reader.unused)
+        self.assertRaises(ValueError, reader.verified_reporting_token, "other")
+        job.mode = d.PAYG_DAY
+        runtime.owner_eligibility.return_value = 2000000000
+        self.assertTrue(reader.exclusive_text_key("project", "id", 86400000, 172800000))
+        self.assertFalse(reader.exclusive_text_key("project", "other", 86400000, 172800000))
+
     def test_target2_cleanup_separate_single_use_approval(self):
         d = rs.load("cleanup_direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         ids = [str(n) * 8 + "-2222-4333-8444-555555555555" for n in range(1, 4)]

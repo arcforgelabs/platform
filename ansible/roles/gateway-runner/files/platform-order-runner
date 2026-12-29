@@ -4033,7 +4033,24 @@ class InstalledTrial:
         op = "payg-trial-cleanup"
         args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest))
         command = op + " " + p["approval_source"] + " " + hashlib.sha256(args.encode("ascii")).hexdigest()
-        entries = trial_cleanup_entries()
+        self.check_decision(trial_cleanup_entries(), op, command)
+
+    def owner_eligibility(self, *, historical=False):
+        import hashlib
+        entries = trial_cleanup_entries("owner")
+        trial_require(len(entries) == 2)
+        expiry = entries[0].get("key_expiry")
+        p = self.pin
+        trial_require(type(expiry) is int and p["expires"] <= expiry == entries[1].get("key_expiry")
+                      and (historical or time.time() < p["expires"]))
+        op = "payg-trial-owner"
+        args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest, str(expiry)))
+        command = op + " " + p["approval_source"] + " " + hashlib.sha256(args.encode("ascii")).hexdigest()
+        self.check_decision(entries, op, command)
+        return expiry
+
+    def check_decision(self, entries, op, command):
+        p = self.pin
         trial_require(len(entries) == 2)
         first, last = entries
         trial_require(first["event"] == "start" and first["operation"] == op
@@ -4080,6 +4097,7 @@ class InstalledTrial:
                 trial_require(route["runtime_verified"] is True and route["credential_on_box"] is False)
 
     def cleanup_ready(self, pin):
+        self.owner_eligibility()
         ready = self.proof("ready")
         trial_require(pin == self.pin and ready["until"] >= pin["expires"]
                       and all(ready[k] is True for k in ("partial_authorized", "expiry_enabled",
@@ -4234,9 +4252,10 @@ def observe_trial_compute(wallet, identity, rid):
         print("Target 2 compute settlement on hold:", type(error).__name__)
 
 
-def trial_cleanup_entries():
+def trial_cleanup_entries(kind="cleanup"):
     from pathlib import Path
-    directory = Path(TRIAL_DIR).parent / "samuel-direct-target2-cleanup"
+    trial_require(kind in ("cleanup", "owner"))
+    directory = Path(TRIAL_DIR).parent / ("samuel-direct-target2-" + kind)
     for path in (directory, *directory.parents):
         info = path.lstat()
         trial_require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)

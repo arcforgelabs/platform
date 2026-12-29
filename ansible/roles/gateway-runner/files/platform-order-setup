@@ -1892,7 +1892,7 @@ def trial_report(token):
     raise Refused("Target 2 report unverified. Empty or incomplete evidence cannot confirm access.")
 
 
-def openai_report(*, target2=False):
+def attended_reporting_key():
     if os.environ.get("SUDO_USER") != "samuel" or os.geteuid() != 0:
         raise Refused("OpenAI reporting requires direct operator sudo")
     directory = SECRETS / "billing"
@@ -1907,6 +1907,11 @@ def openai_report(*, target2=False):
         raw = stream.read(268)
     if not re.fullmatch(rb"sk-admin-[A-Za-z0-9_-]{20,256}\n", raw):
         raise Refused("invalid reporting credential")
+    return raw
+
+
+def openai_report(*, target2=False):
+    raw = attended_reporting_key()
     if target2:
         print("Target 2 read only:", json.dumps(trial_report(raw[:-1].decode("ascii")), sort_keys=True))
         return

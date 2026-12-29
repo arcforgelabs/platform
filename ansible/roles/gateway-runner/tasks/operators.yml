@@ -282,6 +282,8 @@
     - /var/lib/platform-operator-journal/samuel-direct-stage-2835
     - /var/lib/platform-operator-journal/samuel-direct-target2
     - /var/lib/platform-operator-journal/samuel-direct-target2-cleanup
+    - /var/lib/platform-operator-journal/samuel-direct-target2-owner
+    - /var/lib/platform-operator-journal/samuel-direct-target2-day
     - /var/lib/platform-operator-journal/samuel-direct-arc-drill
   when: inventory_hostname == 'prod-forge-gateway' and platform_direct_role_enabled | bool
 

@@ -3974,7 +3974,11 @@ class SandboxWallet(unittest.TestCase):
                    source=MAIN, job="fixture", staff_subject="staff", proof_sha256="a"*64)
         self.entries = [dict(who, event="start", command="payg-trial-cleanup " + MAIN + " " + digest),
                         dict(who, event="end", result="done", exit=0)]
-        patch = mock.patch.object(r, "trial_cleanup_entries", return_value=self.entries)
+        who.update(operation="payg-trial-owner", journal="payg-trial-owner-814", job="owner", key_expiry=1900000000)
+        digest = hashlib.sha256(" ".join([ORDER_A, BUYER, ORDER_B, auth.digest, "1900000000"]).encode()).hexdigest()
+        self.owner = [dict(who, event="start", command="payg-trial-owner " + MAIN + " " + digest),
+                      dict(who, event="end", result="done", exit=0)]
+        patch = mock.patch.object(r, "trial_cleanup_entries", side_effect=lambda *args: self.owner if args else self.entries)
         patch.start()
         self.addCleanup(patch.stop)
         observations = {}
@@ -3989,6 +3993,14 @@ class SandboxWallet(unittest.TestCase):
         observe("ready", self.ready)
         auth.wallet.arm()
         return auth
+
+    def test_owner_requires_own_completed_receipt(self):
+        auth = self.runtime()
+        self.assertEqual(auth.owner_eligibility(), 1900000000)
+        for entries in (self.entries, self.owner[:1], [dict(row, key_expiry=1900000001) for row in self.owner],
+                        [self.owner[0], dict(self.owner[1], job="different")]):
+            self.owner = entries
+            self.assertRaises(Refused, auth.owner_eligibility)
 
     def test_installed_reader_is_lazy_bound_and_requires_separate_proofs(self):
         a = self.runtime()

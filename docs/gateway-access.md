@@ -1366,6 +1366,28 @@ the offer. A watch file alone proves neither. A later role omitting the
 object cannot cancel pending cleanup. After settlement verify the clock
 has exited before disconnecting the dedicated store.
 
+For #814 only, after the private clock and FX pin exist, before enabling checkout,
+use the reviewed active source and the original order, buyer, hold and digest.
+Run `payg-trial-owner SOURCE payg-trial-owner-814 ORDER BUYER HOLD DIGEST KEY_EXPIRY_UTC_SECONDS`.
+Only Samuel may confirm the dedicated Arc Forge Labs project, exact key ID,
+Responses Write only, owner, expiry covering the trial, and independent reader
+identity, sole usage scope, expiry and project eligibility. Stop if any cannot
+be verified. Both unused-day filters must succeed. Empty results alone never
+prove visibility. Check the distinct completed owner journal before admission.
+Never enter keys as arguments. This decision cannot authorize removal.
+
+Revoke the inference key and remove the trial server promptly. Preserve the
+private pin, dispatch, stopped grant and rate through reconciliation. After
+the UTC day closes and before settlement or store retirement, use
+`payg-trial-day SOURCE payg-trial-day-814 ORDER BUYER HOLD DIGEST` with
+the current reviewed source. Confirm exclusive use and revocation on the
+owner dashboard. This attended job reads the same private reporting slot as
+`openai-report`, which remains read-only. The only financial record it writes
+is one matched day of evidence. No debit, payment, grant or deletion follows
+from this receipt alone. A late report marked `evidence-unconfirmed` allows
+another attended check for the same inputs. Reconcile an interrupted start
+before further action. Never count missing rows as zero.
+
 ## Target 2 Test inference custody (#814)
 
 Only the isolated Arc Forge Labs project Target 2 Test
