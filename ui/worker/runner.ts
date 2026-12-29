@@ -56,7 +56,7 @@
 import { AccessError, verifyService } from './access'
 import { gatewayCheck, type BoxStatusEnv } from './box-status'
 import { trialFrom, type CheckoutEnv } from './checkout'
-import { consoleData, pgBackupData, pgSetupData } from './data'
+import { consoleData, pgBackupData, pgSetupData, trialData } from './data'
 import type { ConsoleDb } from './db'
 import { BackupRefused, fetchBackup, listBackups, restore } from './pg/backup'
 import { copy, copyBack, CopyRefused, setup } from './pg/setup'
@@ -89,6 +89,7 @@ const SUPPORT_RECEIPT = new RegExp(
 const STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID}$`)
 const STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID}$`)
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
+const TRIAL_EXPIRY = new RegExp(`^/api/runner/orders/${UUID}/trial-expiry$`)
 const FUNDING = new RegExp(`^/api/runner/orders/${UUID}/funding$`)
 const HEALTH = new RegExp(`^/api/runner/orders/${UUID}/health$`)
 const PROGRESS = new RegExp(`^/api/runner/orders/${UUID}/progress$`)
@@ -271,6 +272,94 @@ export async function handleRunner(
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
       return json({ orders: await openOrders(db), ...(await latch(db)) })
+    }
+    const expiry = TRIAL_EXPIRY.exec(path)
+    if (expiry) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      if (
+        url.search ||
+        !env.PAYG_TEST_SETTINGS ||
+        !trialData(env) ||
+        env.CONSOLE_WRITE_FREEZE === 'true' ||
+        env.SANDBOX_ORDER ||
+        env.SANDBOX_CHECKOUT_KEY ||
+        env.SANDBOX_WEBHOOK_SECRET
+      )
+        return json({ error: 'not found' }, 404)
+      const pin = JSON.parse(env.PAYG_TEST_SETTINGS)
+      const { box, removal, candidate, expires } = await body(request)
+      const now = Date.now()
+      const id = new RegExp('^' + UUID + '$')
+      if (
+        pin.order !== expiry[1] ||
+        pin.account !== 'cmanat' ||
+        typeof pin.uid !== 'string' ||
+        !id.test(pin.uid) ||
+        pin.uid === pin.order ||
+        typeof candidate !== 'string' ||
+        !/^[a-f0-9]{40}$/.test(candidate) ||
+        candidate !== pin.candidate ||
+        typeof box !== 'string' ||
+        !BOX_ID.test(box) ||
+        typeof removal !== 'string' ||
+        !id.test(removal) ||
+        removal === pin.uid ||
+        removal === pin.order ||
+        !Number.isSafeInteger(pin.start) ||
+        !Number.isSafeInteger(pin.expires) ||
+        expires !== pin.expires ||
+        pin.expires > now ||
+        pin.expires - pin.start < 2760000 ||
+        pin.expires - pin.start > 3600000
+      )
+        return json({ error: 'not due' }, 409)
+      // The timer is a service actor. It never records a buyer's request.
+      // Only the independently stopped, matching hold can pass the gateway.
+      await db
+        .prepare(
+          `INSERT INTO box_removals
+        (id,account_id,box_id,order_id,requested_by,requested_at,updated_at)
+        SELECT ?1,o.account_id,r.box_id,o.id,'target2-expiry',?2,?2
+        FROM checkout_orders o JOIN runner_orders r ON r.order_id=o.id
+        WHERE o.id=?3 AND o.account_id='cmanat' AND o.created_by=?4
+        AND o.origin='prepaid-sandbox' AND o.request_livemode=0 AND o.sku='personal'
+        AND o.price_id=?5 AND o.paid_at>=?6 AND o.paid_at<?7
+        AND r.state='built' AND r.stage=9 AND r.box_id=?8 AND o.selection=?9
+        AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=o.id)
+        ON CONFLICT(box_id) DO NOTHING`
+        )
+        .bind(
+          removal,
+          now,
+          pin.order,
+          pin.uid,
+          pin.price,
+          pin.start,
+          pin.expires,
+          box,
+          JSON.stringify([
+            candidate,
+            pin.price,
+            pin.usageProduct,
+            pin.stripeAccount,
+            pin.hourlyE8,
+            pin.holdE8,
+            pin.expires,
+          ])
+        )
+        .run()
+      const row = await db
+        .prepare(
+          "SELECT id,requested_by FROM box_removals WHERE order_id=? AND box_id=? AND account_id='cmanat'"
+        )
+        .bind(pin.order, box)
+        .first<{ id: string; requested_by: string }>()
+      if (row?.requested_by === pin.uid && row?.id !== removal)
+        return json({ state: 'owner-requested' })
+      if (row && (row.id !== removal || row.requested_by !== 'target2-expiry'))
+        return json({ error: 'conflicting removal' }, 409)
+      return json({ state: row ? 'recorded' : 'not-built' })
     }
     const funding = FUNDING.exec(path)
     if (funding) {

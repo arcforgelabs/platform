@@ -1295,6 +1295,18 @@ class RunnerAPI:
             raise Refused("an invalid halt tag")
         self.call("POST", f"{self.base}/api/runner/halt/clear", self.headers, {"tag": tag})
 
+    def trial_expiry(self, pin, box, rid):
+        """Queue a completed trial only. A partial build still needs its separate authority."""
+        trial_require(pin["account_id"] == "cmanat" and pin["sku"] == "personal"
+                      and UUID.fullmatch(pin["order_id"]) and BOX_ID.fullmatch(box)
+                      and UUID.fullmatch(rid) and rid == pin["hold"] and time.time() >= pin["expires"]
+                      and re.fullmatch("[a-f0-9]{40}", pin["candidate"]))
+        answer = self.call("POST", self.base + "/api/runner/orders/" + pin["order_id"] + "/trial-expiry",
+                           self.headers, dict(box=box, removal=rid, candidate=pin["candidate"],
+                                              expires=pin["expires"] * 1000))
+        trial_require(answer in ({"state": "recorded"}, {"state": "not-built"}, {"state": "owner-requested"}))
+        return answer["state"]
+
     def removals(self) -> list:
         """The console's box delete asks not yet done (routes/removals.ts)."""
         answer = self.call("GET", self.base + "/api/runner/removals?reviews=due", self.headers)
@@ -2023,9 +2035,35 @@ class TrialWallet:
         trial_require(grant and target == box and hold == self.pin["hold"] and stop is None
                       and settled is None and self.pin["start"] <= time.time() < self.pin["expires"])
 
+    def expiry_owner(self, row):
+        # Resolve the real buyer only from the private, already stopped wallet.
+        grant, box, stop, settled = self._row()
+        p = self.pin
+        trial_require(grant and box == row["box_id"] and stop == p["hold"] == row["removal_id"]
+                      and row["order_id"] == p["order_id"] and row["account_id"] == p["account_id"] == "cmanat"
+                      and row["requested_by"] == "target2-expiry" and time.time() >= p["expires"]
+                      and type(row["requested_at"]) is int and row["requested_at"] >= p["expires"] * 1000)
+        return p["buyer_uid"]
+
     def verify_stop(self, binding, hold, box, rid):
         trial_require(binding == self.binding and hold == self.pin["hold"] and UUID.fullmatch(rid)
                       and BOX_ID.fullmatch(box))
+        if rid != hold and self._row()[2] == hold:
+            # A confirmed owner ask may win the unique Console insertion
+            # before the deadline fence is visible. Re-read under the lease.
+            matches = [r for r in self.auth.api.removals() if r.get("box_id") == box]
+            trial_require(len(matches) == 1)
+            winner = matches[0]
+            trial_require(winner.get("requested_by") == self.pin["buyer_uid"]
+                          and winner.get("removal_id") == rid and winner.get("order_id") == self.pin["order_id"]
+                          and winner.get("account_id") == "cmanat" and winner.get("funding") == "prepaid"
+                          and winner.get("sandbox") is True and winner.get("state") in ("requested", "removing")
+                          and winner.get("sku") == "personal" and "subscription_id" not in winner
+                          and time.time() >= self.pin["expires"])
+            with self.db:
+                changed = self.db.execute("""UPDATE trial SET stop=? WHERE slot=1 AND pin=? AND box=?
+                    AND grant_key IS NOT NULL AND stop=? AND settled IS NULL""", (rid, self.key, box, hold))
+                trial_require(changed.rowcount == 1)
         with self.db:
             changed = self.db.execute("""UPDATE trial SET stop=? WHERE slot=1 AND pin=? AND box=?
                 AND grant_key IS NOT NULL AND (stop IS NULL OR stop=?)""", (rid, self.key, box, rid))
@@ -2069,6 +2107,9 @@ def prepaid_binding(row, deps, *, removal=False):
     """
     reader = deps.get("prepaid_trial")
     uid = row.get("requested_by" if removal else "buyer_uid")
+    if removal and uid == "target2-expiry":
+        trial_require(isinstance(reader, TrialWallet))
+        uid = reader.expiry_owner(row)
     if (reader is None or row.get("sandbox") is not True or row.get("funding") != "prepaid"
             or "subscription_id" in row or row.get("sku") != "personal"
             or not isinstance(uid, str) or not UUID.fullmatch(uid)
@@ -3337,6 +3378,8 @@ def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, san
         raise Refused("unsupported removal scope or progress")
     rid, account, box = row.get("removal_id"), row.get("account_id"), row.get("box_id")
     order_id, uid, sub_id = row.get("order_id"), row.get("requested_by"), row.get("subscription_id")
+    if prepaid and uid == "target2-expiry":
+        uid = prepaid_binding(row, prepaid_deps, removal=True)["buyer_uid"]
     def ok(value, pattern):
         return isinstance(value, str) and pattern.fullmatch(value) is not None
 
@@ -3381,15 +3424,16 @@ def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, san
             "status": sub.get("status"), "build": build, "moved": moved}
 
 
-def open_removal_record(gh, ask: dict) -> int:
+def open_removal_record(gh, ask: dict, *, expired=False) -> int:
     number = find_record(gh, f"removal-{ask['removal_id']}")
     if number is not None:
         return number
     made = gh("POST", f"/repos/{TRACKER}/issues", {
         "title": f"Deploy: order runner — delete box {ask['box']} of account {ask['account']}",
         "body": removal_marker(ask["removal_id"]) + "\n"
-                + f"The account Owner deleted box `{ask['box']}` in the console (typed its ID, fresh sign-in). "
-                "Samuel's rule (26 November 2026): the Owner's confirmed delete is the order for that box. "
+                + ("The Target 2 timer requested removal at the approved trial deadline. " if expired else
+                   f"The account Owner deleted box `{ask['box']}` in the console (typed its ID, fresh sign-in). "
+                "Samuel's rule (26 November 2026): the Owner's confirmed delete is the order for that box. ")
                 + ("Backup review follows after 30 full days. Separate approval is required for deletion. "
                    "Stages: last backup, verify prepaid stop, the one-file pull request, "
                    if ask.get("status") == "prepaid" else
@@ -3625,6 +3669,11 @@ def sweep_prepaid_trial(wallet, deps):
                       and state["order"]["livemode"] is False
                       and all(state["order"][k] == v for k, v in wallet.binding.items() if k != "candidate"))
         if 9 in state.get("done", []) or state.get("stage") == 9:
+            # A lost stage 9 response is never a partial build. Only the
+            # Console's own committed built record permits the timer ask.
+            if time.time() >= p["expires"]:
+                if deps["api"].trial_expiry(p, box, rid) not in ("recorded", "owner-requested"):
+                    raise Wait("trial assignment receipt pending")
             return
         # Only an independent signed preauthorization can retire the data
         # entry. Never synthesize a stage 9, a buyer request or a paid row.
@@ -3714,7 +3763,7 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     ask = verified(existing)
     box, account, build = ask["box"], ask["account"], ask["build"]
     seen = int(row.get("stage") or 0) if isinstance(row.get("stage"), int) else 0
-    record = open_removal_record(gh, ask)
+    record = open_removal_record(gh, ask, expired=prepaid and row["requested_by"] == "target2-expiry")
 
     def step(stage, text=None):
         nonlocal seen

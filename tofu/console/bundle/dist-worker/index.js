@@ -42472,6 +42472,7 @@ var SUPPORT_RECEIPT = new RegExp(
 var STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID4}$`);
 var STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID4}$`);
 var ORDER = new RegExp(`^/api/runner/orders/${UUID4}$`);
+var TRIAL_EXPIRY = new RegExp(`^/api/runner/orders/${UUID4}/trial-expiry$`);
 var FUNDING = new RegExp(`^/api/runner/orders/${UUID4}/funding$`);
 var HEALTH = new RegExp(`^/api/runner/orders/${UUID4}/health$`);
 var PROGRESS = new RegExp(`^/api/runner/orders/${UUID4}/progress$`);
@@ -42616,6 +42617,57 @@ async function handleRunner(request, env, deps = {}) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       return json({ orders: await openOrders(db), ...await latch(db) });
+    }
+    const expiry = TRIAL_EXPIRY.exec(path2);
+    if (expiry) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      if (url.search || !env.PAYG_TEST_SETTINGS || !trialData(env) || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET)
+        return json({ error: "not found" }, 404);
+      const pin = JSON.parse(env.PAYG_TEST_SETTINGS);
+      const { box: box6, removal: removal2, candidate, expires } = await body7(request);
+      const now = Date.now();
+      const id3 = new RegExp("^" + UUID4 + "$");
+      if (pin.order !== expiry[1] || pin.account !== "cmanat" || typeof pin.uid !== "string" || !id3.test(pin.uid) || pin.uid === pin.order || typeof candidate !== "string" || !/^[a-f0-9]{40}$/.test(candidate) || candidate !== pin.candidate || typeof box6 !== "string" || !BOX_ID5.test(box6) || typeof removal2 !== "string" || !id3.test(removal2) || removal2 === pin.uid || removal2 === pin.order || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || expires !== pin.expires || pin.expires > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5)
+        return json({ error: "not due" }, 409);
+      await db.prepare(
+        `INSERT INTO box_removals
+        (id,account_id,box_id,order_id,requested_by,requested_at,updated_at)
+        SELECT ?1,o.account_id,r.box_id,o.id,'target2-expiry',?2,?2
+        FROM checkout_orders o JOIN runner_orders r ON r.order_id=o.id
+        WHERE o.id=?3 AND o.account_id='cmanat' AND o.created_by=?4
+        AND o.origin='prepaid-sandbox' AND o.request_livemode=0 AND o.sku='personal'
+        AND o.price_id=?5 AND o.paid_at>=?6 AND o.paid_at<?7
+        AND r.state='built' AND r.stage=9 AND r.box_id=?8 AND o.selection=?9
+        AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=o.id)
+        ON CONFLICT(box_id) DO NOTHING`
+      ).bind(
+        removal2,
+        now,
+        pin.order,
+        pin.uid,
+        pin.price,
+        pin.start,
+        pin.expires,
+        box6,
+        JSON.stringify([
+          candidate,
+          pin.price,
+          pin.usageProduct,
+          pin.stripeAccount,
+          pin.hourlyE8,
+          pin.holdE8,
+          pin.expires
+        ])
+      ).run();
+      const row = await db.prepare(
+        "SELECT id,requested_by FROM box_removals WHERE order_id=? AND box_id=? AND account_id='cmanat'"
+      ).bind(pin.order, box6).first();
+      if (row?.requested_by === pin.uid && row?.id !== removal2)
+        return json({ state: "owner-requested" });
+      if (row && (row.id !== removal2 || row.requested_by !== "target2-expiry"))
+        return json({ error: "conflicting removal" }, 409);
+      return json({ state: row ? "recorded" : "not-built" });
     }
     const funding = FUNDING.exec(path2);
     if (funding) {
