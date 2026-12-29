@@ -1,0 +1,38 @@
+---
+- name: Require the single Reef replacement
+  ansible.builtin.assert:
+    that: inventory_hostname == 'prod-gw-cw42km-02'
+    quiet: true
+
+# The archive can carry a scheduled job. Use the same switch as backup-off.
+- name: Disable the restored offsite schedule
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['backup', 'disable', '--offsite'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: true
+
+- name: Keep the history service off even if a timer is installed later
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-off"
+    state: touch
+    mode: "0600"
+    follow: false
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+
+- name: Verify the off marker on the replacement
+  ansible.builtin.stat:
+    path: "{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-off"
+    get_checksum: false
+  register: reef_backup_off
+  failed_when: not (reef_backup_off.stat.isreg | default(false))
+
+- name: Check that neither scheduled backup timer is running
+  ansible.builtin.command:
+    argv: [/usr/bin/systemctl, show, "{{ item }}", -p, ActiveState, --value]
+  loop: [arcforge-backup-history.timer, arcforge-backup-capture.timer]
+  register: reef_backup_timer
+  changed_when: false
+  failed_when: reef_backup_timer.rc != 0 or reef_backup_timer.stdout != 'inactive'

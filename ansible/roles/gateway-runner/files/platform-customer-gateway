@@ -2098,7 +2098,7 @@ def reef_build_options(mode, binding):
     elif mode == "archive-restore":
         # The build name cannot supply production monitoring or run the
         # production connector. Keep ordinary service and file checks.
-        tags = ["--skip-tags", "tunnel,box-status"]
+        tags = ["--skip-tags", "tunnel,box-status,backups"]
     else:
         raise ValueError("unsupported Reef build operation")
     return [*tags, "--extra-vars",
