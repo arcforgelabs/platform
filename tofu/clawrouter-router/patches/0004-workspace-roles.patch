@@ -24,8 +24,8 @@ diff --git a/worker/access.ts b/worker/access.ts
 +  if (roles !== undefined) {
 +    const groups = Array.isArray(roles) ? roles : [roles];
 +    return staff === undefined && payload.type === "app" && !!payload.sub &&
-+      /^[^@\s]+@arcforge\.au$/.test(email) && groups.length <= 2 &&
-+      groups.every(group => group === "clawrouter-admins" || group === "clawrouter-viewers") &&
++      /^[^@\s]+@arcforge\.au$/.test(email) && groups.length <= 3 && new Set(groups).size === groups.length &&
++      groups.every(group => group === "clawrouter-admins" || group === "clawrouter-viewers" || group === "deployment-approvers") &&
 +      groups.includes("clawrouter-admins");
 +  }
 +  // Only the existing private Staff provider sends this attribute.
