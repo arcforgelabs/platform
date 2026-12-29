@@ -76,7 +76,7 @@ UNGATED = frozenset((
     "customer-gateway.roboforge-groups-inspect", "customer-gateway.roboforge-binding", "customer-gateway.roboforge-provider-compare", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
     "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile", "gateway-widgets.plan", "stripe-cleanup.check", "role-self.status",
     "island.plan", "keycloak.mail-delivery", "keycloak.playbook", "keycloak.staff-status", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
-    "mint-token.batch", "mint-token.window", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
+    "mint-token.batch", "mint-token.window", "openbao.admin-account", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
     "openbao.drill", "openbao.gate", "openbao.playbook", "openbao.playbook-check", "openbao.raft-check",
     "openbao.raft-playbook", "openbao.raft-playbook-check", "openbao.raft-staff", "openbao.seal-migrate",
     "openbao.main-host-key", "openbao.snapshot-check", "openbao.staff", "openbao.transit-check", "openbao.unseal-open",
