@@ -2761,7 +2761,9 @@ class PromotedCut(unittest.TestCase):
 
         deps = {"api": api, "progress": r.Progress(api, KEY), "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
                 "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: self.keys.append(sha),
-                "gateway": lambda mode, box, sha, data=None: self.ran.append((mode, sha, data)) or 0,
+                "gateway": lambda mode, box, sha, data=None, **kw: (
+                    setattr(self, "trial_source", kw.get("target2_checkout"))
+                    or self.ran.append((mode, sha, data)) or 0),
                 "main": lambda: main, "console_lock": contextlib.nullcontext,
                 "cut": lambda: cut, "console_applied": applied}
         if candidate:
@@ -2822,6 +2824,7 @@ class PromotedCut(unittest.TestCase):
             self.assertNotIn("test_subscription", result)
             self.assertEqual(result["cut"], LATER_CUT)
             self.assertEqual([c.args[1] for c in trial.reserve_or_read.call_args_list], [None, self.BOX, self.BOX])
+            self.assertEqual(self.trial_source, os.path.join(d, LATER_CUT[:1] + MERGE[:1]))
             self.assertEqual(self.ran, [("restore-test", LATER_CUT, MERGE)])
 
     def test_prepaid_rejects_nonstandard_saved_machine_before_apply(self):
@@ -4015,6 +4018,14 @@ class SandboxWallet(unittest.TestCase):
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
             self.observe("ready", dict(self.ready, exclusive_sender=False))
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
+
+    def test_two_registered_jobs_choose_only_the_bound_build(self):
+        jobs = {name: mock.Mock(source=name,sha=LATER_CUT) for name in ("catalogue","build")}
+        self.assertIs(r.trial_checkout(jobs,"build",LATER_CUT), jobs["build"])
+        self.assertRaises(Refused,r.trial_checkout,jobs,None,LATER_CUT)
+        self.assertRaises(Refused,r.trial_checkout,jobs,"build","b"*40)
+        jobs["build"].source = "catalogue"
+        self.assertRaises(Refused,r.trial_checkout,jobs,"build",LATER_CUT)
 
     def test_delivery_rechecks_scope_and_never_copies_wallet_or_model_identity(self):
         a = self.runtime()
