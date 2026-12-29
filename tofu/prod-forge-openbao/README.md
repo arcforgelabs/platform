@@ -188,8 +188,16 @@ The command reads the dedicated mount and refuses a different plugin type or a s
 
 Use the reviewed and installed main commit through the attended direct gateway
 route. Save a new 32 to 128 character password in Bitwarden before starting.
-From the enrolled workstation with the recovery kit and `gateway-samuel` SSH
-profile, run:
+In Samuel's attended gateway terminal, start the single-use Staff approval:
+
+```bash
+sudo -n /usr/local/sbin/platform-openbao admin-account-approval FULL_REVIEWED_MAIN_SHA
+```
+
+Check the named account and source, approve in Staff, and wait for
+`window_ready` with one job. Keep that terminal open. If the approval
+fails or expires, stop before opening the kit. In Git Bash on the enrolled
+workstation, use the same installed commit:
 
 ```bash
 scripts/openbao/staff-ceremony.sh --admin-account FULL_REVIEWED_MAIN_SHA
