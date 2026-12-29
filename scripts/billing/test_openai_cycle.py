@@ -3,7 +3,8 @@ from dataclasses import asdict, replace
 from uuid import uuid4
 from dev_credit import Pin
 from dev_lifetime import Lifetime
-from router_runtime import canonical
+from router_runtime import canonical, Held
+import dev_compute_delivery
 from decimal import Decimal
 import json
 import unittest
@@ -117,12 +118,13 @@ class Cycle(unittest.TestCase):
         self.check_actual(p)
         self.a.now_ms.return_value += 1
         self.a.writer_verified.return_value = self.a.compute_product_verified.return_value = True
-        api = Mock(base="https://console.invalid")
+        api = Mock(base="https://platform.arcforge.au")
         api.call.return_value = dict(asOf=self.a.now_ms())
-        self.c.publish_dev_wallet(api)
+        self.assertRaises(Held, self.c.sync_dev_wallet, Mock(base="https://invalid.example"))
+        self.assertEqual(self.c.sync_dev_wallet(api)["compute"], "disabled")
         api.call.assert_called_once()
         method, url, _, body = api.call.call_args.args
-        self.assertEqual((method, url), ("POST", "https://console.invalid/api/runner/dev-credit/wallet"))
+        self.assertEqual((method, url), ("POST", "https://platform.arcforge.au/api/runner/dev-credit/wallet"))
         self.assertEqual(body["prepaidE8"], 4999984500)
         self.assertEqual(body["heldE8"] + body["settledNotPostedE8"], 0)
         self.assertEqual(body["usage"], [[1, "ai", 0, 15000], [1, "compute", 0, 500]])
@@ -133,7 +135,27 @@ class Cycle(unittest.TestCase):
         self.assertEqual(repeated["usage"], body["usage"])
         self.assertEqual(repeated["prepaidE8"], body["prepaidE8"])
 
-    def check_actual(self, order=None):
+    @patch("dev_credit.ACCOUNT", "c00001")
+    @patch("dev_credit_host.ACCOUNT", "c00001")
+    @patch("dev_lifetime.ACCOUNT", "c00001")
+    def test_sender_and_console_before_posting(self):
+        s = self.s
+        order = Pin(s.account, str(uuid4()), "b12345", str(uuid4()), 1000, 30, "Small",
+                    s.customer, s.contract, s.grant_id, self.job["purchase"], 1, build="a"*40)
+        self.c = OpenAICycle(self.f.f.runtime, self.a, self.pin, "metric", dev_order=order)
+        self.check_actual(order, send=True)
+
+    @patch("dev_credit.ACCOUNT", "c00001")
+    @patch("dev_credit_host.ACCOUNT", "c00001")
+    @patch("dev_lifetime.ACCOUNT", "c00001")
+    def test_revoked_after_compute_claim(self):
+        s = self.s
+        order = Pin(s.account, str(uuid4()), "b12345", str(uuid4()), 1000, 30, "Small",
+                    s.customer, s.contract, s.grant_id, self.job["purchase"], 1, build="a"*40)
+        self.c = OpenAICycle(self.f.f.runtime, self.a, self.pin, "metric", dev_order=order)
+        self.check_actual(order, revoke=True)
+
+    def check_actual(self, order=None, *, send=False, revoke=False):
         self.assertEqual(self.c.tick()["admission"], "installed")
         self.assertEqual(self.c.tick()["admission"], "reserved")
         self.assertEqual(self.rpc, ["install"])
@@ -156,6 +178,41 @@ class Cycle(unittest.TestCase):
                           outstanding,micros,receipt,source) VALUES(?,?,?,'compute','dev_credit','1970-01',?,
                           '{}',500,0,?,'compute1')""",
                        (order.order_id, life.key, order.grant_id, canonical(proof), canonical(receipt)))
+            db.execute("INSERT INTO dev_resources VALUES(?,?,?,?)", (life.key, "vm", "disk", "firewall"))
+            db.execute("INSERT INTO dev_compute_outbox(reservation) VALUES(?)", (life.key,))
+            self.a.writer_verified.return_value = self.a.compute_product_verified.return_value = True
+            self.a.compute_delivery_verified.return_value = False
+            self.assertRaises(Held, dev_compute_delivery.report, self.c)
+            self.assertEqual(len(self.sent), 1)
+            self.a.compute_delivery_verified.return_value = True
+            if revoke:
+                self.a.compute_delivery_verified.side_effect = [True, False]
+                self.assertRaises(Held, dev_compute_delivery.report, self.c)
+                self.a.compute_delivery_verified.side_effect = None
+                restarted = OpenAICycle(self.f.f.runtime, self.a, self.pin, "metric", dev_order=order)
+                self.assertEqual(dev_compute_delivery.report(restarted), "awaiting_event")
+                self.assertEqual(len(self.sent), 1)
+                self.assertEqual(db.execute("SELECT SUM(outstanding) FROM holds WHERE reflected=0")
+                                 .fetchone()[0], 15500)
+                return
+            if send:
+                api = Mock(base="https://platform.arcforge.au")
+                api.call.return_value = dict(asOf=self.a.now_ms())
+                self.assertEqual(self.c.sync_dev_wallet(api, report_compute=True)["compute"], "submitted")
+                self.assertEqual(api.call.call_args.args[-1]["settledNotPostedE8"], 15500)
+                self.assertEqual(self.c.sync_dev_wallet(api, report_compute=True)["compute"], "observed")
+                self.assertEqual(len(self.sent), 2)
+                return
+            def timeout(token, path, payload):
+                if path == "/v1/ingest":
+                    self.lost = payload[0]
+                    raise TimeoutError()
+                return self.meter(token, path, payload)
+            with patch("metronome_delivery._post", timeout):
+                self.assertRaises(TimeoutError, dev_compute_delivery.report, self.c)
+            self.c = OpenAICycle(self.f.f.runtime, self.a, self.pin, "metric", dev_order=order)
+            self.assertEqual(dev_compute_delivery.report(self.c), "awaiting_event")
+            self.assertEqual(len(self.sent), 1)
         self.f.p.credit["balance"] = Decimal("49.999845") if order else Decimal("49.99985")
         line = dict(product_id=self.s.usage_product, credit_type=self.f.p.rate["list_rate"]["credit_type"])
         cost = Decimal("0.000155") if order else Decimal("0.00015")
@@ -173,6 +230,8 @@ class Cycle(unittest.TestCase):
             self.assertEqual(self.c.tick()["admission"], "held")
             self.assertEqual(db.execute("SELECT SUM(reflected) FROM holds").fetchone()[0], 0)
             self.sent[-1]["properties"]["amount_aud_1e8"] = "500"
+            self.assertEqual(self.sent[-1], self.lost)
+            self.assertEqual(dev_compute_delivery.report(self.c), "observed")
             # Both events may be searchable before both invoice lines are rated.
             # Neither posting order is enough to identify a complete debit.
             for partial in (Decimal("0.00015"), Decimal("0.000005")):

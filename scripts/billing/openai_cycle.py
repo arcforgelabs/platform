@@ -51,6 +51,13 @@ class OpenAICycle:
         self.authenticated_observation = authority.authenticated_observation
         self.sign_ed25519_once = authority.sign_ed25519_once
 
+    def sync_dev_wallet(self, api, *, report_compute=False):
+        """Scheduled private entry. Default to Console-only, with no charge authority."""
+        import dev_compute_delivery
+        require(type(report_compute) is bool and api.base == "https://platform.arcforge.au")
+        state = dev_compute_delivery.report(self) if report_compute else "disabled"
+        return dict(compute=state, published=self.publish_dev_wallet(api))
+
     def publish_dev_wallet(self, api):
         """Run on the private writer after reconciliation. Never creates an offer."""
         from dev_credit_host import DevHost

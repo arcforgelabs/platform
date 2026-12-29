@@ -241,6 +241,8 @@ class TestLifetime(unittest.TestCase):
 
     def test_lost_delete_and_independent_billing(self):
         self.h.poll()
+        row = self.host.w.db.execute("SELECT reservation, body FROM dev_compute_outbox").fetchone()
+        self.assertEqual(tuple(row), (self.life.key, None))
         self.ops.early_removal_verified.return_value = True
         self.ops.destroy_once.side_effect = TimeoutError
         self.assertRaises(TimeoutError, self.life.remove)

@@ -113,3 +113,27 @@ live invoice. Never reuse the AI sender for compute.
 If only part of a batch posts, keep admission closed. Recheck after the other
 charge posts. Escalate a missing event to the writer owner for reconciliation.
 Do not resend a charge or release a hold because a timer expired.
+
+## Dev sender and Console sync
+
+Use `OpenAICycle.sync_dev_wallet(api)` on the protected single writer with
+the authenticated production RunnerAPI. Run after changes and more often
+than the 30-second view expiry. This default path only publishes the view.
+No timer, credentials, account enrollment or provider permissions are installed
+by this library. Keep `tick()` separate for the daily AI readback.
+
+Only a private, approved job can set `report_compute=True`. The job must
+have a verified owner and award, the matching dev order and exclusive sender,
+an independently verified server removal and a final settled receipt. The
+authority's `compute_delivery_verified(order, resources, receipt, event,
+metric, now)` must recheck the open invoice window, entitlement, resource
+history (instance, disk and firewall), amount, metric, live approval and
+writer identity at dispatch. Check it against protected records only.
+
+Arming creates one empty delivery record in the wallet transaction. Never
+backfill a missing record or reset one. The sender stores the exact event
+before the single ingest attempt. A lost response, timeout or crash after
+claim permits only readback. Escalate an unmatched claim. A submitted or
+observed event does not restore funds. Only matched invoice, grant and event
+evidence can do that. To disable sends, omit the option and preserve the
+database, pending holds, cleanup timer and ongoing reconciliation.
