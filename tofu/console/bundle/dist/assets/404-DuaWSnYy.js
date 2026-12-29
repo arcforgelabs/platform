@@ -1,0 +1,1 @@
+import{g as ee}from"./index-CZZ_6LeG.js";var te=ee;export{te as component};

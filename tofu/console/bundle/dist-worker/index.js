@@ -24782,6 +24782,25 @@ Stripe._requestSenderFactory = defaultRequestSenderFactory;
 Stripe.initialize(new WebPlatformFunctions());
 var stripe_esm_worker_default = Stripe;
 
+// src/lib/credit-purchase.ts
+var purchasePrefix = "credit-v0-";
+function purchaseQuote(amount3) {
+  if (!Number.isSafeInteger(amount3) || amount3 < 500 || amount3 > 99999999)
+    return null;
+  const percent = amount3 >= 2e5 ? 10 : amount3 >= 5e4 ? 15 : amount3 >= 1e4 ? 20 : amount3 >= 5e3 ? 25 : 30;
+  const fee = Math.round(amount3 * percent / 100);
+  const subtotal = amount3 + fee;
+  if (subtotal > 99999999) return null;
+  return { amount: amount3, percent, fee, subtotal, sku: purchasePrefix + amount3 };
+}
+__name(purchaseQuote, "purchaseQuote");
+function purchaseFromSku(sku2) {
+  if (!sku2.startsWith(purchasePrefix)) return null;
+  const quote = purchaseQuote(Number(sku2.slice(purchasePrefix.length)));
+  return quote?.sku === sku2 ? quote : null;
+}
+__name(purchaseFromSku, "purchaseFromSku");
+
 // worker/credits.ts
 function creditsMode(env) {
   const key2 = env.STRIPE_SECRET_KEY || "";
@@ -25142,16 +25161,23 @@ async function addAllowance(metronome, mc, ids2, month, amount3) {
 __name(addAllowance, "addAllowance");
 async function createTopUp(env, input2) {
   const { db, stripe, live: live2 } = configured(env);
-  const pack = packs(env).find((p) => p.sku === input2.sku);
+  const quote = purchaseFromSku(input2.sku);
+  if (input2.sku.startsWith(purchasePrefix) && (!quote || live2 || !stripeTax(env)))
+    reject(400, "Invalid sandbox purchase");
+  const pack = packs(env).find(
+    (p) => p.sku === (quote ? purchasePrefix + "5000" : input2.sku)
+  );
   if (!pack) reject(400, "Select an available credit pack");
   if (live2 && stripeTax(env) && !await australiaRegistered(stripe))
     reject(503, "Credits are not configured");
-  const face = pack.sku === faceValueSku;
+  const face = pack.sku === faceValueSku || !!quote;
   if (face && (live2 !== false || !stripeTax(env) || pack.price_cents !== 5e3 || pack.commit_cents !== 5e3))
     reject(503, "Credit price unavailable");
   const price = await stripe.prices.retrieve(pack.price_id);
   if (price.livemode !== live2 || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents || face && (price.id !== pack.price_id || price.tax_behavior !== "exclusive"))
     reject(503, "Credit price unavailable");
+  if (quote && (typeof price.product !== "string" || !/^prod_[A-Za-z0-9]+$/.test(price.product)))
+    reject(503, "Credit product unavailable");
   const id5 = crypto.randomUUID();
   await db.prepare(
     "INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -25159,17 +25185,39 @@ async function createTopUp(env, input2) {
     id5,
     input2.accountId,
     input2.uid,
-    pack.sku,
-    pack.price_id,
-    pack.price_cents,
-    pack.commit_cents,
+    input2.sku,
+    quote ? price.product : pack.price_id,
+    quote?.subtotal ?? pack.price_cents,
+    quote?.amount ?? pack.commit_cents,
     Date.now()
   ).run();
   const tax = checkoutTax(env, face ? "exclusive" : "inclusive");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "payment",
-      line_items: [{ price: pack.price_id, quantity: 1, ...tax.line }],
+      line_items: quote ? [
+        {
+          quantity: 1,
+          price_data: {
+            currency: "aud",
+            product: price.product,
+            tax_behavior: "exclusive",
+            unit_amount: quote.amount
+          }
+        },
+        {
+          quantity: 1,
+          price_data: {
+            currency: "aud",
+            product_data: {
+              name: "Service fee (" + quote.percent + "%)",
+              metadata: { credit_fee: id5 }
+            },
+            tax_behavior: "exclusive",
+            unit_amount: quote.fee
+          }
+        }
+      ] : [{ price: pack.price_id, quantity: 1, ...tax.line }],
       ...tax.session,
       client_reference_id: id5,
       metadata: { topup_id: id5, account_id: input2.accountId },
@@ -25202,10 +25250,13 @@ async function creditEvent(env, event2) {
     "INSERT INTO credit_events(event_id, topup_id, type, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
   ).bind(event2.id, topupId, event2.type, Date.now()).run();
   if (row.commit_id) return;
-  const face = row.sku === faceValueSku;
+  const quote = purchaseFromSku(row.sku);
+  if (row.sku.startsWith(purchasePrefix) && !quote)
+    reject(502, "Unknown credit purchase");
+  const face = row.sku === faceValueSku || !!quote;
   const live2 = await stripe.checkout.sessions.retrieve(
     row.session_id,
-    face ? { expand: ["line_items"] } : {}
+    quote ? { expand: ["line_items.data.price.product"] } : face ? { expand: ["line_items"] } : {}
   );
   if (live2.livemode !== mode || live2.mode !== "payment" || live2.metadata?.topup_id !== row.id || live2.currency !== "aud" || !face && live2.amount_total !== row.price_cents)
     reject(502, "Provider top-up mismatch");
@@ -25218,9 +25269,17 @@ async function creditEvent(env, event2) {
   }
   const paidAt = row.paid_at ?? Date.now();
   if (face) {
-    const line = live2.line_items?.data[0];
+    const items = live2.line_items?.data ?? [];
+    const line = items[0];
+    const validLines = quote ? validPurchaseLines(
+      items,
+      row.price_id,
+      row.id,
+      quote,
+      live2.amount_total
+    ) : items.length === 1 && line?.price?.id === row.price_id && line.price.tax_behavior === "exclusive" && line.quantity === 1 && line.amount_subtotal === row.price_cents && line.amount_total === live2.amount_total;
     const tax = live2.total_details?.amount_tax;
-    if (mode !== false || !stripeTax(env) || row.commit_cents !== 5e3 || row.price_cents !== 5e3 || live2.id !== row.session_id || live2.client_reference_id !== row.id || live2.metadata?.account_id !== row.account_id || live2.status !== "complete" || live2.automatic_tax?.enabled !== true || live2.automatic_tax.status !== "complete" || live2.line_items?.has_more !== false || live2.line_items.data.length !== 1 || line?.price?.id !== row.price_id || line.price.tax_behavior !== "exclusive" || line.quantity !== 1 || line.amount_subtotal !== row.price_cents || live2.amount_subtotal !== row.price_cents || live2.total_details?.amount_discount !== 0 || live2.total_details.amount_shipping !== 0 || tax == null || !Number.isSafeInteger(tax) || tax < 0 || live2.amount_total !== row.price_cents + tax || line.amount_total !== live2.amount_total)
+    if (mode !== false || !stripeTax(env) || row.commit_cents !== (quote?.amount ?? 5e3) || row.price_cents !== (quote?.subtotal ?? 5e3) || live2.id !== row.session_id || live2.client_reference_id !== row.id || live2.metadata?.account_id !== row.account_id || live2.status !== "complete" || live2.automatic_tax?.enabled !== true || live2.automatic_tax.status !== "complete" || live2.line_items?.has_more !== false || !validLines || live2.amount_subtotal !== row.price_cents || live2.total_details?.amount_discount !== 0 || live2.total_details.amount_shipping !== 0 || tax == null || !Number.isSafeInteger(tax) || tax < 0 || live2.amount_total !== row.price_cents + tax)
       reject(502, "Provider top-up mismatch");
   }
   const commit = face ? row.commit_cents : stripeTax(env) ? row.price_cents - (live2.total_details?.amount_tax ?? 0) : row.commit_cents;
@@ -25290,6 +25349,21 @@ async function addCommit(db, metronome, mc, row, paidAt) {
   ).bind(commitId, row.id).run();
 }
 __name(addCommit, "addCommit");
+function validPurchaseLines(items, product, id5, quote, total) {
+  if (items.length !== 2 || !items.every(
+    (item) => item.quantity === 1 && item.currency === "aud" && item.price?.tax_behavior === "exclusive" && item.price.unit_amount === item.amount_subtotal && item.amount_discount === 0 && item.amount_total === item.amount_subtotal + item.amount_tax
+  ))
+    return false;
+  const credit = items.find(
+    (item) => typeof item.price?.product === "object" && item.price.product.id === product
+  );
+  const fee = items.find((item) => {
+    const p = item.price?.product;
+    return p && typeof p === "object" && !p.deleted && p.id !== product && p.metadata?.credit_fee === id5;
+  });
+  return credit?.amount_subtotal === quote.amount && fee?.amount_subtotal === quote.fee && credit.amount_total + fee.amount_total === total;
+}
+__name(validPurchaseLines, "validPurchaseLines");
 
 // worker/billing/receiver.ts
 async function signedBody(request) {
