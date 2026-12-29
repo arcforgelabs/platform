@@ -1401,6 +1401,30 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-move", SHA, "reef-2779-copy"])
 
+    def test_reef_engine_exact_job_and_reconcile_only(self):
+        direct = rs.load("reef_engine", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        direct.parse_request(["reef-engine", SHA, "reef-2779-engine"])
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-engine", SHA, "reef-2779-forward"])
+        sha = "b6c5105afb913679016c963849cc60dc0fc64e41"
+        rows = [dict(event=e, caller="samuel", job="reef-2779-route", source=sha, target=direct.REEF_STAGE_STACK,
+                     command="platform-tofu apply " + direct.REEF_STAGE_STACK + " " + sha, journal="reef-2779-switch",
+                     plan_sha256="f2fba3143d4fc9356f30c2c0673a5828f66fdb62c0eb1f914e28c5cd251ae10c")
+                for e in ("review", "start", "end")]
+        rows[-1].update(result="reconcile", exit=1)
+        direct.reef_rental_rows = mock.Mock(return_value=rows)
+        direct.reef_forward_history = mock.Mock()
+        direct.reef_completed = mock.Mock()
+        direct.reef_copy_files = mock.Mock(return_value={"hold": "present", "receipt": "present"})
+        direct.interrupted_reef = mock.Mock(return_value="bound")
+        self.assertEqual(direct.reef_engine_binding(), "bound")
+        for change in (dict(exit=None), dict(exit=0), dict(source=SHA), dict(plan_sha256=SHA), dict(result="done")):
+            with mock.patch.dict(rows[-1], change), self.assertRaises(ValueError):
+                direct.reef_engine_binding()
+        direct.reef_copy_files.return_value = {}
+        with self.assertRaises(ValueError):
+            direct.reef_engine_binding()
+
     def test_reef_forward_only_dispatches_restore_even_on_failure(self):
         direct = rs.load("reef_forward", os.path.join(HERE, "..", "files", "platform-role-direct"))
         approval = mock.Mock(sha=SHA, shelf=Path("/test"))

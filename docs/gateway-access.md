@@ -237,6 +237,19 @@ journal records a filtered summary. Read it again after execution. Reconcile
 any interruption or unexpected result without retrying. No plan file is
 saved. Applying changes needs a separate reviewed operation.
 
+### Reef 02 sandbox selection #2779
+
+The one-use Staff action `platform-role-direct reef-engine <installed-sha> reef-2779-engine`
+checks the retained switch and forward receipts. Only the build address of 02 is contacted.
+The unprivileged probe verifies the instance ID, isolated profile, live service binding,
+local client and rootless daemon. It refuses existing settings. Only a reproduced
+system socket denial and a successful temporary context trial allow a new user
+context. A failed final check removes only unchanged files it installed. Treat
+uncertain output as requiring reconciliation. Never replay or redirect to 01.
+
+The result covers Docker CLI selection only. Verify a real sandbox reply and
+read-only HubSpot status separately. No change to networking, groups or services.
+
 ### Console release #2766
 
 Use the full installed main commit containing the reviewed 958ead5e Console

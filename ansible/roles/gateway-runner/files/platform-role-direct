@@ -183,6 +183,9 @@ REEF_INSPECT = "reef-inspect"
 REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
+REEF_ENGINE = "reef-engine"
+REEF_ENGINE_JOB = "reef-2779-engine"
+REEF_ENGINE_ACCOUNT = "samuel-direct-reef-engine"
 REEF_FORWARD = "reef-forward"
 REEF_FORWARD_JOB = "reef-2779-forward"
 REEF_FORWARD_RECHECK = "reef-2779-forward-recheck"
@@ -251,6 +254,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    REEF_ENGINE: ("Reef 02 only. Check Docker and select the verified rootless context only on reproduced failure", REEF_ENGINE),
     REEF_FORWARD: ("Check 01 stays stopped. Preserve idle unmarked 02 folder and finish 02 only from pinned receipt", REEF_FORWARD),
     REEF_SNAPSHOT: ("Restore existing Reef 04:43 UTC point to 02 after checking it and stopping 01. Later writes lost", REEF_SNAPSHOT),
     REEF_HANDOVER: ("Check Reef online, fence 01, verify latest state and activate 02 before routing", REEF_HANDOVER),
@@ -292,6 +296,8 @@ def parse_request(argv):
         raise ValueError("wrong isolated restore journal")
     if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
         raise ValueError("wrong Local delivery journal")
+    if argv and argv[0] == REEF_ENGINE and (len(argv) != 3 or argv[-1] != REEF_ENGINE_JOB):
+        raise ValueError("wrong Reef engine journal")
     if argv and argv[0] == REEF_FORWARD and (len(argv) != 3 or argv[-1] not in (REEF_FORWARD_JOB, REEF_FORWARD_RECHECK)):
         raise ValueError("wrong Reef forward journal")
     if argv and argv[0] == REEF_SNAPSHOT and (len(argv) != 3 or argv[-1] != REEF_SNAPSHOT_JOB):
@@ -718,6 +724,8 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-arc-drill"
         if argv == ["status", LINK_ORDER]:
             self.account = LINK_ACCOUNT
+        if self.mode == REEF_ENGINE or argv == ["status", REEF_ENGINE_JOB]:
+            self.account = REEF_ENGINE_ACCOUNT
         if self.mode == REEF_FORWARD or argv in (["status", REEF_FORWARD_JOB], ["status", REEF_FORWARD_RECHECK]):
             self.account = REEF_START_ACCOUNT
         if self.mode == REEF_SNAPSHOT or argv == ["status", REEF_SNAPSHOT_JOB]:
@@ -2609,6 +2617,30 @@ def reef_forward_history(rows, journal, sha):
         raise ValueError("require the interrupted Reef 02 observation")
 
 
+def reef_engine_binding():
+    # The switch ended in reconciliation. Reading it never closes or repeats it.
+    source = "b6c5105afb913679016c963849cc60dc0fc64e41"
+    rows = reef_rental_rows()
+    switch = rows[-3:]
+    if ([r.get("event") for r in switch] != ["review", "start", "end"]
+            or switch[-1].get("result") != "reconcile" or type(switch[-1].get("exit")) is not int
+            or not 0 < switch[-1]["exit"] <= 255
+            or any(r.get("caller") != "samuel" or r.get("job") != "reef-2779-route"
+                   or r.get("command") != "platform-tofu apply " + REEF_STAGE_STACK + " " + source for r in switch)
+            or any(r.get("journal") != "reef-2779-switch" or r.get("source") != source
+                   or r.get("target") != REEF_STAGE_STACK
+                   or r.get("plan_sha256") != "f2fba3143d4fc9356f30c2c0673a5828f66fdb62c0eb1f914e28c5cd251ae10c"
+                   for r in switch)):
+        raise ValueError("unexpected Reef routing receipt")
+    recovery = reef_rental_rows(REEF_START_ACCOUNT)
+    reef_forward_history(recovery[:-2], REEF_FORWARD_RECHECK, source)
+    reef_completed(recovery[-2:], REEF_FORWARD, REEF_FORWARD_RECHECK, source)
+    if (reef_copy_files(Path("/var/lib/platform-customer-gateway/cw42km"), REEF_SNAPSHOT_NAMESPACE)
+            != {"hold": "present", "receipt": "present"}):
+        raise ValueError("Reef hold or receipt changed")
+    return interrupted_reef(rows[:-3])
+
+
 def reef_forward(approval, customer, binding):
     runner = approval.load("reef_forward_reader", approval.shelf / "libexec/platform-runner/platform-order-runner")
     namespace = REEF_SNAPSHOT_NAMESPACE
@@ -2709,6 +2741,23 @@ def prepare_reef(approval, launcher):
                     source / "ansible/roles/gateway-runner/files" / live.name).read_bytes():
                 raise ValueError("Reef prepare tool does not match the installed source")
         approval.qualify(github.github, repo, token)
+        if approval.mode == REEF_ENGINE:
+            if approval.ledger[1] or approval.account != REEF_ENGINE_ACCOUNT:
+                raise ValueError("Reef engine already used")
+            reef_engine_binding()
+            approval.authorize(TARGET, sha)
+            result = subprocess.run([customer, REEF_ENGINE, "cw42km", sha], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    env={"PATH": role.PATH, "LANG": "C.UTF-8", "HOME": "/root"}, check=False)
+            labels = [line for line in result.stdout.splitlines() if re.fullmatch(
+                rb"Reef 02 engine (legacy|identity|service|groups|environment|socket|daemon|policy|image|bridge|settings|"
+                rb"reproduce|trial|changed|healthy|corrected|rolled-back|uncertain)", line)]
+            if len(labels) == 1:
+                print(labels[0].decode("ascii"), flush=True)
+            if result.returncode or labels not in ([b"Reef 02 engine healthy"], [b"Reef 02 engine corrected"]):
+                raise ValueError("Reef 02 engine needs reconciliation")
+            approval.finish(0)
+            return 0
         if approval.mode == REEF_FORWARD:
             reef_forward_history(approval.ledger[1], approval.journal, sha)
             reef_stopped_comparison(reef_rental_rows(REEF_INSPECT_ACCOUNT))
@@ -3198,7 +3247,7 @@ def main(argv):
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
-    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START, REEF_MOVE, REEF_HANDOVER, REEF_SNAPSHOT, REEF_FORWARD):
+    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START, REEF_MOVE, REEF_HANDOVER, REEF_SNAPSHOT, REEF_FORWARD, REEF_ENGINE):
         return prepare_reef(approval, launcher)
     if argv[0] in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
         return roboforge_recovery(approval, launcher)
