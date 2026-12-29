@@ -1505,7 +1505,21 @@ the attended sitting. Run
 full installed commit. The reader checks direct sudo and the installed floor.
 There is no separate Staff approval per read. Do not use the provisioner.
 
-The job reads the [Costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
+For the single Target 2 trial only, the same attended reader accepts
+`sudo -n /usr/local/sbin/platform-order-setup openai-report SHA target2`.
+It reads the approved private trial record in read-only mode. The caller
+cannot choose a project, key or date. Both requests filter to the dedicated
+project, key and UTC day. The job prints only the period, completion status,
+matched count and USD total. No other job receives the reporting credential.
+
+An empty day cannot prove visibility. A new key with no use cannot pass this
+check before the first reply. Verify owner scope separately. Do not create
+a second model call for this check. An open day's observations are provisional.
+After the day closes, require the one exact text usage match and supplier
+amount. This read authorizes no debit. A missing or different record needs
+reconciliation against the original dispatch.
+
+Without the trial argument, the job reads the [Costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
 and [Completions usage](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions)
 reports for the last seven complete UTC days. It prints a single summary
 with Unix seconds, observed USD, completion request count, day and group
