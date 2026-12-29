@@ -9,7 +9,7 @@ on:
       provider:
         description: Preselected compute reservation
         type: choice
-        options: [github, blacksmith, local]
+        options: [github, local]
         required: true
       ticket:
         description: Digest of the independent one-use reservation
@@ -29,12 +29,10 @@ jobs:
       vars.CONSOLE_EXECUTOR_TICKET != '' &&
       vars.CONSOLE_EXECUTOR_TICKET == inputs.ticket &&
       vars.CONSOLE_EXECUTOR_PROVIDER == inputs.provider &&
-      (inputs.provider == 'github' || inputs.provider == 'local' ||
-       (inputs.provider == 'blacksmith' && vars.CONSOLE_BLACKSMITH_QUALIFIED == inputs.source))
+      (inputs.provider == 'github' || inputs.provider == 'local')
     environment: production-release
     runs-on: >-
-      ${{ inputs.provider == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2604' ||
-          inputs.provider == 'local' &&
+      ${{ inputs.provider == 'local' &&
           fromJSON('{"group":"platform-console-production","labels":["self-hosted","linux","x64","platform-console-production"]}') ||
           'ubuntu-24.04' }}
     timeout-minutes: 35

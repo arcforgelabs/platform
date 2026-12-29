@@ -272,28 +272,16 @@ Before dispatch the scheduling owner calls console_compute.dispatch under the
 shared budget and order controls. The source is the runner commit. The request
 digest covers the complete immutable release request. Use one durable lock
 across providers, count all outstanding reservations and recheck the current
-allowance at reservation. An explicit capacity refusal or an insufficient
-or unknown GitHub estimate selects Blacksmith before dispatch. No selector job
-or workstation is required. The estimate is informational only. A separate
-reservation must cover the full 35 minutes at the current provider rate under
-the same approved allowance, including outstanding jobs. No allowance means
-hold. Neither a CI setting nor a qualification run authorizes spending.
+allowance at reservation. V0 prefers GitHub-hosted Linux. If GitHub declines
+capacity or the estimate is insufficient or unknown, reserve an isolated
+single-job Linux x64 guest in platform-console-production. Restrict this group
+to the reviewed workflow. Verify isolation, registration, identity, destruction
+and denial after use independently. If no qualified guest is available, hold.
+Never send a production order to a shared CI runner or the old gateway.
 
-Run Runner canary compute on reviewed main with compute set to blacksmith.
-Check the exact first attempt from the trusted owner with
-`python3 -I -B scripts/release/console_blacksmith.py RUN_ID MAIN_SHA`.
-This reads GitHub and Blacksmith independently. It verifies the synthetic
-tests, pinned scale set, installation, machine record and price. It does not
-enable execution. CONSOLE_BLACKSMITH_QUALIFIED must match the reviewed runner
-commit. The owner must independently verify that record before scheduling.
-
-At assignment, before private access and again before approval spend and apply,
-the owner must authenticate the protected job, verify isolation, and compare
-the live machine digest with the original assignment. Missing live proof holds
-the order. A completed job record cannot substitute for live evidence. Keep
-all provider inspection credentials outside the runner. Require independent
-teardown and denial checks. No shared workspace, persistent cache or gateway.
-The previous isolated local route is never selected automatically. Pin the
+V1 issue #3011 tracks Blacksmith as a second cloud provider. The synthetic
+qualification checks remain available for CI. They grant no production access.
+V0 excludes Blacksmith from scheduling, dispatch and workflow inputs. Pin the
 ticket and provider before sending exactly once. Keep the workflow disabled
 until reviewed enrollment. The CONSOLE_EXECUTOR_ENABLED, CONSOLE_EXECUTOR_TICKET
 and CONSOLE_EXECUTOR_PROVIDER variables are scheduling filters only.
