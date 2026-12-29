@@ -105,6 +105,12 @@ ARCHIVE_CAPTURE_STOPS = (
     (r"the Knowledge registry|the Knowledge vault|a Knowledge store|"
      r"(?:Knowledge registry|Knowledge store|Lossless) (?:has an unsafe SQLite sidecar|SQLite)|"
      r"a restored Lossless file has the wrong size", "archive-knowledge-lossless-invalid"),
+    (r"nonportable stopped link", "archive-link-outside-home"),
+    (r"unsupported stopped entry", "archive-entry-unsupported"),
+    (r"unsafe stopped path", "archive-entry-path"),
+    (r"unsupported stopped member", "archive-entry-type"),
+    (r"unsafe stopped link", "archive-link-unsafe"),
+    (r"handover needs running original", "archive-original-state"),
     (r"a required recovery file or directory is missing", "archive-recovery-file-missing"),
     (r"a recovery path leaves the restored state or uses a symbolic link|"
      r"a required recovery folder has a symbolic link|a recovery path is invalid", "archive-recovery-path-invalid"),
@@ -170,6 +176,9 @@ REEF_INSPECT = "reef-inspect"
 REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
+REEF_HANDOVER = "reef-handover"
+REEF_HANDOVER_JOB = "reef-2779-handover"
+REEF_HANDOVER_NAMESPACE = "archive-0ca4333b-a0a5-4a0c-949c-12f4dd7b7691"
 REEF_MOVE = "reef-move"
 REEF_MOVE_JOB = "reef-2779-move"
 REEF_MOVE_NAMESPACE = "archive-4ef9c042-3608-4e9f-a460-752646cf75ce"
@@ -219,6 +228,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Restore one encrypted archive offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    REEF_HANDOVER: ("Check Reef online, fence 01, verify latest state and activate 02 before routing", REEF_HANDOVER),
     REEF_MOVE: ("Stop Reef 01 and private trial, verify latest files and activate 02 before routing", REEF_MOVE),
     REEF_START: ("Start isolated Reef 02 from verified online backup, keep 01 serving", REEF_START),
     REEF_COMPARE: ("Compare Reef 01 with stopped backup in scratch, keep service online", REEF_COMPARE),
@@ -237,6 +247,8 @@ def parse_request(argv):
         raise ValueError("wrong isolated restore journal")
     if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
         raise ValueError("wrong Local delivery journal")
+    if argv and argv[0] == REEF_HANDOVER and (len(argv) != 3 or argv[-1] != REEF_HANDOVER_JOB):
+        raise ValueError("wrong Reef handover journal")
     if argv and argv[0] == REEF_MOVE and (len(argv) != 3 or argv[-1] != REEF_MOVE_JOB):
         raise ValueError("wrong Reef move journal")
     if argv and argv[0] == REEF_START and (len(argv) != 3 or argv[-1] != REEF_START_JOB):
@@ -393,6 +405,7 @@ def archive_stop_label(lines):
     details = None
     summary = None
     receipt_parse_failed = False
+    prepare_reason = None
     for line in lines:
         if line.startswith("TASK ["):
             match = re.fullmatch(r"TASK \[(?:openclaw-gateway : )?([^\]]+)\] +\*+", line)
@@ -404,6 +417,8 @@ def archive_stop_label(lines):
                 summary, details = details, None
                 receipt_parse_failed = False
                 continue
+            if task == "Save the original service state and stop the Gateway" and prepare_reason:
+                return prepare_reason
             if task in ARCHIVE_CLEANUP_TASKS:
                 if not cleanup_finished:
                     return ARCHIVE_CLEANUP_TASKS[task]
@@ -422,6 +437,14 @@ def archive_stop_label(lines):
             except ValueError:
                 failure = None
             messages = [failure.get("msg"), failure.get("assertion")] if isinstance(failure, dict) else []
+            if isinstance(failure, dict) and failure.get("rc") == 1 and isinstance(failure.get("stdout"), str):
+                try:
+                    record = json.loads(failure["stdout"])
+                except (ValueError, RecursionError):
+                    record = None
+                if isinstance(record, dict) and record.get("result") == "failed":
+                    prepare_reason = next((label for pattern, label in ARCHIVE_CAPTURE_STOPS
+                                           if record.get("reason") == pattern), None)
             messages.append(header if "UNREACHABLE!" in header else None)
         elif line.startswith(("[ERROR]: Task failed:", "platform-customer-gateway: refused:")):
             messages = [line]
@@ -613,6 +636,8 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-arc-drill"
         if argv == ["status", LINK_ORDER]:
             self.account = LINK_ACCOUNT
+        if self.mode == REEF_HANDOVER or argv == ["status", REEF_HANDOVER_JOB]:
+            self.account = REEF_START_ACCOUNT
         if self.mode in (REEF_START, REEF_MOVE) or argv in (["status", REEF_START_JOB], ["status", REEF_MOVE_JOB]):
             self.account = REEF_START_ACCOUNT
         if self.mode == REEF_COMPARE or argv == ["status", REEF_COMPARE_JOB]:
@@ -673,6 +698,17 @@ class Approval(JournalOwner):
             if comparison.get("status") != "ahead":
                 raise ValueError("recovery requires a strictly newer reviewed main source")
             self.prior_sha = prior_sha
+        elif self.mode == REEF_HANDOVER:
+            # This is a separate action. Keep the interrupted move start intact.
+            reef_move_stopped(entries)
+            if (self.account != REEF_START_ACCOUNT or self.journal != REEF_HANDOVER_JOB
+                    or pending is not entries[-1] or reef_copy_files(
+                        Path("/var/lib/platform-customer-gateway/cw42km"), REEF_MOVE_NAMESPACE)
+                    != {"hold": "absent", "receipt": "absent"}):
+                raise ValueError("reconcile the interrupted Reef move")
+            comparison = github("GET", f"/repos/{repo}/compare/{pending['source']}...{self.sha}?per_page=1", token)
+            if comparison.get("status") != "ahead":
+                raise ValueError("handover requires a newer reviewed source")
         elif pending is not None:
             if (self.mode not in SURE_MODES or pending.get("operation") != self.mode
                     or pending["target"] != SURE_TARGET or not SHA.fullmatch(pending["source"])):
@@ -787,6 +823,8 @@ class Approval(JournalOwner):
         if (self.journal == "reef-2779-copy" and self.account == REEF_STAGE_ACCOUNT
                 and start is not None and start.get("operation") == REEF_COPY):
             status["archive_files"] = reef_copy_status(self.role)
+        if self.journal == REEF_HANDOVER_JOB and self.account == REEF_START_ACCOUNT and start is not None:
+            status["archive_files"] = reef_copy_status(self.role, REEF_HANDOVER_NAMESPACE)
         if self.journal == REEF_MOVE_JOB and self.account == REEF_START_ACCOUNT and start is not None:
             status["archive_files"] = reef_copy_status(self.role, REEF_MOVE_NAMESPACE)
         if self.journal == REEF_FINAL_JOB and self.account == REEF_INSPECT_ACCOUNT and start is not None:
@@ -2148,6 +2186,9 @@ def reef_preview(entries, handoff):
             reef_stopped_comparison(recovery)
             private = reef_rental_rows(REEF_START_ACCOUNT)
             reef_private_ready(private[:2])
+            if len(private) >= 3:
+                reef_move_stopped(private[:3])
+                return len(private) == 3
             return len(private) == 2
         return len(recovery) == 6
     if not entries or entries[-1].get("journal") != "reef-2779-prepare":
@@ -2172,7 +2213,8 @@ def reef_switch_receipt(journals, action, sha, digest, status, handoff):
             reef_stopped_comparison(recovery)
             private = reef_rental_rows(REEF_START_ACCOUNT)
             reef_private_ready(private[:2])
-            reef_completed(private[2:], REEF_MOVE, REEF_MOVE_JOB, sha)
+            reef_move_stopped(private[:3])
+            reef_completed(private[3:], REEF_HANDOVER, REEF_HANDOVER_JOB, sha)
         else:
             reef_completed(recovery[6:], REEF_FINAL, REEF_FINAL_JOB, sha)
     else:
@@ -2275,13 +2317,21 @@ def reef_private_ready(rows):
     reef_completed(rows, REEF_START, REEF_START_JOB, "39eccee8a61e2577e282f8478f47c8e1a73f0ee4")
 
 
+def reef_move_stopped(rows):
+    reef_private_ready(rows[:2])
+    if len(rows) != 3 or any(rows[-1].get(key) != value for key, value in {
+            "at": "2026-12-29T03:36:56Z", "operation": REEF_MOVE, "journal": REEF_MOVE_JOB,
+            "source": "3827f8d7969866c9844649d1f0e6c5394af6766f", "target": TARGET, "event": "start"}.items()):
+        raise ValueError("wrong Reef handover predecessor")
+
+
 def copy_reef(approval, customer, binding, namespace=REEF_NAMESPACE):
     runner = approval.load("reef_transfer_reader", approval.shelf / "libexec/platform-runner/platform-order-runner")
     original = binding["old"]["server_id"]
     sha = approval.sha
 
     def invoke(action, suffix=""):
-        if namespace in (REEF_FINAL_NAMESPACE, REEF_MOVE_NAMESPACE) and action == "archive-capture":
+        if namespace in (REEF_FINAL_NAMESPACE, REEF_MOVE_NAMESPACE, REEF_HANDOVER_NAMESPACE) and action == "archive-capture":
             from collections import deque
             with subprocess.Popen([customer, action, "cw42km", sha, namespace, "--data", sha],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2306,7 +2356,7 @@ def copy_reef(approval, customer, binding, namespace=REEF_NAMESPACE):
             raise ValueError("capture incomplete")
         point, digest = runner.read_archive_receipt("cw42km", namespace, original)
     except (OSError, ValueError, runner.Refused):
-        if namespace in (REEF_FINAL_NAMESPACE, REEF_MOVE_NAMESPACE):
+        if namespace in (REEF_FINAL_NAMESPACE, REEF_MOVE_NAMESPACE, REEF_HANDOVER_NAMESPACE):
             state = reef_copy_files(Path("/var/lib/platform-customer-gateway/cw42km"), namespace)
             if state["hold"] != "present":
                 raise ValueError("no matching final hold, reconcile original service") from None
@@ -2343,6 +2393,12 @@ def prepare_reef(approval, launcher):
                     source / "ansible/roles/gateway-runner/files" / live.name).read_bytes():
                 raise ValueError("Reef prepare tool does not match the installed source")
         approval.qualify(github.github, repo, token)
+        if approval.mode == REEF_HANDOVER:
+            reef_move_stopped(approval.ledger[1])
+            reef_stopped_comparison(reef_rental_rows(REEF_INSPECT_ACCOUNT))
+            binding = interrupted_reef(reef_rental_rows())
+            approval.authorize(TARGET, sha)
+            return copy_reef(approval, customer, binding, REEF_HANDOVER_NAMESPACE)
         if approval.mode == REEF_MOVE:
             reef_private_ready(approval.ledger[1])
             reef_stopped_comparison(reef_rental_rows(REEF_INSPECT_ACCOUNT))
@@ -2606,7 +2662,7 @@ def main(argv):
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
-    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START, REEF_MOVE):
+    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START, REEF_MOVE, REEF_HANDOVER):
         return prepare_reef(approval, launcher)
     if argv[0] in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
         return roboforge_recovery(approval, launcher)

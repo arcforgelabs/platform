@@ -297,7 +297,7 @@ def sqlite_contents(path: Path) -> str:
 
 def fingerprint(root: Path, assets: list, *, allow_links: bool = True,
                 durable_only: bool = False, workspaces: tuple = (),
-                excluded_path: Path | None = None) -> str:
+                excluded_path: Path | None = None, map_live_links: bool = False) -> str:
     def raise_walk_error(error):
         raise error
 
@@ -331,6 +331,8 @@ def fingerprint(root: Path, assets: list, *, allow_links: bool = True,
             if durable_only and not path.resolve().is_relative_to(root):
                 raise Failed("a recoverable agent path uses a link outside its archived state")
             kind, value = "link", os.readlink(path)
+            if map_live_links:
+                value = portable_link(root, path, value)
         elif path.is_dir():
             kind, value = "directory", None
         elif path.is_file():
@@ -503,17 +505,31 @@ def workspace_paths(root: Path) -> tuple:
 
 REEF_MOVE = "archive-4ef9c042-3608-4e9f-a460-752646cf75ce"
 MOVE_FILE = REEF_MOVE + ".state.tar"
+REEF_HANDOVER = "archive-0ca4333b-a0a5-4a0c-949c-12f4dd7b7691"
+
+
+def portable_link(root, path, target):
+    if not os.path.isabs(target):
+        return target
+    # Map only canonical, internal links. Never follow an absolute link
+    # into the running home during verification on either host.
+    absolute = Path(target)
+    if (not absolute.is_relative_to(root) or ".." in absolute.parts
+            or str(absolute) != target or not absolute.resolve().is_relative_to(root)):
+        raise Failed("nonportable stopped link")
+    return os.path.relpath(absolute, path.parent)
+
 
 
 @contextmanager
-def stopped_state(namespace):
+def stopped_state(namespace, *, trial=False):
     # Carry the exact stopped tree, including empty directories and workspace
     # metadata, through the normal encrypted backup. Work disk travels separately.
-    if namespace != REEF_MOVE:
+    if namespace not in (REEF_MOVE, REEF_HANDOVER):
         yield
         return
     live = Path(LIVE)
-    linked = live / MOVE_FILE
+    linked = live / (namespace + ".state.tar")
     workspaces = workspace_paths(live)
     payload = worktree_payload_path(live, namespace)
 
@@ -523,6 +539,8 @@ def stopped_state(namespace):
                 rel.is_relative_to(w) or w.is_relative_to(rel) for w in workspaces)):
             return None
         if member.issym():
+            if namespace == REEF_HANDOVER:
+                member.linkname = portable_link(live, live / rel, member.linkname)
             if os.path.isabs(member.linkname) or not (live / rel).resolve().is_relative_to(live):
                 raise Failed("nonportable stopped link")
         elif not (member.isfile() or member.isdir()):
@@ -536,6 +554,14 @@ def stopped_state(namespace):
             for item in sorted(live.iterdir()):
                 bundle.add(item, arcname=item.name, filter=include)
         scratch.flush()
+        if trial:
+            with tempfile.TemporaryDirectory(dir=HOME) as probe:
+                root = Path(probe) / "state"
+                root.mkdir()
+                os.link(scratch.name, root / linked.name)
+                unpack_stopped(root, namespace)
+            yield
+            return
         os.link(scratch.name, linked)
         try:
             yield
@@ -544,8 +570,8 @@ def stopped_state(namespace):
                 linked.unlink()
 
 
-def unpack_stopped(root):
-    bundle = restored_path(root, Path(MOVE_FILE))
+def unpack_stopped(root, namespace=REEF_MOVE):
+    bundle = restored_path(root, Path(namespace + ".state.tar"))
     stage = Path(tempfile.mkdtemp(dir=root.parent))
     folders = {stage}
     links = []
@@ -570,7 +596,7 @@ def unpack_stopped(root):
                 raise Failed("unsupported stopped member")
     if any(not link.resolve().is_relative_to(stage) for link in links):
         raise Failed("unsafe stopped link")
-    payload = worktree_payload_path(root, REEF_MOVE)
+    payload = worktree_payload_path(root, namespace)
     if has_worktree_payload(payload):
         os.link(payload, stage / payload.name)
     return stage
@@ -588,8 +614,9 @@ def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | No
     root = restored_path(Path(target).resolve(), Path(state).relative_to(target), directory=True)
     # SQLite inspection can create sidecars. Bind both hosts to the same
     # unmodified extracted bytes before opening any database.
-    if transfer == REEF_MOVE:
-        root = unpack_stopped(root)
+    supplemented = transfer in (REEF_MOVE, REEF_HANDOVER)
+    if supplemented:
+        root = unpack_stopped(root, transfer)
         stopped_digest = fingerprint(root, [root])
     restored_assets = []
     evidence = {"assets": assets, **recovery_components(root, Path(source), restored_assets)}
@@ -603,11 +630,11 @@ def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | No
         workspaces = workspace_paths(live)
         payload = worktree_payload_path(root, worktree_namespace)
         if fingerprint(root, [root], durable_only=True, workspaces=workspaces, excluded_path=payload) != fingerprint(
-                live, [live], durable_only=True, workspaces=workspaces):
+                live, [live], durable_only=True, workspaces=workspaces, map_live_links=transfer == REEF_HANDOVER):
             raise Failed("the backup omits or changes stopped workspace or other agent state")
         evidence["worktree_entries"] = verify_archive_worktrees(payload)
     if portable:
-        evidence["sha256"] = stopped_digest if transfer == REEF_MOVE else fingerprint(root, [root])
+        evidence["sha256"] = stopped_digest if supplemented else fingerprint(root, [root])
     return root, evidence
 
 
@@ -1082,6 +1109,11 @@ def prepare_archive(namespace: str) -> dict:
             raise Failed("the previous archive receipt needs reconciliation")
         return {"result": "ok", "verified": True}
     first = not intent.is_file()
+    if namespace == REEF_HANDOVER:
+        if not first or gateway_service("is-active").stdout.strip() != "active":
+            raise Failed("handover needs running original")
+        with stopped_state(namespace, trial=True):
+            pass
     if not first:
         original = json.loads(intent.read_text(encoding="utf-8"))
         if not valid_archive_intent(original, namespace):

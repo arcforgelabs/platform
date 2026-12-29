@@ -186,10 +186,12 @@ service status, disk space and quiet session window before starting.
 Keep the build and customer SSH names unchanged during this cut.
 
 1. Use the attended hardware session and fresh Staff approval for
-   `sudo -n /usr/local/sbin/platform-role-direct reef-move FULL_SHA reef-2779-move`.
+   `sudo -n /usr/local/sbin/platform-role-direct reef-handover FULL_SHA reef-2779-handover`.
    Require the original interrupted jobs and successful private start. Never
    replay them. Keep the saved folder and the trial directory intact.
-   This stops service on 01. The archive owner makes the work disk read-only
+   The handover checks the prior interrupted move and exercises the state
+   pack and unpack in a temporary folder while 01 still serves. Only a
+   successful preflight proceeds to the stop on 01. The archive owner makes the work disk read-only
    through reboot and verifies the final offsite copy. Require the stored
    checksum, original server ID, knowledge, conversation and worktree evidence.
    Keep all data and keys private. The replacement checks that exact copy
@@ -198,7 +200,7 @@ Keep the build and customer SSH names unchanged during this cut.
    cancellation attempt. If restoration started, treat the replacement as
    the only possible writer. Keep the old service off. Do not retry the
    copy, thaw the old disk or revert traffic to the stale state.
-3. Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-move`.
+3. Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-handover`.
    Only after success, run `sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA`.
    Compare the saved plan with the reviewed three proxied service names and
    matching ingress. Check the plan digest and fresh convergence receipt.

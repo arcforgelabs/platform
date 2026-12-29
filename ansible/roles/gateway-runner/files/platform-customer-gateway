@@ -2437,10 +2437,10 @@ def main():
         require(missing(home / ".arcforge" / (namespace + suffix)))
     if len(sys.argv) == 4 and sys.argv[3] in ("check", "compare", "move"):
         if sys.argv[3] == "move":
-            move = "archive-4ef9c042-3608-4e9f-a460-752646cf75ce"
-            for suffix in (".pending.json", ".json", ".worktrees.tar"):
-                require(missing(home / ".arcforge" / (move + suffix)))
-            require(missing(live / (move + ".state.tar")))
+            for move in ("archive-4ef9c042-3608-4e9f-a460-752646cf75ce", "archive-0ca4333b-a0a5-4a0c-949c-12f4dd7b7691"):
+                for suffix in (".pending.json", ".json", ".worktrees.tar"):
+                    require(missing(home / ".arcforge" / (move + suffix)))
+                require(missing(live / (move + ".state.tar")))
         for suffix in (".pending.json", ".json", ".worktrees.tar"):
             require(missing(home / ".arcforge" / ("archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac" + suffix)))
         phase = "service"
@@ -2766,7 +2766,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     archive_job = mode in ARCHIVE_MODES
     final = archive_job and point.partition(":")[0] == "archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac"
     moving = archive_job and point.partition(":")[0] == "archive-4ef9c042-3608-4e9f-a460-752646cf75ce"
-    transferring = moving or final or archive_job and point.partition(":")[0] == "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
+    handover = archive_job and point.partition(":")[0] == "archive-0ca4333b-a0a5-4a0c-949c-12f4dd7b7691"
+    transferring = handover or moving or final or archive_job and point.partition(":")[0] == "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
     if transferring and (client != "cw42km" or sha != data or "SUDO_USER" in os.environ or "SUDO_UID" in os.environ):
         raise SystemExit("invalid transfer")
     replacement = transferring and mode == "archive-restore"
@@ -3116,6 +3117,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     operation, record = "reef-start", "reef-2779-start"
                 if compare:
                     operation, record = "reef-compare", "reef-2779-compare"
+                if handover:
+                    operation, record = "reef-handover", "reef-2779-handover"
                 if moving:
                     operation, record = "reef-move", "reef-2779-move"
                 if final:
@@ -3124,7 +3127,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     raise ValueError("missing Reef approval owner")
                 direct = rs.load("reef_owner", launcher)
                 ledger = direct.REEF_INSPECT_ACCOUNT if inspect_reef or preserve or final else direct.REEF_STAGE_ACCOUNT
-                if standby or moving:
+                if standby or moving or handover:
                     ledger = direct.REEF_START_ACCOUNT
                 if compare:
                     ledger = direct.REEF_COMPARE_ACCOUNT
@@ -3165,8 +3168,11 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                         raise ValueError("unexpected Reef evidence")
                     direct.reef_stopped_comparison(direct.reef_rental_rows(direct.REEF_INSPECT_ACCOUNT))
                     binding = direct.interrupted_reef(direct.reef_rental_rows())
-                elif moving:
-                    direct.reef_private_ready(entries)
+                elif moving or handover:
+                    if handover:
+                        direct.reef_move_stopped(entries)
+                    else:
+                        direct.reef_private_ready(entries)
                     direct.reef_stopped_comparison(direct.reef_rental_rows(direct.REEF_INSPECT_ACCOUNT))
                     binding = direct.interrupted_reef(direct.reef_rental_rows())
                 elif final:
@@ -3178,12 +3184,13 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     raise ValueError("original host changed")
                 if mode != "archive-cancel":
                     reef_keys = reef_prepare_inputs(built, binding, ssh_env(outputs, env), rs, mint=prepare)
-                if (final or moving) and mode == "archive-capture":
+                if (final or moving or handover) and mode == "archive-capture":
                     from pathlib import Path
-                    for namespace in (direct.REEF_NAMESPACE, direct.REEF_FINAL_NAMESPACE, direct.REEF_MOVE_NAMESPACE):
+                    for namespace in (direct.REEF_NAMESPACE, direct.REEF_FINAL_NAMESPACE,
+                                      direct.REEF_MOVE_NAMESPACE, direct.REEF_HANDOVER_NAMESPACE):
                         if direct.reef_copy_files(Path(target_work), namespace) != {"hold": "absent", "receipt": "absent"}:
                             raise ValueError("Reef archive evidence changed")
-                    if reef_preserve_online(binding, ssh_env(outputs, env), Path(dest), check=True, moving=moving):
+                    if reef_preserve_online(binding, ssh_env(outputs, env), Path(dest), check=True, moving=moving or handover):
                         raise ValueError("Reef final preflight failed")
                 if standby:
                     if reef_preserve_online(binding, ssh_env(outputs, env), Path(dest), check=True):
@@ -3191,7 +3198,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     built = {**built, **binding["new"]}
                 if replacement:
                     reader = rs.load("reef_verified_archive", f"{rs.LIBEXEC}/platform-order-runner")
-                    namespace = (direct.REEF_MOVE_NAMESPACE if moving else
+                    namespace = (direct.REEF_HANDOVER_NAMESPACE if handover else direct.REEF_MOVE_NAMESPACE if moving else
                                  direct.REEF_FINAL_NAMESPACE if final else direct.REEF_NAMESPACE)
                     pinned = reader.read_archive_receipt(client, namespace, built["server_id"])
                     if tuple(point.split(":")[1:]) != pinned:
