@@ -79,6 +79,15 @@ class Day(unittest.TestCase):
         self.assertRaises(pair.Closed,d.closed_day,self.r,self.authority)
         self.get.assert_not_called()
 
+    def test_rate_must_predate_the_persisted_dispatch_second(self):
+        self.r.wallet._row.return_value = self.row
+        with self.r.db:
+            self.r.db.execute("UPDATE daily_fx SET observed=700100")
+        with patch("time.time_ns",return_value=700600000000):
+            self.assertRaises(ValueError,d.quote,self.r,self.grant,self.rid,d.MODEL,1024,512)
+        with patch("time.time_ns",return_value=701000000000):
+            self.assertEqual(d.quote(self.r,self.grant,self.rid,d.MODEL,1024,512),self.held)
+
     def test_no_boundary_crossing(self):
         self.p.update(start=85000, expires=88600)
         self.assertRaises(pair.Closed,d.prepare,self.r)

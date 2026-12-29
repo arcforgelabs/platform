@@ -34,7 +34,7 @@ def quote(runtime, grant, rid, model, size, limit):
             and limit == LIMIT and identifier(rid) != identifier(grant))
     encoded, box, stop, settled = runtime.wallet._row()
     require(box == "cmanat" and stop is None and settled is None and json.loads(encoded)[-1] == grant)
-    return daily_fx.aud_e8(MAX_NANOS, daily_fx.lookup(runtime.db, now), ceiling=True)
+    return daily_fx.aud_e8(MAX_NANOS, daily_fx.lookup(runtime.db, now // 1000 * 1000), ceiling=True)
 
 
 def prepare(runtime):
