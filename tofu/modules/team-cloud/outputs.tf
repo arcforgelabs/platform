@@ -10,7 +10,7 @@ output "widget_hostname" {
 
 output "host" {
   description = "Vultr label and OS host name. The host is not on the tailnet."
-  value       = vultr_instance.gateway.label
+  value       = local.reef ? null : vultr_instance.gateway.label
 }
 
 output "ssh_hostname" {
@@ -25,12 +25,12 @@ output "linode_id" {
 
 output "server_id" {
   description = "The Vultr instance id."
-  value       = vultr_instance.gateway.id
+  value       = local.reef ? null : vultr_instance.gateway.id
 }
 
 output "public_ips" {
   description = "The host's public IPv4 (IPv6 is off). Its backup key works only from here."
-  value       = [vultr_instance.gateway.main_ip]
+  value       = try([vultr_instance.gateway.main_ip], [])
 }
 
 output "tunnel_id" {
@@ -86,5 +86,5 @@ output "hooks_hostname" {
 
 output "plan" {
   description = "The Vultr plan of the host (platform#814: a bigger size is an in-place resize, up only)."
-  value       = vultr_instance.gateway.plan
+  value       = local.reef ? null : vultr_instance.gateway.plan
 }

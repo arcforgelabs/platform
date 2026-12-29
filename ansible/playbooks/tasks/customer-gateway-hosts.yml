@@ -64,7 +64,7 @@
     name: "prod-gw-{{ item.id }}-{{ item.instance | default('01') }}"
     groups: [customer_gateways]
     ansible_host: >-
-      {{ 'cw42km-02-build.arcforge.space' if reef_build | default(false) | bool
+      {{ 'cw42km-02-build.arcforge.space' if (item.id == 'cw42km' and item.instance | default('01') == '02')
          else item.id ~ '-ssh.arcforge.space' }}
     ansible_ssh_common_args: >-
       -o ProxyCommand='cloudflared access ssh --hostname %h'

@@ -374,6 +374,183 @@ class RoleCheckCleanupTests(unittest.TestCase):
                 os.close(root_fd)
 
 
+class ReefRetirement(unittest.TestCase):
+    def setUp(self):
+        self.owner = rs.load("retire_direct", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        self.rows = []
+        self.journal = mock.Mock()
+        self.journal.journal_entries.side_effect = lambda *a, **kw: self.rows.copy()
+        self.journal.journal_append.side_effect = lambda account, row, **kw: self.rows.append(row)
+
+    def test_reef_retire_status_reads_its_own_private_receipts(self):
+        owner = self.owner
+        approval = owner.Approval(rs, owner.trusted_file, Path("/shelf"), ["status", owner.REEF_RETIRE_ORDER])
+        self.assertEqual(approval.account, owner.REEF_RETIRE_ACCOUNT)
+        owner.reef_retire_receipt(self.journal, "review", "detach", SHA, "1" * 64, "2" * 64)
+        self.rows[0]["private"] = "must not leave"
+        with mock.patch.object(approval, "load"), mock.patch.object(owner, "require_tailnet"), \
+                mock.patch.object(approval, "journal_owner", return_value=self.journal), mock.patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(approval.status(), 0)
+        result, = json.loads(out.getvalue())["entries"]
+        self.assertEqual((result["job"], result["plan_sha256"]), ("reef-2779-detach", "1" * 64))
+        self.assertNotIn("private", result)
+
+    def test_reef_retire_one_way_receipts(self):
+        phase = self.owner.reef_retire_phase
+        def record(op, name, status=0, sha=SHA, binding="2" * 64):
+            self.owner.reef_retire_receipt(self.journal, op, name, sha, "1" * 64, binding, status)
+        self.assertEqual(phase([], SHA), "detach")
+        with self.assertRaises(ValueError):
+            record("review", "retire")
+        record("review", "detach")
+        with self.assertRaises(ValueError):
+            record("start", "detach", sha="b" * 40)
+        record("start", "detach")
+        with self.assertRaises(ValueError):
+            phase(self.rows, SHA)
+        record("end", "detach", status=1)
+        with self.assertRaises(ValueError):
+            phase(self.rows, SHA)
+        self.rows.pop()
+        record("end", "detach")
+        self.assertEqual(phase(self.rows, SHA), "retire")
+        with self.assertRaises(ValueError):
+            record("review", "retire", binding="4" * 64)
+        for action in ("review", "start", "end"):
+            record(action, "retire")
+        with self.assertRaises(ValueError):
+            phase(self.rows, SHA)
+
+    def fixture(self, phase, after):
+        import base64
+        def uid(n):
+            return f"00000000-0000-4000-8000-{n:012d}"
+        owner = self.owner
+        old = owner.REEF_OLD
+        edge = old + "module.edge."
+        move = '.reef_move["cw42km"]'
+        tunnel = "cloudflare_zero_trust_tunnel_cloudflared"
+        ssh, build = "cw42km-ssh.arcforge.space", owner.REEF_SSH
+        names = ["cw42km" + suffix + ".arcforge.space" for suffix in ("-widgets", "-hooks", "")]
+        detaching = phase == "detach" and not after
+        retired = phase == "retire" and after
+        old_host, old_disk = old + "vultr_instance.gateway", old + "vultr_block_storage.worktrees"
+        old_group = old + "vultr_firewall_group.gateway"
+        pair, obj, live = {}, {}, {}
+        for i, slot, machine, disk, plan, ip in (
+                (1, "old", old_host, old_disk, "vx1-m-2c-16g-120s", "8.8.4.4"),
+                (2, "new", "vultr_instance" + move, "vultr_block_storage" + move, "vx1-g-2c-8g-120s", "8.8.8.8")):
+            name = f"prod-gw-cw42km-0{i}"
+            pair[slot] = dict(server_id=uid(i), disk_id=uid(10+i), public_ips=[ip])
+            obj[disk] = dict(id=uid(10+i), label=name+"-worktrees", live=True, region="syd", size_gb=40,
+                             block_type="high_perf", attached_to_instance=uid(i) if i == 2 or detaching else "")
+            live["block", uid(10+i)] = obj[disk].copy()
+            if i == 1 and retired:
+                continue
+            obj[machine] = dict(id=uid(i), label=name, hostname=name, main_ip=ip, region="syd",
+                                firewall_group_id=uid(20+i), plan=plan)
+            live["instance", uid(i)] = dict(obj[machine], power_status="running", status="active")
+            group = old_group if i == 1 else "vultr_firewall_group.reef_move[0]"
+            obj[group] = dict(id=uid(20+i),
+                              description=name+": no inbound rule (tofu/customers)")
+            live["firewall_group", uid(20+i)] = dict(obj[group], instance_count=1, rule_count=0)
+        obj["vultr_firewall_rule.reef_move[0]"] = dict(firewall_group_id=uid(22))
+        obj[edge+tunnel+".gateway"] = dict(id="old", name="cw42km-gw")
+        obj[tunnel+move] = dict(id="new", name="cw42km-02-build", account_id="account",
+                                connections=[dict(id="one", origin_ip="8.8.8.8")])
+        obj["random_bytes"+move] = dict(base64="secret")
+        obj[edge+"cloudflare_r2_bucket.backups"] = dict(name="cw42km-gw-backups")
+        obj[edge+"cloudflare_zero_trust_access_application.gateway"] = dict(id="app", aud="aud", domain=names[2])
+        for name in [*names, ssh, build]:
+            addr = "cloudflare_dns_record"+move if name == build else edge+f'cloudflare_dns_record.gateway["{name}"]'
+            obj[addr] = dict(name=name, proxied=True, ttl=1, type="CNAME",
+                             content=("old" if name == ssh else "new")+".cfargotunnel.com")
+        catch = dict(service="http_status:404")
+        obj[edge+tunnel+"_config.gateway"] = dict(tunnel_id="old", config=dict(ingress=[
+            dict(hostname=ssh, service="ssh://localhost:2222"), catch]))
+        obj[tunnel+"_config"+move] = dict(tunnel_id="new", config=dict(ingress=[
+            dict(hostname=build, service="ssh://localhost:2222"),
+            dict(hostname=names[0], service="http://localhost:18790"),
+            dict(hostname=names[1], service="http://localhost:18789", path="^/hubspot/webhook$"),
+            dict(hostname=names[2], service="http://localhost:18789", origin_request=dict(
+                access=dict(required=True, team_name="arcforgelabs", aud_tag=["aud"]))), catch]))
+        rows = {}
+        for addr, value in obj.items():
+            change = dict(before=value, after=value.copy(), actions=["no-op"])
+            if addr == old_disk and detaching:
+                change.update(actions=["update"], after=dict(value, attached_to_instance=""))
+            if addr in (old_host, old_group) and phase == "retire":
+                change.update(actions=["delete"], after=None)
+            rows[addr] = dict(address=addr, mode="managed", change=change)
+        def gateway(i):
+            return dict(cw42km=dict(host=f"prod-gw-cw42km-0{i}", account="cw42km", server_id=uid(i),
+                                    public_ips=["8.8.4.4" if i == 1 else "8.8.8.8"], ssh_hostname=ssh if i == 1 else build,
+                                    tunnel_id="old" if i == 1 else "new", access_app_id="app", access_aud="aud",
+                                    backup_bucket="cw42km-gw-backups"))
+        token = base64.b64encode(json.dumps(dict(a="account", t="new", s="secret")).encode()).decode()
+        output = ["update" if detaching else "no-op"]
+        outputs = dict(gateways=dict(actions=output, before=gateway(1 if detaching else 2), after=gateway(2)),
+                       host_secrets=dict(actions=output, after_sensitive=True, after=dict(cw42km=dict(tunnel_token=token))))
+        plan = dict(format_version="1.2", resource_changes=list(rows.values()), output_changes=outputs)
+        def read(kind, identity, absent=False):
+            if identity is None:
+                return [value for (name, _), value in live.items() if name == kind]
+            if absent:
+                self.assertNotIn((kind, identity), live)
+                return None
+            return live[kind, identity]
+        return plan, pair, read, rows, live
+
+    def test_reef_retire_two_plans_and_full_readback(self):
+        bound = None
+        for phase in ("detach", "retire"):
+            for after in (False, True):
+                plan, pair, read, _, _ = self.fixture(phase, after)
+                proof = self.owner.reef_retire_plan(plan, phase, pair, read=read, after=after, previous=bound)
+                if bound:
+                    self.assertEqual(proof, bound)
+                bound = proof
+
+    def test_reef_retire_never_deletes_work_or_changes_routes(self):
+        old = self.owner.REEF_OLD
+        for change in (
+                lambda r: r[old+"vultr_block_storage.worktrees"]["change"].update(actions=["delete"]),
+                lambda r: r['vultr_instance.reef_move["cw42km"]']["change"].update(actions=["update"]),
+                lambda r: r[old+"vultr_instance.gateway"]["change"].update(actions=["delete", "create"]),
+                lambda r: r[old+"vultr_firewall_group.gateway"].update(previous_address="foreign"),
+                lambda r: r[old+"module.edge.cloudflare_r2_bucket.backups"]["change"].update(actions=["delete"]),
+                lambda r: r['cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]'][
+                    "change"]["before"]["config"]["ingress"][3]["origin_request"]["access"].update(required=False)):
+            plan, pair, read, rows, _ = self.fixture("retire", False)
+            change(rows)
+            with self.assertRaises(ValueError):
+                self.owner.reef_retire_plan(plan, "retire", pair, read=read)
+        for key in ("extra", "firewall", "volume", "host", "output", "secret", "live", "unknown", "second", "offline"):
+            plan, pair, read, rows, live = self.fixture("detach", False)
+            if key == "extra":
+                plan["resource_changes"].append(plan["resource_changes"][0])
+            elif key == "second":
+                live["block", "extra"] = dict(id="extra", attached_to_instance=pair["old"]["server_id"])
+            elif key == "offline":
+                live["instance", pair["new"]["server_id"]]["power_status"] = "stopped"
+            elif key == "firewall":
+                live["firewall_group", rows[old+"vultr_firewall_group.gateway"]["change"]["before"]["id"]]["instance_count"] = 2
+            elif key == "volume":
+                live["block", pair["old"]["disk_id"]]["attached_to_instance"] = pair["new"]["server_id"]
+            elif key == "host":
+                pair["old"]["server_id"] = pair["new"]["server_id"]
+            elif key == "output":
+                plan["output_changes"]["gateways"]["after"]["cw42km"]["server_id"] = pair["old"]["server_id"]
+            elif key == "secret":
+                plan["output_changes"]["host_secrets"]["after_sensitive"] = False
+            elif key == "live":
+                rows[old+"vultr_block_storage.worktrees"]["change"]["after"]["live"] = False
+            else:
+                rows[old+"vultr_block_storage.worktrees"]["change"]["after_unknown"] = {"attached_to_instance": True}
+            with self.assertRaises(ValueError):
+                self.owner.reef_retire_plan(plan, "detach", pair, read=read)
+
+
 class RoleSelfTests(unittest.TestCase):
     def setUp(self):
         self.dest = tempfile.mkdtemp()

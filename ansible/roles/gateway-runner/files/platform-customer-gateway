@@ -2935,6 +2935,14 @@ def rehearsal_push(outputs, host):
     return push
 
 
+def reef_active_target(built):
+    if (built.get("account") != "cw42km" or built.get("host") != "prod-gw-cw42km-02"
+            or built.get("ssh_hostname") != "cw42km-02-build.arcforge.space"
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", built.get("server_id") or "")):
+        raise ValueError("Reef 02 has not been promoted")
+    return built["server_id"]
+
+
 def box_monitoring_input(dest, env, client, account, text, built):
     """Read through the registered owner, never through an Ansible pipe."""
     import yaml
@@ -2954,7 +2962,8 @@ def box_monitoring_input(dest, env, client, account, text, built):
     host = f"prod-gw-{client}-{instance}"
     if (not BOX_ID.fullmatch(client) or not re.fullmatch(r"[0-9]{2}", str(instance))
             or (built.get("account"), built.get("host"), built.get("ssh_hostname")) != (
-                account, host, f"{client}-ssh.arcforge.space")):
+                account, host, "cw42km-02-build.arcforge.space" if host == "prod-gw-cw42km-02"
+                else f"{client}-ssh.arcforge.space")):
         raise ValueError("monitoring target differs from built host")
     result = provider_run([PLATFORM_TOFU, "output", "tofu/grafana"], cwd=dest, env=env,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, monitoring_host=host)
@@ -3221,8 +3230,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError("Reef identity or installed source changed")
             outputs = customer_outputs(dest, env, client)
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
-            if built.get("account") != account:
-                raise ValueError("Reef owner not confirmed")
+            reef_active_target(built)
             return diagnostics(dest, ssh_env(outputs, env), DEPLOY_KEY, PROXY)
         if groups_job:
             if account != "c235hc" or login != "arcforge":
@@ -3377,6 +3385,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
             if built.get("account", account) != account:
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
+            if client == "cw42km":
+                reef_active_target(built)
+                if prepare or transferring or inspect_reef or preserve or compare or standby or engine:
+                    raise ValueError("Reef transfer jobs are closed")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
                 monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
             if prepare or transferring or inspect_reef or preserve or compare or standby or engine:
@@ -3510,7 +3522,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 box_users = keycloak_box_users(account, client)
             secrets = {}
             if mode not in ("support", "users", "archive-cancel"):
-                keys = reef_keys if (prepare or replacement or standby) else (backup_keys(client, server=built.get("server_id"), required_generation=mode == "archive-restore")
+                keys = reef_keys if (prepare or replacement or standby) else (backup_keys(client, server=built.get("server_id"), required_generation=mode == "archive-restore" or client == "cw42km")
                         if built.get("server_id") is not None or mode == "archive-restore" else backup_keys(client))
                 secrets = {"tunnel_token": tunnel_token(outputs, client), **keys,
                            **customer_backup(client, initialize=mode != "check" and not archive_job and not prepare and not standby),
@@ -3571,6 +3583,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             extra["openclaw_gateway_internal"] = internal_identity
         else:
             extra["customer"] = client
+            if client == "cw42km":
+                extra["roboforge_server_id"] = reef_active_target(built)
             if ssh_ca:
                 # Public key: sshd trusts it for granted support sessions.
                 extra["openclaw_gateway_ssh_ca"] = ssh_ca

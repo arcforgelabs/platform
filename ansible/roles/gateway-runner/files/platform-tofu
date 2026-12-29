@@ -3490,21 +3490,6 @@ if active != requested:
 PYTHON
 }
 
-reef_stage_check() {
-  python3 -I -c '
-import json, runpy, sys
-try:
-    owner = runpy.run_path(sys.argv[1])
-    plan = json.load(sys.stdin)
-    print(json.dumps(owner["reef_switch_plan"](plan, empty=sys.argv[2] == "after")))
-except Exception as error:
-    # Only a line number from the installed checker, never provider text.
-    import traceback
-    lines = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename == sys.argv[1] and f.name != "reef_stop"]
-    sys.exit("Reef saved plan refused at check " + (str(lines[-1]) if lines else "input"))
-' "$TOOLS/sbin/platform-role-direct" "$1"
-}
-
 access_record() {
   python3 -I - "$TOOLS" "$@" <<'PYTHON'
 import runpy, sys, types
@@ -3535,32 +3520,59 @@ owner["link_receipt"](journal, action, sha, digest, int(status))
 PYTHON
 }
 
-reef_stage_record() {
-  python3 -I - "$TOOLS" "$@" "$tmp" <<'PYTHON'
-import os, runpy, stat, sys, types
+reef_retire() {
+  python3 -I - "$TOOLS" "$tmp" "$@" <<'PYTHON'
+import hashlib, json, runpy, stat, sys, types
 from pathlib import Path
-import json
-root, action, sha, digest, status, scratch = sys.argv[1:]
-owner = runpy.run_path(root + "/sbin/platform-role-direct")
-account = owner["REEF_STAGE_ACCOUNT"]
-directory = Path("/var/lib/platform-operator-journal") / account
-for part in directory.parents:
-    info = part.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid or info.st_mode & 0o022:
-        sys.exit("Reef journal parent lost custody")
-directory.mkdir(mode=0o700, exist_ok=True)
-role = types.SimpleNamespace(load=runpy.run_path(root + "/sbin/platform-role-self")["load"])
-journals = owner["JournalOwner"](role, owner["trusted_file"], account).journal_owner()
-handoff = json.loads((Path(scratch) / "reef-binding").read_bytes())
-if action == "end" and status == "0":
-    if json.loads((Path(scratch) / "reef-confirmed").read_bytes()) != handoff:
-        sys.exit("Reef changed during promotion")
-if action == "review":
+
+root, scratch, action, sha, phase, digest, status = sys.argv[1:]
+try:
+    owner = runpy.run_path(root + "/sbin/platform-role-direct")
+    role = runpy.run_path(root + "/sbin/platform-role-self")
+    source = role["installed_source"]()
+    if source.selected() != sha or source.verify_install(source.snapshot(sha), sha) != root:
+        sys.exit("Reef source is not the active installation")
+    account = owner["REEF_RETIRE_ACCOUNT"]
+    directory = Path("/var/lib/platform-operator-journal") / account
+    for part in directory.parents:
+        info = part.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid or info.st_mode & 0o022:
+            sys.exit("Reef journal parent lost custody")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    journals = owner["JournalOwner"](types.SimpleNamespace(load=role["load"]), owner["trusted_file"],
+                                     account).journal_owner()
     rows = journals.journal_entries(account, strict=True)
-    if owner["reef_preview"](rows, handoff):
-        print("preview")
+    if action == "phase":
+        print(owner["reef_retire_phase"](rows, sha))
         sys.exit(0)
-owner["reef_switch_receipt"](journals, action, sha, digest, int(status), handoff)
+    path = Path(scratch) / "reef-binding"
+    if action in ("review", "start", "verify"):
+        pair = owner["reef_engine_binding"]()
+        plan = Path(scratch) / {"review": "archive-plan.json", "start": "reef-fresh.json",
+                                "verify": "reef-after.json"}[action]
+        proof = owner["reef_retire_plan"](json.loads(plan.read_bytes()), phase, pair, after=action == "verify",
+                                           previous=json.loads(path.read_bytes()) if action == "verify" else None)
+        if action == "review":
+            path.write_text(json.dumps(proof, sort_keys=True))
+        elif proof != json.loads(path.read_bytes()):
+            sys.exit("Reef identities changed")
+        if action == "verify":
+            sys.exit(0)
+    binding = hashlib.sha256(path.read_bytes()).hexdigest()
+    if action == "start":
+        owner["reef_retire_receipt"](journals, "review", phase, sha, digest, binding)
+    if action in ("start", "end"):
+        owner["reef_retire_receipt"](journals, action, phase, sha, digest, binding, int(status))
+    if action == "review":
+        if rows and rows[0]["binding"] != binding:
+            sys.exit("Reef identity changed after detach")
+        print("Verified 01 and 02 IDs, both disks, exclusive 01 firewall, protected 02 routes and outputs.")
+        print("Private identity digest", binding)
+except Exception as error:
+    import traceback
+    lines = [f.lineno for f in traceback.extract_tb(error.__traceback__)
+             if f.filename == root + "/sbin/platform-role-direct" and f.name != "reef_stop"]
+    sys.exit("Reef retirement held at check " + (str(lines[-1]) if lines else "input or journal"))
 PYTHON
 }
 
@@ -3778,7 +3790,7 @@ PY
   fi
   local access_hash= access_exit=0 audience
   local link_digest= link_exit=0
-  local console_digest= console_exit=0 reef_digest= reef_exit=0 reef_view_kind=
+  local console_digest= console_exit=0 reef_digest= reef_exit=0 reef_phase=
   if [ "$name" = clawrouter-access ]; then
     tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Access preview failed"
     access_hash="$(sha256sum <"$tmp/tfplan")"
@@ -3806,46 +3818,42 @@ runpy.run_path(sys.argv[1])["access_changes"](json.load(sys.stdin))
         printf "%s\n" "$verified" ;;
       *) die "unknown staging plan verdict" ;;
     esac
-  elif [ "$stack" = tofu/customers ] && [ "$workspace" = box-cw42km ] && [ -f reef-move.tf ]; then
+  elif [ "$stack" = tofu/customers ] && [ "$workspace" = box-cw42km ]; then
     [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ -z "$check" ] ||
-      die "Reef promotion requires the attended hardware operator"
+      die "Reef retirement requires the attended hardware operator"
+    exec 6>"$LOCK_DIR/gateway-tools.lock"
+    flock -s -n 6 || die "gateway publication busy"
+    exec 5>"$LOCK_DIR/customer-cw42km.lock"
+    flock -n 5 || die "Reef customer job busy"
     trusted "$TOOLS/sbin/platform-role-direct"
     trusted "$TOOLS/sbin/platform-role-self"
-    # Pin the reviewed references, including IDs not yet known to OpenTofu.
-    [ "$(sha256sum <reef-move.tf)" = "19cb52eb16ff38d7cd91f65c19a74299532a8824526e59b548bb4ffdcffd6b20  -" ] ||
-      die "Reef promotion source changed"
-    # This box predates the uncommissioned pilot. Require unchanged SSH
-    # resources in the plan. Never alter the shared Access group or roster.
+    [ "$(sha256sum <reef-move.tf)" = "e2a66b812eb58c6205bc26f572af73237e3bc9c9efe214cd6ac673cea64e2a69  -" ] || die "Reef source changed"
+    reef_phase="$(reef_retire phase "$sha" - - 0)" || die "Reef retirement unavailable"
+    case "$reef_phase" in
+      detach) target=(-var=reef_detach_only=true) ;;
+      retire) target=(-var=reef_detach_only=false) ;;
+      *) die "unknown Reef retirement step" ;;
+    esac
+    # Keep the pre-pilot roster. Review the whole workspace including both outputs.
     printf '%s\n' '{"boxes":[]}' >"$tmp/reef-existing-support.json"
-    target=("-var=support_ssh_roster_file=$tmp/reef-existing-support.json"
-            '-target=module.team_cloud["cw42km"].vultr_block_storage.worktrees'
-            '-target=vultr_block_storage.reef_move["cw42km"]'
-            '-target=module.team_cloud["cw42km"].module.edge.cloudflare_dns_record.gateway')
-    tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 || die "Reef promotion plan unavailable"
+    target+=("-var=support_ssh_roster_file=$tmp/reef-existing-support.json")
+    tofu plan -refresh=true -input=false "${target[@]}" -out="$tmp/tfplan" >"$tmp/reef-plan.log" 2>&1 ||
+      die "Reef full plan unavailable. Keep 01 fenced."
     reef_digest="$(sha256sum <"$tmp/tfplan")"
     reef_digest="${reef_digest%% *}"
-    if ! tofu show -json -plan="$tmp/tfplan" >"$tmp/archive-plan.json" 2>"$tmp/reef-show.log"; then
-      if grep -Eqi 'unsupported attribute|schema version|decode resource|schema for' "$tmp/reef-show.log"; then
-        echo "Reef preview: provider schema and saved resource differ. Compare provider versions." >&2
-      elif grep -Eqi 'marshal|serializ|encode' "$tmp/reef-show.log"; then
-        echo "Reef preview: JSON encoding failed. Inspect saved-plan compatibility." >&2
-      elif grep -Eqi 'decrypt|encryption' "$tmp/reef-show.log"; then
-        echo "Reef preview: encrypted plan unavailable. Verify the selected plan and workspace." >&2
-      fi
-      die "Reef switch JSON unavailable. Keep the original service online before copy."
+    tofu show -json -plan="$tmp/tfplan" >"$tmp/archive-plan.json" 2>"$tmp/reef-show.log" ||
+      die "Reef saved plan unreadable"
+    archive_plan_gate reef-switch-reject "$tmp/tfplan" "$reef_digest" || die "Reef archive check failed"
+    reef_retire review "$sha" "$reef_phase" "$reef_digest" 0 || die "Reef plan refused"
+    echo "reef-2779-retire $sha / $reef_phase. Plan SHA256 $reef_digest"
+    if [ "$reef_phase" = detach ]; then
+      echo "0 additions, 1 update, 0 deletions. Detach only prod-gw-cw42km-01-worktrees (40 GB), no restart."
+      echo "Keep the disk billed. Publish 02 host, IP, server, build SSH, tunnel ID and private token."
+    else
+      echo "0 additions, 0 updates, 2 deletions. Destroy prod-gw-cw42km-01 (16 GB Sydney) and its exclusive firewall."
+      echo "The 01 root filesystem and any uncopied changes will be permanently lost. Keep the detached 40 GB disk."
     fi
-    reef_stage_check before <"$tmp/archive-plan.json" >"$tmp/reef-binding" || die "Reef promotion refused"
-    archive_plan_gate reef-switch-reject "$tmp/tfplan" "$reef_digest" || die "Reef switch archive check failed"
-    verified="$(reef_stage_record review "$sha" "$reef_digest" 0)" || die "Reef journal unavailable or requires reconciliation"
-    if [ "$verified" = preview ]; then
-      echo "Preview only. Verified Reef switch: 3 service names, 02 ingress and 01 SSH only, no other changes."
-      echo "Source $sha, plan SHA256 $reef_digest. No copy recorded. No apply."
-      return
-    fi
-    [ -z "$verified" ] || die "Unexpected Reef receipt"
-    echo "reef-2779-switch $sha: 0 additions, 5 updates, 0 deletions."
-    echo "Reef main, widgets and hooks to 02 and matching tunnel ingress. 01 SSH only. Both SSH names retained."
-    echo "Plan SHA256 $reef_digest"
+    echo "No change to 02, its disk, Cloudflare, Access, DNS, monitoring or backups."
   elif [ "$stack" = tofu/tailscale ] &&
       { [ "$(sha256sum <policy.hujson)" = "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f  -" ] ||
         [ "$(sha256sum <policy.hujson)" = "90f79b992c3a41f632e6998e097eb496a568320c53699ac9517a1dfbc691c9a6  -" ]; }; then
@@ -3983,19 +3991,25 @@ for row in json.load(sys.stdin)["resource_changes"]:
     return
   fi
   if [ -n "$reef_digest" ]; then
+    # A service could move during human review. Require a fresh read of both
+    # tunnels and the complete workspace. Apply only the originally shown plan.
+    tofu plan -refresh=true -input=false "${target[@]}" -out="$tmp/reef-fresh" >"$tmp/reef-fresh.log" 2>&1 &&
+      tofu show -json -plan="$tmp/reef-fresh" >"$tmp/reef-fresh.json" 2>"$tmp/reef-show.log" ||
+      die "Reef refresh unavailable"
     [ "$(sha256sum <"$tmp/tfplan")" = "$reef_digest  -" ] || die "Reef plan changed"
-    reef_stage_record start "$sha" "$reef_digest" 0 || die "Reef start refused"
+    reef_retire start "$sha" "$reef_phase" "$reef_digest" 0 || die "Reef start refused"
     set +e
-    ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >/dev/null 2>&1
+    ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >"$tmp/reef-apply.log" 2>&1
     reef_exit=$?
     set -e
     if [ "$reef_exit" = 0 ]; then
-      tofu plan -input=false "${target[@]}" -detailed-exitcode -out="$tmp/reef-after" >/dev/null 2>&1 &&
-        tofu show -json -plan="$tmp/reef-after" 2>/dev/null | reef_stage_check after >"$tmp/reef-confirmed" || reef_exit=1
+      tofu plan -refresh=true -input=false "${target[@]}" -detailed-exitcode -out="$tmp/reef-after" >"$tmp/reef-check.log" 2>&1 &&
+        tofu show -json -plan="$tmp/reef-after" >"$tmp/reef-after.json" 2>"$tmp/reef-show.log" &&
+        reef_retire verify "$sha" "$reef_phase" "$reef_digest" 0 || reef_exit=1
     fi
-    reef_stage_record end "$sha" "$reef_digest" "$reef_exit" || die "Reef receipt missing; reconcile"
-    [ "$reef_exit" = 0 ] || die "Reef switch incomplete. Check the three routes and both tunnels against the journal. Keep the original writer stopped."
-    echo "reef-2779-switch complete. Empty scoped follow-up plan. Original host retained."
+    reef_retire end "$sha" "$reef_phase" "$reef_digest" "$reef_exit" || die "Reef receipt missing; reconcile"
+    [ "$reef_exit" = 0 ] || die "Reef step incomplete. Reconcile this journal without retrying."
+    echo "reef-2779-retire $reef_phase verified. Empty full plan, 02 active, old work disk detached."
     return
   fi
   if [ -n "$access_hash" ]; then
