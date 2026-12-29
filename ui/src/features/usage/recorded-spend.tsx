@@ -12,6 +12,7 @@ import {
 import { ApiError, getJson, useMe } from '@/lib/api'
 import { money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import type { UsageMeter } from '../../../worker/billing/usage-contract'
 import { FilterSelect } from './filter-select'
@@ -141,7 +142,7 @@ export function RecordedSpend() {
       queryKey: ['credit-preview', 'funding', id],
     })
   }, [client, id, latest, before])
-  if (me.isPending) return <p role='status'>Loading organisations…</p>
+  if (me.isPending) return <LoadingItems label='Loading organisations…' />
   if (me.isError)
     return (
       <Button onClick={() => void me.refetch()}>
@@ -276,7 +277,7 @@ export function RecordedSpend() {
       </div>
       <OrganisationStatement key={id} accountId={id} overview />
       {q.isPending ? (
-        <p role='status'>Loading spend…</p>
+        <LoadingItems label='Loading spend…' layout='spend' />
       ) : q.isError ? (
         <div role='alert'>
           Spend unavailable.{' '}
@@ -288,6 +289,12 @@ export function RecordedSpend() {
         <p role='status'>No charges recorded for this period.</p>
       ) : (
         <>
+          {me.data?.localStaging && (
+            <p className='text-xs text-muted-foreground'>
+              Cloud hosting and backups are simulated for this organisation.
+              They don’t affect your balance.
+            </p>
+          )}
           <dl
             className={
               totals.length === 4

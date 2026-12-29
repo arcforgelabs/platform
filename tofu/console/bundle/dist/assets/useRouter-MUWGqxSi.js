@@ -1,0 +1,1 @@
+import{a as ee,n as te}from"./jsx-runtime-CFvkIIOU.js";var ne=ee(te(),1),re=ne.createContext(null);function ie(ee){return ne.useContext(re)}export{re as n,ie as t};

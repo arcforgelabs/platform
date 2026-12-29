@@ -11,7 +11,9 @@ function directory(
   blocked = false,
   staffRoster = false,
   versionedGrants = false,
-  assigned = false
+  assigned = false,
+  admin = false,
+  localStaging = false
 ) {
   const seen: string[] = []
   const account = { id: 'c7k2mq', name: 'Acme', role }
@@ -22,7 +24,7 @@ function directory(
     {
       uid: target,
       name: 'Lee',
-      role: 'member',
+      role: admin ? 'admin' : 'member',
       email: 'lee@acme.example',
       boxes: [],
     },
@@ -34,7 +36,7 @@ function directory(
       users: staffRoster
         ? [{ uid: 'admin', level: 'operate' }]
         : assigned
-          ? [{ uid: target, level: 'operate' }]
+          ? [{ uid: target, level: admin ? 'administer' : 'operate' }]
           : [],
       blocked: blocked ? [target] : [],
     },
@@ -48,11 +50,14 @@ function directory(
           { grantRevision: 'g2', revocationPending: false },
           { status }
         )
-      return Response.json({ applied: false }, { status })
+      return Response.json(
+        { applied: false },
+        { status: localStaging && path.endsWith('/role') ? 200 : status }
+      )
     }
     seen.push(path)
     if (path === '/api/me')
-      return Response.json({ uid: 'me', accounts: [account] })
+      return Response.json({ uid: 'me', accounts: [account], localStaging })
     if (path === base + '/team')
       return Response.json({
         role,
@@ -76,6 +81,63 @@ function directory(
   return seen
 }
 describe('Computer access', () => {
+  it.each(['Operator', 'None'])(
+    'saves Member before applying %s to a former admin',
+    async (choice) => {
+      const seen = directory('owner', 200, false, false, false, true, true)
+      const s = await renderRoute('/team', {})
+      await s.getByRole('button', { name: 'Manage access for Lee' }).click()
+      const panel = s.getByRole('complementary', { name: 'Manage permissions' })
+      await panel.getByRole('button', { name: 'Member', exact: true }).click()
+      await panel.getByRole('combobox', { name: 'Sales access' }).click()
+      await s.getByRole('option', { name: choice }).click()
+      await panel.getByRole('button', { name: 'Save changes' }).click()
+      await expect
+        .poll(() => seen.filter((x) => x.startsWith('PUT')))
+        .toEqual([
+          'PUT ' + base + '/members/' + target + '/role {"role":"member"}',
+          choice === 'None'
+            ? 'PUT ' + base + '/boxes/b7k2mq/blocked/' + target + ' {}'
+            : 'PUT ' +
+              base +
+              '/boxes/b7k2mq/users/' +
+              target +
+              ' {"level":"operate"}',
+        ])
+    }
+  )
+  it('preserves staged changes between layouts and reports a partial save', async () => {
+    directory('owner', 403, false, false, false, true, true, true)
+    const s = await renderRoute('/team', {
+      me: {
+        uid: 'me',
+        localStaging: true,
+        email: 'me@example.test',
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+      },
+    })
+    await s.getByRole('button', { name: 'Manage access for Lee' }).click()
+    const panel = s.getByRole('complementary', { name: 'Manage permissions' })
+    await panel.getByRole('button', { name: 'Member', exact: true }).click()
+    const operator = panel.getByRole('button', {
+      name: 'Operator',
+      exact: true,
+    })
+    await operator.click()
+    for (const name of ['Matrix', 'Guide', 'Profile']) {
+      await panel.getByRole('button', { name }).click()
+      await expect.element(operator).toHaveAttribute('aria-pressed', 'true')
+    }
+    ;(
+      panel
+        .getByRole('button', { name: 'Save changes' })
+        .element() as HTMLButtonElement
+    ).focus()
+    await userEvent.keyboard('{Enter}')
+    await expect
+      .element(panel.getByRole('alert'))
+      .toHaveTextContent('Member role saved.')
+  })
   it('opens the permissions card and removes inherited access with None', async () => {
     const seen = directory('owner', 200, false, false, false, true)
     const s = await renderRoute('/team', {})

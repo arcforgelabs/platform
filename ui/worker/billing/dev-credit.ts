@@ -182,7 +182,10 @@ function ledger(db: ConsoleDb, p: Pin) {
         return bad()
       if (input.backups && q.backup_hourly_e8 === null) return bad()
       const hourly = q.hourly_e8 + (input.backups ? q.backup_hourly_e8! : 0)
-      if (Math.ceil((hourly * q.duration_minutes) / 60) > q.available_e8)
+      if (
+        Math.max(1_000_000_000, Math.ceil((hourly * q.duration_minutes) / 60)) >
+        q.available_e8
+      )
         return bad()
       const now = Date.now()
       if (!active(q, now) || row.requested_ms !== null) return bad()

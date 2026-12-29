@@ -7,6 +7,7 @@ import {
   usePurchaseStatus,
 } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { readPurchaseIntent } from './purchase-intent'
 
 // No Query cache, storage, URL or telemetry receives a client secret. The
@@ -129,7 +130,9 @@ export function Purchase({
           purchase.
         </p>
       )}
-      {state === 'loading' && !error && <p>Loading payment…</p>}
+      {state === 'loading' && !error && (
+        <LoadingItems label='Loading payment…' />
+      )}
       {hosted && (
         <p>
           Opening the Stripe payment page.{' '}

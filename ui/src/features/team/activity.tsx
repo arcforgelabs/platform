@@ -5,6 +5,7 @@ import { Activity as Pulse } from 'lucide-react'
 import { getJson, useMe } from '@/lib/api'
 import { useTeam } from '@/lib/console-api'
 import { Input } from '@/components/ui/input'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page, QueryView } from '@/components/page'
 import { accountFeatures } from '../settings/components/account-features'
@@ -41,12 +42,10 @@ export function Activity() {
             agents={sessions.agents}
             person={person}
           />
+        ) : me.isPending ? (
+          <LoadingItems label='Loading activity...' />
         ) : (
-          <p className='mt-6'>
-            {me.isPending
-              ? 'Loading activity...'
-              : 'Member activity unavailable.'}
-          </p>
+          <p className='mt-6'>Member activity unavailable.</p>
         )}
       </Page>
     )
@@ -104,11 +103,11 @@ function Sessions({
   )
     return (
       <>
-        <p role='status'>
-          {team.isPending
-            ? 'Loading sessions…'
-            : 'Session history unavailable.'}
-        </p>
+        {team.isPending ? (
+          <LoadingItems label='Loading sessions…' />
+        ) : (
+          <p role='status'>Session history unavailable.</p>
+        )}
         {!team.isPending && audit && <History id={id} />}
       </>
     )

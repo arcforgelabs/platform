@@ -275,7 +275,11 @@ export function NewAgent({
             <footer>
               <Dialog.Close type='button'>Cancel</Dialog.Close>
               <button type='submit' disabled={disabled}>
-                {generateFirst ? 'Generate' : 'Create'}
+                {generateFirst
+                  ? 'Generate'
+                  : consolePreview
+                    ? 'Create'
+                    : 'Continue'}
               </button>
             </footer>
           </form>

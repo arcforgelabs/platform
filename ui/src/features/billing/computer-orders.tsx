@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { getJson } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { LoadingItems } from '@/components/ui/skeleton'
 
 type ComputerOrders = {
   accountId: string
@@ -67,7 +68,7 @@ export function ComputerOrders({
         Paid computer orders
       </h2>
       {q.isPending ? (
-        <p role='status'>Loading computer billing…</p>
+        <LoadingItems label='Loading computer billing…' />
       ) : q.isError || q.data.accountId !== accountId ? (
         <div role='alert'>
           Computer billing is unavailable.{' '}

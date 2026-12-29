@@ -97,7 +97,7 @@ it('sends only the selected preference and the observed revision', async () => {
       sessions: [],
     },
   })
-  await s.getByRole('switch', { name: /Support reply/ }).click()
+  await s.getByRole('switch', { name: /Support replies/ }).click()
   await expect
     .poll(() => writes)
     .toEqual([

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { KeyRound, Server, LockKeyhole, Clock3 } from 'lucide-react'
 import { demo, getJson, sendJson, useMe, useClaws } from '@/lib/api'
 import { type ClawBackups, useBackups } from '@/lib/console-api'
 import { Badge } from '@/components/ui/badge'
@@ -13,8 +14,9 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { LoadingItems } from '@/components/ui/skeleton'
+import { AgentAvatar } from '@/components/agent-avatar'
 import { ReefRpc } from '@/components/reef-rpc'
-import { SettingRow } from '../components/content-section'
 
 // Support access (lane #1534): a box Owner or Admin lets Arc Forge support
 // use SSH on one agent for a set time, and ends it. The Worker saves the
@@ -153,7 +155,7 @@ function SupportDialog({
           </DialogDescription>
         </DialogHeader>
         {query.isPending ? (
-          <p className='text-sm'>Loading…</p>
+          <LoadingItems label='Loading…' />
         ) : query.isError ? (
           <p role='alert' className='text-sm'>
             Cannot read support access. No state is confirmed. Try again.
@@ -252,53 +254,131 @@ function SupportDialog({
 
 function AgentSupport({ box }: { box: ClawBackups }) {
   const [open, setOpen] = useState(false)
-  const { data } = useSupport(box.claw, false)
+  const { data, isError, refetch } = useSupport(box.claw, false)
   const end = openUntil(data)
   return (
     <div className='flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3'>
       <div className='grid min-w-0 gap-1'>
         <p className='truncate text-sm text-strong'>{box.label}</p>
-        <State data={data} />
+        {isError ? (
+          <span role='alert' className='text-xs text-muted-foreground'>
+            Couldn’t check access
+          </span>
+        ) : (
+          <State data={data} />
+        )}
       </div>
-      <Button
-        variant='outline'
-        size='sm'
-        aria-label={
-          (end ? 'Change or end' : 'Allow') + ' support access for ' + box.label
-        }
-        onClick={() => setOpen(true)}
-      >
-        {end ? 'Change or end' : 'Allow'}
-      </Button>
+      {isError ? (
+        <Button variant='outline' size='sm' onClick={() => void refetch()}>
+          Retry
+        </Button>
+      ) : (
+        <Button
+          disabled={!data}
+          variant='outline'
+          size='sm'
+          aria-label={
+            (end ? 'Change or end' : 'Allow') +
+            ' support access for ' +
+            box.label
+          }
+          onClick={() => setOpen(true)}
+        >
+          {end ? 'Change or end' : 'Allow'}
+        </Button>
+      )}
       <SupportDialog box={box} open={open} onOpenChange={setOpen} />
       {box.claw === 'cw42km' && <ReefRpc />}
     </div>
   )
 }
 
-// One row per agent the person manages: the Backups list holds only the
-// agents where they are an Owner or Admin.
+function AccessHeader({ local = false }: { local?: boolean }) {
+  const Icon = local ? LockKeyhole : Clock3
+  return (
+    <div className='relative isolate overflow-hidden p-5'>
+      <div
+        aria-hidden
+        className='absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top_right,var(--accent-subtle),transparent_65%)]'
+      />
+      <div
+        aria-hidden
+        className='absolute inset-0 -z-10 [background-image:radial-gradient(var(--primary)_1px,transparent_1px)] [mask-image:linear-gradient(to_left,black,transparent_45%)] [background-size:12px_12px] opacity-30'
+      />
+      <div className='flex flex-wrap items-center gap-3'>
+        <span className='grid size-10 place-items-center rounded-xl bg-primary/10 text-primary'>
+          <KeyRound className='size-5' aria-hidden />
+        </span>
+        <h2 className='font-semibold text-strong'>Support access</h2>
+        <span className='inline-flex items-center gap-1.5 rounded-full border bg-background px-3 py-1 text-xs'>
+          <Icon className='size-3.5' aria-hidden />
+          {local ? 'Local only' : 'Up to 7 days'}
+        </span>
+      </div>
+      <p className='mt-3 text-sm text-muted-foreground'>
+        {local
+          ? 'Remote SSH access is disabled on these local machines.'
+          : 'Give Arc Forge support temporary SSH access to an agent. You can end access at any time.'}
+      </p>
+    </div>
+  )
+}
+
 function StagingAccess() {
   const agents = useClaws()
+  const machines = new Map<string, NonNullable<typeof agents.data>>()
+  for (const agent of agents.data ?? []) {
+    const id = agent.computerId ?? agent.name
+    machines.set(id, [...(machines.get(id) ?? []), agent])
+  }
   return (
-    <div>
-      <SettingRow
-        id='support-access'
-        label='Support access'
-        help='Remote support access is unavailable on local staging machines.'
-      />
-      {agents.data?.map((agent) => (
-        <div
-          className='flex items-center justify-between border-t px-5 py-3'
-          key={agent.name}
-        >
-          <span className='text-sm'>{agent.label}</span>
-          <Button disabled variant='outline' size='sm'>
-            Unavailable
-          </Button>
-        </div>
-      ))}
-    </div>
+    <>
+      <AccessHeader local />
+      <div className='divide-y border-t px-5 text-sm'>
+        {agents.isPending ? (
+          <LoadingItems label='Loading machines…' />
+        ) : agents.isError ? (
+          <div role='alert' className='flex items-center justify-between py-3'>
+            Couldn’t load machines.
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => void agents.refetch()}
+            >
+              Retry
+            </Button>
+          </div>
+        ) : !machines.size ? (
+          <p className='py-4'>No machines in this organisation.</p>
+        ) : (
+          Array.from(machines, ([id, group]) => (
+            <div
+              key={id}
+              className='flex flex-wrap items-center justify-between gap-3 py-4'
+            >
+              <span className='inline-flex items-center gap-2 font-medium'>
+                <Server className='size-4 text-muted-foreground' aria-hidden />
+                {id}
+              </span>
+              <div className='flex flex-wrap gap-2'>
+                {group.map((agent) => (
+                  <span
+                    key={agent.name}
+                    className='inline-flex min-w-0 items-center gap-2 rounded-full bg-background py-1 pr-3 pl-1 text-xs'
+                  >
+                    <AgentAvatar
+                      claw={agent}
+                      className='size-7 shrink-0 object-contain p-0.5'
+                    />
+                    <span className='truncate'>{agent.label}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </>
   )
 }
 
@@ -314,13 +394,9 @@ function ManagedSupportAccess() {
   const { data, isPending, isError } = useBackups()
   return (
     <div>
-      <SettingRow
-        id='support-access'
-        label='Support access'
-        help='Let Arc Forge support use SSH on an agent for up to 7 days.'
-      />
+      <AccessHeader />
       {isPending ? (
-        <p className='border-t px-5 py-3 text-sm text-muted-foreground'>—</p>
+        <LoadingItems label='Loading access grants' />
       ) : isError ? (
         <p role='alert' className='border-t px-5 py-3 text-sm'>
           Cannot read your agents. Try again.

@@ -10,8 +10,6 @@ import {
   ArrowDown,
   Bot,
   FileText,
-  Paperclip,
-  X,
   Mail,
   MessageSquare,
   MailOpen,
@@ -43,6 +41,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { QueryView } from '@/components/page'
 import { ReefRpc } from '@/components/reef-rpc'
+import { fileSize, useAttachment } from './attachment'
 import { useReadState } from './read-state'
 
 // What each state means to the reader: a customer, or Arc Forge staff.
@@ -557,11 +556,6 @@ export function TicketBody({
   )
 }
 
-const fileSize = (bytes: number) =>
-  bytes < 1_000_000
-    ? `${Math.max(1, Math.round(bytes / 1000))} KB`
-    : `${(bytes / 1_000_000).toFixed(1).replace('.0', '')} MB`
-
 function ReplyForm({
   onSent,
   moveFocusRef,
@@ -580,55 +574,20 @@ function ReplyForm({
   act: ReturnType<typeof useTicketAction>
 }) {
   const [body, setBody] = useState('')
-  const picker = useRef<HTMLInputElement>(null)
-  const [image, setImage] = useState<string>()
-  const [file, setFile] = useState<File>()
-  const [reading, setReading] = useState(false)
-  const [error, setError] = useState('')
-  function attach(file: File) {
-    if (reading || act.isPending) return
-    setError('')
-    // The Worker checks the contents. This only catches a wrong pick early.
-    if (fileMax && !file.type.startsWith('image/')) {
-      if (
-        !/\.(pdf|txt|log)$/i.test(file.name) ||
-        !file.size ||
-        file.size > fileMax
-      ) {
-        setError(
-          `Choose a PDF or plain text file up to ${fileSize(fileMax)}, or an image.`
-        )
-        return
-      }
-      setImage(undefined)
-      setFile(file)
-      return
-    }
-    if (
-      !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
-      file.size > 1_400_000
-    ) {
-      setError('Choose a PNG, JPEG or WebP image up to 1.4 MB.')
-      return
-    }
-    setReading(true)
-    const reader = new FileReader()
-    reader.onloadend = () => {
-      setReading(false)
-      if (typeof reader.result === 'string') {
-        setFile(undefined)
-        setImage(reader.result)
-      } else setError('Could not read this image.')
-    }
-    reader.readAsDataURL(file)
-  }
-
+  const {
+    image,
+    file,
+    reading,
+    attach,
+    preview,
+    pickerButton,
+    clearAttachment,
+  } = useAttachment(act.isPending, fileMax)
   const run = (input: Parameters<typeof act.mutate>[0], clear = false) => {
     act.mutate(input, {
       onSuccess: () => {
         if (clear) onSent()
-        if (clear) setImage(undefined)
-        if (clear) setFile(undefined)
+        if (clear) clearAttachment()
         if (clear) setBody((current) => (current === body ? '' : current))
       },
     })
@@ -712,60 +671,7 @@ function ReplyForm({
           )
       }}
     >
-      {image && (
-        <div className='relative w-fit'>
-          <img
-            className='size-20 rounded-xl object-cover'
-            alt='Image preview'
-            src={image}
-          />
-          <Button
-            type='button'
-            aria-label='Remove image'
-            variant='secondary'
-            size='icon'
-            className='absolute -end-1 -top-1 size-6 rounded-full'
-            disabled={act.isPending || reading}
-            onClick={() => {
-              setImage(undefined)
-              setError('')
-            }}
-          >
-            <X />
-          </Button>
-        </div>
-      )}
-      {file && (
-        <div className='flex w-fit max-w-full items-center gap-2 rounded-xl border px-3 py-1 text-sm'>
-          <FileText
-            aria-hidden='true'
-            className='size-4 shrink-0 text-muted-foreground'
-          />
-          <span className='min-w-0 truncate'>{file.name}</span>
-          <span className='shrink-0 text-xs text-muted-foreground'>
-            {fileSize(file.size)}
-          </span>
-          <Button
-            type='button'
-            aria-label='Remove file'
-            variant='ghost'
-            size='icon'
-            className='size-7 shrink-0 rounded-full'
-            disabled={act.isPending}
-            onClick={() => {
-              setFile(undefined)
-              setError('')
-            }}
-          >
-            <X />
-          </Button>
-        </div>
-      )}
-      {error && (
-        <p role='alert' className='text-sm text-destructive'>
-          {error}
-        </p>
-      )}
+      {preview}
       <Label className={staff ? '' : 'sr-only'} htmlFor='ticket-reply'>
         Reply
       </Label>
@@ -798,36 +704,7 @@ function ReplyForm({
         </p>
       )}
       <div className='flex flex-wrap items-center gap-2'>
-        {allowImage && (
-          <>
-            <input
-              hidden
-              ref={picker}
-              type='file'
-              accept={
-                'image/png,image/jpeg,image/webp' +
-                (fileMax ? ',.pdf,.txt,.log' : '')
-              }
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                e.target.value = ''
-                if (file) attach(file)
-              }}
-            />
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon'
-              aria-label={fileMax ? 'Attach file' : 'Attach image'}
-              title={fileMax ? 'Attach file' : 'Attach image'}
-              className='size-9 rounded-full text-muted-foreground'
-              disabled={act.isPending || reading}
-              onClick={() => picker.current?.click()}
-            >
-              <Paperclip />
-            </Button>
-          </>
-        )}
+        {allowImage && pickerButton}
         <Button
           className={staff ? undefined : 'order-last ms-auto rounded-full'}
           type='submit'

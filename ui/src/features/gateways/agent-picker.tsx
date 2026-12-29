@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useLayoutEffect } from 'react'
 import { ArrowUpRight, Copy, Bot } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { LoadingValue } from '@/components/ui/skeleton'
 import type { Picker } from './context'
 
 type Agent = Picker['agents'][number]
@@ -162,13 +163,15 @@ function Selection({ storage, data }: { storage: string; data: Picker }) {
         </>
       ) : (
         <p role='status' className='text-muted-foreground'>
-          {data.denied
-            ? 'No agents are available to you.'
-            : data.unavailable
-              ? 'Agent list unavailable. Retrying…'
-              : !data.grantRevision
-                ? 'Loading agents…'
-                : 'No agents are available to you.'}
+          {data.denied ? (
+            'No agents are available to you.'
+          ) : data.unavailable ? (
+            'Agent list unavailable. Retrying…'
+          ) : !data.grantRevision ? (
+            <LoadingValue label='Loading agents' />
+          ) : (
+            'No agents are available to you.'
+          )}
         </p>
       )}
       {notice && <p role='status'>{notice}</p>}

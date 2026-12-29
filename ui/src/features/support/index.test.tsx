@@ -1,6 +1,6 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { page, userEvent } from 'vitest/browser'
+import { userEvent } from 'vitest/browser'
 import type { Ticket } from '@/lib/support-api'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -591,8 +591,10 @@ describe('Support page', () => {
       'It takes a minute.'
     )
     await expect.element(s.getByRole('dialog')).not.toBeInTheDocument()
-    await userEvent.click(s.getByRole('combobox', { name: 'Agent' }))
-    await page.getByRole('option', { name: 'Quarry agent' }).click()
+    expect(s.getByRole('combobox').elements()).toHaveLength(0)
+    await expect
+      .element(s.getByRole('button', { name: 'Attach image' }))
+      .toBeVisible()
     await userEvent.click(send)
     await expect
       .poll(() => writes)
@@ -601,7 +603,7 @@ describe('Support page', () => {
           path: '/api/accounts/cqrs00/tickets',
           body: {
             body: 'It takes a minute.',
-            box: 'cqrs00',
+            box: null,
           },
         },
       ])

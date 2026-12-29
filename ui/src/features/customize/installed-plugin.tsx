@@ -9,6 +9,7 @@ import {
   ExternalLink,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { DocumentPreview } from './template-browser'
 import { ToolIcon } from './tool-icon'
@@ -157,9 +158,7 @@ export function InstalledPlugin({
               'Shared by all agents on this gateway.'}
           </p>
           {remote && details.isPending && (
-            <p role='status' className={heading}>
-              Loading plugin details...
-            </p>
+            <LoadingItems label='Loading plugin details' count={2} />
           )}
           {details.isError && (
             <p role='status' className={heading}>

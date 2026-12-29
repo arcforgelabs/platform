@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { Credits } from '@/features/onboarding/cloud-agent'
 import type {
   BillingProfile,
@@ -163,7 +164,14 @@ export function OrganisationStatement({
     ) : (
       fallback
     )
-  if (query.isPending) return <p role='status'>Loading billing details…</p>
+  if (query.isPending)
+    return (
+      <LoadingItems
+        label='Loading billing details…'
+        layout='billing'
+        count={2}
+      />
+    )
   if (query.isError)
     return (
       <div role='alert'>
@@ -236,28 +244,19 @@ export function OrganisationStatement({
     <div className='mx-auto w-full max-w-[1080px] space-y-8'>
       <div className='grid gap-3 @lg/content:grid-cols-2'>
         <section
-          aria-label='Plans'
-          className='relative min-h-36 overflow-hidden rounded-xl bg-card'
+          aria-label='Pay as you go'
+          className='flex flex-col justify-between gap-4 rounded-xl bg-card p-5'
         >
-          <div
-            aria-hidden='true'
-            className='pointer-events-none grid h-full content-between gap-2 p-5 text-sm opacity-35 grayscale select-none'
-          >
-            <div className='flex justify-between gap-2'>
-              <span className='font-semibold'>Plans</span>
-              <span>Weekly included usage</span>
-            </div>
-            <p>
-              <span className='text-xl font-semibold'>&mdash;%</span> used
+          <h2 className='font-semibold'>Pay as you go</h2>
+          <p className='text-sm text-muted-foreground'>
+            Start a cloud agent with A$10 in available credit. Add more when
+            your balance reaches A$5.
+          </p>
+          {first.prepaidAudMinor <= 500 && (
+            <p role='status' className='text-sm text-warn'>
+              Low balance. Add credits to keep your agents running.
             </p>
-            <div className='h-1 rounded-full bg-foreground/20' />
-            <p className='text-end text-xs'>Resets &mdash;</p>
-          </div>
-          <div className='absolute inset-0 grid place-items-center bg-background/10'>
-            <span className='rounded-full border border-foreground/10 bg-card px-4 py-1.5 text-sm font-medium shadow-sm'>
-              Coming soon
-            </span>
-          </div>
+          )}
         </section>
         {consolePreview && !first.sandbox ? (
           <Credits account={accountId} compact>
@@ -271,7 +270,7 @@ export function OrganisationStatement({
                   Prepaid balance
                 </h2>
                 <p className='mt-1 text-2xl font-semibold tabular-nums'>
-                  {amount(first.prepaidAudMinor, 'AUD')}
+                  {amount(Math.round(first.prepaidAudMinor), 'AUD')}
                 </p>
               </div>
               <CreditPacks key={accountId} accountId={accountId} />

@@ -3,7 +3,7 @@ import { demo } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { usePhoneHeader } from '@/hooks/use-mobile'
 import { Badge } from '@/components/ui/badge'
-import { Skeleton } from '@/components/ui/skeleton'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { Header } from '@/components/layout/header'
 import { HeaderActionsSlot } from '@/components/layout/header-actions'
 import { Main } from '@/components/layout/main'
@@ -132,7 +132,13 @@ type QueryViewProps<T> = {
 
 // Shows the loading, not-connected and error states that every page shares.
 export function QueryView<T>({ query, what, children }: QueryViewProps<T>) {
-  if (query.isPending) return <Skeleton className='h-64 rounded-lg' />
+  if (query.isPending)
+    return (
+      <LoadingItems
+        label={'Loading ' + what}
+        layout={what === 'The agent list' ? 'tools' : 'rows'}
+      />
+    )
   if (query.error || query.data === undefined)
     return (
       <p role='alert' className='text-destructive'>

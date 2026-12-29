@@ -4,6 +4,7 @@ import { requestCreditAgent, type CreditOffer } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { CreditPacks } from '../usage/credit-packs'
 
 const aud = new Intl.NumberFormat('en-AU', {
   style: 'currency',
@@ -16,13 +17,15 @@ function money(e8: number) {
 }
 
 export function CreditCloud({
+  initialName = '',
   offer,
   refresh,
 }: {
+  initialName?: string
   offer: CreditOffer
   refresh: () => void
 }) {
-  const [name, setName] = useState('')
+  const [name, setName] = useState(initialName)
   const [backups, choose] = useState(false)
   const [pending, setPending] = useState(false)
   const [uncertain, setUncertain] = useState(false)
@@ -38,7 +41,8 @@ export function CreditCloud({
   const selected = sent ? offer.backups : backups
   const hourly = offer.hourlyE8 + (selected ? (offer.backupHourlyE8 ?? 0) : 0)
   const hold = Math.ceil((hourly * offer.minutes) / 60)
-  const enough = hold <= offer.availableE8
+  const required = Math.max(1_000_000_000, hold)
+  const enough = required <= offer.availableE8
   const valid = /^[a-zA-Z0-9][a-zA-Z0-9 -]{0,39}$/.test(name.trim())
   const ready =
     valid &&
@@ -157,9 +161,11 @@ export function CreditCloud({
           </dl>
           {!enough && (
             <p role='alert'>
-              You need {money(hold - offer.availableE8)} more credit.
+              You need {money(required - offer.availableE8)} more credit. After
+              topping up, request a fresh quote.
             </p>
           )}
+          {!enough && <CreditPacks accountId={offer.account} />}
           {pending ? (
             <div role='status'>
               <p>

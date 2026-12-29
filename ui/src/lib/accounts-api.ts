@@ -110,8 +110,10 @@ export const startPrepaid = (account: string, order: string, name: string) =>
     request_id: order,
     agent_name: name,
   })
-export function useProducts(account?: string) {
+export function useProducts(account?: string, enabled = true) {
   return useQuery({
+    enabled,
+    retry: false,
     queryKey: ['order-offers', account ?? null],
     queryFn: () =>
       getJson<{

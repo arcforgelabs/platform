@@ -20,7 +20,7 @@ import { useScope } from '@/lib/organisation-context'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Skeleton, LoadingValue } from '@/components/ui/skeleton'
 import { AgentAvatar } from '@/components/agent-avatar'
 import { GLYPHS } from '@/components/glyphs'
 import { Header } from '@/components/layout/header'
@@ -104,16 +104,20 @@ const surface = 'rounded-md border bg-card'
 // A big card: the picture at the top right, the name and one main button at
 // the bottom left of the top part, a line, then one quieter link.
 function Tile({
+  destination,
   accent,
   className,
   picture,
+  loading,
   title,
   tag,
   action,
   foot,
 }: {
+  destination?: React.ReactNode
   accent?: string
   className?: string
+  loading?: boolean
   picture: React.ReactNode
   title: string
   tag?: React.ReactNode
@@ -133,13 +137,17 @@ function Tile({
     >
       <div className='home-surface group/main relative -mx-5 flex flex-1 items-end px-5 pt-7 pb-4'>
         <GalleryLight />
+        {destination}
         <div className='absolute top-7 right-7 transition-transform duration-300 motion-safe:group-hover/main:-translate-y-1'>
           {picture}
         </div>
         <div className='relative grid min-w-0 gap-2.5'>
           <div className='flex min-w-0 items-center gap-2'>
-            <h2 className='truncate text-xl font-normal text-strong'>
-              {title}
+            <h2
+              aria-label={loading ? title : undefined}
+              className='truncate text-xl font-normal text-strong'
+            >
+              {loading ? <LoadingValue label={title} /> : title}
             </h2>
             {tag}
           </div>
@@ -286,6 +294,7 @@ function AgentCard({
             className='size-24 motion-reduce:animate-none'
           />
         }
+        loading
         title='Loading agents'
         action={
           <Skeleton
@@ -302,6 +311,7 @@ function AgentCard({
       <Tile
         className={tint}
         picture={null}
+        loading={retrying}
         title={retrying ? 'Loading agents' : 'Couldn’t load agents'}
         action={
           <Button
@@ -469,7 +479,7 @@ function PrimaryTile({
     ...agentPress,
     'aria-label': action,
     className:
-      'home-agent-open agent-press inline-flex h-9 items-center rounded-full border px-[9px] text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring',
+      'relative z-20 home-agent-open agent-press inline-flex h-9 items-center rounded-full border px-[9px] text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring',
   }
   const palette = useIllustration(claw)
   const accent =
@@ -478,6 +488,17 @@ function PrimaryTile({
     <Tile
       accent={accent}
       className='home-agent'
+      destination={
+        <Link
+          to='/agents'
+          aria-label={'View ' + claw.label + ' in Agents'}
+          className='absolute inset-0 z-10 rounded-t-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
+          search={{
+            account: claw.account ?? undefined,
+            ...(local ? { local: claw.name } : { cloud: claw.name }),
+          }}
+        />
+      }
       picture={
         <span className='text-primary'>
           {local ? (

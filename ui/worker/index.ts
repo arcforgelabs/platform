@@ -309,7 +309,7 @@ function writeRefused(request: Request, env: Env): Response | null {
   // Keep the base64 image and message within the D1 row limit.
   const imageReply =
     request.method === 'POST' &&
-    /^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}\/messages$/.test(
+    /^\/api\/accounts\/c[a-z0-9]{5}\/tickets(?:\/s[a-z0-9]{9}\/messages)?$/.test(
       path
     )
   const max = imageReply
@@ -741,6 +741,7 @@ async function builtIn(
         staff,
         staffRole,
         pilotAccount: pilotId,
+        payAsYouGo: true,
         arcForgeHost: env.ARC_FORGE_HOST ? true : undefined,
         inventoryAccount: pilot
           ? undefined
@@ -766,6 +767,29 @@ async function builtIn(
         supportClaims: ctx.syncStatusInChatwoot ? true : undefined,
         supportChat: staff ? null : await supportChat(env, identity.uid),
       })
+    }
+    case '/api/me/openclaw-release': {
+      try {
+        const release = await fetch(
+          'https://registry.npmjs.org/openclaw/latest',
+          {
+            redirect: 'error',
+            signal: AbortSignal.timeout(4000),
+            cf: { cacheEverything: true, cacheTtl: 3600 },
+          }
+        )
+        if (release.ok) {
+          const { version } = await release.json<{ version: string }>()
+          if (
+            typeof version === 'string' &&
+            /^\d{4}\.\d{1,2}\.\d{1,2}$/.test(version)
+          )
+            return json({ version })
+        }
+      } catch {
+        /* Release availability must not affect agent health. */
+      }
+      return json({ error: 'Release unavailable' }, 503)
     }
     case '/api/me/claws': {
       const { claws: visible, records } = await visibleAgents(ctx)

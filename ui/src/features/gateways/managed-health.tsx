@@ -4,6 +4,7 @@ import { CHECKS_MAX, type Claw } from '@/lib/api'
 import { useBackups } from '@/lib/console-api'
 import { since } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { LoadingValue } from '@/components/ui/skeleton'
 import { archiveLabel } from '@/features/claws/agent-labels'
 
 const states = {
@@ -27,7 +28,7 @@ function LastBackup({ id }: { id: string }) {
       <dt className='text-sm text-muted-foreground'>Last backup</dt>
       <dd className='mt-1 font-medium'>
         {backups.isPending ? (
-          'Loading…'
+          <LoadingValue />
         ) : !backup ? (
           'Unavailable'
         ) : latest ? (
@@ -116,28 +117,42 @@ export function ManagedHealth({
             )}
           </span>
         </div>
-        {checks.length > 0 && (
-          <ol aria-label='Gateway checks, oldest first' className='flex gap-1'>
-            {checks.map((check, i) => {
-              const label =
-                new Date(check.at).toLocaleString() +
-                ' · ' +
-                states[check.state]
-              return (
-                <li
-                  key={i}
-                  title={label}
-                  className={cn(
-                    'h-4 max-w-10 flex-1 rounded-sm',
-                    lineColor[check.state]
-                  )}
-                >
-                  <span className='sr-only'>{label}</span>
-                </li>
-              )
-            })}
-          </ol>
-        )}
+        <ol aria-label='Gateway checks, oldest first' className='flex gap-1'>
+          {Array.from({ length: CHECKS_MAX - checks.length }, (_, i) => (
+            <li
+              key={'empty-' + i}
+              aria-hidden
+              title='Not recorded'
+              className='h-3 flex-1 bg-muted-foreground/25'
+            />
+          ))}
+
+          {checks.map((check, i) => {
+            const label =
+              new Date(check.at).toLocaleString() + ' · ' + states[check.state]
+            return (
+              <li
+                key={i}
+                title={label}
+                className={cn('h-3 flex-1', lineColor[check.state])}
+              >
+                <span className='sr-only'>{label}</span>
+              </li>
+            )
+          })}
+        </ol>
+        <div className='flex items-center gap-3 text-xs text-muted-foreground'>
+          <span>Older</span>
+          <span aria-hidden className='flex-1 border-t border-dashed' />
+          {checks.length < CHECKS_MAX && (
+            <span className='inline-flex items-center gap-1.5'>
+              <span aria-hidden className='size-2 bg-muted-foreground/25' />
+              Not recorded
+            </span>
+          )}
+          <span aria-hidden className='flex-1 border-t border-dashed' />
+          <span>Latest</span>
+        </div>
       </div>
     </section>
   )

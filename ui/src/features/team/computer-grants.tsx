@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getJson } from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import { LoadingItems } from '@/components/ui/skeleton'
 
 const names = {
   admin: 'Admin',
@@ -39,7 +40,7 @@ export function ComputerGrants({
     staleTime: 0,
     retry: false,
   })
-  if (grants.isFetching) return <p role='status'>Loading access…</p>
+  if (grants.isFetching) return <LoadingItems label='Loading access…' />
   if (grants.isError || !grants.data)
     return (
       <Button

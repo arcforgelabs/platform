@@ -58,7 +58,6 @@ function Palette({ close }: { close: () => void }) {
     })
     .map((item) => ({
       ...item,
-      title: item.url === '/settings/agents' ? 'Agent settings' : item.title,
       detail: item.url === '/team' ? 'Members and computer access' : undefined,
     }))
     .filter((item) => matches([item.title, item.detail, item.url].join(' ')))

@@ -16,6 +16,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { AgentAvatar } from '@/components/agent-avatar'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page } from '@/components/page'
@@ -136,7 +137,7 @@ export function CustomizeNav({
   close: () => void
   readOnly?: boolean
 }) {
-  const { account, agent, section, page } = useInventory()
+  const { account, agent, section, page, loading } = useInventory()
   const { hash } = useLocation()
   const plugins = page?.view.plugins?.data ?? []
   const tools = (page?.view as { localTools?: LocalTools } | undefined)
@@ -166,6 +167,13 @@ export function CustomizeNav({
             {label}
           </Link>
         )
+      )}
+      {loading && !page && (
+        <LoadingItems
+          layout='rail'
+          count={7}
+          label='Loading installed plugins…'
+        />
       )}
       {!!plugins.length && (
         <>
@@ -239,7 +247,7 @@ export function LocalCustomize() {
       }
     >
       {loading ? (
-        <p role='status'>Loading settings…</p>
+        <LoadingItems label='Loading settings…' />
       ) : page && agent && tools ? (
         <div className='grid gap-7'>
           <ToolWorkspace

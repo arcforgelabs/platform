@@ -16,7 +16,7 @@ export default defineConfig({
         minify: {
           mangle: {
             reserved: [
-              ...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ',
+              ...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_',
             ],
           },
         },

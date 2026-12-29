@@ -2,9 +2,11 @@ import { useState, useContext } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Laptop, Cloud } from 'lucide-react'
-import { useAccounts } from '@/lib/accounts-api'
+import { useAccounts, useProducts } from '@/lib/accounts-api'
+import { useMe } from '@/lib/api'
 import { consolePreview } from '@/lib/console-preview'
 import { Button } from '@/components/ui/button'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { Header } from '@/components/layout/header'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { Personality } from '@/features/customize/template-browser'
@@ -79,9 +81,23 @@ function Setup({ account, name }: { account?: string; name?: string }) {
   const [agentName, setAgentName] = useState(
     () => readPurchaseSelection(account)?.agentName ?? ''
   )
+  const me = useMe().data
+  const payg = me?.payAsYouGo || me?.localStaging
   const fresh = account && !readPurchaseSelection(account)?.sku
+  const orders = useProducts(account, !!payg && !!fresh && !me?.localStaging)
+  if (payg && fresh && !me?.localStaging && orders.isPending)
+    return <LoadingItems label='Checking existing orders' count={2} />
+  const credit = orders.data?.credit
+  const prepaid = orders.data?.prepaid
+  const existing =
+    payg &&
+    ((credit && ['requested', 'claimed'].includes(credit.state)) ||
+      (prepaid && !['offer', 'expired'].includes(prepaid.state)))
   const showFunding =
-    account && consolePreview && (fresh || returned?.identity.template)
+    account &&
+    !existing &&
+    (consolePreview || payg) &&
+    (fresh || returned?.identity.template)
   if (showFunding && !review)
     return (
       <>
@@ -154,6 +170,7 @@ function Setup({ account, name }: { account?: string; name?: string }) {
               key={account}
               account={account}
               name={name}
+              payg={payg}
               draft={draft}
               templateReview={
                 draft.template && (
@@ -187,31 +204,53 @@ function Setup({ account, name }: { account?: string; name?: string }) {
                     : setAgentName
                 }
               >
-                <div className='flex items-start gap-4 rounded-xl border bg-card p-5'>
-                  <div className='hidden sm:block'>
-                    <PlanArt art='local' />
-                  </div>
-                  <div className='flex-1'>
-                    <h2 className='font-medium'>Use your computer</h2>
-                    <p className='mt-1 text-sm text-muted-foreground'>
-                      Connect an existing Gateway to Agents. On a shared
-                      computer, give each Gateway its own Linux virtual machine
-                      or container with a separate network, private storage and
-                      connector key. Separate Linux users alone can still reach
-                      the same Gateway.
-                    </p>
-                  </div>
-                </div>
-                <LocalGateway
-                  account={account}
-                  accountName={name ?? 'account'}
-                  name={showFunding ? draft.name : agentName}
-                  setName={
-                    showFunding
-                      ? (name) => save({ ...draft, name })
-                      : setAgentName
-                  }
-                />
+                {payg ? (
+                  <section className='flex items-start gap-4 rounded-2xl border bg-card p-6'>
+                    <Laptop className='size-7 shrink-0' />
+                    <div>
+                      <h2 className='font-semibold'>Windows PC · x64</h2>
+                      <p className='mt-2 text-sm text-muted-foreground'>
+                        Open Arc Forge Host on your Windows PC and sign in to
+                        this organisation. Only supported Windows devices can
+                        host a local agent.
+                      </p>
+                      {!me?.arcForgeHost && (
+                        <p role='status' className='mt-3 text-sm'>
+                          Host enrolment isn’t enabled for this account yet.
+                        </p>
+                      )}
+                    </div>
+                  </section>
+                ) : (
+                  <>
+                    {' '}
+                    <div className='flex items-start gap-4 rounded-xl border bg-card p-5'>
+                      <div className='hidden sm:block'>
+                        <PlanArt art='local' />
+                      </div>
+                      <div className='flex-1'>
+                        <h2 className='font-medium'>Use your computer</h2>
+                        <p className='mt-1 text-sm text-muted-foreground'>
+                          Connect an existing Gateway to Agents. On a shared
+                          computer, give each Gateway its own Linux virtual
+                          machine or container with a separate network, private
+                          storage and connector key. Separate Linux users alone
+                          can still reach the same Gateway.
+                        </p>
+                      </div>
+                    </div>
+                    <LocalGateway
+                      account={account}
+                      accountName={name ?? 'account'}
+                      name={showFunding ? draft.name : agentName}
+                      setName={
+                        showFunding
+                          ? (name) => save({ ...draft, name })
+                          : setAgentName
+                      }
+                    />
+                  </>
+                )}
               </HostOrder>
             ) : (
               <p>An Arc Forge account owner can pair a Local Gateway.</p>

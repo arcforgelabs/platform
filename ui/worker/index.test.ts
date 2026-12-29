@@ -36,6 +36,7 @@ describe('handleApi', () => {
       email: 'sam@acme.example',
       name: 'sam',
       firstName: null,
+      payAsYouGo: true,
       uid: UID,
       secondStep: null,
       accountsUrl: null,

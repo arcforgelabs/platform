@@ -65,7 +65,7 @@ describe('Usage page before usage is connected', () => {
           sandbox: true,
           profile: null,
           currency: 'AUD',
-          prepaidAudMinor: 5000,
+          prepaidAudMinor: 8899.765694,
           latestInvoicesPaidMinor: 5500,
           latestInvoicesCreditAppliedMinor: 0,
           periods: [],
@@ -104,7 +104,7 @@ describe('Usage page before usage is connected', () => {
     await expect
       .element(s.getByText(/Stripe and Metronome sandbox/))
       .toBeVisible()
-    await expect.element(s.getByText('A$50.00')).toBeVisible()
+    await expect.element(s.getByText('A$89.00')).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Add credits' }))
       .toBeVisible()
@@ -397,10 +397,13 @@ describe('Usage page before usage is connected', () => {
       .element(billing.getByText(/Expires 05\/2031.*Created 1 Dec 2026/))
       .toBeVisible()
     await expect
-      .element(billing.getByRole('region', { name: 'Plans' }))
-      .toHaveTextContent('Coming soon')
+      .element(billing.getByRole('region', { name: 'Pay as you go' }))
+      .toHaveTextContent('A$10')
     await billing.getByRole('button', { name: 'Add credits' }).click()
-    await page.getByRole('button', { name: /Starter.*25.00/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add credits' })
+    await expect.element(dialog.getByText('A$25.00')).toBeVisible()
+    expect(purchases).toEqual([])
+    await dialog.getByRole('button', { name: 'Continue to Stripe' }).click()
     await expect
       .element(page.getByText(/Could not open checkout/))
       .toBeVisible()

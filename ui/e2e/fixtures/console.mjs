@@ -1,4 +1,7 @@
+import {localSecurity} from './vm-security.mjs'
+import {vmAccessWrite,vmDirectory,prepareAccess} from './vm-access.mjs'
 // Local console with isolated read receipts. Load Worker modules without deploying or contacting providers.
+import { infrastructureReceipts } from './vm-usage.mjs'
 import {randomBytes} from 'node:crypto'
 import { createServer } from 'vite'
 import { readFileSync } from 'node:fs'
@@ -10,6 +13,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
     throw Error('Billing Lab requires an isolated in-memory console')
   const started = Date.now()
   const vmAgents = process.argv.includes('--vm-agents')
+  const security=vmAgents && localSecurity(started)
   const root = fileURLToPath(new URL('../../', import.meta.url))
   const server = await createServer({
     root,
@@ -79,13 +83,25 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
   if (vmAgents) {
     const owner = process.env.VM_OWNER_EMAIL
     if (!owner) throw Error('VM_OWNER_EMAIL required')
-    for(const [id,email] of [['owner',owner],['member',process.env.VM_MEMBER_EMAIL]]) {
-      if(!email) continue
-      const first=email.split('@')[0]
-      await pg.query("insert into fixture.person values ($1,$2,'',$3) on conflict(uid) do update set email=excluded.email",[id,first[0].toUpperCase()+first.slice(1),email])
-    }
+    // Upgrade the original local member alias once. Keep its UUID stable on restart.
+    await pg.transaction(async tx=>{
+      for(const [role,email] of [['owner',owner],['member',process.env.VM_MEMBER_EMAIL]]) {
+        if(!email)continue
+        const first=email.split('@')[0]
+        const previous=role==='member'?(await tx.query("select uid from fixture.person where email=$1 and uid!='owner'",[email])).rows[0]?.uid:null
+        const id=role==='owner'?'owner':previous && previous!=='member'?previous:crypto.randomUUID()
+        await tx.query("insert into fixture.person values ($1,$2,'',$3) on conflict(uid) do update set email=excluded.email",[id,first[0].toUpperCase()+first.slice(1),email])
+        if(previous==='member'){
+          await tx.query("update fixture.membership set uid=$1 where uid='member'",[id])
+          await tx.query("update fixture.preference set uid=$1 where uid='member'",[id])
+          await tx.query("update fixture.presence set uid=$1 where uid='member'",[id])
+          await tx.query("delete from fixture.person where uid='member'")
+        }
+        await tx.query('insert into fixture.membership select id,$1,$2 from fixture.org on conflict do nothing',[id,role])
+      }
+    })
+    await prepareAccess(pg)
     await pg.exec(`
-      insert into fixture.membership select o.id,p.uid,p.uid from fixture.org o cross join fixture.person p on conflict do nothing;
       insert into fixture.viewer values ('team','owner',false,false,null,false) on conflict do nothing;
       insert into fixture.preference select account,uid,category,true from fixture.membership cross join unnest(array['agent.ready','backup.failed','support.reply','billing','incident']) category where not exists(select 1 from fixture.preference);
     `)
@@ -162,13 +178,15 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
     'staff', {method:'POST',headers:{'content-type':'application/json'},body:'{}'}
   ),lab.runtime)
   async function read(url, mode, init) {
+    const securityWrite=vmAgents&&init?.method==='POST'&&['/api/me/account/action','/api/me/account/unlink','/api/me/account/sign-out'].includes(url.pathname)
+    const accessWrite=vmAgents && init && vmAccessWrite(init.method,url.pathname)
     const setting = vmAgents && init?.method==='PUT' && /^\/api\/(?:accounts\/(c[a-z0-9]{5})\/(name|preferences)|me\/account\/(name))$/.exec(url.pathname)
     const renameRoute=agentLab && /^\/api\/claws\/[bc][a-z0-9]{5}\/(?:label|avatar)$/.test(url.pathname) && init?.method==='PUT'
     const primaryRoute=/^\/api\/accounts\/(c[a-z0-9]{5})\/primary-agent$/.exec(url.pathname)
     const noteRoute = lab && /^\/api\/staff\/tickets\/(s[0-9a-hjkmnp-tv-z]{9})\/draft-note$/.exec(url.pathname)
     if (noteRoute && mode !== 'staff') return missing()
     if (
-      init && !setting && !(topups && init.method==='POST' && url.pathname==='/api/accounts/c7k2mq/topups') &&
+      init && !securityWrite && !accessWrite && !setting && !(topups && init.method==='POST' && url.pathname==='/api/accounts/c7k2mq/topups') &&
       !renameRoute && !(primaryRoute && init.method==='PUT') && !(noteRoute && init.method==='POST') && !(init.method==='POST' && /^\/api\/accounts\/c[a-z0-9]{5}\/(?:billing\/(?:preview-card|portal)|customize|template-agents|tickets(?:\/s[a-z0-9]{9}\/messages)?)$/.test(url.pathname)) &&
       (init.method !== 'PUT' ||
         !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
@@ -223,6 +241,10 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
     // Never serve example telemetry, tickets, billing or inventory as live data.
     if (vmAgents) {
       all = all.filter(a => agentLab.mapped(a) && labOwner(a.account))
+      if(path==='/api/me/openclaw-release'){
+        const {version,at}=JSON.parse(readFileSync('/run/arc-console-release/latest.json','utf8'))
+        return Date.now()-at<86400000?json({version}):missing()
+      }
       if (path === '/api/session') return json({uid})
       if(setting) {
         const input=JSON.parse(init.body)
@@ -241,10 +263,10 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
         const saved=await one('update fixture.preference set enabled=$1 where account=$2 and uid=$3 and category=$4 and xmin::text=$5 returning enabled',input.enabled,setting[1],uid,input.category,input.preferenceRevision)
         return saved?json(saved):json({error:'Preference changed'},{status:409})
       }
-      if(path==='/api/me/account') return json({localStaging:true,profile:{firstName:first,lastName:last,email},sessions:[{id:'local',current:true,started,lastAccess:Date.now(),device:'Local console',ip:'127.0.0.1'}],methods:[],linked:[]})
+      if(securityWrite||path==='/api/me/account'||path==='/api/me/account/action')return security(url,init,{firstName:first,lastName:last,email})
       if(path==='/api/accounts/c7k2mq/topups' && topups && labOwner('c7k2mq')) return topups(new Request(url,init),{url,identity,dir:{roleOf:async(id,user)=>id==='c7k2mq'&&user===uid?'owner':undefined}})
 
-      if (path === '/api/me' || /\/(agents|customize|team|tickets)$/.test(path)) {
+      if (path === '/api/me' || /\/(agents|customize|team|boxes|tickets)$/.test(path)) {
         const live = await agentLab.list(all.map(a=>({name:a.id,label:a.id,account:a.account})))
         all=all.map((a,i)=>({...a,label:live[i].label,status:live[i].status}))
       }
@@ -283,8 +305,8 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
         const now=Date.now()
         return json({accountId:scope.id,currency:'AUD',revision:'sandbox-'+funding.availableE8,asOf:now,expiresAt:now+30000,state:'verified',checkout:'sandbox',...funding})
       }
-      const admitted = scope && (/^tickets(?:\/s[a-z0-9]{9}(?:\/(messages|read))?)?$/.test(resource[2]) ||
-        (!init && /^(team|activity|session-activity|preferences|billing\/(usage|funding)|spend)$/.test(resource[2])))
+      const admitted = scope && (accessWrite || /^tickets(?:\/s[a-z0-9]{9}(?:\/(messages(?:\/[1-9][0-9]*\/image)?|read))?)?$/.test(resource[2]) ||
+        (!init && /^(team|boxes|activity|session-activity|preferences|billing\/(usage|funding)|spend)$/.test(resource[2])))
       if (!admitted && path!=='/api/me/account' && !renameRoute && !primaryRoute && !path.startsWith('/api/preview/open/')) return missing()
     }
     if (agentLab && path.startsWith('/api/preview/open/'))
@@ -334,6 +356,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
               ?.users.includes(m.uid)
         ),
     }
+    if(vmAgents)Object.assign(dir,vmDirectory({pg,one,rows}))
     const claws = {
       get: async (key) =>
         key === 'claws'
@@ -419,7 +442,10 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
       identity,
       claws,
       data,
-      sharedUsage: sandboxAccount ? sandboxCredits.sharedUsage : ({account,customer,contract,start,end}) => rows(
+      sharedUsage: sandboxAccount && vmAgents ? async scope => {
+        if(scope.account !== id) throw Error('Wrong billing account')
+        return [...await sandboxCredits.sharedUsage(scope), ...infrastructureReceipts(scope,all)]
+      } : sandboxAccount ? sandboxCredits.sharedUsage : ({account,customer,contract,start,end}) => rows(
         `select contract,event,pending,meter,quantity::float8 as quantity
         from fixture.usage_event join fixture.meter using(account,day,meter)
         where account=$1 and contract=$2 and event->>'customer_id'=$3 and day between $4 and $5

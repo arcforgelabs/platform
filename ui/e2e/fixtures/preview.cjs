@@ -20,6 +20,7 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535)
   throw Error('Invalid PORT')
 if ((!lab || real) && !billing) fs.accessSync(p.join(root, 'index.html'))
 async function start() {
+  const {vmAccessWrite}=await import('./vm-access.mjs')
   const { openConsole } = await import('./console.mjs')
   const balances = billing ? await (await import('./billing-lab.mjs')).billingLab() : null
   // The full lab searches public tools live. Its templates stay on the frozen
@@ -63,11 +64,12 @@ async function start() {
   }
   const server = http.createServer(async (req, res) => {
     try {
+      const securityPost=vmAgents&&req.method==='POST'&&['/api/me/account/action','/api/me/account/unlink','/api/me/account/sign-out'].includes(req.url.split('?')[0])
       if (
         !['127.0.0.1:' + port, 'localhost:' + port].includes(
           req.headers.host
         ) ||
-        !['GET', 'PUT'].includes(req.method) &&
+        !['GET', 'PUT'].includes(req.method) && !securityPost && !(vmAgents && vmAccessWrite(req.method,req.url)) &&
         !(sandbox && req.method==='POST' && req.url==='/api/accounts/c7k2mq/topups') && !(lab && req.method==='POST' && /^\/api\/staff\/tickets\/s[a-z0-9]{9}\/draft-note$/.test(req.url)) && !(req.method==='POST' && /^\/api\/accounts\/c[a-z0-9]{5}\/(?:billing\/(?:preview-card|portal)|customize|template-agents|tickets(?:\/s[a-z0-9]{9}\/messages)?)$/.test(req.url))
       )
         return res.writeHead(403).end('Method not allowed')
@@ -83,17 +85,17 @@ async function start() {
       let init
       if (req.method !== 'GET') {
         if (
-          req.method==='PUT' && !(vmAgents && /^\/api\/(?:accounts\/c[a-z0-9]{5}\/(?:name|preferences)|me\/account\/name)$/.test(s)) && !(agents && /^\/api\/claws\/[bc][a-z0-9]{5}\/(?:label|avatar)$/.test(s)) && !/^\/api\/accounts\/c[a-z0-9]{5}\/primary-agent$/.test(s) && !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
+          req.method==='PUT' && !(vmAgents && vmAccessWrite(req.method,s)) && !(vmAgents && /^\/api\/(?:accounts\/c[a-z0-9]{5}\/(?:name|preferences)|me\/account\/name)$/.test(s)) && !(agents && /^\/api\/claws\/[bc][a-z0-9]{5}\/(?:label|avatar)$/.test(s)) && !/^\/api\/accounts\/c[a-z0-9]{5}\/primary-agent$/.test(s) && !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
             s
           ) ||
           req.headers.origin !== 'http://' + req.headers.host ||
-          req.headers['content-type'] !== 'application/json'
+          req.headers['content-type'] !== 'application/json' && !(securityPost&&s==='/api/me/account/action'&&req.headers['content-type']==='application/x-www-form-urlencoded')
         )
           return res.writeHead(403).end()
         let body = ''
         for await (const chunk of req) {
           body += chunk
-          if (body.length > (req.method==='POST'?(s.endsWith('/messages')?3000000:524288):agents && s.endsWith('/avatar') ? 16500 : 2048)) return res.writeHead(413).end()
+          if (body.length > (req.method==='POST'?(s.endsWith('/messages')||s.endsWith('/tickets')?2000000:524288):agents && s.endsWith('/avatar') ? 16500 : 2048)) return res.writeHead(413).end()
         }
         init = {
           method: req.method,

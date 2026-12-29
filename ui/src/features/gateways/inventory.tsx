@@ -1,6 +1,6 @@
 import { useContext, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useSearch } from '@tanstack/react-router'
 import {
   Cpu,
   Activity,
@@ -18,9 +18,11 @@ import {
   Server,
   DatabaseBackup,
 } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import { ApiError, getJson, useMe } from '@/lib/api'
 import { consolePreview } from '@/lib/console-preview'
 import { cn } from '@/lib/utils'
+import { useDrawerLayout } from '@/hooks/use-mobile'
 import { Input } from '@/components/ui/input'
 import {
   Popover,
@@ -29,6 +31,7 @@ import {
 } from '@/components/ui/popover'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
+import { useSectionPanel } from '@/components/layout/section-panel'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { QueryView } from '@/components/page'
 import { GatewayContext, type Picker } from './context'
@@ -106,9 +109,6 @@ function ManagedInventory() {
             : accounts.find((a) => a.id === account)
         return (
           <div className='space-y-4'>
-            <div className='flex flex-wrap items-center gap-2'>
-              <h1 className='console-page-title text-xl'>Systems</h1>
-            </div>
             {!accounts.length ? (
               <p role='status'>No organisation is available.</p>
             ) : !active ? (
@@ -214,8 +214,25 @@ function Inventory({
   fetching?: boolean
 }) {
   const [search, find] = useState('')
-  const [selected, pick] = useState<string>()
-  const [compact, collapse] = useState(false)
+  const { device } =
+    useSearch({ from: '/_authenticated/systems', shouldThrow: false }) ?? {}
+  const [selection, setSelection] = useState<{ link?: string; id: string }>()
+  const selected = selection?.link === device ? selection?.id : device
+  const { open, setOpen, deviceSlot, preview } = useSectionPanel()
+  const drawer = useDrawerLayout()
+  const pick = (id: string) => {
+    setSelection({ link: device, id })
+    if (preview && !drawer) setOpen(true)
+  }
+  const expand = !drawer && !open && !preview && (
+    <button
+      className={control}
+      aria-label='Expand devices'
+      onClick={() => setOpen(true)}
+    >
+      <PanelLeft />
+    </button>
+  )
   const [stats, showStats] = useState(true)
   const [details, showDetails] = useState(!consolePreview)
   const [sort, sortBy] = useState('Name')
@@ -242,175 +259,208 @@ function Inventory({
     (d) =>
       current && (current.host ? d.id === current.host : d.host === current.id)
   )
-  return (
-    <div className='flex min-w-0 flex-col gap-5 md:flex-row md:gap-7'>
-      <aside
-        aria-label='Devices'
-        className={cn(
-          'min-w-0 md:sticky md:top-4 md:max-h-[calc(100svh-5rem)] md:shrink-0 md:self-start md:overflow-auto',
-          compact ? 'md:w-9' : 'md:w-64 md:border-e md:pe-4'
-        )}
-      >
-        {!refresh && <h1 className='console-page-title mb-4'>Systems</h1>}
-        <div className='flex items-center gap-1'>
-          <button
-            aria-label={compact ? 'Expand devices' : 'Collapse devices'}
-            className={cn(control, 'hidden md:flex')}
-            onClick={() => collapse(!compact)}
+  const navigation = (
+    <aside aria-label='Devices' className='min-w-0'>
+      <div className='flex h-11 items-center gap-0.5 ps-2'>
+        <h1 className='me-auto text-sm font-semibold text-strong'>Systems</h1>
+        <div className='flex items-center gap-0.5 [&>button]:size-8'>
+          <Popover
+            onOpenChange={(value) => {
+              if (value && preview) setOpen(true)
+            }}
           >
-            <PanelLeft />
-          </button>
-          <div
-            className={cn(
-              'flex min-w-0 flex-1 items-center gap-1',
-              compact && 'md:hidden'
-            )}
-          >
-            <div className='relative min-w-0 grow'>
-              <Search className='absolute start-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
-              <Input
-                type='search'
+            <PopoverTrigger asChild>
+              <button
+                className={cn(control, 'relative')}
                 aria-label='Search systems'
-                className='border-none bg-card ps-8 text-xs shadow-none md:text-xs'
-                placeholder='Find a device'
-                value={search}
-                onChange={(e) => find(e.target.value)}
-              />
-            </div>
-            <Popover>
-              <PopoverTrigger asChild>
-                <button
-                  className={control}
-                  aria-label='Filter & sort devices'
-                  aria-pressed={group !== 'All' || sort !== 'Name'}
-                >
-                  <ListFilter />
-                </button>
-              </PopoverTrigger>
-              <PopoverContent
-                align='end'
-                className='w-60 divide-y rounded-2xl p-2'
-                aria-label='Filter & sort devices'
               >
-                {[
-                  {
-                    label: 'Sort by',
-                    values: ['Name', 'Name (Z to A)'],
-                    chosen: sort,
-                    set: sortBy,
-                  },
-                  {
-                    label: 'Device type',
-                    values: ['All', 'Gateways', 'Paired nodes'],
-                    chosen: group,
-                    set: filter,
-                  },
-                ].map((g) => (
-                  <div key={g.label} className='py-1'>
-                    <p className='px-3 py-2 text-xs text-muted-foreground'>
-                      {g.label}
-                    </p>
-                    {g.values.map((v) => (
-                      <button
-                        key={v}
-                        aria-pressed={g.chosen === v}
-                        onClick={() => g.set(v)}
-                        className='flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm hover:bg-accent'
-                      >
-                        {v}
-                        {g.chosen === v && <Check size={15} />}
-                      </button>
-                    ))}
-                  </div>
-                ))}
-              </PopoverContent>
-            </Popover>
-            {refresh && (
+                <Search />
+                {search.trim() && (
+                  <span
+                    aria-hidden
+                    className='absolute end-1 top-1 size-1.5 rounded-full bg-primary'
+                  />
+                )}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              align='start'
+              collisionPadding={12}
+              className='max-w-[calc(100vw-1.5rem)] rounded-xl p-1'
+            >
+              <label className='relative block'>
+                <Search
+                  aria-hidden
+                  className='pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground'
+                />
+                <Input
+                  type='search'
+                  aria-label='Search systems'
+                  placeholder='Search systems…'
+                  value={search}
+                  onChange={(e) => find(e.target.value)}
+                  className='h-9 rounded-lg border-transparent bg-card ps-9 shadow-none dark:bg-card'
+                />
+              </label>
+            </PopoverContent>
+          </Popover>
+          <Popover
+            onOpenChange={(value) => {
+              if (value && preview) setOpen(true)
+            }}
+          >
+            <PopoverTrigger asChild>
               <button
                 className={control}
-                aria-label='Refresh devices'
-                disabled={fetching}
-                onClick={refresh}
+                aria-label='Filter & sort devices'
+                aria-pressed={group !== 'All' || sort !== 'Name'}
               >
-                <RotateCw
-                  className={cn(fetching && 'motion-safe:animate-spin')}
-                />
+                <ListFilter />
               </button>
-            )}
-          </div>
+            </PopoverTrigger>
+            <PopoverContent
+              align='end'
+              className='w-60 divide-y rounded-2xl p-2'
+              aria-label='Filter & sort devices'
+            >
+              {[
+                {
+                  label: 'Sort by',
+                  values: ['Name', 'Name (Z to A)'],
+                  chosen: sort,
+                  set: sortBy,
+                },
+                {
+                  label: 'Device type',
+                  values: ['All', 'Gateways', 'Paired nodes'],
+                  chosen: group,
+                  set: filter,
+                },
+              ].map((g) => (
+                <div key={g.label} className='py-1'>
+                  <p className='px-3 py-2 text-xs text-muted-foreground'>
+                    {g.label}
+                  </p>
+                  {g.values.map((v) => (
+                    <button
+                      key={v}
+                      aria-pressed={g.chosen === v}
+                      onClick={() => g.set(v)}
+                      className='flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm hover:bg-accent'
+                    >
+                      {v}
+                      {g.chosen === v && <Check size={15} />}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </PopoverContent>
+          </Popover>
+          {refresh && (
+            <button
+              className={control}
+              aria-label='Refresh devices'
+              disabled={fetching}
+              onClick={refresh}
+            >
+              <RotateCw
+                className={cn(fetching && 'motion-safe:animate-spin')}
+              />
+            </button>
+          )}
+          {!drawer && (
+            <button
+              data-panel-focus
+              aria-label={open ? 'Collapse devices' : 'Pin Systems'}
+              className={control}
+              onClick={() => setOpen(!open)}
+            >
+              <PanelLeft />
+            </button>
+          )}
         </div>
-        {current && (
-          <select
-            aria-label='Select a device'
-            value={current.id}
-            onChange={(e) => pick(e.target.value)}
-            className='mt-2 w-full rounded-lg bg-card p-3 text-sm md:hidden'
-          >
-            {groups.map((g) => (
-              <optgroup key={g.label} label={g.label}>
-                {g.list.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        )}
-        <div className={cn('hidden', !compact && 'md:block')}>
+      </div>
+      {drawer && current && (
+        <select
+          aria-label='Select a device'
+          value={current.id}
+          onChange={(e) => pick(e.target.value)}
+          className='mt-2 w-full rounded-lg bg-card p-3 text-sm'
+        >
           {groups.map((g) => (
-            <nav key={g.label} aria-label={g.label}>
-              <h2 className='mt-6 mb-2 flex justify-between px-3 text-xs font-medium text-muted-foreground'>
-                {g.label}
-                <span>{g.list.length}</span>
-              </h2>
-              {g.list.map((d) => {
-                const Icon = d.group === 'Gateways' ? Server : Monitor
-                return (
-                  <button
-                    key={d.id}
-                    aria-pressed={current === d}
-                    onClick={() => pick(d.id)}
-                    className='flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-3 text-start text-sm transition-colors hover:bg-accent/60 aria-pressed:bg-accent'
-                  >
-                    <Icon
-                      className={cn(
-                        'size-4 shrink-0',
-                        current === d ? 'text-primary' : 'text-muted-foreground'
-                      )}
-                    />
-                    <span className='min-w-0 grow'>
-                      <span className='block truncate font-medium'>
-                        {d.name}
-                      </span>
-                      {d.agents?.length ? (
-                        <span className='block truncate text-xs text-muted-foreground'>
-                          {d.agents.map((a) => a.label).join(', ')}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className='truncate text-xs text-muted-foreground'>
-                      {d.spec?.os.replace(/ LTS$/, '')}
-                    </span>
-                  </button>
-                )
-              })}
-            </nav>
+            <optgroup key={g.label} label={g.label}>
+              {g.list.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </optgroup>
           ))}
-        </div>
-      </aside>
-      <section className='@container mx-auto w-full min-w-0 space-y-5 wrap-anywhere md:max-w-6xl md:flex-1'>
+        </select>
+      )}
+      <div hidden={drawer}>
+        {groups.map((g) => (
+          <nav key={g.label} aria-label={g.label}>
+            <h2 className='mt-6 mb-2 flex justify-between px-3 text-xs font-medium text-muted-foreground'>
+              {g.label}
+              <span>{g.list.length}</span>
+            </h2>
+            {g.list.map((d) => {
+              const Icon = d.group === 'Gateways' ? Server : Monitor
+              return (
+                <button
+                  key={d.id}
+                  aria-pressed={current === d}
+                  onClick={() => pick(d.id)}
+                  className='flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-3 text-start text-sm transition-colors hover:bg-accent/60 aria-pressed:bg-accent'
+                >
+                  <Icon
+                    className={cn(
+                      'size-4 shrink-0',
+                      current === d ? 'text-primary' : 'text-muted-foreground'
+                    )}
+                  />
+                  <span className='min-w-0 grow'>
+                    <span className='block truncate font-medium'>{d.name}</span>
+                    {d.agents?.length ? (
+                      <span className='block truncate text-xs text-muted-foreground'>
+                        {d.agents.map((a) => a.label).join(', ')}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className='truncate text-xs text-muted-foreground'>
+                    {d.spec?.os.replace(/ LTS$/, '')}
+                  </span>
+                </button>
+              )
+            })}
+          </nav>
+        ))}
+      </div>
+    </aside>
+  )
+  return (
+    <div className='flex min-w-0 flex-col gap-5'>
+      {drawer
+        ? navigation
+        : deviceSlot
+          ? createPortal(navigation, deviceSlot)
+          : null}
+      <section className='@container mx-auto w-full min-w-0 space-y-5 wrap-anywhere md:max-w-6xl'>
         {!current ? (
-          <p role='status'>
-            {devices.length
-              ? 'No devices match your filters.'
-              : 'No devices are visible to you.'}
-          </p>
+          <div className='flex items-center gap-2'>
+            {expand}
+            <p role='status'>
+              {devices.length
+                ? 'No devices match your filters.'
+                : 'No devices are visible to you.'}
+            </p>
+          </div>
         ) : (
           <>
             <header className='flex flex-wrap items-center justify-between gap-3'>
               <div className='min-w-0'>
-                <h2 className='text-xl font-semibold'>{current.name}</h2>
+                <h2 className='console-page-title'>{current.name}</h2>
                 <p className='mt-1 text-sm text-muted-foreground'>
                   {[
                     current.group === 'Gateways' ? 'Gateway' : 'Paired node',
@@ -424,6 +474,7 @@ function Inventory({
                 </p>
               </div>
               <div className='flex items-center gap-1'>
+                {expand}
                 {current.spec && (
                   <>
                     <button
