@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
 import { updateCommand } from './command.mjs'
 import { updates } from './updates.mjs'
@@ -19,7 +20,11 @@ export async function cli(args) {
   }
   let stdout
   try {
-    ;({ stdout } = await execute('openclaw', args, options))
+    // Resolve from the running gateway, never the agent workspace. Node can
+    // launch this entry directly even when Windows only has a .cmd shim.
+    const entry = createRequire(process.argv[1]).resolve('openclaw/cli-entry')
+    const result = await execute(process.execPath, [entry, ...args], options)
+    stdout = result.stdout
   } catch (error) {
     if (args[2] === 'plugins.install') {
       for (const stream of [error.stdout, error.stderr]) {

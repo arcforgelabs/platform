@@ -59,7 +59,7 @@ on main. Keep **dry_run=true** for validation (the default).
    stage step only. It runs no npm build or plugin code with the key.
    It packs once and saves the tarball and approval receipt.
 4. The pinned official reusable workflow always validates with dry_run=true.
-5. Fergus, HubSpot, Artifact Review, Model Notes, and Linux Desktop Browser use the official pinned
+5. Fergus, HubSpot, Artifact Review, Maintenance, Model Notes, Xero, and Linux Desktop Browser use the official pinned
    CLI and the protected `clawhub-release` environment.
 
 For a real release, set dry_run=false. Before approving the environment job,
