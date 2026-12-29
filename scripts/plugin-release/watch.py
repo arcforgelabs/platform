@@ -26,7 +26,7 @@ def discover(since, records, errors):
                          'databaseId,attempt,displayTitle,status,conclusion,headSha'))
     for run in runs:
         match = re.fullmatch(r'plugin-clawhub-release\.yml \[([a-z-]+)\] publish', run['displayTitle'])
-        if not match or run['status'] != 'completed' or run['conclusion'] == 'success':
+        if not match or run['status'] != 'completed':
             continue
         rid = str(int(run['databaseId']))
         key = rid + '.' + str(int(run['attempt']))
@@ -50,9 +50,13 @@ def read_attempt(run, rid, key, plugin, records):
         gh('run', 'download', rid, '--name', artifact, '--dir', folder)
         root = Path(folder)
         attempt = root / 'attempt.json'
-        if not attempt.exists():
+        published = root / 'clawpack/publication-receipt.json'
+        if attempt.exists():
+            data = json.loads(attempt.read_bytes())
+        elif published.exists():
+            data = json.loads(published.read_bytes())['publication']
+        else:
             return
-        data = json.loads(attempt.read_bytes())
         approval = json.loads((root / 'clawpack/approval.json').read_bytes())
         if (approval['source'] != run['headSha'] or approval['run'] != rid or
                 approval['attempt'] != str(run['attempt']) or
@@ -60,9 +64,10 @@ def read_attempt(run, rid, key, plugin, records):
                 not re.fullmatch(r'@arcforgelabs/[a-z0-9-]+', data['name']) or
                 not re.fullmatch(r'\d+\.\d+\.\d+[-+.a-zA-Z0-9]*', data['version'])):
             raise ValueError('Unexpected approval for ' + key)
+        status = data.get('publicationStatus', 'pending')
         records[key] = dict(name=data['name'], version=data['version'],
                             digest=data.get('artifactSha256', approval['tarball_sha256']),
-                            status=data.get('publicationStatus', 'pending'))
+                            status='published-awaiting-scan' if status == 'published' else status)
 
 
 def lookup(record):

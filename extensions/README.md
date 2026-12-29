@@ -68,9 +68,11 @@ attempt, artifact name and tarball SHA-256 in the pack summary and
 `clawpack-<plugin>/approval.json`. A previous dry-run's bytes are not this run's
 approval. A rerun has a new attempt and needs fresh preparation and approval;
 do not rerun only the publish job. No package is rebuilt after approval.
-The final job checks the same tarball and metadata, waits for publication,
-and saves `clawhub-publication-<plugin>`. A failed or uncertain publication needs
-receipt/registry reconciliation before any retry; do not dispatch again blindly.
+The final job verifies the same tarball and metadata and saves
+`clawhub-publication-<plugin>`. A successful upload means ClawHub accepted
+delivery. Publication and scans can still be pending. Check the
+[delivery summary and later status](../scripts/plugin-release/README.md#delivery-and-publication)
+before installing or retrying. Never resubmit a pending version.
 
 ### Setup blockers (not performed by a source merge)
 
