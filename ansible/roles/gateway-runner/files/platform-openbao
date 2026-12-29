@@ -46,8 +46,6 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day"):
     runner-first-approval   private Staff approval for that one source and plan
     runner-github staff-setup.sh --runner-github-only, with the recovery key
                   on stdin through staff-ceremony.sh --runner-github-only
-    admin-account staff-setup.sh --admin-account, with the recovery key and
-                  Bitwarden password on private stdin through staff-ceremony.sh
     agent       ansible-playbook playbooks/openbao-agent.yml: the OpenBao
                 Agent on each machine that signs in with a certificate
     arc-keys    scripts/openbao/put-arc-keys.sh: Arc's keys into secret/arc/,
@@ -148,7 +146,6 @@ STEPS = {
     "staff": ("", ["scripts/openbao/staff-setup.sh"]),
     "gateway-role": ("", ["scripts/openbao/staff-setup.sh", "--gateway-role-only"]),
     "runner-github": ("", ["scripts/openbao/staff-setup.sh", "--runner-github-only"]),
-    "admin-account": ("", ["scripts/openbao/staff-setup.sh", "--admin-account"]),
     "drill-token-mint": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-mint"]),
     "drill-token-revoke": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-revoke"]),
     "agent": ("ansible", ["ansible-playbook", "playbooks/openbao-agent.yml"]),
@@ -224,13 +221,11 @@ WORKSPACE_APPROVAL = tuple(step + "-approval" for step in WORKSPACE)
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if len(argv) == 2 and argv[0] == "admin-account-approval" and re.fullmatch("[0-9a-f]{40}", argv[1]):
-        return argv[0], argv[1]
     if (len(argv) == 3 and argv[0] in ("runner-first", "runner-first-approval", *WORKSPACE, *WORKSPACE_APPROVAL) and re.fullmatch("[0-9a-f]{40}", argv[1])
             and re.fullmatch("[0-9a-f]{64}", argv[2])):
         return argv[0], argv[1]
     if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish", "runner-enroll") or not REF.fullmatch(argv[1]) \
-            or (argv[0] in ("publish", "gateway-role", "runner-github", "admin-account", "runner-enroll", *CLIENT_STEPS) and argv[1] == "main"):
+            or (argv[0] in ("publish", "gateway-role", "runner-github", "runner-enroll", *CLIENT_STEPS) and argv[1] == "main"):
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -336,8 +331,6 @@ def first_approval(rs, argv):
     step = argv[0].removesuffix("-approval")
     wire = claim.owner_wire("platform-openbao", [step, *argv[1:]])
     prefix = "2847 openbao-" + step if step in WORKSPACE else "2059 openbao-runner-first"
-    if step == "admin-account":
-        prefix = "2059 openbao-admin-account"
     if wire != prefix + " " + " ".join(argv[1:]):
         raise ValueError("first grant route not installed")
     encoded = base64.urlsafe_b64encode(wire.encode("ascii")).decode("ascii").rstrip("=")
@@ -352,26 +345,21 @@ def main(argv: list[str]) -> int:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     enrollment = step in ("runner-first", "runner-enroll", *WORKSPACE)
-    approval = step in ("runner-first-approval", "admin-account-approval", *WORKSPACE_APPROVAL)
-    if (enrollment or approval) and os.environ.get("SUDO_USER") != "samuel":
+    if (enrollment or step in ("runner-first-approval", *WORKSPACE_APPROVAL)) and os.environ.get("SUDO_USER") != "samuel":
         raise SystemExit("only the admitted human operator can launch enrollment")
     if step in ("runner-first", *WORKSPACE) and os.isatty(0):
         raise SystemExit("first grant requires a private non-PTY pipe")
     if step == "publish":
         return publish_all(sha)
     rs = load_role_self()
-    if approval:
+    if step in ("runner-first-approval", *WORKSPACE_APPROVAL):
         try:
             return first_approval(rs, argv)
         except Exception:
             print("Private Staff approval unavailable. Check window status.", file=sys.stderr)
             return 1
     try:
-        if step == "admin-account" and os.environ.get("SUDO_USER") != "samuel":
-            raise rs.Refused("named administrator setup requires the admitted human operator")
-        if step == "admin-account":
-            rs.require_owner_go("platform-openbao", argv)
-        elif step in WORKSPACE:
+        if step in WORKSPACE:
             # Consume exactly one hardware grant before locking or reading inputs.
             rs.require_owner_go("platform-openbao", argv)
         elif enrollment or step in CLIENT_STEPS or rs.operation_requires_go("platform-openbao", argv):
@@ -385,14 +373,14 @@ def main(argv: list[str]) -> int:
             repo = json.load(f)["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
-        strict_main = enrollment or step in CLIENT_STEPS or step in ("gateway-role", "runner-github", "admin-account")
+        strict_main = enrollment or step in CLIENT_STEPS or step in ("gateway-role", "runner-github")
         sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if strict_main
                else rs.resolve(token_tool.github, repo, token, sha))
         if step in ("runner-first", *WORKSPACE) and sha != rs.resolve(token_tool.github, repo, token, "main", trains=False):
             raise rs.Refused("first grant requires the current reviewed main")
         if step in CLIENT_STEPS:
             rs.not_older(token_tool.github, repo, token, sha)
-        if staff_write or enrollment or step in ("gateway-role", "runner-github", "admin-account"):
+        if staff_write or enrollment or step in ("gateway-role", "runner-github"):
             # Credential changes must not run from an older installed source.
             rs.not_older(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)

@@ -184,42 +184,15 @@ The terminal shows the target and full commit before the two hardware prompts. T
 
 The command reads the dedicated mount and refuses a different plugin type or a second role on that mount. It writes only the JWT config, the `gateway-role` rule, and the `gateway-role-auth` self-revoke policy. Check the rule readback and token revocation in the terminal. Verify the dedicated device sign-in before starting a separately approved gateway role run.
 
-### Create Samuel's named administrator for #2059
 
-Use the reviewed and installed main commit through the attended direct gateway
-route. Save a new 32 to 128 character password in Bitwarden before starting.
-In Samuel's attended gateway terminal, start the single-use Staff approval:
+## Named administrator sign-in
 
-```bash
-sudo -n /usr/local/sbin/platform-openbao admin-account-approval FULL_REVIEWED_MAIN_SHA
-```
-
-Check the named account and source, approve in Staff, and wait for
-`window_ready` with one job. Keep that terminal open. If the approval
-fails or expires, stop before opening the kit. In Git Bash on the enrolled
-workstation, use the same installed commit:
-
-```bash
-scripts/openbao/staff-ceremony.sh --admin-account FULL_REVIEWED_MAIN_SHA
-```
-
-The ceremony reads the password twice without echo, opens the existing main
-recovery kit with the YubiKey, and uses the Windows gateway launcher with
-purpose `#2059 OpenBao admin` to send the recovery share and password on one
-private input pipe. Its fixed gateway step creates the `samuel-admin` policy,
-the dedicated `samuel-admin/` userpass mount, and the `samuel-admin` account.
-It signs in with that password, checks its administrative capability, revokes
-the test token, then revokes and checks the temporary root token. No password
-or token belongs in a journal, issue, PR, chat or command argument.
-
-Open the [private main UI](https://prod-forge-openbao.tail652898.ts.net:8200/ui/),
-choose Username/Password, use mount path `samuel-admin`, username
-`samuel-admin` and the saved password. Confirm the named session can perform
-the required administration. Keep the account until the replacement identity
-route has been verified and its retirement is separately reviewed. If the
-ceremony reports uncertainty, inspect the original job and account state
-before trying again. A source merge or gateway install does not create the
-account.
+On Tailscale, open the [private main UI](https://prod-forge-openbao.tail652898.ts.net:8200/ui/vault/auth?with=userpass).
+Leave Namespace blank. Select Username and enter `samuel-admin` in both
+Username and More options → Mount path. Samuel fills the password from
+Bitwarden and signs out after use. The account uses the dedicated
+[samuel-admin policy](../../scripts/openbao/policies/samuel-admin.hcl).
+Removal of the one-time setup commands leaves the account and recovery kit intact.
 
 ## Gate
 

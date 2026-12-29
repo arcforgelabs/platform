@@ -565,12 +565,6 @@ why = "recovery key from the hardware key ceremony"
 owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
-[job."openbao.admin-account"]
-lane = "one-sitting"
-why = "one named administrator from the main recovery kit"
-owner = "Samuel"
-control = "Samuel's hardware-key approval and saved Bitwarden password for this exact source"
-
 [job."openbao.unseal-open"]
 lane = "one-sitting"
 why = "unseal share from the hardware key ceremony"

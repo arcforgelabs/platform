@@ -76,7 +76,7 @@ UNGATED = frozenset((
     "customer-gateway.roboforge-groups-inspect", "customer-gateway.roboforge-binding", "customer-gateway.roboforge-provider-compare", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
     "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile", "gateway-widgets.plan", "stripe-cleanup.check", "role-self.status",
     "island.plan", "keycloak.mail-delivery", "keycloak.playbook", "keycloak.staff-status", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
-    "mint-token.batch", "mint-token.window", "openbao.admin-account", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
+    "mint-token.batch", "mint-token.window", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
     "openbao.drill", "openbao.gate", "openbao.playbook", "openbao.playbook-check", "openbao.raft-check",
     "openbao.raft-playbook", "openbao.raft-playbook-check", "openbao.raft-staff", "openbao.seal-migrate",
     "openbao.main-host-key", "openbao.snapshot-check", "openbao.staff", "openbao.transit-check", "openbao.unseal-open",
@@ -221,9 +221,6 @@ def route(original):
     first = re.fullmatch(r"2059 openbao-runner-first ([0-9a-f]{40}) ([0-9a-f]{64})", original)
     if first:
         return [("/usr/local/sbin/platform-openbao", "runner-first", first[1], first[2])]
-    admin_account = re.fullmatch(r"2059 openbao-admin-account ([0-9a-f]{40})", original)
-    if admin_account:
-        return [("/usr/local/sbin/platform-openbao", "admin-account", admin_account[1])]
     pilot = re.fullmatch(r"2059 openbao-runner-enroll ([0-9a-f]{40})", original)
     if pilot:
         return [("/usr/local/sbin/platform-openbao", "runner-enroll", pilot[1])]
@@ -519,7 +516,7 @@ def local_pilot_placement(row):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
-    if rows[0][0] == "/usr/local/sbin/platform-openbao" and rows[0][1] in ("admin-account", "runner-enroll", "runner-first", "workspace-install", "workspace-withdraw"):
+    if rows[0][0] == "/usr/local/sbin/platform-openbao" and rows[0][1] in ("runner-enroll", "runner-first", "workspace-install", "workspace-withdraw"):
         return False
     if rows[0][:2] == ("/usr/local/sbin/platform-console", "local-pilot-handoff"):
         return account == "arc-operator"
@@ -550,7 +547,7 @@ def admitted(rows, account):
             if wire.startswith("1580 console-local-pilot-handoff ") and account != "arc-operator":
                 return False
             nested = route(wire)[0]
-            if nested[0] == "/usr/local/sbin/platform-openbao" and nested[1] in ("admin-account", "runner-enroll", "runner-first", "workspace-install", "workspace-withdraw"):
+            if nested[0] == "/usr/local/sbin/platform-openbao" and nested[1] in ("runner-enroll", "runner-first", "workspace-install", "workspace-withdraw"):
                 return False
             if (nested[1] in KEYCLOAK_TUNNEL_STEPS or local_pilot_placement(nested)) and account != "arc-operator":
                 return False
