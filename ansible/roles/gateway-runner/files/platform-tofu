@@ -3792,7 +3792,12 @@ PY
   local link_digest= link_exit=0
   local console_digest= console_exit=0 reef_digest= reef_exit=0 reef_phase=
   if [ "$name" = clawrouter-access ]; then
-    tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Access preview failed"
+    tofu plan -input=false -no-color -out="$tmp/tfplan" >"$tmp/access-plan" 2>&1 || die "Access preview failed"
+    python3 -I -c '
+import runpy, sys
+if not runpy.run_path(sys.argv[1])["access_summary"](sys.stdin.buffer.read()):
+    sys.exit("Access preview changed or warned")
+' "$TOOLS/sbin/platform-role-direct" <"$tmp/access-plan" || die "Access preview refused"
     access_hash="$(sha256sum <"$tmp/tfplan")"
     access_hash="${access_hash%% *}"
     tofu show -json "$tmp/tfplan" 2>/dev/null | python3 -I -c '

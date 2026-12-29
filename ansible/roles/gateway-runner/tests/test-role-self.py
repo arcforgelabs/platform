@@ -1132,7 +1132,10 @@ class RoleSelfTests(unittest.TestCase):
                 decision="allow", mfa_config=dict(allowed_authenticators=["security_key"],
                                                  mfa_disabled=False, session_duration="0m"))
         plan = dict(resource_changes=rows, output_changes={"workspace_status_aud": dict(actions=["create"])})
-        d.access_changes(plan)
+        d.access_changes(dict(plan, checks=[dict(status="pass")]))
+        for status in ("fail", "unknown", "error", None):
+            with self.assertRaises(ValueError):
+                d.access_changes(dict(plan, checks=[dict(status=status)]))
         for change in (dict(resource_drift=[rows[0]]), dict(resource_changes=rows[:-1]),
                        dict(resource_changes=rows + [rows[-1]]), dict(output_changes={"other": dict(actions=["update"])})):
             with self.assertRaises(ValueError):
