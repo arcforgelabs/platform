@@ -3505,6 +3505,21 @@ except Exception as error:
 ' "$TOOLS/sbin/platform-role-direct" "$1"
 }
 
+access_record() {
+  python3 -I - "$TOOLS" "$@" <<'PYTHON'
+import runpy, sys, types
+root, action, sha, digest, status = sys.argv[1:]
+owner = runpy.run_path(root + "/sbin/platform-role-direct")
+role = runpy.run_path(root + "/sbin/platform-role-self")
+source = role["installed_source"]()
+if source.selected() != sha or source.verify_install(source.snapshot(sha), sha) != root:
+    sys.exit("Access source no longer active")
+journal = owner["JournalOwner"](types.SimpleNamespace(load=role["load"]), owner["trusted_file"],
+                                owner["ACCESS_WRITE_ACCOUNT"]).journal_owner()
+owner["access_receipt"](journal, action, sha, digest, int(status))
+PYTHON
+}
+
 link_record() {
   python3 -I - "$TOOLS" "$@" <<'PYTHON'
 import runpy, sys, types
@@ -3708,6 +3723,20 @@ apply() {
   main_source "$sha" "$stack"
   load_env apply "$name"
   cd "$stack"
+  if [ "$name" = clawrouter-access ]; then
+    [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
+      die "attended Access operator required"
+    exec 6>"$LOCK_DIR/gateway-tools.lock"
+    flock -s -n 6 || die "Access publication busy"
+    trusted "$TOOLS/sbin/platform-role-direct"
+    trusted "$TOOLS/sbin/platform-role-self"
+    python3 -I - "$TOOLS" <<'PYTHON' || die "Access source differs"
+import runpy, sys
+from pathlib import Path
+owner = runpy.run_path(sys.argv[1] + "/sbin/platform-role-direct")
+sys.exit(owner["access_digest"](Path.cwd()) != owner["ACCESS_DIGEST"])
+PYTHON
+  fi
   if [ "$name" = clawrouter-staging ]; then
     check_clawrouter_staging_source || die "staging source refused"
   fi
@@ -3747,9 +3776,22 @@ json.dump({"alloy_hosts": sorted(hosts)}, sys.stdout)
 PY
     target+=("-var-file=$tmp/hosts.tfvars.json")
   fi
+  local access_hash= access_exit=0 audience
   local link_digest= link_exit=0
   local console_digest= console_exit=0 reef_digest= reef_exit=0 reef_view_kind=
-  if [ "$name" = clawrouter-staging ]; then
+  if [ "$name" = clawrouter-access ]; then
+    tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Access preview failed"
+    access_hash="$(sha256sum <"$tmp/tfplan")"
+    access_hash="${access_hash%% *}"
+    tofu show -json "$tmp/tfplan" 2>/dev/null | python3 -I -c '
+import json, runpy, sys
+runpy.run_path(sys.argv[1])["access_changes"](json.load(sys.stdin))
+' "$TOOLS/sbin/platform-role-direct" || die "Access plan differs"
+    access_record open "$sha" "$access_hash" 0 || die "Access journal unavailable"
+    access_record review "$sha" "$access_hash" 0 || die "Access order held"
+    echo "#2377 clawrouter-2377-groups-apply-01 $sha 3/0/0 SHA256 $access_hash"
+    echo "Create Workspace status and admin policies, attach status only to clawrouter-staging.arcforge.au/workspace. Keep Console unchanged."
+  elif [ "$name" = clawrouter-staging ]; then
     # Do not print live refresh IDs. Show the saved plan before any write prompt.
     tofu plan -input=false "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 ||
       die "staging plan failed before verification"
@@ -3954,6 +3996,24 @@ for row in json.load(sys.stdin)["resource_changes"]:
     reef_stage_record end "$sha" "$reef_digest" "$reef_exit" || die "Reef receipt missing; reconcile"
     [ "$reef_exit" = 0 ] || die "Reef switch incomplete. Check the three routes and both tunnels against the journal. Keep the original writer stopped."
     echo "reef-2779-switch complete. Empty scoped follow-up plan. Original host retained."
+    return
+  fi
+  if [ -n "$access_hash" ]; then
+    [ "$(sha256sum <"$tmp/tfplan")" = "$access_hash  -" ] || die "Access plan changed"
+    access_record start "$sha" "$access_hash" 0 || die "Access start refused"
+    set +e
+    ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >/dev/null 2>&1
+    access_exit=$?
+    set -e
+    access_record end "$sha" "$access_hash" "$access_exit" || die "Access result missing"
+    [ "$access_exit" = 0 ] || die "reconcile Access before retry"
+    tofu plan -input=false -detailed-exitcode >/dev/null 2>&1 || access_exit=$?
+    audience="$(tofu output -raw workspace_status_aud 2>/dev/null)" || access_exit=1
+    [[ "$audience" =~ ^[0-9a-f]{64}$ ]] || access_exit=1
+    access_record verify "$sha" "$access_hash" "$access_exit" || die "Access readback missing"
+    [ "$access_exit" = 0 ] || die "Access readback not clean"
+    access_record close "$sha" "$access_hash" 0 || die "Access closure missing"
+    echo "Verified empty follow-up plan. Public workspace_status_aud=$audience"
     return
   fi
   if [ -n "$link_digest" ]; then
