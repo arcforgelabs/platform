@@ -71,6 +71,7 @@ SUPPORT_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-team-gateway")
 # The no-stop and one-sitting rows of lanes.toml (a test keeps the two the same).
 UNGATED = frozenset((
+    "role-direct.vultr-retire-check",  # Inventory only. No forced-command route.
     "batch.plan", "batch.run", "batch.status", "batch.timer-off", "clawrouter.probe", "clawrouter.snapshot", "console.migrate",
     "customer-gateway.git-check", "customer-gateway.health", "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
     "customer-gateway.roboforge-groups-inspect", "customer-gateway.roboforge-binding", "customer-gateway.roboforge-provider-compare", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
