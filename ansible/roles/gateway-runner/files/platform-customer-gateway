@@ -2607,7 +2607,7 @@ def activate(home, env, endpoint, current):
         check(engine(env) == "denied", "uncertain")
         check(False, "rolled-back")
 
-def inventory(env):
+def inventory(env, home):
     files = {
         "/etc/systemd/user/arc-sandbox.service": "00754c7e338a307377d1c301733ed03acd58d58fbd82878e0def3a4a86fad49d",
         "/usr/local/bin/arc-filtered-engine": "703bcbb3d0eeb1ff2f9b2a1f55a193189bf65a78e8f3cfafd92bb81282962da2",
@@ -2617,8 +2617,19 @@ def inventory(env):
         path = Path(name)
         check(path.is_file() and not path.is_symlink() and path.stat().st_uid == 0
               and hashlib.sha256(path.read_bytes()).hexdigest() == digest, "policy")
-    image = run(env, "/usr/bin/docker", "image", "inspect", "--format", "{{.Id}}", "arc-sandbox:bookworm-tools-v1")
+    config = home/".openclaw/openclaw.json"
+    check(config.is_file() and not config.is_symlink() and config.stat().st_size <= 4194304, "profile")
+    sandbox = json.loads(config.read_bytes())["agents"]["defaults"]["sandbox"]
+    check(sandbox.get("mode") == "all" and sandbox.get("backend", "docker") == "docker"
+          and sandbox.get("scope") == "session", "profile")
+    docker = sandbox["docker"]
+    tag = docker.get("image", "openclaw-sandbox:bookworm-slim")
+    check(tag in ("arc-sandbox:bookworm-tools-v1", "openclaw-sandbox:bookworm-slim"), "image")
+    image = run(env, "/usr/bin/docker", "image", "inspect", "--format", "{{.Id}}", tag)
     check(image.returncode == 0 and image.stdout.startswith(b"sha256:"), "image")
+    if docker.get("network", "none") == "none":
+        return
+    check(docker["network"] == "arc-sandbox-web", "bridge")
     network = run(env, "/usr/bin/docker", "network", "inspect", "arc-sandbox-web")
     check(network.returncode == 0, "bridge")
     net, = json.loads(network.stdout)
@@ -2652,20 +2663,29 @@ def main(expected):
     check(proc.stat().st_uid == uid, "identity")
     fields = {k: v for line in (proc/"environ").read_bytes().split(b"\0") for k, _, v in [line.partition(b"=")]
               if k in (b"HOME", b"PATH", b"DOCKER_HOST", b"DOCKER_CONFIG", b"DOCKER_CONTEXT")}
-    check(fields.get(b"HOME") == bytes(home) and fields.get(b"DOCKER_HOST", endpoint.encode()) == endpoint.encode()
-          and b"DOCKER_CONTEXT" not in fields and b"DOCKER_CONFIG" not in fields, "environment")
-    import shutil
-    client = shutil.which("docker", path=os.fsdecode(fields.get(b"PATH", b"")))
-    check(client and os.path.samefile(client, "/usr/bin/docker"), "environment")
+    result = service_binding(fields, home, endpoint)
     fresh_settings(home)
-    check(engine(dict(env, DOCKER_HOST=endpoint)) == "rootless", "daemon")
-    check(fields.get(b"DOCKER_HOST") == endpoint.encode(), "environment")
-    inventory(dict(env, DOCKER_HOST=endpoint))
+    private = dict(env, DOCKER_HOST=endpoint)
+    check(engine(private) == "rootless", "daemon")
+    inventory(private, home)
     plain = engine(env)
     if plain == "rootless":
         return "healthy"
     check(plain == "denied", "reproduce")
-    return activate(home, env, endpoint, lambda: pid() == original)
+    return result + "-" + activate(home, env, endpoint, lambda: pid() == original)
+
+
+def service_binding(fields, home, endpoint):
+    import shutil
+    check(fields.get(b"HOME") == bytes(home), "home")
+    check(fields.get(b"DOCKER_CONTEXT", b"") == b"", "context")
+    check(fields.get(b"DOCKER_CONFIG", b"") in (b"", bytes(home/".docker")), "config")
+    client = shutil.which("docker", path=os.fsdecode(fields.get(b"PATH", b"")))
+    check(client and os.path.samefile(client, "/usr/bin/docker"), "client")
+    host = fields.get(b"DOCKER_HOST", b"")
+    check(host in (b"", endpoint.encode()), "host-mismatch")
+    return "bound" if host else "missing"
+
 
 if __name__ == "__main__":
     try:
@@ -2688,11 +2708,11 @@ def reef_engine_02(built, pair, env):
     args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no", "-T", "-i",
             DEPLOY_KEY, "arcforge@cw42km-02-build.arcforge.space", remote]
     code, output = bounded_exchange(args, env, 150, 64, input_data=REEF_ENGINE_PROBE.encode())
-    if not re.fullmatch(rb"(legacy|identity|service|groups|environment|socket|daemon|policy|image|bridge|settings|reproduce|"
-                        rb"trial|changed|healthy|corrected|rolled-back|uncertain)\n", output):
+    if not re.fullmatch(rb"(legacy|identity|service|groups|profile|home|context|config|client|host-mismatch|socket|daemon|policy|image|bridge|settings|reproduce|"
+                        rb"trial|changed|healthy|missing-corrected|bound-corrected|rolled-back|uncertain)\n", output):
         raise ValueError("unrecognized Reef runtime result")
     print("Reef 02 engine", output.strip().decode("ascii"), flush=True)
-    return int(code != 0 or output not in (b"healthy\n", b"corrected\n"))
+    return int(code != 0 or output not in (b"healthy\n", b"missing-corrected\n", b"bound-corrected\n"))
 
 
 REEF_FORWARD_OBSERVE = r"""
@@ -3372,7 +3392,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
                 if engine:
-                    operation, record = "reef-engine", "reef-2779-engine"
+                    operation, record = "reef-engine", "reef-2779-runtime"
                 if inspect_reef:
                     operation, record = "reef-inspect", "reef-2779-state"
                 if preserve:

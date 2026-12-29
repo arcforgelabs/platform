@@ -281,6 +281,7 @@
     - /var/lib/platform-operator-journal/samuel-direct-reef-compare
     - /var/lib/platform-operator-journal/samuel-direct-reef-start
     - /var/lib/platform-operator-journal/samuel-direct-reef-engine
+    - /var/lib/platform-operator-journal/samuel-direct-reef-runtime
     - /var/lib/platform-operator-journal/samuel-direct-stage-2835
     - /var/lib/platform-operator-journal/samuel-direct-target2
     - /var/lib/platform-operator-journal/samuel-direct-target2-cleanup
