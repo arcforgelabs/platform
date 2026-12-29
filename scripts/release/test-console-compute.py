@@ -58,19 +58,19 @@ class Compute(unittest.TestCase):
     def test_full_timeout_and_outstanding(self):
         self.assertEqual(c.capacity(self.get, 0), (21, 21))
         self.assertEqual(c.choose(self.get, reserved_cents=0, now=0), "github")
-        self.assertEqual(c.choose(self.get, reserved_cents=1, now=0), "blacksmith")
+        self.assertEqual(c.choose(self.get, reserved_cents=1, now=0), "local")
         self.row["consumed_amount"] = 10
-        self.assertEqual(c.choose(self.get, reserved_cents=0, now=0), "blacksmith")
+        self.assertEqual(c.choose(self.get, reserved_cents=0, now=0), "local")
         self.row["consumed_amount"] = 0
         self.item["netAmount"] = 13
-        self.assertEqual(c.choose(self.get, reserved_cents=0, now=0), "blacksmith")
+        self.assertEqual(c.choose(self.get, reserved_cents=0, now=0), "local")
 
     def test_missing_stale_or_blocked(self):
-        self.assertEqual(c.choose(self.get, reserved_cents=0, now=4000000), "blacksmith")
-        self.assertEqual(c.choose(Mock(side_effect=OSError), reserved_cents=0), "blacksmith")
-        self.assertEqual(c.choose(self.get, reserved_cents=0, now=0, blocked=True), "blacksmith")
+        self.assertEqual(c.choose(self.get, reserved_cents=0, now=4000000), "local")
+        self.assertEqual(c.choose(Mock(side_effect=OSError), reserved_cents=0), "local")
+        self.assertEqual(c.choose(self.get, reserved_cents=0, now=0, blocked=True), "local")
         self.row["prevent_further_usage"] = False
-        self.assertEqual(c.choose(self.get, reserved_cents=0, now=0), "blacksmith")
+        self.assertEqual(c.choose(self.get, reserved_cents=0, now=0), "local")
 
     def scheduler(self):
         s = Mock()
@@ -79,7 +79,7 @@ class Compute(unittest.TestCase):
         s.unstarted.return_value = s.pin_once.return_value = s.dispatch_once.return_value = True
         s.github_blocked.return_value = False
         s.outstanding_cents.return_value = 0
-        s.qualified_blacksmith.return_value = s.reserve_blacksmith.return_value = True
+        s.reserve_isolated.return_value = SLOT
         return s
 
     @patch.object(c.time, "time", return_value=0)
@@ -94,7 +94,7 @@ class Compute(unittest.TestCase):
             c.dispatch(s, SOURCE, REQUEST)
         s.pin_once.assert_called_once()
         s.dispatch_once.assert_called_once()
-        s.reserve_blacksmith.assert_not_called()
+        s.reserve_isolated.assert_not_called()
 
     @patch.object(c.time, "time", return_value=0)
     def test_explicit_denial_only(self, clock):
@@ -102,29 +102,30 @@ class Compute(unittest.TestCase):
         s.reserve_hosted.return_value = None
         with self.assertRaises(ValueError):
             c.dispatch(s, SOURCE, REQUEST)
-        s.reserve_blacksmith.assert_not_called()
+        s.reserve_isolated.assert_not_called()
         s.reserve_hosted.return_value = False
         t = c.dispatch(s, SOURCE, REQUEST)
-        self.assertEqual(t.provider, "blacksmith")
+        self.assertEqual(t.provider, "local")
         s.dispatch_once.assert_called_once_with(c.REPO, c.WORKFLOW, t.dispatch(0))
 
-    def test_no_unqualified_fallback(self):
+    def test_no_local_slot(self):
         s = self.scheduler()
         s.github_blocked.return_value = True
-        s.qualified_blacksmith.return_value = False
+        s.reserve_isolated.return_value = "platform-workstation-ci"
         with self.assertRaises(ValueError):
             c.dispatch(s, SOURCE, REQUEST)
         s.dispatch_once.assert_not_called()
         s.reserve_hosted.assert_not_called()
 
-    def test_no_funds_for_either(self):
+    def test_v0_never_dispatches_blacksmith(self):
+        ticket, _, _ = assignment("blacksmith")
+        with self.assertRaises(ValueError):
+            ticket.dispatch(time.time())
         s = self.scheduler()
         s.github_blocked.return_value = True
-        s.reserve_blacksmith.return_value = False
-        with self.assertRaises(ValueError):
-            c.dispatch(s, SOURCE, REQUEST)
-        s.dispatch_once.assert_not_called()
-        s.reserve_isolated.assert_not_called()
+        self.assertEqual(c.dispatch(s, SOURCE, REQUEST).provider, "local")
+        s.reserve_isolated.assert_called_once_with(REQUEST, c.GROUP, c.LABELS)
+        s.reserve_blacksmith.assert_not_called()
 
     def test_blacksmith_wrong_group(self):
         t, env, job = assignment("blacksmith")
