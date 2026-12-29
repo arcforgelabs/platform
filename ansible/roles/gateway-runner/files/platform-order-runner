@@ -1297,7 +1297,11 @@ class RunnerAPI:
 
     def removals(self) -> list:
         """The console's box delete asks not yet done (routes/removals.ts)."""
-        answer = self.call("GET", self.base + "/api/runner/removals", self.headers)
+        answer = self.call("GET", self.base + "/api/runner/removals?reviews=due", self.headers)
+        self.retention_reviews = answer.get("reviews", []) if isinstance(answer, dict) else []
+        if not isinstance(self.retention_reviews, list):
+            print("prepaid retention review list unavailable")
+            self.retention_reviews = []
         rows = answer.get("removals") if isinstance(answer, dict) else None
         if not isinstance(rows, list):
             raise Refused("the runner API did not give a list of box deletes")
@@ -3139,7 +3143,8 @@ def open_removal_record(gh, ask: dict) -> int:
         "body": removal_marker(ask["removal_id"]) + "\n"
                 + f"The account Owner deleted box `{ask['box']}` in the console (typed its ID, fresh sign-in). "
                 "Samuel's rule (26 November 2026): the Owner's confirmed delete is the order for that box. "
-                + ("Stages: last backup, verify prepaid stop, the one-file pull request, "
+                + ("Backup review follows after 30 full days. Separate approval is required for deletion. "
+                   "Stages: last backup, verify prepaid stop, the one-file pull request, "
                    if ask.get("status") == "prepaid" else
                    "Stages: last backup, cancel the subscription now (no refund), the one-file pull request, ") +
                 "delete the box's own resources (the backup bucket stays), the console list. "
@@ -3477,6 +3482,62 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     gh("PATCH", f"/repos/{TRACKER}/issues/{record}", {"state": "closed", "state_reason": "completed"})
 
 
+# Review only. Console stores the verified completion time across gateway
+# replacements. Neither side accepts a duration from a user or test order.
+PREPAID_RETENTION_MS = 30 * 86400 * 1000
+
+
+def retention_tick(deps):
+    api = deps["api"]
+    for row in getattr(api, "retention_reviews", []):
+        handle = None
+        try:
+            rid, oid, account, box, removed = (row[k] for k in
+                ("removal_id", "order_id", "account_id", "box_id", "removed_at"))
+            if (not UUID.fullmatch(rid) or not UUID.fullmatch(oid) or account != "cmanat"
+                    or not BOX_ID.fullmatch(box) or type(removed) is not int or removed <= 0
+                    or removed + PREPAID_RETENTION_MS > time.time_ns() // 1000000):
+                continue
+            if "lease" in deps:
+                handle = deps["lease"](f"removal-{rid}")
+                if handle is None:
+                    continue
+            gh = deps["gh"]
+            journal = find_record(gh, f"removal-{rid}")
+            if type(journal) is not int or journal <= 0:
+                raise Refused("missing retention review journal")
+            path = f"/repos/{TRACKER}/issues/{journal}"
+            original = f"Deploy: order runner — delete box {box} of account {account}"
+            review = f"Review retained backup for {box} of account {account} (order {oid})"
+
+            def read():
+                issue = gh("GET", path)
+                if (issue.get("number") != journal or "pull_request" in issue
+                        or not issue.get("body", "").startswith(removal_marker(rid))
+                        or issue.get("state") not in ("open", "closed")
+                        or issue.get("title") not in (original, review)):
+                    raise Refused("retention review journal changed")
+                return issue
+
+            issue = read()
+            if issue["title"] == original:
+                # Title + state in one update. Never edit the body or comments.
+                gh("PATCH", path, {"state": "open", "title": review})
+                issue = read()
+                if issue["state"] != "open":
+                    raise Wait("retention review not open")
+            if issue["title"] != review:
+                raise Wait("retention review not confirmed")
+            # A replay after a lost reply sees the review title and only
+            # acknowledges delivery. Do not reopen a completed human review.
+            api.report_removal(rid, "removed", 9)
+        except Exception as error:
+            print("prepaid retention review pending:", type(error).__name__)
+        finally:
+            if handle is not None:
+                deps["release"](handle)
+
+
 def removal_tick(deps: dict, main_sha: str) -> int | None:
     """One pass over the console's box delete asks: the first one that is
     not stopped and whose account no other worker holds. None: idle, 0: done, 1: stopped."""
@@ -3539,6 +3600,7 @@ def removal_tick(deps: dict, main_sha: str) -> int | None:
         finally:
             for h in held:
                 deps["release"](h)
+    retention_tick(deps)
     return None
 
 
