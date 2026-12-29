@@ -1892,7 +1892,67 @@ def trial_report(token):
     raise Refused("Target 2 report unverified. Empty or incomplete evidence cannot confirm access.")
 
 
-def openai_report(*, target2=False):
+class Target2Reports:
+    """One direct session. Never expose this capability to a service or customer."""
+    def __init__(self, job, native, runtime, day):
+        self.job, self.native, self.runtime = job, native, runtime
+        self.day = day
+
+    def attended(self):
+        if self.job.approved is None or self.job.admitted_session(self.native) != self.job.session:
+            raise ValueError("Target 2 lost its approved terminal")
+
+    def now_ms(self):
+        return time.time_ns() // 1000000
+
+    def authoritative_time(self, now):
+        self.attended()
+        return self.day + 86400000 <= now <= self.now_ms() < now + 5000
+
+    def exclusive_text_key(self, project, key, start, end):
+        self.attended()
+        p = self.runtime.pin
+        return (self.job.mode == "payg-trial-day" and self.runtime.owner_eligibility(historical=True) >= p["expires"]
+                and (project, key, start, end) == (p["ai_project"], p["ai_key_id"], self.day, self.day + 86400000))
+
+    def verified_reporting_token(self, project):
+        self.attended()
+        if project != self.runtime.pin["ai_project"]:
+            raise ValueError("Target 2 reporting project changed")
+        return _attended_reporting_key()[:-1].decode("ascii")
+
+    def unused(self):
+        p = self.runtime.pin
+        start = self.day // 1000
+        target = p["ai_project"], p["ai_key_id"]
+        key = self.verified_reporting_token(target[0])
+        for kind in ("usage", "costs"):
+            page = openai_page(key, kind, start, start + 86400, target=target)
+            bucket, = page["data"]
+            if (page["object"] != "page" or page["has_more"] is not False or page.get("next_page") is not None
+                    or bucket["object"] != "bucket" or bucket["start_time"] != start
+                    or bucket["end_time"] != start + 86400 or bucket["results"] != []):
+                raise ValueError("Target 2 needs an unused key and accepted reporting filters")
+        # Empty filters never establish visibility. The attended owner check is separate.
+        self.attended()
+        if self.runtime.wallet._row() != (None, None, None, None) or time.time() >= p["expires"]:
+            raise ValueError("Target 2 already started or expired")
+
+
+def attended_trial_evidence(job, native, runtime, billing):
+    """Internal attended reporting operation. Never return a credential or provider payload."""
+    reports = Target2Reports(job, native, runtime, billing.scope(runtime))
+    reports.attended()
+    if job.mode == "payg-trial-owner":
+        reports.unused()
+    elif job.mode == "payg-trial-day":
+        billing.closed_day(runtime, reports)
+    else:
+        raise Refused("not a trial evidence job")
+    reports.attended()
+
+
+def _attended_reporting_key():
     if os.environ.get("SUDO_USER") != "samuel" or os.geteuid() != 0:
         raise Refused("OpenAI reporting requires direct operator sudo")
     directory = SECRETS / "billing"
@@ -1907,6 +1967,11 @@ def openai_report(*, target2=False):
         raw = stream.read(268)
     if not re.fullmatch(rb"sk-admin-[A-Za-z0-9_-]{20,256}\n", raw):
         raise Refused("invalid reporting credential")
+    return raw
+
+
+def openai_report(*, target2=False):
+    raw = _attended_reporting_key()
     if target2:
         print("Target 2 read only:", json.dumps(trial_report(raw[:-1].decode("ascii")), sort_keys=True))
         return

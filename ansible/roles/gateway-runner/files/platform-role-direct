@@ -207,6 +207,9 @@ ROBOFORGE_NAMESPACE = "archive-df32a702-6ac7-4f10-b2e8-1dfdc4e7968d"
 ROBOFORGE_POINT = "20261213T110540Z-a7d43421.tar.gz"
 ROBOFORGE_BUCKET = "c235hc-gw-backups"
 ROBOFORGE_TTL = 10800
+PAYG_OWNER = "payg-trial-owner"
+PAYG_DAY = "payg-trial-day"
+PAYG_EVIDENCE = (PAYG_OWNER, PAYG_DAY)
 PAYG_CLEANUP = "payg-trial-cleanup"
 PAYG_STORE = ("payg-store-prepare", "payg-store-retire")
 PAYG_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
@@ -251,6 +254,8 @@ MODES = {
     REEF_INSPECT: ("Check Reef 01 writer and 02 staging without stopping either host", REEF_INSPECT),
     REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
     REEF_PREPARE: ("Prepare Reef prod-gw-cw42km-02 and its backup key, keep 01 live", REEF_PREPARE),
+    PAYG_OWNER: ("Confirm Samuel owns this Responses-only Target 2 key and the separate usage reader matches", PAYG_OWNER),
+    PAYG_DAY: ("Confirm exclusive use and revocation. Match closed-day Target 2 usage without charging", PAYG_DAY),
     PAYG_CLEANUP: ("Preapprove removal of only the Target 2 server on failure, expiry or completion", PAYG_CLEANUP),
     PAYG_STORE[0]: ("Create one Target 2 test credit database and verify its tables", PAYG_STORE[0]),
     PAYG_STORE[1]: ("Remove only the disconnected and reconciled Target 2 credit database", PAYG_STORE[1]),
@@ -260,11 +265,15 @@ MODES = {
 
 
 def parse_request(argv):
-    if argv and argv[0] == PAYG_CLEANUP:
-        if (len(argv) != 7 or not SHA.fullmatch(argv[1]) or argv[2] != PAYG_CLEANUP + "-814"
+    if argv and argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
+        if argv[0] == PAYG_OWNER:
+            if len(argv) != 8 or not re.fullmatch("[1-9][0-9]{9}", argv[7]):
+                raise ValueError("Target 2 requires the observed key expiry")
+            argv = argv[:7]
+        if (len(argv) != 7 or not SHA.fullmatch(argv[1]) or argv[2] != argv[0] + "-814"
                 or not all(PAYG_ID.fullmatch(v) for v in argv[3:6]) or len(set(argv[3:6])) != 3
                 or not re.fullmatch("[a-f0-9]{64}", argv[6])):
-            raise ValueError("Target 2 cleanup needs one order, buyer, hold and trial digest")
+            raise ValueError("Target 2 needs one order, buyer, hold and trial digest")
         return argv[1], argv[2], None
     if argv and argv[0] in PAYG_STORE:
         if (len(argv) != 5 or not SHA.fullmatch(argv[1]) or argv[2] != argv[0] + "-814"
@@ -666,6 +675,9 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-roboforge"
         if self.mode in PAYG_STORE or (argv[0] == "status" and self.journal in {m + "-814" for m in PAYG_STORE}):
             self.account = "samuel-direct-target2"
+        for task in PAYG_EVIDENCE:
+            if self.mode == task or argv == ["status", task + "-814"]:
+                self.account = "samuel-direct-target2-" + task.split("-")[-1]
         if self.mode == PAYG_CLEANUP or argv == ["status", PAYG_CLEANUP + "-814"]:
             self.account = "samuel-direct-target2-cleanup"
         if self.mode == ARC_RECOVERY or (argv[0] == "status" and self.journal == ARC_JOURNAL):
@@ -740,6 +752,16 @@ class Approval(JournalOwner):
                         or (self.mode == PAYG_STORE[0] and op == PAYG_STORE[1])):
                     raise ValueError("Target 2 requires the same order and buyer")
             retryable = latest is not None and latest["operation"] == self.mode and latest["job"] not in ended
+        if self.mode in PAYG_EVIDENCE and used:
+            # A provider report can arrive late. Only a closed, explicitly
+            # unsuccessful attestation for these exact inputs can be retried.
+            digest = hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
+            retryable = len(used) == len(entries) and len(used) % 2 == 0 and all(
+                a["event"] == "start" and b["event"] == "end" and b["result"] == "evidence-unconfirmed"
+                and a["job"] == b["job"] and a["operation"] == b["operation"] == self.mode
+                and a["target"] == b["target"] == TARGET and a["source"] == b["source"]
+                and a["command"] == f"{self.mode} {a['source']} {digest}" and b["exit"] == 1
+                for a, b in zip(used[::2], used[1::2]))
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
@@ -834,6 +856,8 @@ class Approval(JournalOwner):
                     raise ValueError("Sure approval lost its foreground workstation session")
                 title, _ = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
+                if self.mode in PAYG_EVIDENCE:
+                    print(self.evidence_scope, file=terminal)
                 if self.mode == PAYG_CLEANUP:
                     print(f"Server cmanat only. Order {self.argv[3]} buyer {self.argv[4]} hold {self.argv[5]}"
                           f"\nTrial SHA-256 {self.argv[6]}\nPreserve backups. No database removal.", file=terminal)
@@ -875,9 +899,11 @@ class Approval(JournalOwner):
             who["retry_of"] = self.retry_of
         if self.mode is not None:
             who["operation"] = self.mode
+        if self.mode == PAYG_OWNER:
+            who["key_expiry"] = int(self.argv[7])
         _, wire = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
         command = f"{wire} {sha}"
-        if self.mode in PAYG_STORE or self.mode == PAYG_CLEANUP:
+        if self.mode in PAYG_STORE or self.mode in (*PAYG_EVIDENCE, PAYG_CLEANUP):
             command += " " + hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
         if self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
             command += " " + self.argv[3]
@@ -944,9 +970,11 @@ class Approval(JournalOwner):
         return 0 if entries else 1
 
     def finish(self, result, recovery_receipt=None):
-        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode == REEF_INSPECT):
+        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode in (REEF_INSPECT, *PAYG_EVIDENCE)):
             journals, who = self.approved
             state = "done" if result == 0 else "rehearsal-failed"
+            if result != 0 and self.mode in PAYG_EVIDENCE:
+                state = "evidence-unconfirmed"
             if result != 0 and self.mode == REEF_INSPECT:
                 state = "inspection-incomplete"
             if result != 0 and self.mode in SURE_MODES:
@@ -2703,6 +2731,71 @@ def seal_local_delivery(outputs, recipient, env):
     return sealed.stdout
 
 
+def target2_evidence(job, snapshot, native, compare):
+    from contextlib import closing
+    previous = sys.dont_write_bytecode
+    loaded = []
+    try:
+        sys.dont_write_bytecode = True
+        def installed(name, location):
+            live = job.shelf / location / name
+            if job.trusted(live).read_bytes() != job.trusted(
+                    snapshot / "ansible/roles/gateway-runner/files" / name).read_bytes():
+                raise ValueError("Target 2 evidence tool mismatch")
+            return job.load("evidence_" + name.replace("-", "_"), live)
+        runner = installed("platform-order-runner", "libexec/platform-runner")
+        setup = installed("platform-order-setup", "sbin")
+        owner = job.mode == PAYG_OWNER
+        db, p = runner.trial_database(readonly=owner)
+        with closing(db):
+            runtime = runner.InstalledTrial({"api": None}, None, db, p)
+            runtime.approved()
+            if job.argv[3:7] != [p["order_id"], p["buyer_uid"], p["hold"], runtime.digest]:
+                raise ValueError("Target 2 scope changed")
+            for name in ("daily_fx", "target2_pair", "openai_reconciliation", "supplier_reader", "target2_day"):
+                if name in sys.modules:
+                    raise ValueError("Target 2 module collision")
+                sys.modules[name] = job.load(name, snapshot / "scripts/billing" / (name + ".py"))
+                loaded.append(name)
+            billing = sys.modules["target2_day"]
+            day = billing.scope(runtime)
+            now = time.time_ns() // 1000000
+            grant, box, stop, settled = runtime.wallet._row()
+            if owner:
+                expiry = int(job.argv[7])
+                # The reviewed watch configuration includes the earlier cleanup
+                # source. The commit installing it cannot contain its own SHA.
+                if job.sha != p["approval_source"] and compare(p["approval_source"], job.sha) != "ahead":
+                    raise ValueError("Target 2 source does not descend from cleanup approval")
+                if (not day <= now < p["expires"] * 1000
+                        or expiry < p["expires"] or (grant, box, stop, settled) != (None, None, None, None)):
+                    raise ValueError("Target 2 owner check requires an unused current trial")
+                sys.modules["daily_fx"].lookup(db, now)
+            else:
+                expiry = runtime.owner_eligibility(historical=True)
+                if (not day + billing.DAY <= now < day + 34 * billing.DAY or not grant or not stop
+                        or box != "cmanat" or settled is not None):
+                    raise ValueError("Target 2 requires a closed day and stopped grant")
+            job.evidence_scope = (
+                f"Arc Forge Labs cmanat / {p['order_id']} buyer {p['buyer_uid']} hold {p['hold']}\n"
+                f"Trial {runtime.digest} / UTC day start {day // 1000} / deadline {p['expires']}\n"
+                f"Samuel Responses Write only / {p['ai_project']} / key ID {p['ai_key_id']} / expiry {expiry}\n"
+                "Verify the installed reader separately matches this org, api.usage.read only and unexpired. "
+                "Confirm project eligibility in the owner dashboard. No debit or removal.")
+            job.authorize(TARGET, job.sha)
+            try:
+                setup.attended_trial_evidence(job, native, runtime, billing)
+            except Exception:
+                job.finish(1)
+                raise ValueError("Target 2 evidence unconfirmed") from None
+            job.finish(0)
+            return 0
+    finally:
+        for name in loaded:
+            sys.modules.pop(name, None)
+        sys.dont_write_bytecode = previous
+
+
 def target2_store(approval, launcher):
     """Only the reviewed Target 2 payment store, never the order database."""
     import sqlite3
@@ -2713,6 +2806,8 @@ def target2_store(approval, launcher):
     if parse_request(approval.argv) != (sha, approval.journal, None) or mode != approval.mode:
         raise ValueError("Target 2 request changed")
     retire = mode == "payg-store-retire"
+    if mode in PAYG_EVIDENCE:
+        role.host_lock("order-setup")
     role.host_lock(role.TOOLS_LOCK)
     role.host_lock("console")
     role.host_lock(role.ROLE_LOCK, shared=True)
@@ -2723,7 +2818,11 @@ def target2_store(approval, launcher):
         raise ValueError("Target 2 requires the active Platform source")
     github = approval.load("payg_github", shelf / "libexec/platform-runner/platform-github-token")
     token = github.installation_token({"contents": "read"})
-    role.resolve(github.github, repo, token, sha, trains=False)
+    if mode in PAYG_EVIDENCE:
+        setup = approval.load("target2_reader_gate", shelf / "sbin/platform-order-setup")
+        setup.reporting_source(role, github.github, repo, token, sha)
+    else:
+        role.resolve(github.github, repo, token, sha, trains=False)
     role.ci_gate_passed(repo, sha)
     snapshot = Path(source.snapshot(sha))
     for name in ("platform-role-direct", "platform-console", "platform-ordinary-provider"):
@@ -2740,7 +2839,7 @@ def target2_store(approval, launcher):
     console = approval.load("payg_console", shelf / "sbin/platform-console")
     native = approval.load("payg_native", shelf / "sbin/platform-ordinary-provider")
     store.schema()
-    if not retire and "cmanat" not in json.loads(approval.trusted(snapshot / "catalogue/test-accounts.json").read_bytes()):
+    if not retire and mode != PAYG_DAY and "cmanat" not in json.loads(approval.trusted(snapshot / "catalogue/test-accounts.json").read_bytes()):
         raise ValueError("Target 2 trial no longer eligible")
     units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service",
                             "--state=active,activating,deactivating,reloading", "platform-apply-console-*"],
@@ -2749,6 +2848,13 @@ def target2_store(approval, launcher):
         raise ValueError("Console apply still active")
     approval.qualify(github.github, repo, token)
 
+    if mode in PAYG_EVIDENCE:
+        try:
+            def compare(base, head):
+                return github.github("GET", f"/repos/{repo}/compare/{base}...{head}?per_page=1", token)["status"]
+            return target2_evidence(approval, snapshot, native, compare)
+        except Exception:
+            raise ValueError("Target 2 evidence unavailable") from None
     if mode == PAYG_CLEANUP:
         # A separate Staff decision, before the first buyer action. No
         # mutation authority over D1, the host, or the payment ledger here.
@@ -2948,7 +3054,7 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status"):
         return approval.status()
     approval.prepare()
-    if argv[0] in PAYG_STORE or argv[0] == PAYG_CLEANUP:
+    if argv[0] in PAYG_STORE or argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
         return target2_store(approval, launcher)
     if argv[0] == STAGE_RESTORE:
         module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")

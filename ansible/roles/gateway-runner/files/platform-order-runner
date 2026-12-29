@@ -4033,15 +4033,44 @@ class InstalledTrial:
         op = "payg-trial-cleanup"
         args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest))
         command = op + " " + p["approval_source"] + " " + hashlib.sha256(args.encode("ascii")).hexdigest()
-        entries = trial_cleanup_entries()
+        self.check_decision(trial_cleanup_entries(), op, command)
+
+    def owner_eligibility(self, *, historical=False):
+        import hashlib
+        entries = trial_cleanup_entries("owner")
+        trial_require(entries and len(entries) % 2 == 0)
+        expiry = entries[0].get("key_expiry")
+        p = self.pin
+        trial_require(type(expiry) is int and p["expires"] <= expiry == entries[1].get("key_expiry")
+                      and (historical or time.time() < p["expires"]))
+        op = "payg-trial-owner"
+        args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest, str(expiry)))
+        suffix = hashlib.sha256(args.encode("ascii")).hexdigest()
+        jobs = set()
+        for offset in range(0, len(entries), 2):
+            pair = entries[offset:offset + 2]
+            trial_require(all(row.get("key_expiry") == expiry for row in pair)
+                          and pair[0]["job"] not in jobs)
+            jobs.add(pair[0]["job"])
+            source = pair[0]["source"]
+            trial_require(re.fullmatch("[0-9a-f]{40}", source))
+            # Only the direct owner job can publish this pair. It checks
+            # ancestry before authorization. The digest still pins cleanup.
+            command = op + " " + source + " " + suffix
+            self.check_decision(pair, op, command, failed=offset + 2 < len(entries))
+        return expiry
+
+    def check_decision(self, entries, op, command, *, failed=False):
+        p = self.pin
         trial_require(len(entries) == 2)
         first, last = entries
         trial_require(first["event"] == "start" and first["operation"] == op
                       and first["journal"] == op + "-814" and first["command"] == command
-                      and first["target"] == "prod-forge-gateway" and first["source"] == p["approval_source"]
+                      and first["target"] == "prod-forge-gateway"
+                      and (op == "payg-trial-owner" or first["source"] == p["approval_source"])
                       and first["staff_subject"] and first["job"] and re.fullmatch("[0-9a-f]{64}", first["proof_sha256"])
-                      and last["event"] == "end" and last["result"] == "done"
-                      and type(last["exit"]) is int and last["exit"] == 0
+                      and last["event"] == "end" and last["result"] == ("evidence-unconfirmed" if failed else "done")
+                      and type(last["exit"]) is int and last["exit"] == int(failed)
                       and all(first[k] == last[k] for k in ("operation", "journal", "target", "source",
                                                             "job", "staff_subject", "proof_sha256")))
 
@@ -4080,6 +4109,7 @@ class InstalledTrial:
                 trial_require(route["runtime_verified"] is True and route["credential_on_box"] is False)
 
     def cleanup_ready(self, pin):
+        self.owner_eligibility()
         ready = self.proof("ready")
         trial_require(pin == self.pin and ready["until"] >= pin["expires"]
                       and all(ready[k] is True for k in ("partial_authorized", "expiry_enabled",
@@ -4234,9 +4264,10 @@ def observe_trial_compute(wallet, identity, rid):
         print("Target 2 compute settlement on hold:", type(error).__name__)
 
 
-def trial_cleanup_entries():
+def trial_cleanup_entries(kind="cleanup"):
     from pathlib import Path
-    directory = Path(TRIAL_DIR).parent / "samuel-direct-target2-cleanup"
+    trial_require(kind in ("cleanup", "owner"))
+    directory = Path(TRIAL_DIR).parent / ("samuel-direct-target2-" + kind)
     for path in (directory, *directory.parents):
         info = path.lstat()
         trial_require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
