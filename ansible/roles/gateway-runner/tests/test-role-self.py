@@ -1974,7 +1974,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE daily_fx(day, rate, observed)")
         db.execute("INSERT INTO daily_fx VALUES(0, '3/2', 600000)")
-        p = dict(approval_source=SHA, order_id=ids[0], buyer_uid=ids[1], hold=ids[2], account_id="cmanat",
+        p = dict(approval_source="f"*40, order_id=ids[0], buyer_uid=ids[1], hold=ids[2], account_id="cmanat",
                  ai_project="proj_1b1wJsNyXWbtiw1oTSPvnDE8", ai_key_id="key_fixture", start=600, expires=4200)
         runner.trial_database.return_value = (db, p)
         runtime = runner.InstalledTrial.return_value
@@ -1984,8 +1984,15 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         setup.openai_page.return_value = dict(object="page", has_more=False,
             data=[dict(object="bucket", start_time=0, end_time=86400, results=[])])
         with mock.patch("time.time_ns", return_value=700000000000), mock.patch("time.time", return_value=700):
-            self.assertEqual(d.target2_evidence(job, snapshot, None), 0)
-        runner.trial_database.assert_called_once_with(readonly=True)
+            compare = mock.Mock(return_value="ahead")
+            self.assertNotEqual(SHA, p["approval_source"])
+            self.assertEqual(d.target2_evidence(job, snapshot, None, compare), 0)
+            compare.assert_called_once_with(p["approval_source"], SHA)
+            runner.trial_database.return_value = (sqlite3.connect(":memory:"), p)
+            compare.return_value = "diverged"
+            with self.assertRaisesRegex(ValueError, "descend"):
+                d.target2_evidence(job, snapshot, None, compare)
+        runner.trial_database.assert_called_with(readonly=True)
         job.authorize.assert_called_once_with(d.TARGET, SHA)
         job.finish.assert_called_once_with(0)
         self.assertIn(p["ai_key_id"], job.evidence_scope)

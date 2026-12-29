@@ -4045,13 +4045,18 @@ class InstalledTrial:
                       and (historical or time.time() < p["expires"]))
         op = "payg-trial-owner"
         args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest, str(expiry)))
-        command = op + " " + p["approval_source"] + " " + hashlib.sha256(args.encode("ascii")).hexdigest()
+        suffix = hashlib.sha256(args.encode("ascii")).hexdigest()
         jobs = set()
         for offset in range(0, len(entries), 2):
             pair = entries[offset:offset + 2]
             trial_require(all(row.get("key_expiry") == expiry for row in pair)
                           and pair[0]["job"] not in jobs)
             jobs.add(pair[0]["job"])
+            source = pair[0]["source"]
+            trial_require(re.fullmatch("[0-9a-f]{40}", source))
+            # Only the direct owner job can publish this pair. It checks
+            # ancestry before authorization. The digest still pins cleanup.
+            command = op + " " + source + " " + suffix
             self.check_decision(pair, op, command, failed=offset + 2 < len(entries))
         return expiry
 
@@ -4061,7 +4066,8 @@ class InstalledTrial:
         first, last = entries
         trial_require(first["event"] == "start" and first["operation"] == op
                       and first["journal"] == op + "-814" and first["command"] == command
-                      and first["target"] == "prod-forge-gateway" and first["source"] == p["approval_source"]
+                      and first["target"] == "prod-forge-gateway"
+                      and (op == "payg-trial-owner" or first["source"] == p["approval_source"])
                       and first["staff_subject"] and first["job"] and re.fullmatch("[0-9a-f]{64}", first["proof_sha256"])
                       and last["event"] == "end" and last["result"] == ("evidence-unconfirmed" if failed else "done")
                       and type(last["exit"]) is int and last["exit"] == int(failed)

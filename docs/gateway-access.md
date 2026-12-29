@@ -1369,6 +1369,8 @@ has exited before disconnecting the dedicated store.
 For #814 only, after the private clock and FX pin exist, before enabling checkout,
 use the reviewed active source and the original order, buyer, hold and digest.
 Run `payg-trial-owner SOURCE payg-trial-owner-814 ORDER BUYER HOLD DIGEST KEY_EXPIRY_UTC_SECONDS`.
+The active owner check must use the cleanup source or a verified descendant.
+Keep the original cleanup source inside the trial digest.
 Only Samuel may confirm the dedicated Arc Forge Labs project, exact key ID,
 Responses Write only, owner, expiry covering the trial, and independent reader
 identity, sole usage scope, expiry and project eligibility. Stop if any cannot

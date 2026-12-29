@@ -2731,7 +2731,7 @@ def seal_local_delivery(outputs, recipient, env):
     return sealed.stdout
 
 
-def target2_evidence(job, snapshot, native):
+def target2_evidence(job, snapshot, native, compare):
     from contextlib import closing
     previous = sys.dont_write_bytecode
     loaded = []
@@ -2763,7 +2763,11 @@ def target2_evidence(job, snapshot, native):
             grant, box, stop, settled = runtime.wallet._row()
             if owner:
                 expiry = int(job.argv[7])
-                if (job.sha != p["approval_source"] or not day <= now < p["expires"] * 1000
+                # The reviewed watch configuration includes the earlier cleanup
+                # source. The commit installing it cannot contain its own SHA.
+                if job.sha != p["approval_source"] and compare(p["approval_source"], job.sha) != "ahead":
+                    raise ValueError("Target 2 source does not descend from cleanup approval")
+                if (not day <= now < p["expires"] * 1000
                         or expiry < p["expires"] or (grant, box, stop, settled) != (None, None, None, None)):
                     raise ValueError("Target 2 owner check requires an unused current trial")
                 sys.modules["daily_fx"].lookup(db, now)
@@ -2846,7 +2850,9 @@ def target2_store(approval, launcher):
 
     if mode in PAYG_EVIDENCE:
         try:
-            return target2_evidence(approval, snapshot, native)
+            def compare(base, head):
+                return github.github("GET", f"/repos/{repo}/compare/{base}...{head}?per_page=1", token)["status"]
+            return target2_evidence(approval, snapshot, native, compare)
         except Exception:
             raise ValueError("Target 2 evidence unavailable") from None
     if mode == PAYG_CLEANUP:

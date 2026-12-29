@@ -3999,6 +3999,10 @@ class SandboxWallet(unittest.TestCase):
         self.assertEqual(auth.owner_eligibility(), 1900000000)
         failed = [dict(self.owner[0], job="prior"), dict(self.owner[1], job="prior", result="evidence-unconfirmed", exit=1)]
         passed = self.owner
+        newer = "f"*40
+        self.owner = [dict(passed[0], source=newer, command=passed[0]["command"].replace(MAIN, newer)),
+                      dict(passed[1], source=newer)]
+        self.assertEqual(auth.owner_eligibility(), 1900000000)
         self.owner = failed + passed
         self.assertEqual(auth.owner_eligibility(), 1900000000)
         self.owner = passed
