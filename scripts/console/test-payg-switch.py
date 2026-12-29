@@ -104,7 +104,7 @@ class Switch(unittest.TestCase):
         self.saved.private_show.return_value = self.plan
         self.saved.apply_exact.return_value = True
         for name in ("verify_baseline", "independent_review", "verify_owner_clock_cleanup", "verify_stopped",
-                     "verified_empty_namespace", "reconciled", "consume_staff_approval_once", "independent_readback", "close_verified"):
+                     "verified_empty_namespace", "reconciled", "consume_staff_approval_once", "verify_dispatch", "independent_readback", "close_verified"):
             getattr(self.owner, name).return_value = True
         return [row["change"] for row in rows]
 
@@ -184,6 +184,89 @@ class Switch(unittest.TestCase):
         self.setup_plan("reset")
         self.owner.reconciled.return_value = False
         self.denied()
+
+
+class Journal(unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+        from types import SimpleNamespace
+        from contextlib import contextmanager
+
+        # Same serialized transaction contract as dispatch_fence.Authority.
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.execute("CREATE TABLE targets(target TEXT)")
+        self.db.execute("INSERT INTO targets VALUES (?)", (s.TARGET,))
+        self.db.execute("CREATE TABLE attempts(released TEXT)")
+        self.db.commit()
+
+        @contextmanager
+        def transaction():
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                yield self.db, "pause"
+
+        self.auth = Mock(transaction=transaction)
+        self.auth.matches.return_value = True
+        s.install_journal(self.auth)
+        sample = Switch()
+        sample.setup_plan()
+        self.owner, self.saved = sample.owner, sample.saved
+        self.f = s.digest(sample.scope)
+        self.attempt = SimpleNamespace(generation=1, identity="a"*64, target=s.TARGET,
+                                       scope=s.reservation(self.f, "connect"), deadline=int(s.time.time())+600)
+        self.lease = SimpleNamespace(attempt=self.attempt, open=True, until=s.time.monotonic()+600)
+        self.staff = lambda op, r, a: (r, s.digest(["permit", r]), int(s.time.time()), int(s.time.time())+60)
+        self.observe = lambda op, r, a, state: (r, state, s.digest(["proof", r]))
+        self.reopen()
+
+    def reopen(self):
+        self.j = s.SwitchJournal(self.auth, self.lease, self.staff, self.observe)
+        for name in ("consume_staff_approval_once", "verify_dispatch", "close_verified"):
+            setattr(self.owner, name, getattr(self.j, name))
+
+    def test_interruption_blocks_replay(self):
+        self.owner.independent_readback.return_value = False
+        self.assertRaises(s.Held, s.execute, self.owner, "connect")
+        self.reopen()
+        self.owner.independent_readback.return_value = True
+        self.assertRaises(s.Held, s.execute, self.owner, "connect")
+        self.saved.apply_exact.assert_called_once()
+        self.assertEqual(self.db.execute("SELECT observation FROM target2_switch").fetchall(), [(None,)])
+
+    def test_exact_sequence(self):
+        for n, phase in enumerate(s.PHASES):
+            self.attempt.generation = n+1
+            self.attempt.identity = s.digest(n)
+            self.attempt.scope = s.reservation(self.f, phase)
+            receipt = self.f, phase, "b"*64, "c"*64
+            self.assertTrue(self.j.consume_staff_approval_once(*receipt))
+            self.assertTrue(self.j.verify_dispatch(*receipt))
+            self.assertFalse(self.j.verify_dispatch(*receipt[:3], "d"*64))
+            self.assertTrue(self.j.close_verified(*receipt))
+            self.assertFalse(self.j.verify_dispatch(*receipt))
+            self.assertRaises(s.Held, self.j.close_verified, *receipt)
+        self.attempt.scope = s.reservation(self.f, "connect")
+        self.assertRaises(s.Held, s.execute, self.owner, "connect")
+        self.saved.apply_exact.assert_not_called()
+
+    def test_denied_before_apply(self):
+        for staff in (lambda *_: ("wrong", "a"*64, 1, 2), lambda op, r, a: (r, "a"*64, 1, 2)):
+            self.j.verify_staff = staff
+            self.assertRaises(s.Held, s.execute, self.owner, "connect")
+        self.j.verify_staff = self.staff
+        self.auth.matches.return_value = False
+        self.assertRaises(s.Held, s.execute, self.owner, "connect")
+        self.auth.matches.return_value = True
+        self.lease.open = False
+        self.assertRaises(s.Held, s.execute, self.owner, "connect")
+        self.saved.apply_exact.assert_not_called()
+
+    def test_wrong_observation(self):
+        self.j.verify_observation = lambda op, r, a, state: (r, "off", "a"*64)
+        self.assertRaises(s.Held, s.execute, self.owner, "connect")
+        self.saved.apply_exact.assert_called_once()
+        self.assertEqual(self.db.execute("SELECT observation FROM target2_switch").fetchall(), [(None,)])
 
 
 if __name__ == "__main__":

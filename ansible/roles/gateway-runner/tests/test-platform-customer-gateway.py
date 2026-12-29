@@ -2787,6 +2787,15 @@ class ReefBuild(unittest.TestCase):
             with mock.patch("shutil.which", return_value=None), self.assertRaises(SystemExit):
                 ns["service_binding"](fields, home, endpoint)
 
+    def test_reef_ordinary_target_requires_promoted_build_ssh_and_id(self):
+        built = dict(account="cw42km", host="prod-gw-cw42km-02", server_id="12345678-1234-1234-1234-123456789012",
+                     ssh_hostname="cw42km-02-build.arcforge.space")
+        self.assertEqual(pcg.reef_active_target(built), built["server_id"])
+        for delta in (dict(host="prod-gw-cw42km-01"), dict(ssh_hostname="cw42km-ssh.arcforge.space"),
+                      dict(server_id=None), dict(account="other")):
+            with self.assertRaises(ValueError):
+                pcg.reef_active_target(dict(built, **delta))
+
     def test_reef_engine_fixed_destination_and_result(self):
         built = dict(server_id="one", host="prod-gw-cw42km-01")
         server = "12345678-1234-1234-1234-123456789abc"

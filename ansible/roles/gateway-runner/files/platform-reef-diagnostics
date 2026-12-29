@@ -60,7 +60,7 @@ def diagnostic(job, remote, dest, env, key, proxy):
         "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "BatchMode=yes",
         "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none",
         "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no", "-o", "ConnectTimeout=6",
-        "-o", proxy, "arcforge@cw42km-ssh.arcforge.space",
+        "-o", proxy, "-l", "arcforge", "cw42km-02-build.arcforge.space",
         """sudo -n -H -u openclaw /usr/bin/env OPENCLAW_CLI_JSON='["bash","-lc","exec openclaw \\"$@\\"","openclaw"]' /usr/bin/python3 -I -""",
     ]
 
