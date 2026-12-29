@@ -386,6 +386,14 @@ in Metronome. Retain the original catalogue and tax configuration for older
 sessions. Verify the live bindings, webhook delivery and account ledger
 before marking the rollout complete.
 
+For shared production usage, set `TF_VAR_credits_mode=live` in both Console
+inputs before placing the production Writer in the private Console slot.
+Run `platform-console metronome-values` as Samuel with the exact active
+commit. It verifies the existing shared meter, AUD currency and prepaid
+rate card. It can create the fixed Prepaid credit product. It never funds
+an account. Check both placements before enabling credits. Keep the mode
+set to live when pausing sales. The five-ID setup below is for legacy use.
+
 Off by default. `credits = true` (credits.tf) needs `checkout_open`, at least
 one `credit_packs` entry and `metronome_config`; else the plan stops. The
 packs are draft prices until Samuel locks them: the list is the
