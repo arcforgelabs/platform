@@ -1823,7 +1823,55 @@ def sandbox_key(slot):
     raise Wait("sandbox Stripe slot unavailable")
 
 
+def prepaid_binding(row, deps, *, removal=False):
+    """Only the installed test candidate plus an independent server reader.
+
+    The production dependency factory deliberately supplies no such reader.
+    Never deserialize an authorization, expiry or paid flag from Console.
+    """
+    reader = deps.get("prepaid_trial")
+    uid = row.get("requested_by" if removal else "buyer_uid")
+    if (reader is None or row.get("sandbox") is not True or row.get("funding") != "prepaid"
+            or "subscription_id" in row or row.get("sku") != "personal"
+            or not isinstance(uid, str) or not UUID.fullmatch(uid)
+            or not isinstance(row.get("order_id"), str) or not UUID.fullmatch(row["order_id"])
+            or not isinstance(row.get("account_id"), str) or not ACCOUNT_ID.fullmatch(row["account_id"])):
+        raise Refused("prepaid sandbox scope unavailable")
+    candidate = deps["candidate"]({**row, "livemode": False})
+    if not isinstance(candidate, str) or not re.fullmatch("[a-f0-9]{40}", candidate):
+        raise Refused("prepaid order has no installed candidate")
+    binding = {"order_id": row["order_id"], "account_id": row["account_id"], "buyer_uid": uid,
+               "sku": row["sku"], "candidate": candidate}
+    if deps["owner"](row["account_id"], uid) is not True:
+        raise Refused("prepaid buyer is no longer an Owner")
+    return binding
+
+
+def prepaid_order(row, deps, catalogue, test_accounts, *, box=None):
+    """The reader verifies Stripe, Metronome, the exclusive wallet hold,
+    cost ceiling and durable teardown deadline together on every admission."""
+    binding = prepaid_binding(row, deps)
+    if (binding["account_id"] not in test_accounts or binding["sku"] not in catalogue
+            or build_of(binding["sku"], catalogue) != STANDARD
+            or not isinstance(row.get("agent_name"), str) or not AGENT_NAME.fullmatch(row["agent_name"])):
+        raise Refused("prepaid purchase needs a valid standard test order")
+    receipt = deps["prepaid_trial"].reserve_or_read(dict(binding), box)
+    if (not isinstance(receipt, dict) or receipt.get("binding") != binding
+            or receipt.get("box") != box or "box" not in receipt
+            or receipt.get("livemode") is not False or receipt.get("paid") is not True
+            or receipt.get("reserved") is not True or receipt.get("cleanup_armed") is not True
+            or type(receipt.get("expires")) is not int or receipt["expires"] <= time.time()
+            or type(receipt.get("max_usd_cents")) is not int or not 0 < receipt["max_usd_cents"] <= 500
+            or not isinstance(receipt.get("hold"), str) or not UUID.fullmatch(receipt["hold"])):
+        raise Refused("prepaid funding or cleanup is not verified")
+    order = {k: row.get(k) for k in ("order_id", "account_id", "buyer_uid", "sku", "agent_name")}
+    order.update(paid=receipt["paid"], livemode=receipt["livemode"], free=False)
+    return check_order(order, catalogue, test_accounts), binding["candidate"], receipt["hold"]
+
+
 def order_provider(row, deps, removing=False):
+    if "funding" in row:
+        raise Refused("unsupported funding on a subscription")
     """No provider fallback. Only the installed order may use test credentials."""
     if "sandbox_reader" not in deps:
         return deps["stripe"], None
@@ -1869,12 +1917,19 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     """
     api, gh = deps["api"], deps["gh"]
     catalogue, test_accounts, promotions = load_catalogue(root)
-    reader, selected = order_provider(row, deps)
-    order = verify_order(row, reader, deps["owner"], catalogue, test_accounts, promotions)
+    prepaid = row.get("funding") == "prepaid"
+    if prepaid:
+        order, selected, hold = prepaid_order(row, deps, catalogue, test_accounts)
+    else:
+        reader, selected = order_provider(row, deps)
+        order = verify_order(row, reader, deps["owner"], catalogue, test_accounts, promotions)
     if selected and (order["livemode"] is not False or not order["buyer_uid"]):
         raise Refused("sandbox purchase requires the authenticated owner")
     api.report(order["order_id"], "building", 1)
     state = load_state(deps, order["order_id"])
+    if state and (("trial_hold" in state) != prepaid or
+                  prepaid and (state["trial_hold"] != hold or state.get("test_candidate") != selected)):
+        raise Refused("the order funding changed")
     path = f"{CUSTOMERS}/{order['account_id']}.yaml"
     existing = None
     try:
@@ -1898,7 +1953,12 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
                                          deps["choose"], build, plan_of(order["sku"], catalogue))
         state = {"order": order, "box": box, "build": box_build(rendered, order["account_id"], box),
                  "rendered": rendered, "on_main": not new}
-        if selected:
+        if prepaid:
+            if state["build"] != STANDARD:
+                raise Refused("prepaid order cannot adopt a different build")
+            state["trial_hold"] = hold
+            state["test_candidate"] = selected
+        elif selected:
             state["test_subscription"] = row["subscription_id"]
             state["test_candidate"] = selected
         elif "candidate" in deps:
@@ -1923,6 +1983,8 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
             save_state(deps, order["order_id"], state)
         else:
             raise Refused("the order changed since the runner started it")
+    if prepaid and state["build"] != STANDARD:
+        raise Refused("prepaid order requires the standard build")
     box = state["box"]
     state["stage"] = 2
     if "record" not in state:
@@ -2290,6 +2352,19 @@ def build_box(state: dict, deps: dict) -> dict:
         save_state(deps, oid, state)
 
     repin(state, deps, save)
+
+    def check_funding():
+        if "trial_hold" in state:
+            if (build != STANDARD or not deps.get("prepaid_trial") or state.get("cut") != state.get("test_candidate")
+                    or "test_subscription" in state):
+                raise Refused("prepaid build cut changed")
+            catalogue, accounts, _ = load_catalogue(deps["prepaid_trial"].catalogue_root())
+            checked, candidate, hold = prepaid_order(
+                {**order, "sandbox": True, "funding": "prepaid"}, deps, catalogue, accounts, box=box)
+            if checked != order or candidate != state["cut"] or hold != state["trial_hold"]:
+                raise Refused("prepaid build no longer matches its reservation")
+
+    check_funding()
     done = set(state.get("done", []))
     cut = state.get("cut")
     data = state["merge"] if cut else None
@@ -2334,8 +2409,13 @@ def build_box(state: dict, deps: dict) -> dict:
             check_pair(dest, state.get("rendered"))
         if 4 not in done:
             begin(4)
+            def verified_plan(plan):
+                result = check_customers_plan(plan, box, build)
+                check_funding()
+                return result
+
             made = apply_stack(deps["tofu"], dest, box_state(box), oid,
-                               lambda plan: check_customers_plan(plan, box, build), state, "customers_plan", save, state_dir)
+                               verified_plan, state, "customers_plan", save, state_dir)
             done.add(4)
             state["done"] = sorted(done)
             mark(state, "4", deps)
@@ -2983,15 +3063,19 @@ def stripe_writer(key: str, call=https):
     return cancel
 
 
-def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, sandbox=False) -> dict:
+def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, sandbox=False, prepaid_deps=None) -> dict:
     """Stage 1: the ask from the console row, checked again. Returns
     {removal_id, account, box, order_id, sub, build, moved}."""
     if not isinstance(row, dict):
         raise Refused("the console gave a box delete that is not an object")
-    # openRemovals currently projects dedicated subscription boxes only.
-    # Never silently discard a future agent, generation or PAYG scope.
+    prepaid = prepaid_deps is not None
     fields = {"removal_id", "account_id", "box_id", "order_id", "sku", "subscription_id",
               "requested_by", "requested_at", "state", "stage"}
+    if prepaid:
+        if not sandbox:
+            raise Refused("prepaid removal requires sandbox isolation")
+        fields.remove("subscription_id")
+        fields.add("funding")
     if sandbox:
         fields.add("sandbox")
         if row.get("sandbox") is not True:
@@ -3006,7 +3090,7 @@ def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, san
         return isinstance(value, str) and pattern.fullmatch(value) is not None
 
     if not (ok(rid, UUID) and ok(account, ACCOUNT_ID) and ok(box, BOX_ID) and ok(order_id, UUID)
-            and ok(uid, KEYCLOAK_UID) and ok(sub_id, SUBSCRIPTION)):
+            and ok(uid, KEYCLOAK_UID) and (prepaid or ok(sub_id, SUBSCRIPTION))):
         raise Refused("the console gave a box delete with an invalid field")
     if existing is None:
         raise Refused("the account has no customer file on main")
@@ -3023,6 +3107,19 @@ def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, san
         raise Refused("removal progress conflicts with the customer file")
     if is_owner(account, uid) is not True:
         raise Refused("Keycloak does not have the asker as an Owner of the account")
+    if prepaid:
+        binding = prepaid_binding(row, prepaid_deps, removal=True)
+        state = load_state(prepaid_deps, order_id)
+        if (not state or state.get("box") != box or state.get("build") != build or build != STANDARD
+                or state.get("cut") != binding["candidate"] or state.get("test_candidate") != state["cut"]
+                or "test_subscription" in state or 9 not in state.get("done", [])
+                or state["order"].get("livemode") is not False
+                or any(state["order"].get(k) != v for k, v in binding.items() if k != "candidate")
+                or not isinstance(state.get("trial_hold"), str) or not UUID.fullmatch(state["trial_hold"])
+                or prepaid_deps["prepaid_trial"].verify_stop(binding, state["trial_hold"], box, rid) is not True):
+            raise Refused("prepaid removal lacks matching ownership and stop evidence")
+        return {"removal_id": rid, "account": account, "box": box, "order_id": order_id,
+                "status": "prepaid", "build": build, "moved": moved, "candidate": state["cut"]}
     sub = stripe_get(f"/v1/subscriptions/{sub_id}")
     metadata = sub.get("metadata") if isinstance(sub, dict) and isinstance(sub.get("metadata"), dict) else {}
     if metadata.get("order_id") != order_id or sub.get("id") != sub_id:
@@ -3042,7 +3139,9 @@ def open_removal_record(gh, ask: dict) -> int:
         "body": removal_marker(ask["removal_id"]) + "\n"
                 + f"The account Owner deleted box `{ask['box']}` in the console (typed its ID, fresh sign-in). "
                 "Samuel's rule (26 November 2026): the Owner's confirmed delete is the order for that box. "
-                "Stages: last backup, cancel the subscription now (no refund), the one-file pull request, "
+                + ("Stages: last backup, verify prepaid stop, the one-file pull request, "
+                   if ask.get("status") == "prepaid" else
+                   "Stages: last backup, cancel the subscription now (no refund), the one-file pull request, ") +
                 "delete the box's own resources (the backup bucket stays), the console list. "
                 "Kept: the backups (30 days or more), the backup passphrase, the Keycloak groups.",
         "labels": LABELS,
@@ -3241,8 +3340,20 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     if "main" in deps:
         main_sha = deps["main"]()
     existing = blob_at(gh, path, main_sha).decode("utf-8", "replace") or None
-    reader, sandbox = order_provider(row, deps, removing=True)
-    ask = verify_removal(row, existing, reader, deps["owner"], sandbox=bool(sandbox))
+    prepaid = row.get("funding") == "prepaid"
+    if prepaid:
+        reader, sandbox = None, prepaid_binding(row, deps, removal=True)["candidate"]
+    else:
+        reader, sandbox = order_provider(row, deps, removing=True)
+
+    def verified(content):
+        result = verify_removal(row, content, reader, deps["owner"], sandbox=bool(sandbox),
+                                prepaid_deps=deps if prepaid else None)
+        if prepaid and result["candidate"] != sandbox:
+            raise Refused("prepaid removal candidate changed")
+        return result
+
+    ask = verified(existing)
     box, account, build = ask["box"], ask["account"], ask["build"]
     seen = int(row.get("stage") or 0) if isinstance(row.get("stage"), int) else 0
     record = open_removal_record(gh, ask)
@@ -3258,9 +3369,9 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     def recheck(*, moved, canceled=True):
         if "main" in deps:
             current = blob_at(gh, path, deps["main"]()).decode("utf-8")
-            latest = verify_removal(row, current, reader, deps["owner"], sandbox=bool(sandbox))
+            latest = verified(current)
             if (latest["moved"] != moved or latest["build"] != build
-                    or (canceled and latest["status"] != "canceled")):
+                    or (canceled and not prepaid and latest["status"] != "canceled")):
                 raise Refused("the current removal is no longer confirmed")
         if "lease" in deps:
             api.orders()
@@ -3279,7 +3390,11 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
         else:
             deps["gateway"]("backup-now", box, main_sha)
         step(3, f"Stage 3: a last verified backup of `{box}` is in `{box}-gw-backups`.")
-    if ask["status"] != "canceled":
+    if prepaid:
+        if seen < 4:
+            recheck(moved=False)
+            step(4, "Stage 4: verified prepaid stop for this box. No subscription to cancel.")
+    elif ask["status"] != "canceled":
         recheck(moved=False, canceled=False)
         if sandbox:
             result = deps["sandbox_cancel"](ask["sub"])
@@ -3354,6 +3469,9 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
                 if check_console_unlist(after, box, account):
                     raise Refused("tofu/console still lists the box after the apply")
             step(7, f"Stage 7: the console no longer lists `{box}`.")
+    if prepaid:
+        if deps["prepaid_trial"].settle_stop(ask["order_id"], box, rid) is not True:
+            raise Wait("prepaid removal settlement pending")
     api.report_removal(rid, "removed", 8)
     comment(gh, record, f"Stage 8: box `{box}` deleted. Its backups stay in `{box}-gw-backups`. Closing.")
     gh("PATCH", f"/repos/{TRACKER}/issues/{record}", {"state": "closed", "state_reason": "completed"})
