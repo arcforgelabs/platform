@@ -299,6 +299,18 @@ jobs:
 
 
 class Workflow(unittest.TestCase):
+    def test_policy_proof_must_run_with_security_fast(self):
+        text = (HERE.parent / "workflows/ci.yml").read_text()
+        _, jobs, scopes, _ = s.split_workflow(text)
+        selected = s.selected_jobs(text, scopes, {"security-fast"})
+        for job in ("security-fast", "security-policy"):
+            self.assertIn(job, selected)
+            self.assertIn(f"    - {job}\n", jobs["ci-gate"])
+        policy = jobs["security-policy"]
+        self.assertIn("permissions:\n      contents: read", policy)
+        for forbidden in ("secrets.", ": write", "download-artifact", "pull_request_target"):
+            self.assertNotIn(forbidden, policy)
+
     def lanes(self, new, old=WF):
         return s.workflow_lanes(old, new)
 
