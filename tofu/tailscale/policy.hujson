@@ -66,12 +66,10 @@
     // (tofu/keycloak-host, #215 step 5.1). Both send Wazuh agent events
     // from first boot; their own grants are below.
     "tag:openbao": ["autogroup:owner"],
-    "tag:recovery-2059-witness": ["autogroup:owner"],
     "tag:writer-signers": ["autogroup:owner"],
     "tag:writer-proof": ["autogroup:owner"],
     "tag:writer-restore": ["autogroup:owner"],
     "tag:runner-canary-plan": ["autogroup:owner"],
-    "tag:console-delivery-2059": ["autogroup:owner"],
     // The transit unseal box prod-forge-openbao-unseal (platform#675). It
     // holds the one key that unseals the OpenBao nodes. Only the gateway
     // (SSH and API) and the OpenBao nodes (API) reach it; it reaches nothing.
@@ -86,18 +84,6 @@
   },
 
   "grants": [
-    {
-      // #2059 temporary Google witness. Staff checks the caller again.
-      "src": ["tag:recovery-2059-witness"],
-      "dst": ["tag:staff-keycloak"],
-      "ip": ["tcp:9446"],
-    },
-    {
-      // #2059 signed order and response only. Exact five IPv4 peers, no unseal or drill.
-      "src": ["tag:recovery-2059-witness"],
-      "dst": ["100.120.55.81", "100.99.119.40", "100.111.32.94", "100.76.221.89", "100.92.93.109"],
-      "ip": ["tcp:9447"],
-    },
     {
       // Five ephemeral Cloud Run signers only. OpenBao authorizes each job separately.
       "src": ["tag:writer-signers"],
@@ -124,12 +110,6 @@
     {
       // Dedicated restore host. OpenBao also pins the device address.
       "src": ["tag:writer-restore"],
-      "dst": ["tag:openbao"],
-      "ip": ["tcp:8200"],
-    },
-    {
-      // Dedicated protected Console job. No provider access through this rule.
-      "src": ["tag:console-delivery-2059"],
       "dst": ["tag:openbao"],
       "ip": ["tcp:8200"],
     },
@@ -430,16 +410,6 @@
   "ssh": [],
 
   "tests": [
-    {
-      "src": "tag:recovery-2059-witness",
-      "accept": ["tag:staff-keycloak:9446", "100.120.55.81:9447", "100.99.119.40:9447", "100.111.32.94:9447", "100.76.221.89:9447", "100.92.93.109:9447"],
-      "deny": [
-        "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:staff-keycloak:5432", "tag:staff-keycloak:9000",
-        "tag:gateway:22", "tag:gateway:2222", "tag:openbao:8200", "tag:openbao:8201",
-        "tag:openbao-unseal:8200", "tag:writer-restore:9443",
-        "tag:openbao:22", "tag:openbao-unseal:9447", "tag:openbao-drill:9447", "tag:staff-keycloak:9447",
-      ],
-    },
     {"src": "tag:gateway", "deny": ["tag:staff-keycloak:9446"]},
     {"src": "tag:writer-signers", "deny": ["tag:staff-keycloak:9446"]},
     {"src": "tag:workstation", "deny": ["tag:staff-keycloak:9446"]},
@@ -471,14 +441,6 @@
       "accept": ["tag:writer-restore:9444"],
       "deny": ["tag:writer-restore:9443", "tag:writer-restore:22", "tag:writer-restore:2222",
                "tag:openbao:8200", "tag:gateway:2222", "tag:staff-keycloak:8443"],
-    },
-    {
-      "src": "tag:console-delivery-2059",
-      "accept": ["tag:openbao:8200"],
-      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:openbao-unseal:8200",
-               "tag:gateway:22", "tag:gateway:2222", "tag:staff-keycloak:8443",
-               "tag:writer-restore:9443", "tag:writer-restore:9444", "tag:writer-restore:9445",
-               "tag:recovery-2059-witness:22"],
     },
     {
       "src": "tag:runner-canary-plan",

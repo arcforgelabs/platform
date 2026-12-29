@@ -3805,7 +3805,11 @@ PY
     echo "Reef main, widgets and hooks to 02 and matching tunnel ingress. 01 SSH only. Both SSH names retained."
     echo "Plan SHA256 $reef_digest"
   elif [ "$stack" = tofu/tailscale ] &&
-      [ "$(sha256sum <policy.hujson)" = "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f  -" ]; then
+      { [ "$(sha256sum <policy.hujson)" = "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f  -" ] ||
+        [ "$(sha256sum <policy.hujson)" = "90f79b992c3a41f632e6998e097eb496a568320c53699ac9517a1dfbc691c9a6  -" ]; }; then
+    die "retired witness policy"
+  elif [ "$stack" = tofu/tailscale ] &&
+      [ "$(sha256sum <policy.hujson)" = "149ee4057ced6f57e9d6fed56ac93de018b3255db54129f78a9d672479bc4e43  -" ]; then
     [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
       die "attended network operator required"
     exec 6>"$LOCK_DIR/gateway-tools.lock"
@@ -3821,7 +3825,7 @@ runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin))
 ' "$TOOLS/sbin/platform-role-direct" || die "network comparison failed"
     link_record open "$sha" "$link_digest" 0 || die "network receipt unavailable"
     link_record review "$sha" "$link_digest" 0 || die "network order held"
-    echo "#2059 recovery-2059-links-2860 $sha 0/1/0 policy only. SHA256 $link_digest"
+    echo "#2059 recovery-2059-retire-2981 $sha 0/1/0 policy only. SHA256 $link_digest"
   elif [ "$stack" = tofu/console ] &&
       [ "$(sha256sum <bundle/dist-worker/index.js)" = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61  -" ]; then
     [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||

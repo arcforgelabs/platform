@@ -72,19 +72,15 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
-### Temporary witness policy for #2059
+### Withdraw the temporary witness policy
 
-The fixed order covers [Staff proof](https://github.com/arcforgelabs/platform/pull/2837)
-and [five main servers](https://github.com/arcforgelabs/platform/pull/2860).
-Use the full reviewed gateway role to install the private journal directory.
-Keep the deployment queue and hardware approval. Confirm the live policy and
-peer inventory, no witness client or device, and the approved withdrawal plan.
-The policy must define the tag before the client can be bound. Keep enrollment
-and every server change separate until the services and cleanup are ready.
-
-Use the ordinary attended hardware route with the exact activated source.
-Check the private journal first with
-`sudo -n /usr/local/sbin/platform-role-direct status recovery-2059-links-2860`.
+Use the full reviewed gateway role. Preserve the original journal
+`recovery-2059-links-2860`. Confirm no temporary witness client or device
+remains. Check that the only policy change removes the witness tag and its
+Staff and five-server grants. Keep the three unrelated denial checks.
+Use Samuel’s attended hardware route and the exact activated source.
+Check the new journal with
+`sudo -n /usr/local/sbin/platform-role-direct status recovery-2059-retire-2981`.
 For an unused order, `sudo -n /usr/local/sbin/platform-tofu apply tofu/tailscale FULL_SHA`
 records the fixed order and saved plan before the existing prompt. Independently
 check that plan against both reviewed policies. Only the ACL can change.
@@ -92,11 +88,8 @@ A declined prompt, interruption or failed readback leaves the record open.
 Reconcile the status before any further action. Never replay the apply.
 Require a successful end, fresh empty plan and close in the same journal.
 
-Retire the one-use guard by reviewed full role update before another attended
-cut with this same policy file. Preserve the journal and status lookup. For
-withdrawal remove the temporary client and device first, verify their absence,
-then use a separately reviewed inverse of both policy changes with its own
-order, approval and empty follow-up plan. Keep unrelated rules intact.
+Preserve both journals and status lookups. Retire the one-use guard by
+reviewed full role update before another cut with the same policy file.
 
 ### Reef staging for #2779
 
@@ -2098,11 +2091,6 @@ OpenBao-only additions to the existing fixed platform-openbao dispatcher:
 - scripts/openbao/staff-ceremony.sh --revoke-stray-root <commit>: recovery-kit
   PIN/touch; revokes every other root token (one a stopped run left valid),
   then its own.
-- scripts/openbao/staff-ceremony.sh --admin-account <full main commit>:
-  recovery-kit PIN/touch and private Bitwarden password; creates one named
-  userpass administrator, checks its login and admin capability, revokes the
-  test token, then revokes its temporary root token. Use the dedicated
-  one-sitting admission and exact installed source.
 
 These are source interfaces, not installed commands or live approval. Each needs
 reviewed merged main, Samuel's order and a journal that holds them (see

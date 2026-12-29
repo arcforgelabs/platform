@@ -135,11 +135,6 @@ def _terminal(RS, argv, *, first):
                 elif argv[0] == "runner-canary-state-bucket":
                     operation = ("mint the temporary token to create the private runner canary state bucket"
                                  if action == "mint" else "revoke the temporary runner canary bucket token")
-                if first and argv[0] == "admin-account-approval":
-                    print("Approve creating and verifying samuel-admin on main OpenBao once.",
-                          "Source " + argv[1], "Code " + record["user_code"],
-                          record["verification_uri_complete"], sep="\n", file=terminal)
-                    return
                 if first:
                     print("Staff approval for one OpenBao first grant only. No parent key read.",
                           "Source " + argv[1], "Plan " + argv[2], "Code " + record["user_code"],

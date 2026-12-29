@@ -184,12 +184,7 @@ def fleet_snapshot(argv):
 def native_admission(argv, *, fergus=False, replacement=False, org_actions=False, direct_role=False, keycloak=False, sure_setup=False, first_approval=False):
     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     context = load("native_proc", root + "/libexec/platform-runner/platform-job-context")
-    if first_approval and argv[:1] == ["admin-account-approval"]:
-        if (any((fergus, replacement, org_actions, direct_role, keycloak, sure_setup))
-                or len(argv) != 2 or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
-            raise ValueError("invalid named admin approval")
-        public_tool = "platform-openbao"
-    elif first_approval:
+    if first_approval:
         if (any((fergus, replacement, org_actions, direct_role, keycloak, sure_setup))
                 or len(argv) != 3 or argv[0] not in ("runner-first-approval", "workspace-install-approval", "workspace-withdraw-approval")
                 or not re.fullmatch("[0-9a-f]{40}", argv[1])
@@ -447,8 +442,13 @@ def main(argv):
                 if admitted != "samuel":
                     raise ValueError("Reef staging requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted
-            if link_apply(argv) and hashlib.sha256(Path(dest, "tofu/tailscale/policy.hujson").read_bytes()).hexdigest() == (
-                    "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f"):
+            link_hash = (hashlib.sha256(Path(dest, "tofu/tailscale/policy.hujson").read_bytes()).hexdigest()
+                         if link_apply(argv) else None)
+            if link_hash in ("42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f",
+                             "90f79b992c3a41f632e6998e097eb496a568320c53699ac9517a1dfbc691c9a6"):
+                raise ValueError("retired witness policy")
+            if link_hash == (
+                    "149ee4057ced6f57e9d6fed56ac93de018b3255db54129f78a9d672479bc4e43"):
                 if admitted != "samuel":
                     raise ValueError("network release requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted
