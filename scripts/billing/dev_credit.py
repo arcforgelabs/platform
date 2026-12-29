@@ -90,6 +90,10 @@ class DevCredit:
     def _funding(self, at):
         p, r = self.pin, self.wallet.readers
         require(at > 0 and r.authoritative_time(at) is True and self.authority.approved(p, at) is True)
+        return self._balance(at)
+
+    def _balance(self, at):
+        p, r = self.pin, self.wallet.readers
         inv = r.inventory(at)
         window = mapping.Period(at // 1000, at // 1000 + 1)
         require(type(inv) is mapping.Inventory and inv.complete and inv.coverage.covers(window)

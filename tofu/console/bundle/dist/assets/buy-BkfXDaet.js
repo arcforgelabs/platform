@@ -1,0 +1,1 @@
+import{j as _}from"./index-BMSOR5VG.js";var $=_;export{$ as component};

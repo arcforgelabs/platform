@@ -1,5 +1,6 @@
 import { authorize, HttpError } from '../authz'
 import { contractUsage } from '../billing/contract-usage'
+import { devCredit, devAccount } from '../billing/dev-credit'
 import { pilotFor } from '../billing/reconcile'
 import { usagePage } from '../billing/usage'
 import type { ConsoleDb } from '../db'
@@ -57,18 +58,24 @@ export async function computerDays(
 }
 export const handleSpend: Route = async (request, ctx) => {
   const m =
-    /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/(spend|billing\/usage)$/.exec(
+    /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/(spend|billing\/usage|billing\/funding)$/.exec(
       ctx.url.pathname
     )
   if (!m) return null
   if (!ctx.dir) throw new HttpError(404, 'not found')
   await authorize(ctx.dir, ctx.identity, m[1], 'billing.manage')
   const usage = m[2] === 'billing/usage'
-  if (usage && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
+  const funding = m[2] === 'billing/funding'
+  const env = ctx.checkout
+  const dev =
+    m[1] === devAccount &&
+    env &&
+    (env.DEV_CREDIT_DB !== undefined || env.DEV_CREDIT_SETTINGS !== undefined)
+  if (funding && !dev) throw new HttpError(404, 'not found')
+  if (usage && !dev && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
     throw new HttpError(404, 'not found')
   if (request.method !== 'GET')
     return json({ error: 'method not allowed' }, 405)
-  if (!ctx.data) return json({ error: 'Usage unavailable' }, 503)
   const range = ctx.url.searchParams.get('range') ?? '30'
   if (!['7', '30', '90', 'all'].includes(range))
     return json({ error: 'Invalid range' }, 400)
@@ -86,6 +93,18 @@ export const handleSpend: Route = async (request, ctx) => {
       return json({ error: 'Invalid cursor' }, 400)
     now = cursor - 1
   }
+  if (dev && (usage || funding)) {
+    const pilot = devCredit(env)
+    return pilot
+      ? pilot.wallet.view(
+          ctx.identity.uid,
+          funding ? 'funding' : 'usage',
+          range,
+          now
+        )
+      : json({ error: 'Wallet unavailable' }, 503)
+  }
+  if (!ctx.data) return json({ error: 'Usage unavailable' }, 503)
   const account = await ctx.data.forAccount(m[1])
   if (usage && ctx.sharedUsage) {
     try {

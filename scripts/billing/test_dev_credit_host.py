@@ -44,6 +44,9 @@ class Host(unittest.TestCase):
         return DevHost(self.w, self.api, self.a, self.credit, replace(self.order, backup_hourly_e8=rate))
 
     def server(self, method, url, headers, body=None):
+        if url.endswith("/wallet"):
+            self.snapshot = body
+            return dict(asOf=body["asOf"])
         if method == "GET":
             return dict(intent=dict(self.quote, agent_name="Dev", backups=self.selected,
                                     requested_ms=funding.NOW, state="requested"))
@@ -66,6 +69,28 @@ class Host(unittest.TestCase):
         self.provider.pages["/v2/contracts/get"] = dict(data=self.provider.contract)
         return DevHost(self.w, self.api, self.a, self.credit, self.order, staff_journal=self.journal)
 
+    def test_customer_wallet_before_and_after_hold(self):
+        self.credit = replace(self.credit, cents=1000)
+        self.provider.item.update(amount=10)
+        self.provider.credit.update(balance=10)
+        h = self.host()
+        self.assertEqual(h.publish_wallet(), funding.NOW)
+        self.assertEqual(self.snapshot["prepaidE8"], 1000000000)
+        self.assertEqual(self.snapshot["heldE8"], 0)
+        self.assertNotIn("grant_id", self.snapshot)
+        self.assertIsNone(h.runner._row())
+        h.offer()
+        h.poll()
+        self.a.now_ms.return_value += 1
+        h.publish_wallet()
+        self.assertEqual(self.snapshot["heldE8"], 51)
+        self.assertIsNone(self.snapshot["endedAt"])
+
+    def test_prior_unexplained_spend_does_not_publish_empty_usage(self):
+        with self.assertRaises(Held):
+            self.host().publish_wallet()
+        self.api.call.assert_not_called()
+
     def test_staff_award_to_wallet(self):
         host = self.staff()
         self.assertEqual(host.offer(), "offered")
@@ -75,6 +100,9 @@ class Host(unittest.TestCase):
         self.a.launch_once.assert_called_once()
         self.journal.read.assert_called_with(self.order.purchase)
         self.journal.send.assert_not_called()
+        self.a.now_ms.return_value += 1
+        host.publish_wallet()
+        self.assertEqual(self.snapshot["heldE8"], 51)
 
     def test_staff_recheck_before_launch(self):
         host = self.staff()
