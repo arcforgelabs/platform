@@ -230,6 +230,24 @@ journal records a filtered summary. Read it again after execution. Reconcile
 any interruption or unexpected result without retrying. No plan file is
 saved. Applying changes needs a separate reviewed operation.
 
+### Reef Home sandbox requirement #2779
+
+After promotion and retirement, the one-use Staff command
+`platform-role-direct reef-home <installed-sha> reef-2779-home` requires the
+successful runtime receipt, retained hold and the promoted 02 outputs.
+It cannot choose a different agent, session, sandbox mode or destination.
+Use the standard exclusive customer window with no concurrent turns. Confirm
+the running version and a working isolated conversation before approval.
+Test offline with `node tests/reef-home-fixture.mjs <installed-package-directory>`
+from the gateway-runner role using an isolated OpenClaw 2026.12.23 install.
+
+Only the existing Home entry is eligible. The installed SDK must expose
+the entire stored entry without omissions. Do not retry an incomplete receipt.
+Reconcile metadata, transcript continuity and the active writer before planning
+further work. Never roll back by dropping sandbox requirements. After success,
+reopen Home through its button, check earlier messages and get a fresh reply
+on 02 under the same operator role. A titled conversation is separate.
+
 ### Reef 02 sandbox selection #2779
 
 The one-use Staff action `platform-role-direct reef-engine <installed-sha> reef-2779-runtime`

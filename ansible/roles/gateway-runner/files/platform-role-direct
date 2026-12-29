@@ -183,6 +183,9 @@ REEF_INSPECT = "reef-inspect"
 REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
+REEF_HOME = "reef-home"
+REEF_HOME_JOB = "reef-2779-home"
+REEF_HOME_ACCOUNT = "samuel-direct-reef-home"
 REEF_ENGINE = "reef-engine"
 REEF_ENGINE_JOB = "reef-2779-runtime"
 REEF_ENGINE_ACCOUNT = "samuel-direct-reef-runtime"
@@ -262,6 +265,7 @@ MODES = {
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
     STAGE_RESUME: ("Check prod-gw-brtnrg-01. Only if stopped, repair six project skill links and start privately. No routing", STAGE_RESUME),
+    REEF_HOME: ("Reef 02 only. Require a sandbox on existing Home and verify retained history", REEF_HOME),
     REEF_ENGINE: ("Reef 02 only. Check Docker and select the verified rootless context only on reproduced failure", REEF_ENGINE),
     REEF_FORWARD: ("Check 01 stays stopped. Preserve idle unmarked 02 folder and finish 02 only from pinned receipt", REEF_FORWARD),
     REEF_SNAPSHOT: ("Restore existing Reef 04:43 UTC point to 02 after checking it and stopping 01. Later writes lost", REEF_SNAPSHOT),
@@ -306,6 +310,8 @@ def parse_request(argv):
         raise ValueError("wrong private recovery journal")
     if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
         raise ValueError("wrong Local delivery journal")
+    if argv and argv[0] == REEF_HOME and (len(argv) != 3 or argv[-1] != REEF_HOME_JOB):
+        raise ValueError("wrong Reef Home journal")
     if argv and argv[0] == REEF_ENGINE and (len(argv) != 3 or argv[-1] != REEF_ENGINE_JOB):
         raise ValueError("wrong Reef engine journal")
     if argv and argv[0] == REEF_FORWARD and (len(argv) != 3 or argv[-1] not in (REEF_FORWARD_JOB, REEF_FORWARD_RECHECK)):
@@ -775,6 +781,8 @@ class Approval(JournalOwner):
             self.account = LINK_ACCOUNT
         if argv == ["status", "reef-2779-engine"]:
             self.account = REEF_ENGINE_PRIOR
+        if self.mode == REEF_HOME or argv == ["status", REEF_HOME_JOB]:
+            self.account = REEF_HOME_ACCOUNT
         if self.mode == REEF_ENGINE or argv == ["status", REEF_ENGINE_JOB]:
             self.account = REEF_ENGINE_ACCOUNT
         if self.mode == REEF_FORWARD or argv in (["status", REEF_FORWARD_JOB], ["status", REEF_FORWARD_RECHECK]):
@@ -2679,6 +2687,12 @@ def reef_forward_history(rows, journal, sha):
         raise ValueError("require the interrupted Reef 02 observation")
 
 
+def reef_home_binding():
+    reef_completed(reef_rental_rows(REEF_ENGINE_ACCOUNT), REEF_ENGINE, REEF_ENGINE_JOB,
+                   "214f9d7869dbfb377bd1e19cee169f3852c92934")
+    return reef_engine_binding()
+
+
 def reef_engine_binding():
     previous = reef_rental_rows(REEF_ENGINE_PRIOR)
     expected = dict(event="start", source="ca98259832fea772749fc2ec1b6f78ff251e021a",
@@ -2808,6 +2822,23 @@ def prepare_reef(approval, launcher):
                     source / "ansible/roles/gateway-runner/files" / live.name).read_bytes():
                 raise ValueError("Reef prepare tool does not match the installed source")
         approval.qualify(github.github, repo, token)
+        if approval.mode == REEF_HOME:
+            if approval.ledger[1] or approval.account != REEF_HOME_ACCOUNT:
+                raise ValueError("Reef Home already attempted")
+            reef_home_binding()
+            approval.authorize(TARGET, sha)
+            result = subprocess.run([customer, REEF_HOME, "cw42km", sha], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    env={"PATH": role.PATH, "LANG": "C.UTF-8", "HOME": "/root"}, check=False)
+            labels = [line for line in result.stdout.splitlines() if re.fullmatch(
+                rb"Reef 02 Home (required|already-required|identity|profile|service|policy|engine|sdk|store|"
+                rb"missing|history|conflict|projection|changed|reconcile|uncertain)", line)]
+            if len(labels) == 1:
+                print(labels[0].decode("ascii"), flush=True)
+            if result.returncode or labels not in ([b"Reef 02 Home required"], [b"Reef 02 Home already-required"]):
+                raise ValueError("Reef Home requires reconciliation")
+            approval.finish(0)
+            return 0
         if approval.mode == REEF_ENGINE:
             if approval.ledger[1] or approval.account != REEF_ENGINE_ACCOUNT:
                 raise ValueError("Reef engine already used")
@@ -3314,7 +3345,7 @@ def main(argv):
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
-    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START, REEF_MOVE, REEF_HANDOVER, REEF_SNAPSHOT, REEF_FORWARD, REEF_ENGINE):
+    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START, REEF_MOVE, REEF_HANDOVER, REEF_SNAPSHOT, REEF_FORWARD, REEF_ENGINE, REEF_HOME):
         return prepare_reef(approval, launcher)
     if argv[0] in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
         return roboforge_recovery(approval, launcher)

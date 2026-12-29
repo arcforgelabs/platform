@@ -1401,6 +1401,25 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-move", SHA, "reef-2779-copy"])
 
+    def test_reef_home_needs_completed_runtime_and_distinct_approval(self):
+        direct = rs.load("reef_home", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home"])[0], SHA)
+        for mode, name in (("reef-engine", "reef-2779-home"), ("reef-home", "reef-2779-runtime")):
+            with self.assertRaises(ValueError):
+                direct.parse_request([mode, SHA, name])
+        rows = [dict(event=event, operation="reef-engine", target=direct.TARGET, job="prior",
+                     journal="reef-2779-runtime", source="214f9d7869dbfb377bd1e19cee169f3852c92934")
+                for event in ("start", "end")]
+        rows[-1].update(result="done", exit=0)
+        direct.reef_rental_rows = mock.Mock(return_value=rows)
+        direct.reef_engine_binding = mock.Mock(return_value="pair")
+        for drift in (dict(exit=1), dict(source=SHA), dict(journal="reef-2779-home")):
+            with mock.patch.dict(rows[-1], drift), self.assertRaises(ValueError):
+                direct.reef_home_binding()
+        direct.reef_engine_binding.assert_not_called()
+        self.assertEqual(direct.reef_home_binding(), "pair")
+        direct.reef_rental_rows.assert_called_with(direct.REEF_ENGINE_ACCOUNT)
+
     def test_reef_engine_exact_job_and_reconcile_only(self):
         direct = rs.load("reef_engine", os.path.join(HERE, "..", "files", "platform-role-direct"))
         direct.parse_request(["reef-engine", SHA, "reef-2779-runtime"])
