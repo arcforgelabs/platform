@@ -95,9 +95,7 @@ This check does not grant secret access, install the wrapper or authorize a rest
 | `prod-forge-gateway` | `/etc/arcforge/secrets/openbao/` on the gateway | `platform-gateway`: `secret/*`, its own `svc-*` engines and `svc-*` policies, snapshot read. It cannot tune any other mount (so it cannot turn off audit HMAC), change auth, or change its own or the default policy. `scripts/openbao/test-local.sh` checks this |
 | `openbao-snapshot` | `/etc/openbao/client/` on the OpenBao host | `raft-snapshot`: snapshot read only |
 
-People sign in through Google with the key in a later step: it needs a
-Google OAuth client. Until then, a change to sign-in needs a root token
-from the recovery key (`bao operator generate-root`), revoked after use.
+Emergency root tokens must be revoked after use.
 
 ## Isolated drill token (#778)
 
