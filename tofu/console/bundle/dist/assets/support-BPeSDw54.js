@@ -1,0 +1,1 @@
+import{u as _}from"./page-CMiiIoe3.js";var $=_;export{$ as component};

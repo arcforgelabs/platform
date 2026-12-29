@@ -67,3 +67,52 @@ for offline protocol tests. No service startup hook, credential bootstrap,
 production directory, relay route or Console binding is enabled by this preview.
 A signed installer, protected broker, device approval and live verification are
 still required before customer use.
+
+## Console integration draft
+
+The normal Create screen uses the signed-in account and the existing Host
+catalog. The private service can supply two optional capabilities to
+`persistentHost`. Both stay off unless the release provides them.
+
+- `installer(user)` returns a download function for the approved Windows x64 MSIX, or null when unavailable. The owner downloads
+  it from `GET /api/accounts/{account}/host-orders/installer`. No browser or
+  computer can supply a download URL. Only advertise it when the matching
+  release, device sign-in broker and order delivery are available. The unsigned
+  development package is for extraction tests only. After download the page
+  checks for a pending sign-in and keeps the owner's draft name.
+- `registration.assignment(job)` reads the allocator's durable assignment for
+  that exact account, order, owner, computer generation and reserved box. It
+  returns null while creation is pending. Each allocation needs its own
+  approved private route, enrollment UUID and pinned connector public key.
+  Supply `routes()` from Console’s active `localRoutes(env)`. The card waits
+  for its assigned route to be published.
+  Return the original signed pairing response for the order name and UUID.
+  The first write expires in at most five minutes. Keep the assignment stable
+  across retries. If publication takes longer, `renew` must recheck the
+  allocation and obtain fresh proof for the same UUID and key. The next
+  advance reads that proof. Never renew a revoked enrollment.
+
+The verification step adds a disconnected entry to the existing Agents list.
+The release worker must keep advancing the order after the browser leaves
+Create. The owner enables access from the card. Both the private route and the
+Gateway must report fresh readiness before Open can launch OpenClaw chat.
+No second owner sign-in, model credential or chat endpoint is added here.
+
+### Platform 7 controls
+
+Use the account's existing `local-gateways` query. Use the enrollment UUID as
+the card ID and retain the box ID for provisioning. The profile URL is
+`/agents?account={account}&local={id}`.
+
+| Control | Contract |
+| --- | --- |
+| Open | Follow GET `local-gateways/{id}/open` only while canOpen and readyUntil are valid. The server rechecks ownership and freshness. |
+| Connect or Reconnect | For an eligible owner, PUT `local-gateways/{id}/remote` with enabled true and the latest revision. Wait for fresh reports. |
+| Disconnect | Use the same PUT with enabled false. Keep the local data. |
+| Offline | Show lastSeen and connection details. An unavailable route is different from a deliberate pause. |
+| Unpair | Confirm, then DELETE `local-gateways/{id}`. Never revive a revoked enrollment on a retry. |
+| Updates, backups and restart | Keep disabled until each has an authorized Host operation. |
+
+The worker tests use test identities, database records, signed proofs and
+stand-in origins. They do not install Windows services, allocate private
+routes or prove live customer chat.

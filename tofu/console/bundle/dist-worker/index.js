@@ -40535,7 +40535,7 @@ __name(localKey, "localKey");
 
 // worker/routes/host-orders.ts
 var handleHostOrders = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/host-orders$/.exec(
+  const match = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/host-orders(\/installer)?$/.exec(
     ctx.url.pathname
   );
   if (!match) return null;
@@ -40543,13 +40543,28 @@ var handleHostOrders = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!dir || !identity3.uid) return json({ error: "not found" }, 404);
   const accountId = match[1];
   await authorize(dir, identity3, accountId, "local-gateways.manage");
+  const user = { actorId: identity3.uid, accountId };
+  if (match[2]) {
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
+    const release = await hostOrders?.installer?.(user);
+    if (!release) return json({ error: "Installer unavailable." }, 404);
+    return new Response(await release(), {
+      headers: {
+        "Content-Type": "application/msix",
+        "Content-Disposition": 'attachment; filename="ArcForgeHost.msix"',
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff"
+      }
+    });
+  }
   if (!hostOrders)
     return request.method === "GET" ? json({ enabled: false }) : json({ error: "not found" }, 404);
-  const user = { actorId: identity3.uid, accountId };
   if (request.method === "GET") {
     const { grantRevision: grantRevision2, source: source2, computers: computers2, pending: pending2, signIns } = await hostOrders.load(user);
     return json({
       enabled: true,
+      installer: await hostOrders.installer?.(user) ? "windows-x64" : void 0,
       actorId: user.actorId,
       grantRevision: grantRevision2,
       source: source2,

@@ -1,4 +1,4 @@
-import { queryOptions, useQueries } from '@tanstack/react-query'
+import { queryOptions, useQueries, useQueryClient } from '@tanstack/react-query'
 import type { AccountSummary } from './accounts-api'
 
 export type LocalGatewayRecord = {
@@ -44,7 +44,10 @@ export async function localGatewayRequest<T>(
   return response.json()
 }
 
-export function localGatewaysQuery(account: string) {
+export const pendingHostKey = (account: string) =>
+  ['host-registration-until', account] as const
+
+export function localGatewaysQuery(account: string, watchUntil = 0) {
   return queryOptions({
     queryKey: ['local-gateways', account] as const,
     queryFn: async ({ signal }) => {
@@ -70,9 +73,11 @@ export function localGatewaysQuery(account: string) {
       )
     },
     refetchInterval: (query) =>
-      query.state.data?.some((gateway) => gateway.remote?.enabled)
-        ? 10_000
-        : false,
+      Date.now() < watchUntil && !query.state.error
+        ? 3000
+        : query.state.data?.some((gateway) => gateway.remote?.enabled)
+          ? 10_000
+          : false,
   })
 }
 
@@ -83,8 +88,11 @@ export type SelfHostedGateway = LocalGatewayRecord & {
 }
 
 export function useSelfHostedGateways(accounts: AccountSummary[]) {
+  const client = useQueryClient()
   return useQueries({
-    queries: accounts.map(({ id }) => localGatewaysQuery(id)),
+    queries: accounts.map(({ id }) =>
+      localGatewaysQuery(id, client.getQueryData<number>(pendingHostKey(id)))
+    ),
     combine: (results) => ({
       gateways: results.flatMap((result, index) => {
         const { id, name } = accounts[index]
