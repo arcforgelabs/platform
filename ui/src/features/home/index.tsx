@@ -206,12 +206,22 @@ function AgentTile() {
   const { data: claws, isPending, refetch } = useClaws()
   const [retrying, setRetrying] = useState(false)
   const claw = homeAgent(useAgentStatuses(claws))
+  const { active } = useOrganisation()
+  const primary = useLocalPrimary(active?.id)
+  const lookup = useSelfHostedGateways(
+    active && (primary.id || (claws !== undefined && !claw)) ? [active] : []
+  )
+  const local =
+    lookup.gateways.find((g) => g.id === primary.id) ??
+    (!claw && claws !== undefined ? lookup.gateways[0] : undefined)
+  const pending = !local && (isPending || lookup.pending)
+  const loaded = !!local || (claws !== undefined && (!!claw || !lookup.error))
 
   async function retry() {
     if (retrying) return
     setRetrying(true)
     try {
-      await refetch()
+      await Promise.all([refetch(), lookup.error && lookup.retry()])
     } finally {
       setRetrying(false)
     }
@@ -220,18 +230,19 @@ function AgentTile() {
   return (
     <>
       <div role='status' className='sr-only'>
-        {isPending || retrying
+        {pending || retrying
           ? 'Loading agents'
-          : claws === undefined
+          : !loaded
             ? 'Couldn’t load agents. Try again.'
-            : claw
+            : claw || local
               ? 'Agent loaded'
               : 'Agent list is empty'}
       </div>
       <AgentCard
         claw={claw}
-        loaded={claws !== undefined}
-        isPending={isPending}
+        local={local}
+        loaded={loaded}
+        isPending={pending}
         retrying={retrying}
         retry={() => void retry()}
       />
@@ -241,21 +252,20 @@ function AgentTile() {
 
 function AgentCard({
   claw,
+  local,
   loaded,
   isPending,
   retrying,
   retry,
 }: {
   claw?: Claw
+  local?: SelfHostedGateway
   loaded: boolean
   isPending: boolean
   retrying: boolean
   retry: () => void
 }) {
-  const { canCreate, active } = useOrganisation()
-  const primary = useLocalPrimary(active?.id)
-  const lookup = useSelfHostedGateways(primary.id && active ? [active] : [])
-  const local = lookup.gateways.find((g) => g.id === primary.id)
+  const { canCreate } = useOrganisation()
   const tint = 'bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))]'
   const foot = (
     <FootLink
@@ -266,7 +276,7 @@ function AgentCard({
     />
   )
   if (local) return <LocalPrimary key={local.id} gateway={local} foot={foot} />
-  if ((isPending || lookup.pending) && !retrying)
+  if (isPending && !retrying)
     return (
       <Tile
         className={tint}
@@ -394,7 +404,9 @@ function LocalPrimary({
       : status === 'Offline'
         ? status
         : reconnect
-          ? 'Reconnect'
+          ? state === 'disabled'
+            ? 'Connect'
+            : 'Reconnect'
           : 'Agent details'
   return (
     <>
@@ -404,7 +416,9 @@ function LocalPrimary({
         local
         status={status}
         action={action}
-        perform={action === 'Reconnect' ? reconnect : undefined}
+        perform={
+          action === 'Reconnect' || action === 'Connect' ? reconnect : undefined
+        }
       />
     </>
   )
@@ -412,6 +426,7 @@ function LocalPrimary({
 
 const actions = {
   'Open Agent': OpenClawMark,
+  Connect: Power,
   Reconnect: Power,
   Updating: RefreshCw,
   Offline: WifiOff,
