@@ -62,30 +62,76 @@ class Restore(unittest.TestCase):
 
     def test_only_interrupted_source_qualifies_once(self):
         direct = runpy.run_path(str(FILES / "platform-role-direct"))
-        approval = direct["Approval"](None, None, None, ["stage-restore","a"*40,stage["ORDER"]])
         ledger = Mock()
-        approval.journal_owner = lambda: ledger
         github = Mock(return_value={"status":"ahead"})
-        start = dict(event="start", job="one", journal="stage-2835-restore",
-                     source="e15117157e44d5a2dc6e3344027ab0b53b38f9be", operation="stage-restore",
-                     target="prod-forge-gateway")
-        for records in ([], [dict(start,source="c"*40)], [dict(start,target="other")],
-                        [dict(start,operation="other")], [start,dict(start,event="end")],
-                        [start,dict(start,job="two",journal=stage["ORDER"])]):
+        first, second = "stage-2835-part1", "stage-2835-part2"
+
+        def start(name, sha, **kwargs):
+            return dict(event="start", job=name, journal=name, source=sha,
+                        command="stage-restore "+sha, operation="stage-restore",
+                        target="prod-forge-gateway", **kwargs)
+
+        def qualify(name, records, sha="a"*40):
+            approval = direct["Approval"](None, None, None, ["stage-restore", sha, name])
+            approval.journal_owner = lambda: ledger
             ledger.journal_entries.return_value = records
-            with self.assertRaises(ValueError):
-                approval.qualify(github,"example","mock")
-        ledger.journal_entries.return_value = [start]
-        approval.qualify(github,"example","mock")
-        self.assertEqual(approval.retry_of,start["journal"])
+            approval.qualify(github, "example", "mock")
+            return approval.retry_of
+
+        old = start("stage-2835-restore", "e15117157e44d5a2dc6e3344027ab0b53b38f9be")
+        file = start("stage-2835-file", "6ac5a822241d41d020d2ded9cb6df690e3efcd5a", retry_of=old["journal"])
+        part = start(first, "a"*40, retry_of=file["journal"])
+        self.assertEqual(qualify(first, [old, file]), file["journal"])
+        self.assertEqual(qualify(second, [old, file, part]), first)
+        self.assertEqual(qualify(second, [old, file, part], "b"*40), first)
+        for name, records in (
+                (first, []), (first, [old]), (first, [file, old]),
+                (first, [old, dict(file, source="c"*40, command="stage-restore "+"c"*40)]),
+                (first, [old, dict(file, target="other")]), (first, [old, dict(file, operation="other")]),
+                (first, [old, file, part]), (second, [old, file]),
+                (second, [old, file, dict(part, retry_of=old["journal"])]),
+                (second, [old, file, dict(part, job=file["job"])]),
+                (second, [old, file, part, dict(part, event="end", exit=0)]),
+                (second, [old, file, part, start(second, "a"*40, retry_of=first)])):
+            with self.subTest(name=name, records=records), self.assertRaises(ValueError):
+                qualify(name, records)
         github.return_value = {"status":"diverged"}
         with self.assertRaises(ValueError):
-            approval.qualify(github,"example","mock")
+            qualify(first, [old, file])
         with self.assertRaises(ValueError):
-            direct["parse_request"](["stage-restore","a"*40,start["journal"]])
-        for journal in (start["journal"],stage["ORDER"]):
+            qualify(second, [old, file, part], "b"*40)
+        for journal in (old["journal"], file["journal"], "stage-2835-part3"):
+            with self.assertRaises(ValueError):
+                direct["parse_request"](["stage-restore", "a"*40, journal])
+        for journal in (old["journal"], file["journal"], first, second):
             status = direct["Approval"](None,None,None,["status",journal])
-            self.assertEqual(status.account,approval.account)
+            self.assertEqual(status.account, "samuel-direct-stage-2835")
+
+    def test_stage_parts_are_the_only_installed_input_owners(self):
+        native = runpy.run_path(str(FILES / "platform-ordinary-provider"))["native_admission"]
+        job_type = runpy.run_path(str(FILES / "platform-job-context"))["Job"]
+        job = job_type.__new__(job_type)
+        job.owner, job.sha = "/installed/platform-role-direct", "a"*40
+        job.authority = {"kind": "installed"}
+        inputs = ["staff-stage-inputs"]
+        with patch.dict(native.__globals__, load=Mock(), root_file=Mock(side_effect=ValueError("check owner"))):
+            for order in ("stage-2835-part1", "stage-2835-part2"):
+                job.owner_args = ["stage-restore", job.sha, order]
+                with self.assertRaisesRegex(ValueError, "check owner"):
+                    native(job.owner_args, direct_role=True)
+                job._policy(inputs, {})
+                with self.assertRaises(ValueError):
+                    job._policy(inputs + ["extra"], {})
+            for order in ("stage-2835-restore", "stage-2835-file", "stage-2835-part3"):
+                job.owner_args = ["stage-restore", job.sha, order]
+                with self.assertRaisesRegex(ValueError, "invalid fixed direct role"):
+                    native(job.owner_args, direct_role=True)
+                with self.assertRaises(ValueError):
+                    job._policy(inputs, {})
+            job.owner_args = ["stage-restore", job.sha, "stage-2835-part1"]
+            job.authority = {"kind": "console-release"}
+            with self.assertRaises(ValueError):
+                job._policy(inputs, {})
 
     def test_binding(self):
         state, rows = fixture()
@@ -163,7 +209,7 @@ class Restore(unittest.TestCase):
             def ready(*args):
                 blocked(targets + global_locks)
                 events.append("ready")
-                return b"age1" + b"a"*58
+                return b"age1" + b"a"*58 + b" 0 " + b"0"*64
 
             def upload(peer, recipient):
                 blocked(targets)
@@ -202,7 +248,7 @@ class Restore(unittest.TestCase):
     def test_sender_restarts_deadline_at_receiver_readiness(self):
         sender = runpy.run_path(str(FILES.parents[3]/"scripts/gateway/stage-file.py"))
         ssh, seal = Mock(), Mock()
-        ssh.stdout = io.BytesIO(b"Ready for sealed file age1"+b"a"*58+bytes([10])
+        ssh.stdout = io.BytesIO(b"Ready for sealed file age1"+b"a"*58+b" 0 "+hashlib.sha256(b"").hexdigest().encode()+bytes([10])
                                 + b"Offline only. Counts for comparison, not permission to switch:"
                                 + b" 1"*14+bytes([10]))
         ssh.wait.return_value = seal.wait.return_value = 0
@@ -215,37 +261,57 @@ class Restore(unittest.TestCase):
         proc.check_output.return_value = sender["EXPECTED"].encode()
         proc.Popen.side_effect = [ssh, seal]
         with patch.dict(sender["send"].__globals__, os=Mock(name="platform"), subprocess=proc,
-                        frames=stream), patch("threading.Timer", side_effect=timers) as timer, redirect_stdout(io.StringIO()):
+                        upload=stream), patch("threading.Timer", side_effect=timers) as timer, redirect_stdout(io.StringIO()):
             sender["send"].__globals__["os"].name = "nt"
-            sender["send"]("a"*40)
+            sender["send"]("a"*40,stage["ORDER"])
         self.assertEqual([item.args[0] for item in timer.call_args_list], [7200, 14400])
         timers[1].cancel.assert_called_once_with()
 
     def test_workstation_relay(self):
-        import base64
-        content = b"age-encryption.org/v1\n" + b"x"*110000
-        frame = base64.b64encode(content)
+        content = b"age-encryption.org/v1\n" + bytes(range(256))*450
+        def encode(data):
+            wire = data.replace(b"}",b"}]").replace(b"~",b"}^")
+            return f"{len(wire):06d}".encode()+wire
+        frame = encode(content[:65536])+encode(content[65536:])
         src, dst = io.BytesIO(frame), io.BytesIO()
         stage["relay"](lambda n: src.read(min(n,317)), dst, len(content))
         self.assertEqual(dst.getvalue(),f"{len(content):012d}".encode()+content)
-        for bad in (frame[:-1], b"!" + frame[1:], base64.b64encode(b"a"*len(content))):
+        for bad in (frame[:-1], b"!" + frame[1:], frame.replace(b"age-", b"xxx-"),
+                    frame.replace(b"}^", b"}?"), b"999999"):
             with self.assertRaises(ValueError):
                 stage["relay"](io.BytesIO(bad).read,io.BytesIO(),len(content))
         self.assertNotIn("temp-access-credentials", (FILES/"platform-stage-restore").read_text())
         self.assertNotIn("accept-new", (FILES/"platform-stage-restore").read_text())
 
-    def test_peer_size_and_eof(self):
-        body = b"example"
-        data = b"000000000007"+body
-        scope = dict(SEALED_SIZE=7)
-        exec("def fetch("+stage["REMOTE"].split("def fetch(",1)[1].split("def unpack(",1)[0],scope)
+    def test_checkpoint(self):
+        import os
+        scope = dict(globals(), os=os, LAYOUT=(7,7), SIZES=(7,7))
+        exec("def fetch("+stage["REMOTE"].split("def fetch(",1)[1].split("def restore():",1)[0],scope)
+        def decrypt(*args):
+            Path(args[-2]).write_bytes(Path(args[-1]).read_bytes())
+        scope["run"] = decrypt
         with tempfile.TemporaryDirectory() as d:
-            path = Path(d)
-            for i, bad in enumerate((data+b"x",data[:-1],data[1:],b"000000000008"+body)):
-                with self.assertRaises(ValueError):
-                    scope["fetch"](io.BytesIO(bad),path/str(i))
-            scope["fetch"](io.BytesIO(data),path/"good")
-            self.assertEqual((path/"good").read_bytes(), body)
+            tmp = Path(d)
+            folder = tmp/"parts"
+            checkpoint = scope["checkpoint"]
+            self.assertEqual(checkpoint(folder,False), (0,hashlib.sha256(b"").hexdigest()))
+            first = b"000000000007example"
+            with self.assertRaises(ValueError):
+                scope["stage_parts"](io.BytesIO(first+first[:-1]), folder, 0, "key", tmp)
+            self.assertEqual(checkpoint(folder,True), (1,hashlib.sha256(b"example").hexdigest()))
+            (tmp/"sealed").unlink()
+            scope["stage_parts"](io.BytesIO(b"000000000007another"),folder,1,"fresh",tmp)
+            self.assertEqual((folder/"0").read_bytes()+(folder/"1").read_bytes(), b"exampleanother")
+            with self.assertRaises(ValueError):
+                checkpoint(folder,True)
+            (folder/"1").unlink()
+            (folder/"0").chmod(0o644)
+            with self.assertRaises(ValueError):
+                checkpoint(folder,True)
+            (folder/"0").unlink()
+            (folder/"0").symlink_to("missing")
+            with self.assertRaises(ValueError):
+                checkpoint(folder,True)
 
     def test_sealed_object(self):
         import tarfile
