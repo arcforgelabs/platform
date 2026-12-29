@@ -1962,7 +1962,10 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         job.argv = [job.mode, SHA, job.mode + "-814", *ids, "b"*64, "1900000000"]
         job.trusted = lambda path: files / path.name
         job.admitted_session.return_value = job.session
-        runner, setup = mock.Mock(), mock.Mock()
+        runner = mock.Mock()
+        setup = rs.load("target2_attended_reader", str(files / "platform-order-setup"))
+        setup._attended_reporting_key = mock.Mock()
+        setup.openai_page = mock.Mock()
         def load(name, path):
             if name.startswith("evidence_"):
                 return runner if path.name == "platform-order-runner" else setup
@@ -1977,7 +1980,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         runtime = runner.InstalledTrial.return_value
         runtime.pin, runtime.digest = p, "b"*64
         runtime.wallet._row.return_value = (None,) * 4
-        setup.attended_reporting_key.return_value = b"fixture\n"
+        setup._attended_reporting_key.return_value = b"fixture\n"
         setup.openai_page.return_value = dict(object="page", has_more=False,
             data=[dict(object="bucket", start_time=0, end_time=86400, results=[])])
         with mock.patch("time.time_ns", return_value=700000000000), mock.patch("time.time", return_value=700):
@@ -2014,16 +2017,19 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                     [dict(entries[0], command="different"), entries[1]]):
             journal.journal_entries.return_value = bad
             self.assertRaises(ValueError, job.qualify, None, None, None)
-        job, runtime, setup = mock.Mock(), mock.Mock(), mock.Mock()
+        job, runtime = mock.Mock(), mock.Mock()
+        setup = rs.load("target2_reader", os.path.join(HERE, "..", "files", "platform-order-setup"))
+        setup._attended_reporting_key = mock.Mock()
+        setup.openai_page = mock.Mock()
         runtime.pin = dict(ai_project="project", ai_key_id="id", expires=1999999999)
         runtime.wallet._row.return_value = (None,) * 4
         setup.openai_page.return_value = dict(object="page", has_more=False,
             data=[dict(object="bucket", start_time=86400, end_time=172800, results=[])])
-        setup.attended_reporting_key.return_value = b"fixture\n"
-        reader = d.Target2Reports(job, None, runtime, setup, 86400000)
+        setup._attended_reporting_key.return_value = b"fixture\n"
+        reader = setup.Target2Reports(job, None, runtime, 86400000)
         job.approved = None
         self.assertRaises(ValueError, reader.unused)
-        setup.attended_reporting_key.assert_not_called()
+        setup._attended_reporting_key.assert_not_called()
         job.approved = object()
         job.admitted_session.return_value = job.session
         reader.unused()

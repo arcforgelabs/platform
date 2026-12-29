@@ -2731,53 +2731,6 @@ def seal_local_delivery(outputs, recipient, env):
     return sealed.stdout
 
 
-class Target2Reports:
-    """One direct session. Never expose this capability to a service or customer."""
-    def __init__(self, job, native, runtime, setup, day):
-        self.job, self.native, self.runtime = job, native, runtime
-        self.setup, self.day = setup, day
-
-    def attended(self):
-        if self.job.approved is None or self.job.admitted_session(self.native) != self.job.session:
-            raise ValueError("Target 2 lost its approved terminal")
-
-    def now_ms(self):
-        return time.time_ns() // 1000000
-
-    def authoritative_time(self, now):
-        self.attended()
-        return self.day + 86400000 <= now <= self.now_ms() < now + 5000
-
-    def exclusive_text_key(self, project, key, start, end):
-        self.attended()
-        p = self.runtime.pin
-        return (self.job.mode == PAYG_DAY and self.runtime.owner_eligibility(historical=True) >= p["expires"]
-                and (project, key, start, end) == (p["ai_project"], p["ai_key_id"], self.day, self.day + 86400000))
-
-    def verified_reporting_token(self, project):
-        self.attended()
-        if project != self.runtime.pin["ai_project"]:
-            raise ValueError("Target 2 reporting project changed")
-        return self.setup.attended_reporting_key()[:-1].decode("ascii")
-
-    def unused(self):
-        p = self.runtime.pin
-        start = self.day // 1000
-        target = p["ai_project"], p["ai_key_id"]
-        key = self.verified_reporting_token(target[0])
-        for kind in ("usage", "costs"):
-            page = self.setup.openai_page(key, kind, start, start + 86400, target=target)
-            bucket, = page["data"]
-            if (page["object"] != "page" or page["has_more"] is not False or page.get("next_page") is not None
-                    or bucket["object"] != "bucket" or bucket["start_time"] != start
-                    or bucket["end_time"] != start + 86400 or bucket["results"] != []):
-                raise ValueError("Target 2 needs an unused key and accepted reporting filters")
-        # Empty filters never establish visibility. The attended owner check is separate.
-        self.attended()
-        if self.runtime.wallet._row() != (None, None, None, None) or time.time() >= p["expires"]:
-            raise ValueError("Target 2 already started or expired")
-
-
 def target2_evidence(job, snapshot, native):
     from contextlib import closing
     previous = sys.dont_write_bytecode
@@ -2806,8 +2759,7 @@ def target2_evidence(job, snapshot, native):
                 loaded.append(name)
             billing = sys.modules["target2_day"]
             day = billing.scope(runtime)
-            reports = Target2Reports(job, native, runtime, setup, day)
-            now = reports.now_ms()
+            now = time.time_ns() // 1000000
             grant, box, stop, settled = runtime.wallet._row()
             if owner:
                 expiry = int(job.argv[7])
@@ -2828,11 +2780,7 @@ def target2_evidence(job, snapshot, native):
                 "Confirm project eligibility in the owner dashboard. No debit or removal.")
             job.authorize(TARGET, job.sha)
             try:
-                if owner:
-                    reports.unused()
-                else:
-                    billing.closed_day(runtime, reports)
-                reports.attended()
+                setup.attended_trial_evidence(job, native, runtime, billing)
             except Exception:
                 job.finish(1)
                 raise ValueError("Target 2 evidence unconfirmed") from None
@@ -2854,6 +2802,8 @@ def target2_store(approval, launcher):
     if parse_request(approval.argv) != (sha, approval.journal, None) or mode != approval.mode:
         raise ValueError("Target 2 request changed")
     retire = mode == "payg-store-retire"
+    if mode in PAYG_EVIDENCE:
+        role.host_lock("order-setup")
     role.host_lock(role.TOOLS_LOCK)
     role.host_lock("console")
     role.host_lock(role.ROLE_LOCK, shared=True)
@@ -2864,7 +2814,11 @@ def target2_store(approval, launcher):
         raise ValueError("Target 2 requires the active Platform source")
     github = approval.load("payg_github", shelf / "libexec/platform-runner/platform-github-token")
     token = github.installation_token({"contents": "read"})
-    role.resolve(github.github, repo, token, sha, trains=False)
+    if mode in PAYG_EVIDENCE:
+        setup = approval.load("target2_reader_gate", shelf / "sbin/platform-order-setup")
+        setup.reporting_source(role, github.github, repo, token, sha)
+    else:
+        role.resolve(github.github, repo, token, sha, trains=False)
     role.ci_gate_passed(repo, sha)
     snapshot = Path(source.snapshot(sha))
     for name in ("platform-role-direct", "platform-console", "platform-ordinary-provider"):
