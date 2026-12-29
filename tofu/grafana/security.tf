@@ -370,6 +370,7 @@ resource "grafana_rule_group" "group" {
     for_each = each.value.rules
     content {
       name           = rule.key
+      uid            = contains(keys(local.alert_rule_uids), each.key) ? local.alert_rule_uids[each.key][rule.key] : null
       condition      = "C"
       for            = rule.value[3]
       no_data_state  = rule.value[4]

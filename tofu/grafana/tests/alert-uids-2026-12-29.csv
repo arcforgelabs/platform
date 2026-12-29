@@ -1,0 +1,35 @@
+group,name,current_uid,previous_uid,previous_name_at_current_uid
+health,CPU overload,eg2nds91ol05db,eg2nds91ol05db,CPU overload
+health,Console database copy check not run,dg2nds91tksu8b,,Disk almost full
+health,Console database copy old,cg2nds91yklj4d,,Memory almost full
+health,Console database restore test failing,dg2nds9262akge,,Public page certificate ends soon
+health,Disk almost full,bg2nds92b239cd,dg2nds91tksu8b,Public page down
+health,Memory almost full,fg2nds92g1vy8d,cg2nds91yklj4d,Service failed
+health,Public page certificate ends soon,bg2nds92l1on4d,dg2nds9262akge,Swap almost full
+health,Public page down,eg8p7jc07xhxcd,bg2nds92b239cd,
+health,Service failed,dg8p7jc0cxam8b,fg2nds92g1vy8d,
+health,Swap almost full,dg8p7jc0mww00f,bg2nds92l1on4d,
+security,Alloy scrape failing,bg2nds923ke80b,bg2nds923ke80b,Alloy scrape failing
+security,Cloud audit poller stale,bg2nds93k09hce,dg2nds92b239da,Key due within 30 days
+security,Evidence archive stale,fg2nds93p0268f,dg2nds92g1vy9a,Key past its date
+security,Gateway silent,dg2nds92b239da,fg2nds92l1on5b,Cloud audit poller stale
+security,Grafana Cloud allowance exceeded,dg2nds92g1vy9a,,Evidence archive stale
+security,Grafana Cloud live usage near allowance,fg2nds92l1on5b,,Gateway silent
+security,Grafana Cloud overage growing,dg2nds92sjdogd,dg2nds92sjdogd,Grafana Cloud overage growing
+security,Grafana Cloud series near allowance,ag2nds92xj6dcd,ag2nds92xj6dcd,Grafana Cloud series near allowance
+security,Grafana Cloud spend over limit,bg2nds937irr4b,bg2nds937irr4b,Grafana Cloud spend over limit
+security,Host silent,ag2nds93cikg0f,ag2nds93cikg0f,Host silent
+security,Key due within 30 days,eg2nds93tzuv4f,bg2nds93k09hce,Key register not read
+security,Key past its date,ag2nds93yznk0a,fg2nds93p0268f,No Wazuh alerts in Loki
+security,Key register not read,dg2nds946hclcc,eg2nds93tzuv4f,OpenBao audit write failure
+security,No Wazuh alerts in Loki,ag4351v133ncwf,ag2nds93yznk0a,OpenBao down
+security,OpenBao audit write failure,dg4351v183g1sc,dg2nds946hclcc,OpenBao no active node
+security,OpenBao down,fg4351v1fl534e,ag4351v133ncwf,OpenBao sealed
+security,OpenBao host silent,fg4ace3l4s4xsf,,OpenBao snapshot old
+security,OpenBao no active node,bg4jksqr3h7nkb,dg4351v183g1sc,Wazuh agent disconnected
+security,OpenBao sealed,cg4jmef5jwyyob,fg4351v1fl534e,Wazuh critical event
+security,OpenBao snapshot old,cg4jmef5owrnkb,fg4ace3l4s4xsf,Wazuh high event
+security,Wazuh agent disconnected,dg4klsilkwpa8f,bg4jksqr3h7nkb,arcforge.au name servers changed
+security,Wazuh critical event,ag8p7jch3w3cwd,cg4jmef5jwyyob,
+security,Wazuh high event,eg8p7jch8vw1se,cg4jmef5owrnkb,
+security,arcforge.au name servers changed,eg8p7jchgdl34f,dg4klsilkwpa8f,
