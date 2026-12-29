@@ -2,9 +2,10 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import Stripe from 'stripe'
 import { expect, it, vi } from 'vitest'
+import { handleCheckout } from '../checkout'
 import { consoleData } from '../data'
+import { ordersFrom } from '../routes/accounts'
 import { beginPayg } from './payg-sandbox'
-import { prepaidOrder } from './prepaid-order'
 
 it('admits one Owner payment and reconciles a lost Metronome edit without double credit', async () => {
   const mf = new Miniflare(
@@ -45,12 +46,12 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
       )
     const b = {
       trialStore: consoleData({ CHECKOUT_DB: db })!.system(),
-      account: 'c00001',
-      uid: 'owner',
+      account: 'cmanat',
+      uid: '33333333-3333-4333-8333-333333333333',
       origin: 'https://platform.arcforge.au',
       stripeAccount: 'acct_test',
-      stripeKey: 'sk_test_synthetic',
-      signingSecret: 'whsec_synthetic',
+      stripeKey: 'rk_test_' + 'x'.repeat(32),
+      signingSecret: 'whsec_' + 'w'.repeat(32),
       metronomeSandboxKey: 'synthetic',
       price: 'price_test',
       usageProduct: '77777777-7777-4777-8777-777777777777',
@@ -76,17 +77,44 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
             .map((s) => store.prepare(s))
         )
       }
-    const bridge = prepaidOrder(
-      b,
-      consoleData({ CHECKOUT_DB: store })!.system(),
-      {
+    const env = {
+      CHECKOUT_DB: store,
+      CHECKOUT_ORIGIN: b.origin,
+      PAYG_TEST_DB: db,
+      PAYG_TEST_STRIPE: b.stripeKey,
+      PAYG_TEST_SIGNATURE: b.signingSecret,
+      PAYG_TEST_METER: b.metronomeSandboxKey,
+      PAYG_TEST_SETTINGS: JSON.stringify({
         account: b.account,
+        uid: b.uid,
         order: b.order,
+        candidate: 'a'.repeat(40),
+        stripeAccount: b.stripeAccount,
+        usageProduct: b.usageProduct,
+        price: b.price,
+        start: b.start,
         expires: b.expires,
         hourlyE8: 10000000,
         holdE8: 20000000,
-      }
-    )
+      }),
+    }
+    for (const bad of [
+      { PAYG_TEST_SETTINGS: undefined },
+      { PAYG_TEST_DB: store },
+      { CONSOLE_WRITE_FREEZE: 'true' },
+      { SANDBOX_ORDER: 'other' },
+      { PAYG_TEST_STRIPE: 'rk_live_wrong' },
+      { PAYG_TEST_METER: undefined },
+      { STRIPE_WEBHOOK_SECRET: b.signingSecret },
+      { PAYG_TEST_SETTINGS: '{}' },
+    ]) {
+      expect(ordersFrom({ ...env, ...bad }).prepaid).toBeUndefined()
+    }
+    expect(
+      ordersFrom({ PAYG_TEST_SIGNATURE: b.signingSecret }).prepaidOnly
+    ).toBe('cmanat')
+    expect(ordersFrom({}).prepaidOnly).toBeUndefined()
+    const bridge = ordersFrom(env).prepaid!
     expect((await bridge.status(b)).state).toBe('offer')
     await expect(
       bridge.start({ ...b, uid: 'other' }, b.order, 'Beacon')
@@ -322,15 +350,21 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
         payload,
       })
       return (
-        await bridge.webhook(
+        await handleCheckout(
           new Request(b.origin + '/webhooks/stripe/payg', {
             method: 'POST',
             headers: { 'stripe-signature': signature },
             body: payload,
-          })
+          }),
+          env
         )
       ).status
     }
+    const pinned = env.PAYG_TEST_SETTINGS
+    env.PAYG_TEST_SETTINGS = pinned.replace('a'.repeat(40), 'b'.repeat(40))
+    expect(await send('wrong')).toBe(400)
+    expect(await send()).toBe(503)
+    env.PAYG_TEST_SETTINGS = pinned
     expect(await send('wrong')).toBe(400)
     expect(await send(b.signingSecret, true)).toBe(400)
     session.payment_status = 'unpaid'

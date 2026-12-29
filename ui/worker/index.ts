@@ -812,7 +812,8 @@ export default {
                   : url.pathname.startsWith('/api/')
                     ? await handleApi(request, env)
                     : url.pathname.startsWith('/checkout/') ||
-                        url.pathname === '/webhooks/stripe'
+                        url.pathname === '/webhooks/stripe' ||
+                        url.pathname === '/webhooks/stripe/payg'
                       ? await handleCheckout(
                           request,
                           env,

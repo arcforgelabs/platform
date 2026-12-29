@@ -191,7 +191,11 @@ export async function beginPayg(b: Trial, actor: Buyer) {
   return session.url
 }
 
-export async function receivePayg(b: Trial, request: Request) {
+export async function receivePayg(
+  b: Trial,
+  request: Request,
+  hasIntent: () => Promise<boolean>
+) {
   const reply = (status: number) =>
     new Response(null, { status, headers: { 'cache-control': 'no-store' } })
   if (!b || request.url !== b.origin + '/webhooks/stripe/payg')
@@ -229,6 +233,7 @@ export async function receivePayg(b: Trial, request: Request) {
       !/^cs_test_[a-zA-Z0-9]+$/.test(hint.id)
     )
       return reply(400)
+    check(await hasIntent())
     const row = await db
       .prepare('SELECT * FROM credit_topups WHERE id = ?')
       .bind(b.order)
