@@ -1,0 +1,187 @@
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
+import { readFileSync } from 'node:fs'
+import { expect, it, vi } from 'vitest'
+import { ordersFrom } from '../routes/accounts'
+import { handleRunner } from '../runner'
+import { devAccount } from './dev-credit'
+
+it.each([false, true])(
+  'pins one owner selection and reconciles claims with backup eligibility %s',
+  async (eligible) => {
+    const mf = new Miniflare(
+      convertV4MiniflareOptions({
+        workers: [
+          {
+            name: 'proof',
+            modules: true,
+            script: 'export default {fetch(){return new Response("")}}',
+            d1Databases: { DB: 'proof', Orders: 'orders' },
+          },
+        ],
+      })
+    )
+    try {
+      const db = (await mf.getD1Database(
+        'DB',
+        'proof'
+      )) as unknown as D1Database & {
+        alterTestSchema?: (sql: string) => Promise<unknown>
+      }
+      const ddl = readFileSync(
+        import.meta.dirname + '/dev-credit.sql',
+        'utf8'
+      ).replace(/^--.*$/gm, '')
+      if (db.alterTestSchema)
+        await db.alterTestSchema(
+          ddl
+            .replace('TABLE dev_credit_order', 'TABLE console.dev_credit_order')
+            .replaceAll('_ms INTEGER', '_ms BIGINT') +
+            ' GRANT SELECT, INSERT, UPDATE ON console.dev_credit_order TO console_system;'
+        )
+      else await db.prepare(ddl).run()
+      const pin = {
+        account_id: devAccount,
+        buyer_uid: '11111111-1111-4111-8111-111111111111',
+        order_id: '22222222-2222-4222-8222-222222222222',
+        box_id: 'b7k2mq',
+      }
+      const env = {
+        CHECKOUT_DB: (await mf.getD1Database(
+          'Orders',
+          'proof'
+        )) as unknown as D1Database,
+        DEV_CREDIT_DB: db,
+        DEV_CREDIT_SETTINGS: JSON.stringify({
+          ...pin,
+          backup_hourly_e8: eligible ? 1000000 : null,
+        }),
+        ACCESS_TEAM_DOMAIN: 'team.example',
+        RUNNER_CLIENT_ID: 'runner',
+        RUNNER_ACCESS_AUD: 'test',
+      }
+      const runner = (action: string, input?: object) => {
+        const data = input && JSON.stringify(input)
+        return handleRunner(
+          new Request(
+            'https://platform.example/api/runner/dev-credit/' + action,
+            data
+              ? {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Content-Length': String(data.length),
+                  },
+                  body: data,
+                }
+              : {}
+          ),
+          env,
+          { verify: async () => {} }
+        )
+      }
+      const now = Date.now()
+      const quote = {
+        ...pin,
+        quote_id: 'a'.repeat(64),
+        server_label: 'Test server',
+        hourly_e8: 5000000,
+        backup_hourly_e8: eligible ? 1000000 : null,
+        available_e8: 3000000,
+        duration_minutes: 30,
+        currency: 'AUD',
+        issued_ms: now - 100,
+        expires_ms: now + 300000,
+      }
+      const intent = 'intent?order_id=' + pin.order_id
+      const claim = { order_id: pin.order_id, quote_id: quote.quote_id }
+      const choice = {
+        sku: 'dev-credit',
+        agent_name: 'Nova',
+        backups: eligible,
+        request_id: pin.order_id,
+        quote_id: quote.quote_id,
+      }
+      expect(ordersFrom({}).creditPilot).toBeUndefined()
+      for (const patch of [
+        { CHECKOUT_DB: db },
+        { PAYG_TEST_DB: db },
+        { CONSOLE_WRITE_FREEZE: 'true' },
+        { DEV_CREDIT_SETTINGS: '{}' },
+      ]) {
+        expect(
+          (await ordersFrom({ ...env, ...patch }).creditPilot!(pin.buyer_uid))
+            .status
+        ).toBe(409)
+      }
+      for (const patch of [
+        { account_id: 'cmanat' },
+        { expires_ms: now - 1 },
+        { hourly_e8: -1 },
+        { backup_hourly_e8: 2000000 },
+        { duration_minutes: 61 },
+        { available_e8: 1.1 },
+        { extra: true },
+      ]) {
+        expect((await runner('quote', { ...quote, ...patch })).status).toBe(409)
+      }
+      expect((await runner('quote', quote)).status).toBe(200)
+      expect(
+        (await runner('quote', { ...quote, available_e8: 3000001 })).status
+      ).toBe(409)
+      expect(await (await runner(intent)).json()).toEqual({ intent: null })
+      expect((await runner('claim', claim)).status).toBe(409)
+      const owner = ordersFrom(env).creditPilot!
+      expect((await owner('other')).status).toBe(409)
+      const view = await (await owner(pin.buyer_uid)).json()
+      expect(view).toMatchObject({
+        products: [],
+        credit: { state: 'offered', backups: false },
+      })
+      expect(JSON.stringify(view)).not.toContain(pin.buyer_uid)
+      for (const patch of [
+        { backups: 1 },
+        ...(!eligible ? [{ backups: true }] : []),
+        { quote_id: 'x' },
+        { agent_name: '' },
+        { hourly_e8: 1 },
+        { sku: 'team' },
+      ]) {
+        expect(
+          (await owner(pin.buyer_uid, { ...choice, ...patch })).status
+        ).toBe(409)
+      }
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(quote.expires_ms - 1)
+      const responses = await Promise.all([
+        owner(pin.buyer_uid, choice),
+        owner(pin.buyer_uid, choice),
+      ])
+      expect(responses.map((x) => x.status).sort()).toEqual([201, 409])
+      expect(
+        (await owner(pin.buyer_uid, { ...choice, backups: !eligible })).status
+      ).toBe(409)
+      expect(await (await runner(intent)).json()).toMatchObject({
+        intent: {
+          ...quote,
+          agent_name: 'Nova',
+          backups: eligible,
+          state: 'requested',
+        },
+      })
+      expect((await runner('claim', { ...claim, quote_id: 'x' })).status).toBe(
+        409
+      )
+      clock.mockReturnValue(quote.expires_ms + 1)
+      for (let i = 0; i < 2; i++)
+        expect(await (await runner('claim', claim)).json()).toEqual({
+          ...claim,
+          state: 'claimed',
+        })
+      expect(await (await owner(pin.buyer_uid)).json()).toMatchObject({
+        credit: { state: 'claimed', backups: eligible },
+      })
+    } finally {
+      vi.restoreAllMocks()
+      await mf.dispose()
+    }
+  }
+)
