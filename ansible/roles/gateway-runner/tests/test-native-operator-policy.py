@@ -157,9 +157,12 @@ class RehearsalPolicy(unittest.TestCase):
                 owner.native_admission(["first-reply-handoff", sha, "unrelated"], direct_role=True)
             with self.assertRaises(ValueError):
                 owner.native_admission(["harbor-handoff", sha, "first-reply-2819-delivery"], direct_role=True)
-            for command in ("console-plan-2766", "console-plan-2766-status", "access-plan-2377", "access-plan-2377-status"):
+            for command in ("console-plan-2766", "console-plan-2766-status", "access-plan-2377", "access-plan-2377-status",
+                            "access-diagnose-2377", "access-diagnose-2377-status"):
                 if command.startswith("access-"):
                     order = "clawrouter-2377-groups-plan-01"
+                if command.startswith("access-diagnose"):
+                    order = "clawrouter-2377-groups-diagnose-01"
                 with self.assertRaisesRegex(ValueError, "checking installed owner"):
                     owner.native_admission([command, sha, order], direct_role=True)
                 self.assertTrue(verify.call_args.args[0].endswith("/sbin/platform-role-direct"))
@@ -274,6 +277,7 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(route + " ^harbor-handoff [0-9a-f]{40} harbor-1580-delivery$" in sudo, offered)
                 self.assertEqual(route + " ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$" in sudo, offered)
                 self.assertEqual(route + " ^access-plan-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-plan-01$" in sudo, offered)
+                self.assertEqual(route + " ^access-diagnose-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-diagnose-01$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)

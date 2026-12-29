@@ -2057,6 +2057,29 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                                     capture_output=True)
             self.assertEqual(result.returncode, status)
 
+    def test_access_diagnostic_discloses_only_fixed_labels(self):
+        guard = rs.load("access_guard", os.path.join(HERE, "..", "files", "platform-access-diagnosis"))
+        prefix = "cloudflare_zero_trust_access_"
+        drift = [dict(address=prefix + "service_token.gateway",
+                      change=dict(before={"last_seen_at": "private", "private": 1},
+                                  after={"last_seen_at": "different", "private": 2})),
+                 dict(address="private"), None]
+        for delta, expected in [
+            (dict(resource_drift=drift), "resource_drift service_token.gateway.last_seen_at "
+             "service_token.gateway.other unknown"),
+            (dict(errored=True), "errored"),
+            (dict(deferred_changes=["private"]), "deferred_changes"),
+            (dict(complete=False), "complete=false"),
+            (dict(applyable=False), "applyable=false"),
+            (dict(complete=False, errored=True), "errored complete=false"),
+        ]:
+            labels = guard.access_stop_reason(delta).split()
+            self.assertEqual(guard.checked(json.dumps(labels)), expected.split())
+        for bad in (["private"], ["no-stop-flags", "errored"], ["application.console.private"], {}, None):
+            self.assertFalse(guard.checked(json.dumps(bad)))
+        self.assertFalse(guard.checked(b"private"))
+        self.assertEqual(guard.checked(b'["no-stop-flags"]'), ["no-stop-flags"])
+
     def test_access_plan_only_once_at_the_reviewed_tree(self):
         d = rs.load("access_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
         order = "clawrouter-2377-groups-plan-01"
@@ -2120,6 +2143,35 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             a.argv[0] = d.ACCESS_PLAN[1]
             self.assertEqual(d.access_plan(a, launcher), 0)
             run.assert_called_once()
+            for verb in d.ACCESS_DIAG:
+                self.assertEqual(d.parse_request([verb, SHA, d.DIAG_ORDER]), (SHA, d.DIAG_ORDER, None))
+                for bad in ([verb, SHA, order], [verb, SHA, d.DIAG_ORDER, "apply"], [verb, SHA[:8], d.DIAG_ORDER]):
+                    with self.assertRaises(ValueError):
+                        d.parse_request(bad)
+            a.argv = [d.ACCESS_DIAG[0], SHA, d.DIAG_ORDER]
+            for name in ("platform-tofu-sandbox", "platform-access-diagnosis"):
+                for directory in (a.shelf / "libexec/platform-runner", Path(tmp, "ansible/roles/gateway-runner/files")):
+                    directory.mkdir(parents=True, exist_ok=True)
+                    (directory / name).write_text(name)
+            guard = rs.load("diag_guard", os.path.join(HERE, "..", "files", "platform-access-diagnosis"))
+            a.load.side_effect = lambda name, path: guard if name == "access_diagnosis" else mock.Mock()
+            diag = []
+            j.journal_entries.return_value = diag
+            def record(account, row, *, durable):
+                self.assertEqual(account, d.DIAG_ACCOUNT)
+                self.assertTrue(durable)
+                diag.append(row)
+            j.journal_append.side_effect = record
+            run.return_value = mock.Mock(returncode=0, stdout=b'["complete=false"]')
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            self.assertEqual(run.call_args.args[0], [str(a.shelf / "sbin/platform-tofu"), "access-diagnose-2377"])
+            self.assertEqual([r["event"] for r in diag], ["open", "start", "end"])
+            self.assertEqual(diag[-1]["tail"], ["complete=false"])
+            with self.assertRaisesRegex(ValueError, "reconcile"):
+                d.access_plan(a, launcher)
+            a.argv[0] = d.ACCESS_DIAG[1]
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            self.assertEqual(run.call_count, 2)
 
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
