@@ -3,14 +3,14 @@
 // shared billing store. Only the authenticated Owner route supplies actor.
 import Stripe from 'stripe'
 import { addCommit } from '../credits'
-import { consoleData, type DataEnv } from '../data'
+import type { ConsoleDb } from '../db'
 import { readSandboxProviders } from './credit-sandbox'
 import { signedBody } from './receiver'
 
 type Buyer = { account: string; uid: string }
 type Trial = Buyer &
   Parameters<typeof readSandboxProviders>[0] & {
-    storage: DataEnv
+    trialStore: ConsoleDb
     origin: string
     order: string
     price: string
@@ -35,8 +35,7 @@ function enabled(b: Trial) {
   const now = Date.now()
   check(
     b &&
-      b.storage &&
-      Object.keys(b.storage).join() === 'CHECKOUT_DB' &&
+      b.trialStore &&
       /^c[0-9a-hjkmnp-tv-z]{5}$/.test(b.account) &&
       typeof b.uid === 'string' &&
       b.uid.trim() &&
@@ -52,9 +51,7 @@ function enabled(b: Trial) {
       now < b.expires &&
       b.expires - b.start <= 3600000
   )
-  const db = consoleData(b.storage)?.system()
-  check(db)
-  return db
+  return b.trialStore
 }
 
 export async function beginPayg(b: Trial, actor: Buyer) {

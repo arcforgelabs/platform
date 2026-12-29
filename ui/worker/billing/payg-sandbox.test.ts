@@ -2,6 +2,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import Stripe from 'stripe'
 import { expect, it, vi } from 'vitest'
+import { consoleData } from '../data'
 import { beginPayg, receivePayg } from './payg-sandbox'
 
 it('admits one Owner payment and reconciles a lost Metronome edit without double credit', async () => {
@@ -42,7 +43,7 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
           .map((s) => db.prepare(s))
       )
     const b = {
-      storage: { CHECKOUT_DB: db },
+      trialStore: consoleData({ CHECKOUT_DB: db })!.system(),
       account: 'c00001',
       uid: 'owner',
       origin: 'https://platform.arcforge.au',
