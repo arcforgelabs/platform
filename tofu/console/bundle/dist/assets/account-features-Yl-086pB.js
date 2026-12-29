@@ -1,1 +1,0 @@
-import{u as _}from"./api-DD_5Sv8X.js";function $($){let te=_();return ee(te.error?void 0:te.data,$)}function ee(_,$){if($&&_?.uid&&_.accounts?.some(a=>a.id===$))return _.accountFeatures?.[$]}export{$ as n,ee as t};

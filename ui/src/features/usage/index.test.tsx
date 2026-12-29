@@ -400,7 +400,10 @@ describe('Usage page before usage is connected', () => {
       .element(billing.getByRole('region', { name: 'Pay as you go' }))
       .toHaveTextContent('A$10')
     await billing.getByRole('button', { name: 'Add credits' }).click()
-    await page.getByRole('button', { name: /Starter.*25.00/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add credits' })
+    await expect.element(dialog.getByText('A$25.00')).toBeVisible()
+    expect(purchases).toEqual([])
+    await dialog.getByRole('button', { name: 'Continue to Stripe' }).click()
     await expect
       .element(page.getByText(/Could not open checkout/))
       .toBeVisible()

@@ -1,0 +1,1 @@
+import{t as ee}from"./general-CTc06f0y.js";var te=ee;export{te as component};

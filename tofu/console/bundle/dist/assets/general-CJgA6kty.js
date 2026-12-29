@@ -1,1 +1,0 @@
-import{r as _}from"./general-Dkou5rfs.js";var $=_;export{$ as component};
