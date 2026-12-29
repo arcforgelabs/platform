@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""One attended offline restore. No customer service start or routing changes."""
+"""Attended restore and separately approved private startup. No routing changes."""
 from contextlib import ExitStack
 import hashlib
 import json
@@ -304,9 +304,9 @@ if __name__ == "__main__":
     restore()
 '''
 
-def start_peer(customer, meta, env, order=ORDER):
-    if order not in ORDERS:
-        raise ValueError()
+def pinned_peer(customer, meta, env):
+    if not UUID.fullmatch(meta["server"]):
+        raise ValueError("invalid instance")
     opts = shlex.split(customer.ROBOFORGE_SSH_ARGS)
     if "StrictHostKeyChecking=yes" not in opts:
         raise ValueError("require installed host pin")
@@ -325,7 +325,15 @@ test ! -e /home/deploy
 test ! -e /home/openclaw
 test "$(sudo -n /usr/bin/passwd -S stage2835 | /usr/bin/cut -d ' ' -f 2)" = L
 if /usr/bin/pgrep -u stage2835 >/dev/null; then exit 1; else test "$?" = 1; fi
-exec sudo -n -u stage2835 /usr/bin/python3 -I -c """ + shlex.quote(REMOTE) + " " + order
+"""
+    return base, setup
+
+
+def start_peer(customer, meta, env, order=ORDER):
+    if order not in ORDERS:
+        raise ValueError()
+    base, setup = pinned_peer(customer, meta, env)
+    setup += "exec sudo -n -u stage2835 /usr/bin/python3 -I -c " + shlex.quote(REMOTE) + " " + order
     return subprocess.Popen(base+[setup], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL)
 
@@ -402,9 +410,55 @@ def transfer(peer, recipient):
     print("Offline only. Counts for comparison, not permission to switch:", *numbers, flush=True)
 
 
+BOOT = "stage-2835-boot"
+READY = "Private gateway active. Inventory verified, six links resolved, RPC ready, network isolated."
+
+
+def boot_script(files):
+    # Reuse the exact offline verifier against the *copy*, before any changes.
+    verifier = REMOTE[REMOTE.index("def count("):REMOTE.index('if __name__ == "__main__":')]
+    code = (files/"stage-private.py").read_text() + "\n" + (files/"stage-project.py").read_text()
+    code += "\n" + verifier + "\nmain()\n"
+    compile(code, "<private-start>", "exec")
+    return code
+
+
+def private_start(customer, meta, env, files):
+    base, setup = pinned_peer(customer, meta, env)
+    script = boot_script(files)
+    # The only program sent is from the verified, immutable release.
+    entry = (script.removesuffix("main()\n") + "start(" + repr(script) + ")\n").encode()
+    loader = ("import sys,hashlib; data=sys.stdin.buffer.read(" + str(len(entry)) + "); "
+              "digest=hashlib.sha256(data).hexdigest(); "
+              "digest==" + repr(hashlib.sha256(entry).hexdigest()) + " or sys.exit(1); exec(data)")
+    command = setup + "exec sudo -n /usr/bin/python3 -I -B -c " + shlex.quote(loader)
+    with subprocess.Popen(base+[command], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as peer:
+        try:
+            peer.stdin.write(entry)
+            peer.stdin.flush()
+            for expected in ("Preparing pinned runtime and project dependencies.",
+                             "Copying the preserved offline state.",
+                             "Checking inventory, repairing links and starting privately.", READY):
+                if receive(peer, 180, 3100) != expected.encode():
+                    raise ValueError("unexpected startup progress")
+                if expected != READY:
+                    print(expected,flush=True)
+            peer.stdin.write(b"confirmed\n")
+            peer.stdin.close()
+            if peer.wait(timeout=60) or peer.stdout.read(1):
+                raise ValueError("no private startup receipt")
+            print(READY,flush=True)
+        finally:
+            if peer.poll() is None:
+                peer.kill()
+                peer.wait()
+
+
 def execute(approval, launcher):
     role, sha = approval.role, approval.sha
-    if (approval.argv not in [["stage-restore", sha, order] for order in ORDERS] or approval.account != "samuel-direct-stage-2835"
+    allowed = [["stage-restore", sha, order] for order in ORDERS] + [["stage-boot", sha, BOOT]]
+    if (approval.argv not in allowed or approval.account != "samuel-direct-stage-2835"
             or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
     # The source is a sealed workstation file. Only the destination is live.
@@ -439,7 +493,11 @@ def run_pinned(approval, launcher, setup):
         if approval.trusted(live).read_bytes() != approval.trusted(snapshot/relative).read_bytes():
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
-    print("Receive one encrypted file on",HOST,"offline only. No switch.",flush=True)
+    boot = approval.argv == ["stage-boot", sha, BOOT]
+    if boot:
+        print("Repair six project links and start privately on",HOST,"with isolated networking.",flush=True)
+    else:
+        print("Receive one encrypted file on",HOST,"offline only. No switch.",flush=True)
     with tempfile.TemporaryDirectory(prefix="stage-2835-", dir="/run") as dest:
         source.checkout(sha, dest)
         approval.authorize("prod-forge-gateway",sha)
@@ -453,27 +511,34 @@ def run_pinned(approval, launcher, setup):
                     raise ValueError("binding failed")
             meta = json.loads(result.stdout)
             customer = approval.load("stage_customer",shelf/"sbin/platform-customer-gateway")
-            peer = start_peer(customer,meta,customer.ssh_env(meta,env), approval.argv[-1])
-            try:
-                recipient = receive(peer,150,300).decode("ascii")
-                if (not re.fullmatch(r"age1[a-z0-9]{58} (0|[1-9][0-9]?) [0-9a-f]{64}", recipient)
-                        or int(recipient.split()[1]) >= len(SIZES)
-                        or (approval.argv[-1] == ORDER and recipient.split()[1] != "0")):
-                    raise ValueError("no receiver")
+            if boot:
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 if approval.admitted_session(native) != approval.session:
                     raise ValueError("lost admission")
-                # SSH already runs the pinned receiver. The relay and durable
-                # journal writer are loaded in this process. Never resolve the
-                # current shelf or start another gateway tool after this point.
-                setup.close()
-                transfer(peer,recipient)
-            finally:
-                if peer.poll() is None:
-                    peer.kill()
-                    peer.wait()
+                private_start(customer, meta, customer.ssh_env(meta,env),
+                              snapshot/"ansible/roles/gateway-runner/files")
+            else:
+                peer = start_peer(customer,meta,customer.ssh_env(meta,env), approval.argv[-1])
+                try:
+                    recipient = receive(peer,150,300).decode("ascii")
+                    if (not re.fullmatch(r"age1[a-z0-9]{58} (0|[1-9][0-9]?) [0-9a-f]{64}", recipient)
+                            or int(recipient.split()[1]) >= len(SIZES)
+                            or (approval.argv[-1] == ORDER and recipient.split()[1] != "0")):
+                        raise ValueError("no receiver")
+                    native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
+                    if approval.admitted_session(native) != approval.session:
+                        raise ValueError("lost admission")
+                    # SSH already runs the pinned receiver. The relay and durable
+                    # journal writer are loaded in this process. Never resolve the
+                    # current shelf or start another gateway tool after this point.
+                    setup.close()
+                    transfer(peer,recipient)
+                finally:
+                    if peer.poll() is None:
+                        peer.kill()
+                        peer.wait()
         except Exception:
-            print("Offline stage incomplete. Reconcile the account, archive and reader. Do not retry.")
+            print("Stage incomplete. Reconcile the account, journal and unit. Do not retry.")
             return 1
         approval.finish(0)
         return 0

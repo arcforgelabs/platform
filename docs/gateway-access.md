@@ -2396,3 +2396,32 @@ On interruption or mismatch, stop. Read both job records, preserve the
 destination and reconcile with the owner. Never repeat a started job.
 Rollback removes the new command in a reviewed role release. Do not restore
 the previous spent permission or discard the evidence.
+
+### Private start after the verified offline transfer (#2835)
+
+This one-time operation has its own Staff approval. Require all 14 counts
+from the private request, a completed `stage-2835-part1` at `4c141828`, no
+continuation and a fresh verified descendant installed by Gateway Deploy.
+Keep the original agent stopped. Check the empty journal with
+`sudo -n /usr/local/sbin/platform-role-direct status stage-2835-boot`
+through the workstation launcher. On separate scheduling clearance run
+`sudo -n /usr/local/sbin/platform-role-direct stage-boot FULL_SHA stage-2835-boot`.
+Check the named target, source and private-network action before approval.
+
+The target creates a dedicated locked account and installs pinned Node and
+OpenClaw packages without npm lifecycle scripts. It fetches just the six
+project dependencies from the fixed upstream revision before copying data.
+Both sides of the local copy run without root privileges. The new service
+checks the entire inventory and databases before adding dependencies to its
+working copy. Its new private configuration selects the agent with the CLI
+history as primary. Neither a public route nor external chat, model
+credentials, schedules or backups are installed. The original offline point
+and staged pieces remain untouched.
+
+Require the private network, RPC and six-link receipt, a zero exit and a
+separate journal check. The transient service runs until stopped or rebooted.
+A missing startup acknowledgement triggers a stop and state check. On lost
+contact or any ambiguous result, do not replay. Reconcile the journal and
+the unit with the host owner. For rollback the admitted host owner stops
+`stage-2835-private.service` and verifies it is inactive. Preserve both copies.
+A role revert alone does not stop an already running service.
