@@ -1310,13 +1310,13 @@ function agentNames(rows2) {
   return new Map(
     rows2.map((row) => {
       const read2 = /* @__PURE__ */ __name((text6) => text6 ? JSON.parse(text6)["agent.name"] : void 0, "read");
-      const active3 = read2(row.reported);
+      const active4 = read2(row.reported);
       const wanted = read2(row.wanted);
-      const state = !wanted || active3 === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active3 !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
+      const state = !wanted || active4 === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active4 !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
       return [
         row.box_id,
         {
-          label: active3 || row.label || void 0,
+          label: active4 || row.label || void 0,
           ...wanted && state ? { nameUpdate: { target: wanted, state } } : {}
         }
       ];
@@ -1497,3353 +1497,2811 @@ function mayBlock(caller, target, self) {
 }
 __name(mayBlock, "mayBlock");
 
-// worker/box-status.ts
-var NOW = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))';
-var CHECKS = 24;
-var STEP = 60;
-var RANGE = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[1m]))';
-function parseRead(raw) {
-  if (!raw) return null;
-  try {
-    const v = JSON.parse(raw);
-    if (typeof v.url === "string" && /^https:\/\/[a-z0-9.-]+\/api\/prom$/.test(v.url) && typeof v.user === "string" && typeof v.token === "string")
-      return v;
-  } catch {
-  }
-  return null;
+// worker/claws.ts
+var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+function parseClaws(raw, strictAccount) {
+  if (!raw) return [];
+  const value = JSON.parse(raw);
+  if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
+  return value.filter((c) => {
+    const valid = typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname);
+    if (!valid && strictAccount && c?.account === strictAccount)
+      throw new Error("invalid account inventory");
+    return valid;
+  });
 }
-__name(parseRead, "parseRead");
-async function query(read2, promql, fetcher) {
-  const res = await fetcher(
-    `${read2.url}/api/v1/query?query=${encodeURIComponent(promql)}`,
-    {
-      headers: {
-        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
-        accept: "application/json"
-      },
-      signal: AbortSignal.timeout(3e3)
-    }
-  );
-  if (!res.ok) throw new Error(`grafana ${res.status}`);
-  const body8 = await res.json();
-  const out = /* @__PURE__ */ new Map();
-  for (const r of body8.data?.result ?? []) {
-    const box5 = r.metric?.box;
-    const value = Number(r.value?.[1]);
-    if (box5 && Number.isFinite(value)) out.set(box5, value);
-  }
-  return out;
+__name(parseClaws, "parseClaws");
+function clawsFor(email, records, on = []) {
+  const address = email.trim().toLowerCase();
+  const at2 = address.lastIndexOf("@");
+  if (at2 < 1) return [];
+  const domain = address.slice(at2 + 1);
+  return records.filter(
+    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
+  ).concat(on).map((c) => ({
+    name: c.name,
+    label: c.label || c.name,
+    url: `https://${c.hostname}/`,
+    ...c.account ? { account: c.account } : {},
+    status: c.status,
+    version: c.version
+  })).sort((a, b2) => a.label.localeCompare(b2.label));
 }
-__name(query, "query");
-async function gatewayCheck(env, box5, fetcher = fetch) {
-  const read2 = parseRead(env.BOX_STATUS_READ);
-  if (!read2 || !/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(box5)) return null;
-  try {
-    const metric = `probe_success{collector="alloy-status",box="${box5}",host="prod-gw-${box5}-01"}`;
-    const result = await query(
-      read2,
-      `timestamp(${metric}) and (${metric} == 1)`,
-      fetcher
-    );
-    return result.get(box5) ?? null;
-  } catch {
-    return null;
-  }
-}
-__name(gatewayCheck, "gatewayCheck");
-async function history(read2, end, fetcher) {
-  const start2 = end - (CHECKS - 1) * STEP;
-  const res = await fetcher(
-    `${read2.url}/api/v1/query_range?query=${encodeURIComponent(RANGE)}&start=${start2}&end=${end}&step=${STEP}`,
-    {
-      headers: {
-        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
-        accept: "application/json"
-      },
-      signal: AbortSignal.timeout(3e3)
-    }
-  );
-  if (!res.ok) throw new Error(`grafana ${res.status}`);
-  const body8 = await res.json();
-  const out = /* @__PURE__ */ new Map();
-  for (const r of body8.data?.result ?? []) {
-    const box5 = r.metric?.box;
-    if (!box5) continue;
-    const points2 = /* @__PURE__ */ new Map();
-    for (const [at2, v] of r.values ?? []) {
-      const value = Number(v);
-      if (Number.isFinite(value)) points2.set(Math.round(at2), value);
-    }
-    out.set(box5, points2);
+__name(clawsFor, "clawsFor");
+
+// worker/db.ts
+var ACCOUNT = /^[a-z0-9]{6}$/;
+var BOX = /^[a-z0-9]{6}$/;
+function toPostgres(sql) {
+  let out = "";
+  let next = 0;
+  let numbered = null;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if (c === "'" || c === '"') {
+      const end = sql.indexOf(c, i + 1);
+      if (end < 0) throw new Error("unclosed quote in SQL");
+      out += sql.slice(i, end + 1);
+      i = end;
+    } else if (c === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      if (end < 0) throw new Error("unclosed comment in SQL");
+      out += sql.slice(i, end + 2);
+      i = end + 1;
+    } else if (c === "-" && sql[i + 1] === "-") {
+      const end = sql.indexOf("\n", i);
+      const stop = end < 0 ? sql.length : end;
+      out += sql.slice(i, stop);
+      i = stop - 1;
+    } else if (c === "?") {
+      const digits = /^\d+/.exec(sql.slice(i + 1))?.[0];
+      const isNumbered = digits !== void 0;
+      if (numbered !== null && numbered !== isNumbered)
+        throw new Error('SQL mixes "?" and "?N" placeholders');
+      numbered = isNumbered;
+      out += `$${isNumbered ? digits : ++next}`;
+      if (digits) i += digits.length;
+    } else out += c;
   }
   return out;
 }
-__name(history, "history");
-function checksOf(points2, end) {
-  const checks = [];
-  if (!points2) return checks;
-  for (let i = CHECKS - 1; i >= 0; i--) {
-    const at2 = end - i * STEP;
-    const v = points2.get(at2);
-    if (v === void 0 && checks.length === 0) continue;
-    checks.push({
-      at: new Date(at2 * 1e3).toISOString(),
-      state: v === void 0 ? "unknown" : v === 1 ? "ok" : "down"
+__name(toPostgres, "toPostgres");
+var ROLE = { app: "console_app", system: "console_system" };
+async function enter(query2, scope4) {
+  await query2(
+    `SELECT set_config('role', $1, true), set_config('search_path', 'console, pg_temp', true),
+            set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
+    scope4.role === "app" ? [ROLE.app, scope4.account, scope4.boxes.join(",")] : [ROLE.system, "", ""]
+  );
+}
+__name(enter, "enter");
+var PgStatement = class _PgStatement {
+  constructor(db, sql, params = []) {
+    this.db = db;
+    this.sql = sql;
+    this.params = params;
+  }
+  db;
+  sql;
+  params;
+  static {
+    __name(this, "PgStatement");
+  }
+  bind(...values2) {
+    return new _PgStatement(this.db, this.sql, values2);
+  }
+  async first(column) {
+    const [row] = (await this.all()).results;
+    if (!row) return null;
+    return column === void 0 ? row : row[column] ?? null;
+  }
+  async all() {
+    const [result] = await this.db.batch([this]);
+    return result;
+  }
+  async run() {
+    const { success, meta } = await this.all();
+    return { success, meta };
+  }
+};
+var PgDatabase = class {
+  constructor(pool, scope4) {
+    this.pool = pool;
+    this.scope = scope4;
+  }
+  pool;
+  scope;
+  static {
+    __name(this, "PgDatabase");
+  }
+  prepare(sql) {
+    return new PgStatement(this, toPostgres(sql));
+  }
+  batch(statements) {
+    for (const s of statements)
+      if (!(s instanceof PgStatement) || s.db !== this)
+        throw new Error("batch takes statements from this database only");
+    return this.pool.transaction(async (query2) => {
+      await enter(query2, this.scope);
+      const results = [];
+      for (const s of statements) {
+        const { rows: rows2, count } = await query2(s.sql, s.params.map(param));
+        results.push({ success: true, meta: { changes: count }, results: rows2 });
+      }
+      return results;
     });
   }
-  return checks;
-}
-__name(checksOf, "checksOf");
-async function boxStatuses(env, boxes, fetcher = fetch, nowMs = Date.now()) {
-  const out = /* @__PURE__ */ new Map();
-  const read2 = parseRead(env.BOX_STATUS_READ);
-  if (!read2 || boxes.length === 0) return out;
-  const end = Math.floor(nowMs / 1e3 / STEP) * STEP;
-  try {
-    const [now, past] = await Promise.all([
-      query(read2, NOW, fetcher),
-      history(read2, end, fetcher)
-    ]);
-    for (const box5 of boxes) {
-      const checks = checksOf(past.get(box5), end);
-      if (now.get(box5) === 1) out.set(box5, { status: "online", checks });
-      else if (now.get(box5) === 0) out.set(box5, { status: "offline", checks });
-    }
-  } catch {
-    return /* @__PURE__ */ new Map();
-  }
-  return out;
-}
-__name(boxStatuses, "boxStatuses");
-
-// worker/routes/context.ts
-var headers = {
-  "content-type": "application/json; charset=utf-8",
-  "cache-control": "no-store",
-  "x-content-type-options": "nosniff"
 };
-function json(body8, status2 = 200) {
-  return new Response(JSON.stringify(body8), { status: status2, headers });
+function param(value) {
+  if (value === void 0) throw new Error("SQL parameter is undefined");
+  return value;
 }
-__name(json, "json");
-
-// worker/cancel-feedback.ts
-var CANCEL_REASONS = [
-  ["too_expensive", "It costs too much"],
-  ["missing_features", "It does not have a feature I need"],
-  ["switched_service", "I found an alternative"],
-  ["unused", "I do not use it enough"],
-  ["too_complex", "It is difficult to use"],
-  ["customer_service", "Customer service was less than expected"],
-  ["low_quality", "Quality was less than expected"],
-  ["other", "Other reason"]
-];
-var KNOWN = new Set(CANCEL_REASONS.map(([value]) => value));
-var COMMENT_MAX = 5e3;
-function cancellationDetails(feedback, comment) {
-  const details = {};
-  if (typeof feedback === "string" && KNOWN.has(feedback))
-    details.feedback = feedback;
-  if (typeof comment === "string" && comment.trim())
-    details.comment = comment.trim().slice(0, COMMENT_MAX);
-  return details;
+__name(param, "param");
+function pgDatabase(pool, scope4) {
+  if (scope4.role === "app") {
+    if (!ACCOUNT.test(scope4.account)) throw new Error("bad account id");
+    for (const box5 of scope4.boxes)
+      if (!BOX.test(box5)) throw new Error("bad box id");
+  }
+  return new PgDatabase(pool, scope4);
 }
-__name(cancellationDetails, "cancellationDetails");
-function cancelWrite(db, event2, orderId) {
-  if (event2.type !== "customer.subscription.updated" && event2.type !== "customer.subscription.deleted")
-    return null;
-  const sub = event2.data.object;
-  const ended = event2.type === "customer.subscription.deleted";
-  if (!ended && !sub.cancel_at && !sub.cancel_at_period_end && !sub.canceled_at)
-    return null;
-  const asked = cancellationDetails(
-    sub.cancellation_details?.feedback,
-    sub.cancellation_details?.comment
-  );
-  const requested = (sub.canceled_at ?? event2.created) * 1e3;
-  return db.prepare(
-    `INSERT INTO cancel_feedback(subscription_id, order_id, account_id, feedback, comment, reason, requested_at, ended_at, event_id)
-       VALUES (?, ?, (SELECT account_id FROM checkout_orders WHERE id = ?), ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(subscription_id) DO UPDATE SET
-         feedback = COALESCE(excluded.feedback, cancel_feedback.feedback),
-         comment = COALESCE(excluded.comment, cancel_feedback.comment),
-         reason = COALESCE(excluded.reason, cancel_feedback.reason),
-         account_id = COALESCE(cancel_feedback.account_id, excluded.account_id),
-         ended_at = COALESCE(cancel_feedback.ended_at, excluded.ended_at),
-         event_id = excluded.event_id`
-  ).bind(
-    sub.id,
-    orderId,
-    orderId,
-    asked.feedback ?? null,
-    asked.comment ?? null,
-    sub.cancellation_details?.reason ?? null,
-    requested,
-    ended ? (sub.ended_at ?? event2.created) * 1e3 : null,
-    event2.id
-  );
+__name(pgDatabase, "pgDatabase");
+var WritesPaused = class extends Error {
+  static {
+    __name(this, "WritesPaused");
+  }
+  constructor() {
+    super("Saving is paused for a few minutes.");
+  }
+};
+function readsOnly(sql) {
+  const text6 = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ").trim();
+  if (/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(text6)) return true;
+  return /^WITH\b/i.test(text6) && !/\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT|MERGE)\b/i.test(text6);
 }
-__name(cancelWrite, "cancelWrite");
-var handleCancelFeedback = /* @__PURE__ */ __name(async (request, ctx) => {
-  if (ctx.url.pathname !== "/api/staff/cancel-feedback") return null;
-  if (!ctx.dir || !ctx.staffAccount || !ctx.data)
-    return json({ error: "not found" }, 404);
-  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
-  if (request.method !== "GET")
-    return json({ error: "method not allowed" }, 405);
-  const counts = await ctx.data.system().prepare(
-    "SELECT feedback, count(*) AS count FROM cancel_feedback GROUP BY feedback"
-  ).all();
-  const by = new Map(counts.results.map((r) => [r.feedback, r.count]));
-  const recent = await ctx.data.system().prepare(
-    "SELECT account_id, feedback, comment, reason, requested_at, ended_at FROM cancel_feedback ORDER BY requested_at DESC LIMIT 50"
-  ).all();
-  return json({
-    reasons: [
-      ...CANCEL_REASONS.map(([feedback, label]) => ({
-        feedback,
-        label,
-        count: by.get(feedback) ?? 0
-      })),
-      { feedback: null, label: "No answer", count: by.get(null) ?? 0 }
-    ],
-    recent: recent.results
-  });
-}, "handleCancelFeedback");
-
-// worker/support-desk.ts
-var SUPPORT_DESK_PAGE = "/desk-panel";
-function deskOrigin(env) {
-  const value = env.CHATWOOT_URL ?? "";
-  return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value) ? value : null;
-}
-__name(deskOrigin, "deskOrigin");
-function configuredDeskOrigin(env) {
-  return deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env);
-}
-__name(configuredDeskOrigin, "configuredDeskOrigin");
-function deskSignInLink(head) {
-  return new Response(
-    head ? null : `<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Arc Forge staff ticket tools</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 1rem; font: 1rem/1.5 system-ui, sans-serif; }
-</style>
-<main>
-  <p>To generate a support code, copy this conversation's link and paste it in Staff \u2192 Tickets.</p>
-  <a href="/staff/tickets" target="_blank" rel="noopener noreferrer">Open staff ticket tools in a new tab</a>
-</main>
-</html>`,
-    { headers: { "content-type": "text/html; charset=utf-8" } }
-  );
-}
-__name(deskSignInLink, "deskSignInLink");
-async function supportChat(env, uid2) {
-  const url = deskOrigin(env);
-  const token = env.CHATWOOT_WEBSITE_TOKEN ?? "";
-  const key2 = env.CHATWOOT_IDENTITY_KEY ?? "";
-  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key2 || !uid2) return null;
+__name(readsOnly, "readsOnly");
+function frozenDb(db) {
   return {
-    url,
-    websiteToken: token,
-    identifier: uid2,
-    identifierHash: await hmac2(key2, uid2)
+    prepare(sql) {
+      if (!readsOnly(sql)) throw new WritesPaused();
+      return db.prepare(sql);
+    },
+    batch: /* @__PURE__ */ __name((statements) => db.batch(statements), "batch")
   };
 }
-__name(supportChat, "supportChat");
-async function hmac2(key2, text6) {
-  const enc3 = new TextEncoder();
-  const k = await crypto.subtle.importKey(
-    "raw",
-    enc3.encode(key2),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
+__name(frozenDb, "frozenDb");
+function frozenData(data) {
+  return {
+    system: /* @__PURE__ */ __name(() => frozenDb(data.system()), "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => frozenDb(await data.forAccount(account2)), "forAccount")
+  };
+}
+__name(frozenData, "frozenData");
+function d1Data(db) {
+  const shaped = db;
+  return {
+    system: /* @__PURE__ */ __name(() => shaped, "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => {
+      if (!ACCOUNT.test(account2)) throw new Error("bad account id");
+      return shaped;
+    }, "forAccount")
+  };
+}
+__name(d1Data, "d1Data");
+function pgData(pools, boxesOf2) {
+  const system = pgDatabase(pools.system, { role: "system" });
+  return {
+    system: /* @__PURE__ */ __name(() => system, "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => pgDatabase(pools.app, {
+      role: "app",
+      account: account2,
+      boxes: (await boxesOf2(account2)).filter((b2) => BOX.test(b2))
+    }), "forAccount")
+  };
+}
+__name(pgData, "pgData");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/polyfills.js
+import { EventEmitter } from "node:events";
+import { Buffer as Buffer2 } from "node:buffer";
+var Crypto = globalThis.crypto;
+var ids = 1;
+var tasks = /* @__PURE__ */ new Set();
+var v4Seg = "(?:[0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])";
+var v4Str = `(${v4Seg}[.]){3}${v4Seg}`;
+var IPv4Reg = new RegExp(`^${v4Str}$`);
+var v6Seg = "(?:[0-9a-fA-F]{1,4})";
+var IPv6Reg = new RegExp(
+  `^((?:${v6Seg}:){7}(?:${v6Seg}|:)|(?:${v6Seg}:){6}(?:${v4Str}|:${v6Seg}|:)|(?:${v6Seg}:){5}(?::${v4Str}|(:${v6Seg}){1,2}|:)|(?:${v6Seg}:){4}(?:(:${v6Seg}){0,1}:${v4Str}|(:${v6Seg}){1,3}|:)|(?:${v6Seg}:){3}(?:(:${v6Seg}){0,2}:${v4Str}|(:${v6Seg}){1,4}|:)|(?:${v6Seg}:){2}(?:(:${v6Seg}){0,3}:${v4Str}|(:${v6Seg}){1,5}|:)|(?:${v6Seg}:){1}(?:(:${v6Seg}){0,4}:${v4Str}|(:${v6Seg}){1,6}|:)|(?::((?::${v6Seg}){0,5}:${v4Str}|(?::${v6Seg}){1,7}|:)))(%[0-9a-zA-Z-.:]{1,})?$`
+);
+var textEncoder = new TextEncoder();
+var crypto2 = {
+  randomBytes: /* @__PURE__ */ __name((l) => Crypto.getRandomValues(Buffer2.alloc(l)), "randomBytes"),
+  pbkdf2Sync: /* @__PURE__ */ __name(async (password, salt, iterations, keylen) => Crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt,
+      iterations
+    },
+    await Crypto.subtle.importKey(
+      "raw",
+      textEncoder.encode(password),
+      "PBKDF2",
+      false,
+      ["deriveBits"]
+    ),
+    keylen * 8,
+    ["deriveBits"]
+  ), "pbkdf2Sync"),
+  createHash: /* @__PURE__ */ __name((type) => ({
+    update: /* @__PURE__ */ __name((x) => ({
+      digest: /* @__PURE__ */ __name((encoding) => {
+        if (!(x instanceof Uint8Array)) {
+          x = textEncoder.encode(x);
+        }
+        let prom;
+        if (type === "sha256") {
+          prom = Crypto.subtle.digest("SHA-256", x);
+        } else if (type === "md5") {
+          prom = Crypto.subtle.digest("md5", x);
+        } else {
+          throw Error("createHash only supports sha256 or md5 in this environment, not ${type}.");
+        }
+        if (encoding === "hex") {
+          return prom.then((arrayBuf) => Buffer2.from(arrayBuf).toString("hex"));
+        } else if (encoding) {
+          throw Error(`createHash only supports hex encoding or unencoded in this environment, not ${encoding}`);
+        } else {
+          return prom;
+        }
+      }, "digest")
+    }), "update")
+  }), "createHash"),
+  createHmac: /* @__PURE__ */ __name((type, key2) => ({
+    update: /* @__PURE__ */ __name((x) => ({
+      digest: /* @__PURE__ */ __name(async () => Buffer2.from(
+        await Crypto.subtle.sign(
+          "HMAC",
+          await Crypto.subtle.importKey("raw", key2, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+          textEncoder.encode(x)
+        )
+      ), "digest")
+    }), "update")
+  }), "createHmac")
+};
+var performance = globalThis.performance;
+var process = {
+  env: {}
+};
+var os = {
+  userInfo() {
+    return { username: "postgres" };
+  }
+};
+var fs = {
+  readFile() {
+    throw new Error("Reading files not supported on CloudFlare");
+  }
+};
+var net = {
+  isIP: /* @__PURE__ */ __name((x) => IPv4Reg.test(x) ? 4 : IPv6Reg.test(x) ? 6 : 0, "isIP"),
+  Socket
+};
+var tls = {
+  connect({ socket: tcp, servername }) {
+    tcp.writer.releaseLock();
+    tcp.reader.releaseLock();
+    tcp.readyState = "upgrading";
+    tcp.raw = tcp.raw.startTls({ servername });
+    tcp.raw.closed.then(
+      () => tcp.emit("close"),
+      (e) => tcp.emit("error", e)
+    );
+    tcp.writer = tcp.raw.writable.getWriter();
+    tcp.reader = tcp.raw.readable.getReader();
+    tcp.writer.ready.then(() => {
+      tcp.read();
+      tcp.readyState = "upgrade";
+    });
+    return tcp;
+  }
+};
+function Socket() {
+  const tcp = Object.assign(new EventEmitter(), {
+    readyState: "open",
+    raw: null,
+    writer: null,
+    reader: null,
+    connect,
+    write: write2,
+    end,
+    destroy,
+    read: read2
+  });
+  return tcp;
+  async function connect(port, host) {
+    try {
+      tcp.readyState = "opening";
+      const { connect: connect2 } = await import("cloudflare:sockets");
+      tcp.raw = connect2(host + ":" + port, tcp.ssl ? { secureTransport: "starttls" } : {});
+      tcp.raw.closed.then(
+        () => {
+          tcp.readyState !== "upgrade" ? close() : (tcp.readyState = "open", tcp.emit("secureConnect"));
+        },
+        (e) => tcp.emit("error", e)
+      );
+      tcp.writer = tcp.raw.writable.getWriter();
+      tcp.reader = tcp.raw.readable.getReader();
+      tcp.ssl ? readFirst() : read2();
+      tcp.writer.ready.then(() => {
+        tcp.readyState = "open";
+        tcp.emit("connect");
+      });
+    } catch (err) {
+      error(err);
+    }
+  }
+  __name(connect, "connect");
+  function close() {
+    if (tcp.readyState === "closed")
+      return;
+    tcp.readyState = "closed";
+    tcp.emit("close");
+  }
+  __name(close, "close");
+  function write2(data, cb) {
+    tcp.writer.write(data).then(cb, error);
+    return true;
+  }
+  __name(write2, "write");
+  function end(data) {
+    return data ? tcp.write(data, () => tcp.raw.close()) : tcp.raw.close();
+  }
+  __name(end, "end");
+  function destroy() {
+    tcp.destroyed = true;
+    tcp.end();
+  }
+  __name(destroy, "destroy");
+  async function read2() {
+    try {
+      let done2, value;
+      while ({ done: done2, value } = await tcp.reader.read(), !done2)
+        tcp.emit("data", Buffer2.from(value));
+    } catch (err) {
+      error(err);
+    }
+  }
+  __name(read2, "read");
+  async function readFirst() {
+    const { value } = await tcp.reader.read();
+    tcp.emit("data", Buffer2.from(value));
+  }
+  __name(readFirst, "readFirst");
+  function error(err) {
+    tcp.emit("error", err);
+    tcp.emit("close");
+  }
+  __name(error, "error");
+}
+__name(Socket, "Socket");
+function setImmediate(fn) {
+  const id4 = ids++;
+  tasks.add(id4);
+  queueMicrotask(() => {
+    if (tasks.has(id4)) {
+      fn();
+      tasks.delete(id4);
+    }
+  });
+  return id4;
+}
+__name(setImmediate, "setImmediate");
+function clearImmediate(id4) {
+  tasks.delete(id4);
+}
+__name(clearImmediate, "clearImmediate");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
+import { Buffer as Buffer3 } from "node:buffer";
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/query.js
+var originCache = /* @__PURE__ */ new Map();
+var originStackCache = /* @__PURE__ */ new Map();
+var originError = /* @__PURE__ */ Symbol("OriginError");
+var CLOSE = {};
+var Query = class extends Promise {
+  static {
+    __name(this, "Query");
+  }
+  constructor(strings, args, handler, canceller, options = {}) {
+    let resolve2, reject3;
+    super((a, b2) => {
+      resolve2 = a;
+      reject3 = b2;
+    });
+    this.tagged = Array.isArray(strings.raw);
+    this.strings = strings;
+    this.args = args;
+    this.handler = handler;
+    this.canceller = canceller;
+    this.options = options;
+    this.state = null;
+    this.statement = null;
+    this.resolve = (x) => (this.active = false, resolve2(x));
+    this.reject = (x) => (this.active = false, reject3(x));
+    this.active = false;
+    this.cancelled = null;
+    this.executed = false;
+    this.signature = "";
+    this[originError] = this.handler.debug ? new Error() : this.tagged && cachedError(this.strings);
+  }
+  get origin() {
+    return (this.handler.debug ? this[originError].stack : this.tagged && originStackCache.has(this.strings) ? originStackCache.get(this.strings) : originStackCache.set(this.strings, this[originError].stack).get(this.strings)) || "";
+  }
+  static get [Symbol.species]() {
+    return Promise;
+  }
+  cancel() {
+    return this.canceller && (this.canceller(this), this.canceller = null);
+  }
+  simple() {
+    this.options.simple = true;
+    this.options.prepare = false;
+    return this;
+  }
+  async readable() {
+    this.simple();
+    this.streaming = true;
+    return this;
+  }
+  async writable() {
+    this.simple();
+    this.streaming = true;
+    return this;
+  }
+  cursor(rows2 = 1, fn) {
+    this.options.simple = false;
+    if (typeof rows2 === "function") {
+      fn = rows2;
+      rows2 = 1;
+    }
+    this.cursorRows = rows2;
+    if (typeof fn === "function")
+      return this.cursorFn = fn, this;
+    let prev;
+    return {
+      [Symbol.asyncIterator]: () => ({
+        next: /* @__PURE__ */ __name(() => {
+          if (this.executed && !this.active)
+            return { done: true };
+          prev && prev();
+          const promise = new Promise((resolve2, reject3) => {
+            this.cursorFn = (value) => {
+              resolve2({ value, done: false });
+              return new Promise((r) => prev = r);
+            };
+            this.resolve = () => (this.active = false, resolve2({ done: true }));
+            this.reject = (x) => (this.active = false, reject3(x));
+          });
+          this.execute();
+          return promise;
+        }, "next"),
+        return() {
+          prev && prev(CLOSE);
+          return { done: true };
+        }
+      })
+    };
+  }
+  describe() {
+    this.options.simple = false;
+    this.onlyDescribe = this.options.prepare = true;
+    return this;
+  }
+  stream() {
+    throw new Error(".stream has been renamed to .forEach");
+  }
+  forEach(fn) {
+    this.forEachFn = fn;
+    this.handle();
+    return this;
+  }
+  raw() {
+    this.isRaw = true;
+    return this;
+  }
+  values() {
+    this.isRaw = "values";
+    return this;
+  }
+  async handle() {
+    !this.executed && (this.executed = true) && await 1 && this.handler(this);
+  }
+  execute() {
+    this.handle();
+    return this;
+  }
+  then() {
+    this.handle();
+    return super.then.apply(this, arguments);
+  }
+  catch() {
+    this.handle();
+    return super.catch.apply(this, arguments);
+  }
+  finally() {
+    this.handle();
+    return super.finally.apply(this, arguments);
+  }
+};
+function cachedError(xs) {
+  if (originCache.has(xs))
+    return originCache.get(xs);
+  const x = Error.stackTraceLimit;
+  Error.stackTraceLimit = 4;
+  originCache.set(xs, new Error());
+  Error.stackTraceLimit = x;
+  return originCache.get(xs);
+}
+__name(cachedError, "cachedError");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/errors.js
+var PostgresError = class extends Error {
+  static {
+    __name(this, "PostgresError");
+  }
+  constructor(x) {
+    super(x.message);
+    this.name = this.constructor.name;
+    Object.assign(this, x);
+  }
+};
+var Errors = {
+  connection: connection2,
+  postgres,
+  generic,
+  notSupported
+};
+function connection2(x, options, socket) {
+  const { host, port } = socket || options;
+  const error = Object.assign(
+    new Error("write " + x + " " + (options.path || host + ":" + port)),
+    {
+      code: x,
+      errno: x,
+      address: options.path || host
+    },
+    options.path ? {} : { port }
   );
-  const sig2 = await crypto.subtle.sign("HMAC", k, enc3.encode(text6));
-  return [...new Uint8Array(sig2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+  Error.captureStackTrace(error, connection2);
+  return error;
+}
+__name(connection2, "connection");
+function postgres(x) {
+  const error = new PostgresError(x);
+  Error.captureStackTrace(error, postgres);
+  return error;
+}
+__name(postgres, "postgres");
+function generic(code, message2) {
+  const error = Object.assign(new Error(code + ": " + message2), { code });
+  Error.captureStackTrace(error, generic);
+  return error;
+}
+__name(generic, "generic");
+function notSupported(x) {
+  const error = Object.assign(
+    new Error(x + " (B) is not supported"),
+    {
+      code: "MESSAGE_NOT_SUPPORTED",
+      name: x
+    }
+  );
+  Error.captureStackTrace(error, notSupported);
+  return error;
+}
+__name(notSupported, "notSupported");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
+var types = {
+  string: {
+    to: 25,
+    from: null,
+    // defaults to string
+    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize")
+  },
+  number: {
+    to: 0,
+    from: [21, 23, 26, 700, 701],
+    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize"),
+    parse: /* @__PURE__ */ __name((x) => +x, "parse")
+  },
+  json: {
+    to: 114,
+    from: [114, 3802],
+    serialize: /* @__PURE__ */ __name((x) => JSON.stringify(x), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => JSON.parse(x), "parse")
+  },
+  boolean: {
+    to: 16,
+    from: 16,
+    serialize: /* @__PURE__ */ __name((x) => x === true ? "t" : "f", "serialize"),
+    parse: /* @__PURE__ */ __name((x) => x === "t", "parse")
+  },
+  date: {
+    to: 1184,
+    from: [1082, 1114, 1184],
+    serialize: /* @__PURE__ */ __name((x) => (x instanceof Date ? x : new Date(x)).toISOString(), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => new Date(x), "parse")
+  },
+  bytea: {
+    to: 17,
+    from: 17,
+    serialize: /* @__PURE__ */ __name((x) => "\\x" + Buffer3.from(x).toString("hex"), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => Buffer3.from(x.slice(2), "hex"), "parse")
+  }
+};
+var NotTagged = class {
+  static {
+    __name(this, "NotTagged");
+  }
+  then() {
+    notTagged();
+  }
+  catch() {
+    notTagged();
+  }
+  finally() {
+    notTagged();
+  }
+};
+var Identifier = class extends NotTagged {
+  static {
+    __name(this, "Identifier");
+  }
+  constructor(value) {
+    super();
+    this.value = escapeIdentifier(value);
+  }
+};
+var Parameter = class extends NotTagged {
+  static {
+    __name(this, "Parameter");
+  }
+  constructor(value, type, array) {
+    super();
+    this.value = value;
+    this.type = type;
+    this.array = array;
+  }
+};
+var Builder = class extends NotTagged {
+  static {
+    __name(this, "Builder");
+  }
+  constructor(first, rest) {
+    super();
+    this.first = first;
+    this.rest = rest;
+  }
+  build(before, parameters, types2, options) {
+    const keyword = builders.map(([x, fn]) => ({ fn, i: before.search(x) })).sort((a, b2) => a.i - b2.i).pop();
+    return keyword.i === -1 ? escapeIdentifiers(this.first, options) : keyword.fn(this.first, this.rest, parameters, types2, options);
+  }
+};
+function handleValue(x, parameters, types2, options) {
+  let value = x instanceof Parameter ? x.value : x;
+  if (value === void 0) {
+    x instanceof Parameter ? x.value = options.transform.undefined : value = x = options.transform.undefined;
+    if (value === void 0)
+      throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
+  }
+  return "$" + types2.push(
+    x instanceof Parameter ? (parameters.push(x.value), x.array ? x.array[x.type || inferType(x.value)] || x.type || firstIsString(x.value) : x.type) : (parameters.push(x), inferType(x))
+  );
+}
+__name(handleValue, "handleValue");
+var defaultHandlers = typeHandlers(types);
+function stringify(q, string, value, parameters, types2, options) {
+  for (let i = 1; i < q.strings.length; i++) {
+    string += stringifyValue(string, value, parameters, types2, options) + q.strings[i];
+    value = q.args[i];
+  }
+  return string;
+}
+__name(stringify, "stringify");
+function stringifyValue(string, value, parameters, types2, o) {
+  return value instanceof Builder ? value.build(string, parameters, types2, o) : value instanceof Query ? fragment(value, parameters, types2, o) : value instanceof Identifier ? value.value : value && value[0] instanceof Query ? value.reduce((acc, x) => acc + " " + fragment(x, parameters, types2, o), "") : handleValue(value, parameters, types2, o);
+}
+__name(stringifyValue, "stringifyValue");
+function fragment(q, parameters, types2, options) {
+  q.fragment = true;
+  return stringify(q, q.strings[0], q.args[0], parameters, types2, options);
+}
+__name(fragment, "fragment");
+function valuesBuilder(first, parameters, types2, columns, options) {
+  return first.map(
+    (row) => "(" + columns.map(
+      (column) => stringifyValue("values", row[column], parameters, types2, options)
+    ).join(",") + ")"
+  ).join(",");
+}
+__name(valuesBuilder, "valuesBuilder");
+function values(first, rest, parameters, types2, options) {
+  const multi = Array.isArray(first[0]);
+  const columns = rest.length ? rest.flat() : Object.keys(multi ? first[0] : first);
+  return valuesBuilder(multi ? first : [first], parameters, types2, columns, options);
+}
+__name(values, "values");
+function select(first, rest, parameters, types2, options) {
+  typeof first === "string" && (first = [first].concat(rest));
+  if (Array.isArray(first))
+    return escapeIdentifiers(first, options);
+  let value;
+  const columns = rest.length ? rest.flat() : Object.keys(first);
+  return columns.map((x) => {
+    value = first[x];
+    return (value instanceof Query ? fragment(value, parameters, types2, options) : value instanceof Identifier ? value.value : handleValue(value, parameters, types2, options)) + " as " + escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x);
+  }).join(",");
+}
+__name(select, "select");
+var builders = Object.entries({
+  values,
+  in: /* @__PURE__ */ __name((...xs) => {
+    const x = values(...xs);
+    return x === "()" ? "(null)" : x;
+  }, "in"),
+  select,
+  as: select,
+  returning: select,
+  "\\(": select,
+  update(first, rest, parameters, types2, options) {
+    return (rest.length ? rest.flat() : Object.keys(first)).map(
+      (x) => escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x) + "=" + stringifyValue("values", first[x], parameters, types2, options)
+    );
+  },
+  insert(first, rest, parameters, types2, options) {
+    const columns = rest.length ? rest.flat() : Object.keys(Array.isArray(first) ? first[0] : first);
+    return "(" + escapeIdentifiers(columns, options) + ")values" + valuesBuilder(Array.isArray(first) ? first : [first], parameters, types2, columns, options);
+  }
+}).map(([x, fn]) => [new RegExp("((?:^|[\\s(])" + x + "(?:$|[\\s(]))(?![\\s\\S]*\\1)", "i"), fn]);
+function notTagged() {
+  throw Errors.generic("NOT_TAGGED_CALL", "Query not called as a tagged template literal");
+}
+__name(notTagged, "notTagged");
+var serializers = defaultHandlers.serializers;
+var parsers = defaultHandlers.parsers;
+function firstIsString(x) {
+  if (Array.isArray(x))
+    return firstIsString(x[0]);
+  return typeof x === "string" ? 1009 : 0;
+}
+__name(firstIsString, "firstIsString");
+var mergeUserTypes = /* @__PURE__ */ __name(function(types2) {
+  const user = typeHandlers(types2 || {});
+  return {
+    serializers: Object.assign({}, serializers, user.serializers),
+    parsers: Object.assign({}, parsers, user.parsers)
+  };
+}, "mergeUserTypes");
+function typeHandlers(types2) {
+  return Object.keys(types2).reduce((acc, k) => {
+    types2[k].from && [].concat(types2[k].from).forEach((x) => acc.parsers[x] = types2[k].parse);
+    if (types2[k].serialize) {
+      acc.serializers[types2[k].to] = types2[k].serialize;
+      types2[k].from && [].concat(types2[k].from).forEach((x) => acc.serializers[x] = types2[k].serialize);
+    }
+    return acc;
+  }, { parsers: {}, serializers: {} });
+}
+__name(typeHandlers, "typeHandlers");
+function escapeIdentifiers(xs, { transform: { column } }) {
+  return xs.map((x) => escapeIdentifier(column.to ? column.to(x) : x)).join(",");
+}
+__name(escapeIdentifiers, "escapeIdentifiers");
+var escapeIdentifier = /* @__PURE__ */ __name(function escape(str) {
+  return '"' + str.replace(/"/g, '""').replace(/\./g, '"."') + '"';
+}, "escape");
+var inferType = /* @__PURE__ */ __name(function inferType2(x) {
+  return x instanceof Parameter ? x.type : x instanceof Date ? 1184 : x instanceof Uint8Array ? 17 : x === true || x === false ? 16 : typeof x === "bigint" ? 20 : Array.isArray(x) ? inferType2(x[0]) : 0;
+}, "inferType");
+var escapeBackslash = /\\/g;
+var escapeQuote = /"/g;
+function arrayEscape(x) {
+  return x.replace(escapeBackslash, "\\\\").replace(escapeQuote, '\\"');
+}
+__name(arrayEscape, "arrayEscape");
+var arraySerializer = /* @__PURE__ */ __name(function arraySerializer2(xs, serializer, options, typarray) {
+  if (Array.isArray(xs) === false)
+    return xs;
+  if (!xs.length)
+    return "{}";
+  const first = xs[0];
+  const delimiter = typarray === 1020 ? ";" : ",";
+  if (Array.isArray(first) && !first.type)
+    return "{" + xs.map((x) => arraySerializer2(x, serializer, options, typarray)).join(delimiter) + "}";
+  return "{" + xs.map((x) => {
+    if (x === void 0) {
+      x = options.transform.undefined;
+      if (x === void 0)
+        throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
+    }
+    return x === null ? "null" : '"' + arrayEscape(serializer ? serializer(x.type ? x.value : x) : "" + x) + '"';
+  }).join(delimiter) + "}";
+}, "arraySerializer");
+var arrayParserState = {
+  i: 0,
+  char: null,
+  str: "",
+  quoted: false,
+  last: 0
+};
+var arrayParser = /* @__PURE__ */ __name(function arrayParser2(x, parser, typarray) {
+  arrayParserState.i = arrayParserState.last = 0;
+  return arrayParserLoop(arrayParserState, x, parser, typarray);
+}, "arrayParser");
+function arrayParserLoop(s, x, parser, typarray) {
+  const xs = [];
+  const delimiter = typarray === 1020 ? ";" : ",";
+  for (; s.i < x.length; s.i++) {
+    s.char = x[s.i];
+    if (s.quoted) {
+      if (s.char === "\\") {
+        s.str += x[++s.i];
+      } else if (s.char === '"') {
+        xs.push(parser ? parser(s.str) : s.str);
+        s.str = "";
+        s.quoted = x[s.i + 1] === '"';
+        s.last = s.i + 2;
+      } else {
+        s.str += s.char;
+      }
+    } else if (s.char === '"') {
+      s.quoted = true;
+    } else if (s.char === "{") {
+      s.last = ++s.i;
+      xs.push(arrayParserLoop(s, x, parser, typarray));
+    } else if (s.char === "}") {
+      s.quoted = false;
+      s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
+      s.last = s.i + 1;
+      break;
+    } else if (s.char === delimiter && s.p !== "}" && s.p !== '"') {
+      xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
+      s.last = s.i + 1;
+    }
+    s.p = s.char;
+  }
+  s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i + 1)) : x.slice(s.last, s.i + 1));
+  return xs;
+}
+__name(arrayParserLoop, "arrayParserLoop");
+var toCamel = /* @__PURE__ */ __name((x) => {
+  let str = x[0];
+  for (let i = 1; i < x.length; i++)
+    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
+  return str;
+}, "toCamel");
+var toPascal = /* @__PURE__ */ __name((x) => {
+  let str = x[0].toUpperCase();
+  for (let i = 1; i < x.length; i++)
+    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
+  return str;
+}, "toPascal");
+var toKebab = /* @__PURE__ */ __name((x) => x.replace(/_/g, "-"), "toKebab");
+var fromCamel = /* @__PURE__ */ __name((x) => x.replace(/([A-Z])/g, "_$1").toLowerCase(), "fromCamel");
+var fromPascal = /* @__PURE__ */ __name((x) => (x.slice(0, 1) + x.slice(1).replace(/([A-Z])/g, "_$1")).toLowerCase(), "fromPascal");
+var fromKebab = /* @__PURE__ */ __name((x) => x.replace(/-/g, "_"), "fromKebab");
+function createJsonTransform(fn) {
+  return /* @__PURE__ */ __name(function jsonTransform(x, column) {
+    return typeof x === "object" && x !== null && (column.type === 114 || column.type === 3802) ? Array.isArray(x) ? x.map((x2) => jsonTransform(x2, column)) : Object.entries(x).reduce((acc, [k, v]) => Object.assign(acc, { [fn(k)]: jsonTransform(v, column) }), {}) : x;
+  }, "jsonTransform");
+}
+__name(createJsonTransform, "createJsonTransform");
+toCamel.column = { from: toCamel };
+toCamel.value = { from: createJsonTransform(toCamel) };
+fromCamel.column = { to: fromCamel };
+var camel = { ...toCamel };
+camel.column.to = fromCamel;
+toPascal.column = { from: toPascal };
+toPascal.value = { from: createJsonTransform(toPascal) };
+fromPascal.column = { to: fromPascal };
+var pascal = { ...toPascal };
+pascal.column.to = fromPascal;
+toKebab.column = { from: toKebab };
+toKebab.value = { from: createJsonTransform(toKebab) };
+fromKebab.column = { to: fromKebab };
+var kebab = { ...toKebab };
+kebab.column.to = fromKebab;
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
+import { Buffer as Buffer5 } from "node:buffer";
+import Stream from "node:stream";
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/result.js
+var Result = class extends Array {
+  static {
+    __name(this, "Result");
+  }
+  constructor() {
+    super();
+    Object.defineProperties(this, {
+      count: { value: null, writable: true },
+      state: { value: null, writable: true },
+      command: { value: null, writable: true },
+      columns: { value: null, writable: true },
+      statement: { value: null, writable: true }
+    });
+  }
+  static get [Symbol.species]() {
+    return Array;
+  }
+};
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/queue.js
+var queue_default = Queue;
+function Queue(initial = []) {
+  let xs = initial.slice();
+  let index = 0;
+  return {
+    get length() {
+      return xs.length - index;
+    },
+    remove: /* @__PURE__ */ __name((x) => {
+      const index2 = xs.indexOf(x);
+      return index2 === -1 ? null : (xs.splice(index2, 1), x);
+    }, "remove"),
+    push: /* @__PURE__ */ __name((x) => (xs.push(x), x), "push"),
+    shift: /* @__PURE__ */ __name(() => {
+      const out = xs[index++];
+      if (index === xs.length) {
+        index = 0;
+        xs = [];
+      } else {
+        xs[index - 1] = void 0;
+      }
+      return out;
+    }, "shift")
+  };
+}
+__name(Queue, "Queue");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/bytes.js
+import { Buffer as Buffer4 } from "node:buffer";
+var size = 256;
+var buffer = Buffer4.allocUnsafe(size);
+var messages = "BCcDdEFfHPpQSX".split("").reduce((acc, x) => {
+  const v = x.charCodeAt(0);
+  acc[x] = () => {
+    buffer[0] = v;
+    b.i = 5;
+    return b;
+  };
+  return acc;
+}, {});
+var b = Object.assign(reset, messages, {
+  N: String.fromCharCode(0),
+  i: 0,
+  inc(x) {
+    b.i += x;
+    return b;
+  },
+  str(x) {
+    const length = Buffer4.byteLength(x);
+    fit(length);
+    b.i += buffer.write(x, b.i, length, "utf8");
+    return b;
+  },
+  i16(x) {
+    fit(2);
+    buffer.writeUInt16BE(x, b.i);
+    b.i += 2;
+    return b;
+  },
+  i32(x, i) {
+    if (i || i === 0) {
+      buffer.writeUInt32BE(x, i);
+      return b;
+    }
+    fit(4);
+    buffer.writeUInt32BE(x, b.i);
+    b.i += 4;
+    return b;
+  },
+  z(x) {
+    fit(x);
+    buffer.fill(0, b.i, b.i + x);
+    b.i += x;
+    return b;
+  },
+  raw(x) {
+    buffer = Buffer4.concat([buffer.subarray(0, b.i), x]);
+    b.i = buffer.length;
+    return b;
+  },
+  end(at2 = 1) {
+    buffer.writeUInt32BE(b.i - at2, at2);
+    const out = buffer.subarray(0, b.i);
+    b.i = 0;
+    buffer = Buffer4.allocUnsafe(size);
+    return out;
+  }
+});
+var bytes_default = b;
+function fit(x) {
+  if (buffer.length - b.i < x) {
+    const prev = buffer, length = prev.length;
+    buffer = Buffer4.allocUnsafe(length + (length >> 1) + x);
+    prev.copy(buffer);
+  }
+}
+__name(fit, "fit");
+function reset() {
+  b.i = 0;
+  return b;
+}
+__name(reset, "reset");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
+var connection_default = Connection;
+var uid = 1;
+var Sync = bytes_default().S().end();
+var Flush = bytes_default().H().end();
+var SSLRequest = bytes_default().i32(8).i32(80877103).end(8);
+var ExecuteUnnamed = Buffer5.concat([bytes_default().E().str(bytes_default.N).i32(0).end(), Sync]);
+var DescribeUnnamed = bytes_default().D().str("S").str(bytes_default.N).end();
+var noop = /* @__PURE__ */ __name(() => {
+}, "noop");
+var retryRoutines = /* @__PURE__ */ new Set([
+  "FetchPreparedStatement",
+  "RevalidateCachedQuery",
+  "transformAssignedExpr"
+]);
+var errorFields = {
+  83: "severity_local",
+  // S
+  86: "severity",
+  // V
+  67: "code",
+  // C
+  77: "message",
+  // M
+  68: "detail",
+  // D
+  72: "hint",
+  // H
+  80: "position",
+  // P
+  112: "internal_position",
+  // p
+  113: "internal_query",
+  // q
+  87: "where",
+  // W
+  115: "schema_name",
+  // s
+  116: "table_name",
+  // t
+  99: "column_name",
+  // c
+  100: "data type_name",
+  // d
+  110: "constraint_name",
+  // n
+  70: "file",
+  // F
+  76: "line",
+  // L
+  82: "routine"
+  // R
+};
+function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = noop } = {}) {
+  const {
+    ssl,
+    max,
+    user,
+    host,
+    port,
+    database,
+    parsers: parsers2,
+    transform,
+    onnotice,
+    onnotify,
+    onparameter,
+    max_pipeline,
+    keep_alive,
+    backoff: backoff2,
+    target_session_attrs
+  } = options;
+  const sent = queue_default(), id4 = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
+  let socket = null, cancelMessage, result = new Result(), incoming = Buffer5.alloc(0), needsTypes = options.fetch_types, backendParameters = {}, statements = {}, statementId = Math.random().toString(36).slice(2), statementCount = 1, closedDate = 0, remaining = 0, hostIndex = 0, retries = 0, length = 0, delay = 0, rows2 = 0, serverSignature = null, nextWriteTimer = null, terminated = false, incomings = null, results = null, initial = null, ending = null, stream = null, chunk = null, ended = null, nonce = null, query2 = null, final = null;
+  const connection3 = {
+    queue: queues.closed,
+    idleTimer,
+    connect(query3) {
+      initial = query3;
+      reconnect();
+    },
+    terminate,
+    execute,
+    cancel,
+    end,
+    count: 0,
+    id: id4
+  };
+  queues.closed && queues.closed.push(connection3);
+  return connection3;
+  async function createSocket() {
+    let x;
+    try {
+      x = options.socket ? await Promise.resolve(options.socket(options)) : new net.Socket();
+    } catch (e) {
+      error(e);
+      return;
+    }
+    x.on("error", error);
+    x.on("close", closed);
+    x.on("drain", drain);
+    return x;
+  }
+  __name(createSocket, "createSocket");
+  async function cancel({ pid, secret }, resolve2, reject3) {
+    try {
+      cancelMessage = bytes_default().i32(16).i32(80877102).i32(pid).i32(secret).end(16);
+      await connect();
+      socket.once("error", reject3);
+      socket.once("close", resolve2);
+    } catch (error2) {
+      reject3(error2);
+    }
+  }
+  __name(cancel, "cancel");
+  function execute(q) {
+    if (terminated)
+      return queryError(q, Errors.connection("CONNECTION_DESTROYED", options));
+    if (q.cancelled)
+      return;
+    try {
+      q.state = backend;
+      query2 ? sent.push(q) : (query2 = q, query2.active = true);
+      build2(q);
+      return write2(toBuffer(q)) && !q.describeFirst && !q.cursorFn && sent.length < max_pipeline && (!q.options.onexecute || q.options.onexecute(connection3));
+    } catch (error2) {
+      sent.length === 0 && write2(Sync);
+      errored(error2);
+      return true;
+    }
+  }
+  __name(execute, "execute");
+  function toBuffer(q) {
+    if (q.parameters.length >= 65534)
+      throw Errors.generic("MAX_PARAMETERS_EXCEEDED", "Max number of parameters (65534) exceeded");
+    return q.options.simple ? bytes_default().Q().str(q.statement.string + bytes_default.N).end() : q.describeFirst ? Buffer5.concat([describe(q), Flush]) : q.prepare ? q.prepared ? prepared(q) : Buffer5.concat([describe(q), prepared(q)]) : unnamed2(q);
+  }
+  __name(toBuffer, "toBuffer");
+  function describe(q) {
+    return Buffer5.concat([
+      Parse(q.statement.string, q.parameters, q.statement.types, q.statement.name),
+      Describe("S", q.statement.name)
+    ]);
+  }
+  __name(describe, "describe");
+  function prepared(q) {
+    return Buffer5.concat([
+      Bind(q.parameters, q.statement.types, q.statement.name, q.cursorName),
+      q.cursorFn ? Execute("", q.cursorRows) : ExecuteUnnamed
+    ]);
+  }
+  __name(prepared, "prepared");
+  function unnamed2(q) {
+    return Buffer5.concat([
+      Parse(q.statement.string, q.parameters, q.statement.types),
+      DescribeUnnamed,
+      prepared(q)
+    ]);
+  }
+  __name(unnamed2, "unnamed");
+  function build2(q) {
+    const parameters = [], types2 = [];
+    const string = stringify(q, q.strings[0], q.args[0], parameters, types2, options);
+    !q.tagged && q.args.forEach((x) => handleValue(x, parameters, types2, options));
+    q.prepare = options.prepare && ("prepare" in q.options ? q.options.prepare : true);
+    q.string = string;
+    q.signature = q.prepare && types2 + string;
+    q.onlyDescribe && delete statements[q.signature];
+    q.parameters = q.parameters || parameters;
+    q.prepared = q.prepare && q.signature in statements;
+    q.describeFirst = q.onlyDescribe || parameters.length && !q.prepared;
+    q.statement = q.prepared ? statements[q.signature] : { string, types: types2, name: q.prepare ? statementId + statementCount++ : "" };
+    typeof options.debug === "function" && options.debug(id4, string, parameters, types2);
+  }
+  __name(build2, "build");
+  function write2(x, fn) {
+    chunk = chunk ? Buffer5.concat([chunk, x]) : Buffer5.from(x);
+    if (fn || chunk.length >= 1024)
+      return nextWrite(fn);
+    nextWriteTimer === null && (nextWriteTimer = setImmediate(nextWrite));
+    return true;
+  }
+  __name(write2, "write");
+  function nextWrite(fn) {
+    const x = socket.write(chunk, fn);
+    nextWriteTimer !== null && clearImmediate(nextWriteTimer);
+    chunk = nextWriteTimer = null;
+    return x;
+  }
+  __name(nextWrite, "nextWrite");
+  function connectTimedOut() {
+    errored(Errors.connection("CONNECT_TIMEOUT", options, socket));
+    socket.destroy();
+  }
+  __name(connectTimedOut, "connectTimedOut");
+  async function secure() {
+    write2(SSLRequest);
+    const canSSL = await new Promise((r) => socket.once("data", (x) => r(x[0] === 83)));
+    if (!canSSL && ssl === "prefer")
+      return connected();
+    socket.removeAllListeners();
+    socket = tls.connect({
+      socket,
+      servername: net.isIP(socket.host) ? void 0 : socket.host,
+      ...ssl === "require" || ssl === "allow" || ssl === "prefer" ? { rejectUnauthorized: false } : ssl === "verify-full" ? {} : typeof ssl === "object" ? ssl : {}
+    });
+    socket.on("secureConnect", connected);
+    socket.on("error", error);
+    socket.on("close", closed);
+    socket.on("drain", drain);
+  }
+  __name(secure, "secure");
+  function drain() {
+    !query2 && onopen(connection3);
+  }
+  __name(drain, "drain");
+  function data(x) {
+    if (incomings) {
+      incomings.push(x);
+      remaining -= x.length;
+      if (remaining > 0)
+        return;
+    }
+    incoming = incomings ? Buffer5.concat(incomings, length - remaining) : incoming.length === 0 ? x : Buffer5.concat([incoming, x], incoming.length + x.length);
+    while (incoming.length > 4) {
+      length = incoming.readUInt32BE(1);
+      if (length >= incoming.length) {
+        remaining = length - incoming.length;
+        incomings = [incoming];
+        break;
+      }
+      try {
+        handle(incoming.subarray(0, length + 1));
+      } catch (e) {
+        query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
+        errored(e);
+      }
+      incoming = incoming.subarray(length + 1);
+      remaining = 0;
+      incomings = null;
+    }
+  }
+  __name(data, "data");
+  async function connect() {
+    terminated = false;
+    backendParameters = {};
+    socket || (socket = await createSocket());
+    if (!socket)
+      return;
+    connectTimer.start();
+    if (options.socket)
+      return ssl ? secure() : connected();
+    socket.on("connect", ssl ? secure : connected);
+    if (options.path)
+      return socket.connect(options.path);
+    socket.ssl = ssl;
+    socket.connect(port[hostIndex], host[hostIndex]);
+    socket.host = host[hostIndex];
+    socket.port = port[hostIndex];
+    hostIndex = (hostIndex + 1) % port.length;
+  }
+  __name(connect, "connect");
+  function reconnect() {
+    setTimeout(connect, closedDate ? closedDate + delay - performance.now() : 0);
+  }
+  __name(reconnect, "reconnect");
+  function connected() {
+    try {
+      statements = {};
+      needsTypes = options.fetch_types;
+      statementId = Math.random().toString(36).slice(2);
+      statementCount = 1;
+      lifeTimer.start();
+      socket.on("data", data);
+      keep_alive && socket.setKeepAlive && socket.setKeepAlive(true, 1e3 * keep_alive);
+      const s = StartupMessage();
+      write2(s);
+    } catch (err) {
+      error(err);
+    }
+  }
+  __name(connected, "connected");
+  function error(err) {
+    if (connection3.queue === queues.connecting && options.host[retries + 1])
+      return;
+    errored(err);
+    while (sent.length)
+      queryError(sent.shift(), err);
+  }
+  __name(error, "error");
+  function errored(err) {
+    stream && (stream.destroy(err), stream = null);
+    query2 && queryError(query2, err);
+    initial && (queryError(initial, err), initial = null);
+  }
+  __name(errored, "errored");
+  function queryError(query3, err) {
+    if (query3.reserve)
+      return query3.reject(err);
+    if (!err || typeof err !== "object")
+      err = new Error(err);
+    "query" in err || "parameters" in err || Object.defineProperties(err, {
+      stack: { value: err.stack + query3.origin.replace(/.*\n/, "\n"), enumerable: options.debug },
+      query: { value: query3.string, enumerable: options.debug },
+      parameters: { value: query3.parameters, enumerable: options.debug },
+      args: { value: query3.args, enumerable: options.debug },
+      types: { value: query3.statement && query3.statement.types, enumerable: options.debug }
+    });
+    query3.reject(err);
+  }
+  __name(queryError, "queryError");
+  function end() {
+    return ending || (!connection3.reserved && onend(connection3), !connection3.reserved && !initial && !query2 && sent.length === 0 ? (terminate(), new Promise((r) => socket && socket.readyState !== "closed" ? socket.once("close", r) : r())) : ending = new Promise((r) => ended = r));
+  }
+  __name(end, "end");
+  function terminate() {
+    terminated = true;
+    if (stream || query2 || initial || sent.length)
+      error(Errors.connection("CONNECTION_DESTROYED", options));
+    clearImmediate(nextWriteTimer);
+    if (socket) {
+      socket.removeListener("data", data);
+      socket.removeListener("connect", connected);
+      socket.readyState === "open" && socket.end(bytes_default().X().end());
+    }
+    ended && (ended(), ending = ended = null);
+  }
+  __name(terminate, "terminate");
+  async function closed(hadError) {
+    incoming = Buffer5.alloc(0);
+    remaining = 0;
+    incomings = null;
+    clearImmediate(nextWriteTimer);
+    socket.removeListener("data", data);
+    socket.removeListener("connect", connected);
+    idleTimer.cancel();
+    lifeTimer.cancel();
+    connectTimer.cancel();
+    socket.removeAllListeners();
+    socket = null;
+    if (initial)
+      return reconnect();
+    !hadError && (query2 || sent.length) && error(Errors.connection("CONNECTION_CLOSED", options, socket));
+    closedDate = performance.now();
+    hadError && options.shared.retries++;
+    delay = (typeof backoff2 === "function" ? backoff2(options.shared.retries) : backoff2) * 1e3;
+    onclose(connection3, Errors.connection("CONNECTION_CLOSED", options, socket));
+  }
+  __name(closed, "closed");
+  function handle(xs, x = xs[0]) {
+    (x === 68 ? DataRow : (
+      // D
+      x === 100 ? CopyData : (
+        // d
+        x === 65 ? NotificationResponse : (
+          // A
+          x === 83 ? ParameterStatus : (
+            // S
+            x === 90 ? ReadyForQuery : (
+              // Z
+              x === 67 ? CommandComplete : (
+                // C
+                x === 50 ? BindComplete : (
+                  // 2
+                  x === 49 ? ParseComplete : (
+                    // 1
+                    x === 116 ? ParameterDescription : (
+                      // t
+                      x === 84 ? RowDescription : (
+                        // T
+                        x === 82 ? Authentication : (
+                          // R
+                          x === 110 ? NoData : (
+                            // n
+                            x === 75 ? BackendKeyData : (
+                              // K
+                              x === 69 ? ErrorResponse : (
+                                // E
+                                x === 115 ? PortalSuspended : (
+                                  // s
+                                  x === 51 ? CloseComplete : (
+                                    // 3
+                                    x === 71 ? CopyInResponse : (
+                                      // G
+                                      x === 78 ? NoticeResponse : (
+                                        // N
+                                        x === 72 ? CopyOutResponse : (
+                                          // H
+                                          x === 99 ? CopyDone : (
+                                            // c
+                                            x === 73 ? EmptyQueryResponse : (
+                                              // I
+                                              x === 86 ? FunctionCallResponse : (
+                                                // V
+                                                x === 118 ? NegotiateProtocolVersion : (
+                                                  // v
+                                                  x === 87 ? CopyBothResponse : (
+                                                    // W
+                                                    /* c8 ignore next */
+                                                    UnknownMessage
+                                                  )
+                                                )
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    ))(xs);
+  }
+  __name(handle, "handle");
+  function DataRow(x) {
+    let index = 7;
+    let length2;
+    let column;
+    let value;
+    const row = query2.isRaw ? new Array(query2.statement.columns.length) : {};
+    for (let i = 0; i < query2.statement.columns.length; i++) {
+      column = query2.statement.columns[i];
+      length2 = x.readInt32BE(index);
+      index += 4;
+      value = length2 === -1 ? null : query2.isRaw === true ? x.subarray(index, index += length2) : column.parser === void 0 ? x.toString("utf8", index, index += length2) : column.parser.array === true ? column.parser(x.toString("utf8", index + 1, index += length2)) : column.parser(x.toString("utf8", index, index += length2));
+      query2.isRaw ? row[i] = query2.isRaw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
+    }
+    query2.forEachFn ? query2.forEachFn(transform.row.from ? transform.row.from(row) : row, result) : result[rows2++] = transform.row.from ? transform.row.from(row) : row;
+  }
+  __name(DataRow, "DataRow");
+  function ParameterStatus(x) {
+    const [k, v] = x.toString("utf8", 5, x.length - 1).split(bytes_default.N);
+    backendParameters[k] = v;
+    if (options.parameters[k] !== v) {
+      options.parameters[k] = v;
+      onparameter && onparameter(k, v);
+    }
+  }
+  __name(ParameterStatus, "ParameterStatus");
+  function ReadyForQuery(x) {
+    query2 && query2.options.simple && query2.resolve(results || result);
+    query2 = results = null;
+    result = new Result();
+    connectTimer.cancel();
+    if (initial) {
+      if (target_session_attrs) {
+        if (!backendParameters.in_hot_standby || !backendParameters.default_transaction_read_only)
+          return fetchState();
+        else if (tryNext(target_session_attrs, backendParameters))
+          return terminate();
+      }
+      if (needsTypes) {
+        initial.reserve && (initial = null);
+        return fetchArrayTypes();
+      }
+      initial && !initial.reserve && execute(initial);
+      options.shared.retries = retries = 0;
+      initial = null;
+      return;
+    }
+    while (sent.length && (query2 = sent.shift()) && (query2.active = true, query2.cancelled))
+      Connection(options).cancel(query2.state, query2.cancelled.resolve, query2.cancelled.reject);
+    if (query2)
+      return;
+    connection3.reserved ? !connection3.reserved.release && x[5] === 73 ? ending ? terminate() : (connection3.reserved = null, onopen(connection3)) : connection3.reserved() : ending ? terminate() : onopen(connection3);
+  }
+  __name(ReadyForQuery, "ReadyForQuery");
+  function CommandComplete(x) {
+    rows2 = 0;
+    for (let i = x.length - 1; i > 0; i--) {
+      if (x[i] === 32 && x[i + 1] < 58 && result.count === null)
+        result.count = +x.toString("utf8", i + 1, x.length - 1);
+      if (x[i - 1] >= 65) {
+        result.command = x.toString("utf8", 5, i);
+        result.state = backend;
+        break;
+      }
+    }
+    final && (final(), final = null);
+    if (result.command === "BEGIN" && max !== 1 && !connection3.reserved)
+      return errored(Errors.generic("UNSAFE_TRANSACTION", "Only use sql.begin, sql.reserved or max: 1"));
+    if (query2.options.simple)
+      return BindComplete();
+    if (query2.cursorFn) {
+      result.count && query2.cursorFn(result);
+      write2(Sync);
+    }
+    query2.resolve(result);
+  }
+  __name(CommandComplete, "CommandComplete");
+  function ParseComplete() {
+    query2.parsing = false;
+  }
+  __name(ParseComplete, "ParseComplete");
+  function BindComplete() {
+    !result.statement && (result.statement = query2.statement);
+    result.columns = query2.statement.columns;
+  }
+  __name(BindComplete, "BindComplete");
+  function ParameterDescription(x) {
+    const length2 = x.readUInt16BE(5);
+    for (let i = 0; i < length2; ++i)
+      !query2.statement.types[i] && (query2.statement.types[i] = x.readUInt32BE(7 + i * 4));
+    query2.prepare && (statements[query2.signature] = query2.statement);
+    query2.describeFirst && !query2.onlyDescribe && (write2(prepared(query2)), query2.describeFirst = false);
+  }
+  __name(ParameterDescription, "ParameterDescription");
+  function RowDescription(x) {
+    if (result.command) {
+      results = results || [result];
+      results.push(result = new Result());
+      result.count = null;
+      query2.statement.columns = null;
+    }
+    const length2 = x.readUInt16BE(5);
+    let index = 7;
+    let start2;
+    query2.statement.columns = Array(length2);
+    for (let i = 0; i < length2; ++i) {
+      start2 = index;
+      while (x[index++] !== 0) ;
+      const table2 = x.readUInt32BE(index);
+      const number = x.readUInt16BE(index + 4);
+      const type = x.readUInt32BE(index + 6);
+      query2.statement.columns[i] = {
+        name: transform.column.from ? transform.column.from(x.toString("utf8", start2, index - 1)) : x.toString("utf8", start2, index - 1),
+        parser: parsers2[type],
+        table: table2,
+        number,
+        type
+      };
+      index += 18;
+    }
+    result.statement = query2.statement;
+    if (query2.onlyDescribe)
+      return query2.resolve(query2.statement), write2(Sync);
+  }
+  __name(RowDescription, "RowDescription");
+  async function Authentication(x, type = x.readUInt32BE(5)) {
+    (type === 3 ? AuthenticationCleartextPassword : type === 5 ? AuthenticationMD5Password : type === 10 ? SASL : type === 11 ? SASLContinue : type === 12 ? SASLFinal : type !== 0 ? UnknownAuth : noop)(x, type);
+  }
+  __name(Authentication, "Authentication");
+  async function AuthenticationCleartextPassword() {
+    const payload = await Pass();
+    write2(
+      bytes_default().p().str(payload).z(1).end()
+    );
+  }
+  __name(AuthenticationCleartextPassword, "AuthenticationCleartextPassword");
+  async function AuthenticationMD5Password(x) {
+    const payload = "md5" + await md5(
+      Buffer5.concat([
+        Buffer5.from(await md5(await Pass() + user)),
+        x.subarray(9)
+      ])
+    );
+    write2(
+      bytes_default().p().str(payload).z(1).end()
+    );
+  }
+  __name(AuthenticationMD5Password, "AuthenticationMD5Password");
+  async function SASL() {
+    nonce = (await crypto2.randomBytes(18)).toString("base64");
+    bytes_default().p().str("SCRAM-SHA-256" + bytes_default.N);
+    const i = bytes_default.i;
+    write2(bytes_default.inc(4).str("n,,n=*,r=" + nonce).i32(bytes_default.i - i - 4, i).end());
+  }
+  __name(SASL, "SASL");
+  async function SASLContinue(x) {
+    const res = x.toString("utf8", 9).split(",").reduce((acc, x2) => (acc[x2[0]] = x2.slice(2), acc), {});
+    const saltedPassword = await crypto2.pbkdf2Sync(
+      await Pass(),
+      Buffer5.from(res.s, "base64"),
+      parseInt(res.i),
+      32,
+      "sha256"
+    );
+    const clientKey = await hmac2(saltedPassword, "Client Key");
+    const auth = "n=*,r=" + nonce + ",r=" + res.r + ",s=" + res.s + ",i=" + res.i + ",c=biws,r=" + res.r;
+    serverSignature = (await hmac2(await hmac2(saltedPassword, "Server Key"), auth)).toString("base64");
+    const payload = "c=biws,r=" + res.r + ",p=" + xor(
+      clientKey,
+      Buffer5.from(await hmac2(await sha256(clientKey), auth))
+    ).toString("base64");
+    write2(
+      bytes_default().p().str(payload).end()
+    );
+  }
+  __name(SASLContinue, "SASLContinue");
+  function SASLFinal(x) {
+    if (x.toString("utf8", 9).split(bytes_default.N, 1)[0].slice(2) === serverSignature)
+      return;
+    errored(Errors.generic("SASL_SIGNATURE_MISMATCH", "The server did not return the correct signature"));
+    socket.destroy();
+  }
+  __name(SASLFinal, "SASLFinal");
+  function Pass() {
+    return Promise.resolve(
+      typeof options.pass === "function" ? options.pass() : options.pass
+    );
+  }
+  __name(Pass, "Pass");
+  function NoData() {
+    result.statement = query2.statement;
+    result.statement.columns = [];
+    if (query2.onlyDescribe)
+      return query2.resolve(query2.statement), write2(Sync);
+  }
+  __name(NoData, "NoData");
+  function BackendKeyData(x) {
+    backend.pid = x.readUInt32BE(5);
+    backend.secret = x.readUInt32BE(9);
+  }
+  __name(BackendKeyData, "BackendKeyData");
+  async function fetchArrayTypes() {
+    needsTypes = false;
+    const types2 = await new Query([`
+      select b.oid, b.typarray
+      from pg_catalog.pg_type a
+      left join pg_catalog.pg_type b on b.oid = a.typelem
+      where a.typcategory = 'A'
+      group by b.oid, b.typarray
+      order by b.oid
+    `], [], execute);
+    types2.forEach(({ oid, typarray }) => addArrayType(oid, typarray));
+  }
+  __name(fetchArrayTypes, "fetchArrayTypes");
+  function addArrayType(oid, typarray) {
+    if (!!options.parsers[typarray] && !!options.serializers[typarray]) return;
+    const parser = options.parsers[oid];
+    options.shared.typeArrayMap[oid] = typarray;
+    options.parsers[typarray] = (xs) => arrayParser(xs, parser, typarray);
+    options.parsers[typarray].array = true;
+    options.serializers[typarray] = (xs) => arraySerializer(xs, options.serializers[oid], options, typarray);
+  }
+  __name(addArrayType, "addArrayType");
+  function tryNext(x, xs) {
+    return x === "read-write" && xs.default_transaction_read_only === "on" || x === "read-only" && xs.default_transaction_read_only === "off" || x === "primary" && xs.in_hot_standby === "on" || x === "standby" && xs.in_hot_standby === "off" || x === "prefer-standby" && xs.in_hot_standby === "off" && options.host[retries];
+  }
+  __name(tryNext, "tryNext");
+  function fetchState() {
+    const query3 = new Query([`
+      show transaction_read_only;
+      select pg_catalog.pg_is_in_recovery()
+    `], [], execute, null, { simple: true });
+    query3.resolve = ([[a], [b2]]) => {
+      backendParameters.default_transaction_read_only = a.transaction_read_only;
+      backendParameters.in_hot_standby = b2.pg_is_in_recovery ? "on" : "off";
+    };
+    query3.execute();
+  }
+  __name(fetchState, "fetchState");
+  function ErrorResponse(x) {
+    query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
+    const error2 = Errors.postgres(parseError(x));
+    query2 && query2.retried ? errored(query2.retried) : query2 && query2.prepared && retryRoutines.has(error2.routine) ? retry(query2, error2) : errored(error2);
+  }
+  __name(ErrorResponse, "ErrorResponse");
+  function retry(q, error2) {
+    delete statements[q.signature];
+    q.retried = error2;
+    execute(q);
+  }
+  __name(retry, "retry");
+  function NotificationResponse(x) {
+    if (!onnotify)
+      return;
+    let index = 9;
+    while (x[index++] !== 0) ;
+    onnotify(
+      x.toString("utf8", 9, index - 1),
+      x.toString("utf8", index, x.length - 1)
+    );
+  }
+  __name(NotificationResponse, "NotificationResponse");
+  async function PortalSuspended() {
+    try {
+      const x = await Promise.resolve(query2.cursorFn(result));
+      rows2 = 0;
+      x === CLOSE ? write2(Close(query2.portal)) : (result = new Result(), write2(Execute("", query2.cursorRows)));
+    } catch (err) {
+      write2(Sync);
+      query2.reject(err);
+    }
+  }
+  __name(PortalSuspended, "PortalSuspended");
+  function CloseComplete() {
+    result.count && query2.cursorFn(result);
+    query2.resolve(result);
+  }
+  __name(CloseComplete, "CloseComplete");
+  function CopyInResponse() {
+    stream = new Stream.Writable({
+      autoDestroy: true,
+      write(chunk2, encoding, callback) {
+        socket.write(bytes_default().d().raw(chunk2).end(), callback);
+      },
+      destroy(error2, callback) {
+        callback(error2);
+        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
+        stream = null;
+      },
+      final(callback) {
+        socket.write(bytes_default().c().end());
+        final = callback;
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyInResponse, "CopyInResponse");
+  function CopyOutResponse() {
+    stream = new Stream.Readable({
+      read() {
+        socket.resume();
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyOutResponse, "CopyOutResponse");
+  function CopyBothResponse() {
+    stream = new Stream.Duplex({
+      autoDestroy: true,
+      read() {
+        socket.resume();
+      },
+      /* c8 ignore next 11 */
+      write(chunk2, encoding, callback) {
+        socket.write(bytes_default().d().raw(chunk2).end(), callback);
+      },
+      destroy(error2, callback) {
+        callback(error2);
+        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
+        stream = null;
+      },
+      final(callback) {
+        socket.write(bytes_default().c().end());
+        final = callback;
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyBothResponse, "CopyBothResponse");
+  function CopyData(x) {
+    stream && (stream.push(x.subarray(5)) || socket.pause());
+  }
+  __name(CopyData, "CopyData");
+  function CopyDone() {
+    stream && stream.push(null);
+    stream = null;
+  }
+  __name(CopyDone, "CopyDone");
+  function NoticeResponse(x) {
+    onnotice ? onnotice(parseError(x)) : console.log(parseError(x));
+  }
+  __name(NoticeResponse, "NoticeResponse");
+  function EmptyQueryResponse() {
+  }
+  __name(EmptyQueryResponse, "EmptyQueryResponse");
+  function FunctionCallResponse() {
+    errored(Errors.notSupported("FunctionCallResponse"));
+  }
+  __name(FunctionCallResponse, "FunctionCallResponse");
+  function NegotiateProtocolVersion() {
+    errored(Errors.notSupported("NegotiateProtocolVersion"));
+  }
+  __name(NegotiateProtocolVersion, "NegotiateProtocolVersion");
+  function UnknownMessage(x) {
+    console.error("Postgres.js : Unknown Message:", x[0]);
+  }
+  __name(UnknownMessage, "UnknownMessage");
+  function UnknownAuth(x, type) {
+    console.error("Postgres.js : Unknown Auth:", type);
+  }
+  __name(UnknownAuth, "UnknownAuth");
+  function Bind(parameters, types2, statement2 = "", portal = "") {
+    let prev, type;
+    bytes_default().B().str(portal + bytes_default.N).str(statement2 + bytes_default.N).i16(0).i16(parameters.length);
+    parameters.forEach((x, i) => {
+      if (x === null)
+        return bytes_default.i32(4294967295);
+      type = types2[i];
+      parameters[i] = x = type in options.serializers ? options.serializers[type](x) : "" + x;
+      prev = bytes_default.i;
+      bytes_default.inc(4).str(x).i32(bytes_default.i - prev - 4, prev);
+    });
+    bytes_default.i16(0);
+    return bytes_default.end();
+  }
+  __name(Bind, "Bind");
+  function Parse(str, parameters, types2, name = "") {
+    bytes_default().P().str(name + bytes_default.N).str(str + bytes_default.N).i16(parameters.length);
+    parameters.forEach((x, i) => bytes_default.i32(types2[i] || 0));
+    return bytes_default.end();
+  }
+  __name(Parse, "Parse");
+  function Describe(x, name = "") {
+    return bytes_default().D().str(x).str(name + bytes_default.N).end();
+  }
+  __name(Describe, "Describe");
+  function Execute(portal = "", rows3 = 0) {
+    return Buffer5.concat([
+      bytes_default().E().str(portal + bytes_default.N).i32(rows3).end(),
+      Flush
+    ]);
+  }
+  __name(Execute, "Execute");
+  function Close(portal = "") {
+    return Buffer5.concat([
+      bytes_default().C().str("P").str(portal + bytes_default.N).end(),
+      bytes_default().S().end()
+    ]);
+  }
+  __name(Close, "Close");
+  function StartupMessage() {
+    return cancelMessage || bytes_default().inc(4).i16(3).z(2).str(
+      Object.entries(Object.assign(
+        {
+          user,
+          database,
+          client_encoding: "UTF8"
+        },
+        options.connection
+      )).filter(([, v]) => v).map(([k, v]) => k + bytes_default.N + v).join(bytes_default.N)
+    ).z(2).end(0);
+  }
+  __name(StartupMessage, "StartupMessage");
+}
+__name(Connection, "Connection");
+function parseError(x) {
+  const error = {};
+  let start2 = 5;
+  for (let i = 5; i < x.length - 1; i++) {
+    if (x[i] === 0) {
+      error[errorFields[x[start2]]] = x.toString("utf8", start2 + 1, i);
+      start2 = i + 1;
+    }
+  }
+  return error;
+}
+__name(parseError, "parseError");
+function md5(x) {
+  return crypto2.createHash("md5").update(x).digest("hex");
+}
+__name(md5, "md5");
+function hmac2(key2, x) {
+  return crypto2.createHmac("sha256", key2).update(x).digest();
 }
 __name(hmac2, "hmac");
-function withDesk(csp, origin3) {
-  if (!origin3) return csp;
-  return csp.replace("script-src 'self'", `script-src 'self' ${origin3}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin3} `);
+function sha256(x) {
+  return crypto2.createHash("sha256").update(x).digest();
 }
-__name(withDesk, "withDesk");
-function framedByDesk(csp, origin3) {
-  return csp.replace("frame-ancestors 'none'", `frame-ancestors ${origin3}`);
+__name(sha256, "sha256");
+function xor(a, b2) {
+  const length = Math.max(a.length, b2.length);
+  const buffer2 = Buffer5.allocUnsafe(length);
+  for (let i = 0; i < length; i++)
+    buffer2[i] = a[i] ^ b2[i];
+  return buffer2;
 }
-__name(framedByDesk, "framedByDesk");
+__name(xor, "xor");
+function timer(fn, seconds) {
+  seconds = typeof seconds === "function" ? seconds() : seconds;
+  if (!seconds)
+    return { cancel: noop, start: noop };
+  let timer2;
+  return {
+    cancel() {
+      timer2 && (clearTimeout(timer2), timer2 = null);
+    },
+    start() {
+      timer2 && clearTimeout(timer2);
+      timer2 = setTimeout(done2, seconds * 1e3, arguments);
+    }
+  };
+  function done2(args) {
+    fn.apply(null, args);
+    timer2 = null;
+  }
+  __name(done2, "done");
+}
+__name(timer, "timer");
 
-// worker/support-guides.ts
-var slug = /^[a-zA-Z0-9_-]{1,120}$/;
-var words = /* @__PURE__ */ __name((s) => new Set(
-  s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter(
-    (w) => ![
-      "how",
-      "the",
-      "can",
-      "you",
-      "and",
-      "for",
-      "what",
-      "which",
-      "should",
-      "use",
-      "with",
-      "from",
-      "please",
-      "this",
-      "your"
-    ].includes(w)
-  )
-), "words");
-async function findGuide(request, origin3, account2, portal, locale, question) {
-  const query2 = words(question);
-  if (!query2.size) return null;
-  const guides = await publishedGuides(request, origin3, account2, portal, locale);
-  if (!guides) return null;
-  let best = null, score = 0;
-  for (const guide of guides) {
-    const tokens = words(guide.title);
-    const hits = [...query2].filter((w) => tokens.has(w)).length;
-    if (!hits || hits < Math.min(query2.size, 2)) continue;
-    if (hits === score) best = null;
-    if (hits > score) {
-      score = hits;
-      best = guide;
-    }
-  }
-  return best;
-}
-__name(findGuide, "findGuide");
-async function publishedGuides(request, origin3, account2, portal, locale) {
-  if (!slug.test(portal) || !/^[a-z]{2,3}(?:-[a-zA-Z]{2,4})?$/.test(locale))
-    return null;
-  const guides = [];
-  const seen = /* @__PURE__ */ new Set();
-  let count;
-  for (let page = 1; page <= 6; page++) {
-    const result = await request(
-      "/api/v1/accounts/" + account2 + "/portals/" + portal + "/articles?status=published&locale=" + locale + "&page=" + page
-    );
-    const meta = result.meta;
-    if (!meta || !Number.isSafeInteger(meta.published_count) || meta.published_count < 1 || String(meta.current_page) !== String(page) || !Array.isArray(result.payload) || !result.payload.length)
-      return null;
-    count ??= meta.published_count;
-    if (count !== meta.published_count) return null;
-    for (const row of result.payload) {
-      if (!row || row.account_id !== account2 || row.locale !== locale || row.status !== "published" || !Number.isSafeInteger(row.id) || row.id < 1 || seen.has(row.id) || !Number.isSafeInteger(row.updated_at) || row.updated_at < 1 || typeof row.slug !== "string" || !slug.test(row.slug) || typeof row.title !== "string" || typeof row.content !== "string")
-        return null;
-      seen.add(row.id);
-      const title = row.title.trim(), text6 = row.content.trim();
-      if (!title || title.length > 200 || !text6 || text6.length > 8e3) continue;
-      guides.push({
-        id: row.id,
-        revision: row.updated_at,
-        title,
-        text: text6,
-        url: origin3 + "/hc/" + portal + "/articles/" + row.slug
-      });
-    }
-    if (seen.size >= count) return seen.size === count ? guides : null;
-  }
-  return null;
-}
-__name(publishedGuides, "publishedGuides");
-
-// worker/support-image.ts
-function decodeImage(data) {
-  const invalid2 = /* @__PURE__ */ __name(() => new HttpError(400, "Choose a PNG, JPEG or WebP image up to 1.4 MB."), "invalid");
-  if (typeof data !== "string" || data.length > 1866691) throw invalid2();
-  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(data);
-  if (!match) throw invalid2();
-  let raw;
-  try {
-    raw = atob(match[2]);
-  } catch {
-    throw invalid2();
-  }
-  const type = match[1];
-  if (raw.length > 14e5 || raw.length < 16 || !(type === "png" ? raw.startsWith("\x89PNG\r\n\n") : type === "jpeg" ? raw.startsWith("\xFF\xD8\xFF") : raw.startsWith("RIFF") && raw.slice(8, 12) === "WEBP"))
-    throw invalid2();
-  return new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], {
-    type: "image/" + type
-  });
-}
-__name(decodeImage, "decodeImage");
-async function readImage(db, ticket, id3, request) {
-  if (request.method !== "GET") return new Response(null, { status: 405 });
-  const row = await db.prepare(
-    "SELECT image_data FROM support_messages WHERE ticket_id = ? AND id = ?"
-  ).bind(ticket, Number(id3)).first();
-  if (!row?.image_data) throw new HttpError(404, "not found");
-  return new Response(decodeImage(row.image_data), {
-    headers: {
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox"
-    }
-  });
-}
-__name(readImage, "readImage");
-
-// worker/reef-chat.ts
-var invitation = /^(.{1,80}) asks to check channel connections on cw42km for 15 minutes to find missed replies\. No messages or SSH access\. Chat #([1-9][0-9]{0,14})$/;
-
-// worker/support-tickets.ts
-var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
-var STATES = ["open", "waiting", "closed"];
-var TITLE_MAX = 120;
-var BODY_MAX = 4e3;
-var OPEN_MAX = 50;
-var MESSAGES_MAX = 200;
-var ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
-function newTicketId() {
-  const bytes2 = crypto.getRandomValues(new Uint8Array(9));
-  return "s" + [...bytes2].map((b2) => ALPHABET[b2 % 32]).join("");
-}
-__name(newTicketId, "newTicketId");
-var INSERT_COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
-function toTicket(r) {
-  const box5 = AGENT_ORIGIN.exec(r.closed_by_uid ?? "")?.[1];
-  return {
-    id: r.id,
-    account: r.account_id,
-    box: r.box_id,
-    originBox: r.origin_box,
-    title: r.title,
-    state: r.state,
-    openedBy: r.opened_by,
-    openedName: r.opened_name,
-    source: r.source,
-    ...r.request_channel ? { channel: r.request_channel } : {},
-    created: new Date(r.created_at).toISOString(),
-    updated: new Date(r.updated_at).toISOString(),
-    ...r.state === "closed" && r.closed_by_name && r.closed_by_kind && r.closed_at ? {
-      closedBy: {
-        name: r.closed_by_name,
-        kind: r.closed_by_kind,
-        at: new Date(r.closed_at).toISOString(),
-        ...box5 ? { box: box5 } : {}
-      }
-    } : {}
-  };
-}
-__name(toTicket, "toTicket");
-async function readBody(request, keys, hint) {
-  let value;
-  try {
-    value = await request.json();
-  } catch {
-    throw new HttpError(400, hint);
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !keys.includes(k)))
-    throw new HttpError(400, hint);
-  return value;
-}
-__name(readBody, "readBody");
-function text(value, max, what) {
-  const v = typeof value === "string" ? value.trim() : "";
-  if (!v || v.length > max)
-    throw new HttpError(400, `Give ${what} in 1 to ${max} characters.`);
-  return v;
-}
-__name(text, "text");
-var AGENT_ORIGIN = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/;
-var AGENT_SESSION_KEY = /^agent:([a-z0-9][a-z0-9_-]{0,63}):/;
-async function acceptsSessionOrigin(db) {
-  try {
-    await db.prepare(
-      "SELECT origin_session_key, origin_session_id, origin_session_revision FROM support_messages LIMIT 0"
-    ).all();
-    return true;
-  } catch (error) {
-    if (error instanceof Error && /(?:no such column: origin_session_(?:key|id|revision)|column "origin_session_(?:key|id|revision)" does not exist)/i.test(
-      error.message
-    ))
-      return false;
-    throw error;
-  }
-}
-__name(acceptsSessionOrigin, "acceptsSessionOrigin");
-function insertMessage(db, ticketId, input2, now) {
-  const { by, name, kind, body: body8, originSession } = input2;
-  if (kind === "customer" && input2.requestId) {
-    return db.prepare(insertKeyedMessage).bind(
-      ticketId,
-      by,
-      name,
-      kind,
-      body8,
-      now,
-      input2.requestId,
-      input2.image ?? null
-    );
-  }
-  if (kind === "agent" && originSession) {
-    return db.prepare(
-      "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at, origin_session_key, origin_session_id, origin_session_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(
-      ticketId,
-      by,
-      name,
-      kind,
-      body8,
-      now,
-      originSession.key,
-      originSession.id,
-      originSession.revision
-    );
-  }
-  return db.prepare(
-    "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)"
-  ).bind(ticketId, by, name, kind, body8, now);
-}
-__name(insertMessage, "insertMessage");
-async function creationReceipt(db, account2, uid2, key2, body8, box5, suppliedTitle) {
-  const bytes2 = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(
-      JSON.stringify([account2, uid2, key2, body8, box5, suppliedTitle])
-    )
-  );
-  const digest2 = btoa(String.fromCharCode(...new Uint8Array(bytes2)));
-  return {
-    receipt: { key: key2, digest: digest2 },
-    async lookup() {
-      const row = await db.prepare(findReceipt).bind(account2, uid2, key2).first();
-      if (!row) return null;
-      if (row.creation_digest !== digest2) return "conflict";
-      const ticket = await getTicket(db, row.id);
-      if (!ticket) throw new HttpError(404, "not found");
-      return ticket;
-    }
-  };
-}
-__name(creationReceipt, "creationReceipt");
-var findReceipt = "SELECT id, creation_digest FROM support_tickets WHERE account_id = ? AND opened_by = ? AND creation_key = ?";
-async function createTicket(db, input2, now = Date.now()) {
-  const open3 = await db.prepare(
-    "SELECT COUNT(*) AS n FROM support_tickets WHERE account_id = ? AND state != 'closed'"
-  ).bind(input2.account).first();
-  if ((open3?.n ?? 0) >= OPEN_MAX)
-    throw new HttpError(
-      400,
-      `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
-    );
-  const id3 = newTicketId();
-  const source = input2.kind === "agent" ? "agent" : "console";
-  await db.batch([
-    db.prepare(
-      `INSERT INTO support_tickets (${INSERT_COLUMNS}${input2.receipt ? ", creation_key, creation_digest" : ""})
-         VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?${input2.receipt ? ", ?, ?" : ""})`
-    ).bind(
-      id3,
-      input2.account,
-      input2.box,
-      input2.originBox,
-      input2.title,
-      input2.by,
-      input2.name,
-      source,
-      now,
-      now,
-      ...input2.receipt ? [input2.receipt.key, input2.receipt.digest] : []
-    ),
-    insertMessage(db, id3, input2, now),
-    ...input2.provisionInChatwoot ? [
-      db.prepare(
-        "INSERT INTO support_chatwoot_provision (ticket_id, ticket_ref, check_at) VALUES (?, ?, ?)"
-      ).bind(id3, `arcforge-ticket:${crypto.randomUUID()}`, now)
-    ] : []
-  ]);
-  return toTicket({
-    id: id3,
-    account_id: input2.account,
-    box_id: input2.box,
-    origin_box: input2.originBox,
-    title: input2.title,
-    state: "open",
-    opened_by: input2.by,
-    opened_name: input2.name,
-    source,
-    created_at: now,
-    updated_at: now
-  });
-}
-__name(createTicket, "createTicket");
-async function listTickets(db, filter, limit = 200) {
-  const where = [];
-  const args = [];
-  if (filter.account) {
-    where.push("account_id = ?");
-    args.push(filter.account);
-  }
-  if (filter.by) {
-    where.push("opened_by = ?");
-    args.push(filter.by);
-  }
-  if (filter.state) {
-    where.push("state = ?");
-    args.push(filter.state);
-  }
-  if (filter.after) {
-    where.push("(updated_at < ? OR (updated_at = ? AND id > ?))");
-    const time3 = Date.parse(filter.after.updated);
-    args.push(time3, time3, filter.after.id);
-  }
-  const page = `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`;
-  const preview = filter.account && filter.includeLatest;
-  const columns = preview ? ", m.id AS latest_id, m.author_kind AS latest_kind, substr(m.body,1,160) AS latest_body" : "";
-  const join = preview ? `LEFT JOIN support_messages m ON m.ticket_id = t.id AND m.id = (
-      SELECT z.id FROM support_messages z WHERE z.ticket_id = t.id ORDER BY z.at DESC, z.id DESC LIMIT 1
-    )` : "";
-  const rows2 = await db.prepare(
-    `SELECT t.*${columns} FROM (${page}) t ${join} ORDER BY t.updated_at DESC, t.id`
-  ).bind(...args, limit).all();
-  return rows2.results.map((row) => {
-    const ticket = toTicket(row);
-    if (row.latest_id != null)
-      ticket.latest = {
-        id: row.latest_id,
-        kind: row.latest_kind,
-        body: row.latest_body
-      };
-    return ticket;
-  });
-}
-__name(listTickets, "listTickets");
-async function getTicket(db, id3) {
-  if (!TICKET_ID.test(id3)) return null;
-  const row = await db.prepare(`SELECT * FROM support_tickets WHERE id = ?`).bind(id3).first();
-  return row ? toTicket(row) : null;
-}
-__name(getTicket, "getTicket");
-async function ticketMessages(db, id3, maySeeOrigin, sessionLink) {
-  return (await ticketMessagePage(db, id3, maySeeOrigin, sessionLink)).messages;
-}
-__name(ticketMessages, "ticketMessages");
-async function ticketMessagePage(db, id3, maySeeOrigin, sessionLink, before) {
-  const cursor2 = before !== void 0 && before !== null ? /^(\d{1,15})\.([1-9]\d{0,15})$/.exec(before) : null;
-  const at2 = cursor2 ? Number(cursor2[1]) : Number.MAX_SAFE_INTEGER;
-  const messageId = cursor2 ? Number(cursor2[2]) : Number.MAX_SAFE_INTEGER;
-  if (before != null && !cursor2 || !Number.isSafeInteger(messageId))
-    throw new HttpError(400, "This message page is unavailable.");
-  const includeSession = !!sessionLink && await acceptsSessionOrigin(db);
-  const rows2 = await db.prepare(
-    `SELECT id, author_uid, author_name, author_kind, body, at, CASE WHEN image_data IS NULL THEN 0 ELSE 1 END AS has_image${includeSession ? ", origin_session_key, origin_session_id, origin_session_revision" : ""}
-       FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
-       ORDER BY at DESC, id DESC LIMIT ?`
-  ).bind(id3, at2, messageId, MESSAGES_MAX + 1).all();
-  const page = rows2.results.slice(0, MESSAGES_MAX).reverse();
-  const oldest = page[0];
-  const messages2 = await Promise.all(
-    page.map(async (m) => {
-      const message2 = {
-        id: m.id,
-        author: m.author_name,
-        kind: m.author_kind,
-        body: m.body,
-        ...m.has_image ? { hasImage: true } : {},
-        at: new Date(m.at).toISOString()
-      };
-      if (m.author_kind === "staff" && /^chatwoot:[1-9]\d*:[1-9]\d*$/.test(m.author_uid) && invitation.test(m.body))
-        message2.chatRequest = true;
-      const origin3 = AGENT_ORIGIN.exec(m.author_uid)?.[1];
-      if (m.author_kind === "agent" && origin3 && maySeeOrigin) {
-        if (await maySeeOrigin(origin3)) {
-          message2.originBox = origin3;
-          if (m.origin_session_id && m.origin_session_revision && AGENT_SESSION_KEY.test(m.origin_session_key ?? ""))
-            message2.sessionLink = sessionLink?.(m.id);
-        } else message2.author = "OpenClaw";
-      }
-      return message2;
-    })
-  );
-  return {
-    messages: messages2,
-    ...oldest && rows2.results.length > MESSAGES_MAX ? { before: `${oldest.at}.${oldest.id}` } : {}
-  };
-}
-__name(ticketMessagePage, "ticketMessagePage");
-async function ticketMessageSession(db, ticket, messageId) {
-  if (!Number.isSafeInteger(messageId) || !await acceptsSessionOrigin(db))
-    return;
-  const row = await db.prepare(
-    "SELECT author_uid, origin_session_key, origin_session_id, origin_session_revision FROM support_messages WHERE ticket_id = ? AND id = ? AND author_kind = 'agent'"
-  ).bind(ticket, messageId).first();
-  if (!row?.origin_session_id || !row.origin_session_key || !row.origin_session_revision)
-    return;
-  const box5 = AGENT_ORIGIN.exec(row.author_uid)?.[1];
-  const agent2 = AGENT_SESSION_KEY.exec(row.origin_session_key)?.[1];
-  if (box5 && agent2)
-    return {
-      box: box5,
-      agent: agent2,
-      session: row.origin_session_id,
-      revision: row.origin_session_revision
-    };
-}
-__name(ticketMessageSession, "ticketMessageSession");
-var keyProbe = "SELECT request_id FROM support_messages LIMIT 0";
-var creationProbe = "SELECT creation_key, creation_digest FROM support_tickets LIMIT 0";
-async function acceptsCreationKeys(db) {
-  try {
-    await db.prepare(creationProbe).all();
-    return true;
-  } catch (e) {
-    if (e instanceof Error && /no such column: creation_(?:key|digest)|column "creation_(?:key|digest)" does not exist/i.test(
-      e.message
-    ))
-      return false;
-    throw e;
-  }
-}
-__name(acceptsCreationKeys, "acceptsCreationKeys");
-async function acceptsClosedBy(db) {
-  try {
-    await db.prepare(closedByProbe).all();
-    return true;
-  } catch (e) {
-    if (e instanceof Error && /no such column: closed_|column "closed_\w+" does not exist/i.test(
-      e.message
-    ))
-      return false;
-    throw e;
-  }
-}
-__name(acceptsClosedBy, "acceptsClosedBy");
-var closedByProbe = "SELECT closed_by_uid, closed_by_name, closed_by_kind, closed_at FROM support_tickets LIMIT 0";
-async function closedByWrite(db, state, actor, now) {
-  if (!await acceptsClosedBy(db)) return { set: "", args: [] };
-  if (state !== "closed")
-    return {
-      set: ", closed_by_uid = NULL, closed_by_name = NULL, closed_by_kind = NULL, closed_at = NULL",
-      args: []
-    };
-  const keep = /* @__PURE__ */ __name((column, value = "?") => `, ${column} = CASE WHEN state = 'closed' THEN ${column} ELSE ${value} END`, "keep");
-  return {
-    set: keep("closed_by_uid") + keep("closed_by_name") + keep("closed_by_kind") + keep("closed_at", "CAST(? AS BIGINT)"),
-    args: [actor.by, actor.name, actor.kind, now]
-  };
-}
-__name(closedByWrite, "closedByWrite");
-async function acceptsReplyKeys(db) {
-  try {
-    await db.prepare(keyProbe).all();
-    return true;
-  } catch (e) {
-    if (e instanceof Error && /no such column: request_id|column "request_id" does not exist/i.test(
-      e.message
-    ))
-      return false;
-    throw e;
-  }
-}
-__name(acceptsReplyKeys, "acceptsReplyKeys");
-async function customerReply(db, ticket, input2) {
-  const receipt2 = /* @__PURE__ */ __name(() => db.prepare(readKeyedMessage).bind(ticket.id, input2.by, input2.requestId).first(), "receipt");
-  let row = await receipt2();
-  if (!row) {
-    try {
-      await reply(db, ticket, { ...input2, kind: "customer", state: "open" });
-    } catch (error) {
-      row = await receipt2();
-      if (!row) throw error;
-    }
-    row ??= await receipt2();
-  }
-  if (!row || !Number.isSafeInteger(row.id))
-    throw new Error("Unconfirmed support reply");
-  return row.body === input2.body && row.image_data === (input2.image ?? null) ? row.id : null;
-}
-__name(customerReply, "customerReply");
-async function assertRoom(db, ticketId) {
-  const count = await db.prepare(
-    "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
-  ).bind(ticketId).first();
-  if ((count?.n ?? 0) >= MESSAGES_MAX)
-    throw new HttpError(
-      400,
-      "This ticket is full. Open a new ticket and name this one."
-    );
-}
-__name(assertRoom, "assertRoom");
-async function reply(db, ticket, input2, now = Date.now()) {
-  await assertRoom(db, ticket.id);
-  const state = await ticketStateWrite(
-    db,
-    ticket.id,
-    input2.state,
-    input2,
-    now,
-    input2.syncStatusInChatwoot
-  );
-  await db.batch([insertMessage(db, ticket.id, input2, now), state]);
-}
-__name(reply, "reply");
-async function updateCustomerState(db, ticket, state, actor, sync = false) {
-  const previous2 = Date.parse(ticket.updated);
-  const now = Math.max(Date.now(), previous2 + 1);
-  const closed = await closedByWrite(db, state, actor, now);
-  const write2 = sync ? db.prepare(
-    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set}, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?`
-  ).bind(
-    state,
-    now,
-    ...closed.args,
-    crypto.randomUUID(),
-    now,
-    ticket.id,
-    ticket.account,
-    previous2,
-    ticket.state
-  ) : db.prepare(
-    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?`
-  ).bind(
-    state,
-    now,
-    ...closed.args,
-    ticket.id,
-    ticket.account,
-    previous2,
-    ticket.state
-  );
-  return (await write2.run()).meta.changes === 1;
-}
-__name(updateCustomerState, "updateCustomerState");
-async function setState(db, id3, state, actor, now = Date.now(), syncStatusInChatwoot = false) {
-  await (await ticketStateWrite(db, id3, state, actor, now, syncStatusInChatwoot)).run();
-}
-__name(setState, "setState");
-async function ticketStateWrite(db, id3, state, actor, now, syncStatusInChatwoot = false, only3 = { sql: "", args: [] }) {
-  const closed = await closedByWrite(db, state, actor, now);
-  return syncStatusInChatwoot ? db.prepare(
-    `
-        UPDATE support_tickets SET state = ?, updated_at = ?${closed.set},
-          chatwoot_status_revision = ?, chatwoot_status_check_at = ?
-        WHERE id = ?${only3.sql}
-      `
-  ).bind(
-    state,
-    now,
-    ...closed.args,
-    crypto.randomUUID(),
-    now,
-    id3,
-    ...only3.args
-  ) : db.prepare(
-    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ?${only3.sql}`
-  ).bind(state, now, ...closed.args, id3, ...only3.args);
-}
-__name(ticketStateWrite, "ticketStateWrite");
-async function renameTicket(db, ticket, title) {
-  const write2 = db.prepare(
-    "UPDATE support_tickets SET title = ? WHERE id = ? AND account_id = ? AND title = ?"
-  ).bind(title, ticket.id, ticket.account, ticket.title);
-  return (await write2.run()).meta.changes === 1;
-}
-__name(renameTicket, "renameTicket");
-async function setBox(db, id3, box5, now = Date.now()) {
-  await db.prepare(
-    "UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?"
-  ).bind(box5, now, id3).run();
-}
-__name(setBox, "setBox");
-var insertKeyedMessage = "INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id,image_data) VALUES (?,?,?,?,?,?,?,?)";
-var readKeyedMessage = "SELECT id,body,image_data FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'";
-
-// worker/chatwoot-api.ts
-function emailAddresses(value) {
-  return Array.isArray(value) ? value.map(
-    (item) => typeof item === "string" ? item.trim().toLowerCase() : ""
-  ) : [];
-}
-__name(emailAddresses, "emailAddresses");
-function emptyEmailRecipients(value) {
-  return value == null || Array.isArray(value) && value.length === 0;
-}
-__name(emptyEmailRecipients, "emptyEmailRecipients");
-function matchesEmailAudience(row, message2, audience) {
-  const attributes = object(row.content_attributes ?? {});
-  if (message2.direction === "incoming") {
-    const from = emailAddresses(object(attributes.email ?? {}).from);
-    return !audience.linkCode && from.length === 1 && from[0] === audience.address;
-  }
-  const to2 = emailAddresses(attributes.to_emails);
-  if (!audience.linkCode)
-    return [
-      ...to2,
-      ...emailAddresses(attributes.cc_emails),
-      ...emailAddresses(attributes.bcc_emails)
-    ].includes(audience.address);
-  return to2.length === 1 && to2[0] === audience.address && emptyEmailRecipients(attributes.cc_emails) && emptyEmailRecipients(attributes.bcc_emails);
-}
-__name(matchesEmailAudience, "matchesEmailAudience");
-var PLATFORM_SOURCE = /^arcforge-message:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-var PLATFORM_TICKET = /^arcforge-ticket:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-var PLATFORM_CONTACT = /^arcforge-[a-f0-9]{64}$/;
-async function platformContactIdentifier(account2, openedBy) {
-  const encoded = new TextEncoder().encode(JSON.stringify([account2, openedBy]));
-  const digest2 = await crypto.subtle.digest("SHA-256", encoded);
-  const hex2 = Array.from(
-    new Uint8Array(digest2),
-    (byte) => byte.toString(16).padStart(2, "0")
-  ).join("");
-  return `arcforge-${hex2}`;
-}
-__name(platformContactIdentifier, "platformContactIdentifier");
-var ChatwootApiError = class extends Error {
-  constructor(status2, message2) {
-    super(message2);
-    this.status = status2;
-  }
-  status;
-  static {
-    __name(this, "ChatwootApiError");
-  }
-};
-var ChatwootDestinationChanged = class extends ChatwootApiError {
-  static {
-    __name(this, "ChatwootDestinationChanged");
-  }
-  constructor(message2 = "Chatwoot delivery destination changed") {
-    super(409, message2);
-  }
-};
-var ChatwootRateLimit = class extends ChatwootApiError {
-  constructor(retryAt2) {
-    super(429, "Chatwoot rate limit");
-    this.retryAt = retryAt2;
-  }
-  retryAt;
-  static {
-    __name(this, "ChatwootRateLimit");
-  }
-};
-function retryAt(header) {
-  if (!header) return;
-  const time3 = /^\d+$/.test(header) ? Date.now() + Number(header) * 1e3 : Date.parse(header);
-  return Number.isSafeInteger(time3) ? time3 : void 0;
-}
-__name(retryAt, "retryAt");
-var STATES2 = /* @__PURE__ */ new Map([
-  ["open", "open"],
-  ["pending", "waiting"],
-  ["snoozed", "waiting"],
-  ["resolved", "closed"]
-]);
-var DESK_STATE = {
-  open: "open",
-  waiting: "pending",
-  closed: "resolved"
-};
-function object(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new ChatwootApiError(502, "invalid Chatwoot response");
-  return value;
-}
-__name(object, "object");
-function positiveId(value) {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-__name(positiveId, "positiveId");
-function timestamp(value) {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
-__name(timestamp, "timestamp");
-function chatwootExternalChannel(channel) {
-  if (channel === "Channel::Email") return "email";
-  if (channel === "Channel::TwilioSms" || channel === "Channel::Sms")
-    return "sms";
-}
-__name(chatwootExternalChannel, "chatwootExternalChannel");
-function textMessage(row, privateNote = false) {
-  if (row.private !== privateNote || row.status === "failed") return void 0;
-  const { id: id3, content, content_type, created_at, message_type } = row;
-  const direction = message_type === 0 ? "incoming" : message_type === 1 ? "outgoing" : null;
-  const attributes = row.content_attributes == null ? void 0 : object(row.content_attributes);
-  if (attributes?.deleted === true || attributes?.forwarded_message_id != null || !direction || !positiveId(id3) || !timestamp(created_at) || content_type !== "text" && content_type !== "incoming_email")
-    return void 0;
-  const sourceId = row.source_id;
-  const platformSource = typeof sourceId === "string" && PLATFORM_SOURCE.test(sourceId);
-  if (privateNote && (!platformSource || direction !== "outgoing"))
-    return void 0;
-  let text6 = content;
-  if (direction === "incoming" && content_type === "incoming_email") {
-    const email = object(attributes?.email ?? {});
-    const plain = object(email.text_content ?? {}).quoted;
-    const fromHtml = object(email.html_content ?? {}).quoted;
-    text6 = typeof plain === "string" ? plain : typeof fromHtml === "string" ? fromHtml : content;
-  }
-  if (typeof text6 !== "string" || !text6.trim()) return void 0;
-  return {
-    id: id3,
-    direction,
-    text: text6,
-    createdAt: created_at,
-    ...direction === "outgoing" && row.sender && typeof row.sender === "object" && "type" in row.sender && row.sender.type === "user" && "id" in row.sender && positiveId(row.sender.id) && "name" in row.sender && typeof row.sender.name === "string" ? { staffName: row.sender.name, staffId: row.sender.id } : {},
-    ...Array.isArray(row.attachments) && row.attachments.some((a) => a?.file_type === "image") ? { hasImage: true } : {},
-    ...oneFile(row.attachments),
-    ...platformSource ? { sourceId } : {}
-  };
-}
-__name(textMessage, "textMessage");
-function oneFile(attachments) {
-  if (!Array.isArray(attachments) || attachments.length !== 1) return {};
-  const { file_type, file_size, data_url } = object(attachments[0]);
-  return file_type === "file" && positiveId(file_size) && typeof data_url === "string" ? { file: { size: file_size, url: data_url } } : {};
-}
-__name(oneFile, "oneFile");
-var STORED_FILE = "/rails/active_storage/";
-function createChatwootReader(config2, fetchImpl = fetch) {
-  const origin3 = deskOrigin({ CHATWOOT_URL: config2.origin });
-  if (!origin3 || !config2.token || !positiveId(config2.accountId))
-    throw new ChatwootApiError(503, "Chatwoot bridge is not configured");
-  const base = new URL(origin3);
-  const accountPath = `/api/v1/accounts/${config2.accountId}`;
-  async function destinationProof(ref2, conversation) {
-    const channel = chatwootExternalChannel(conversation.channel);
-    if (!channel || !conversation.externalAddress || !config2.destinationKey)
-      return;
-    return hmac2(
-      config2.destinationKey,
-      JSON.stringify([
-        "chatwoot-external-destination-v1",
-        ref2.accountId,
-        conversation.inboxId,
-        ref2.conversationId,
-        conversation.contactId,
-        channel,
-        conversation.externalAddress
-      ])
-    );
-  }
-  __name(destinationProof, "destinationProof");
-  async function verifyLinkedContact(link, conversation) {
-    if (conversation.contactId !== link.contactId)
-      throw new ChatwootDestinationChanged("Chatwoot contact changed");
-    if (link.expectedIdentifier) {
-      if (conversation.channel !== "Channel::Api" || conversation.verifiedIdentifier !== link.expectedIdentifier)
-        throw new ChatwootDestinationChanged(
-          "Chatwoot Platform contact identity changed or is unverified"
-        );
-      await requirePlatformInbox(link.inboxId);
-      return;
-    }
-    const channel = chatwootExternalChannel(conversation.channel);
-    if (!link.destinationProof && !channel) return;
-    if (!channel) throw new ChatwootDestinationChanged();
-    const currentProof = await destinationProof(link, conversation);
-    if (!link.destinationProof || !currentProof)
-      throw new ChatwootApiError(
-        409,
-        "Chatwoot delivery destination is unverified"
-      );
-    if (currentProof !== link.destinationProof)
-      throw new ChatwootDestinationChanged();
-  }
-  __name(verifyLinkedContact, "verifyLinkedContact");
-  function conversationPath(ref2) {
-    if (ref2.accountId !== config2.accountId || ref2.inboxId !== void 0 && !config2.inboxIds.has(ref2.inboxId) || !positiveId(ref2.conversationId))
-      throw new ChatwootApiError(400, "invalid Chatwoot conversation reference");
-    return `${accountPath}/conversations/${ref2.conversationId}`;
-  }
-  __name(conversationPath, "conversationPath");
-  async function request(path2, body8, ignoreBody = false) {
-    const response = await fetchImpl(new URL(path2, base), {
-      method: body8 === void 0 ? "GET" : "POST",
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${config2.token}`,
-        ...body8 === void 0 || body8 instanceof FormData ? {} : { "Content-Type": "application/json" }
-      },
-      body: body8 instanceof FormData ? body8 : body8 === void 0 ? void 0 : JSON.stringify(body8),
-      // Workers supports manual redirects. A 3xx fails the status check below.
-      redirect: "manual",
-      signal: AbortSignal.timeout(15e3)
-    });
-    if (response.status === 429)
-      throw new ChatwootRateLimit(retryAt(response.headers.get("retry-after")));
-    if (!response.ok)
-      throw new ChatwootApiError(response.status, "Chatwoot request failed");
-    return ignoreBody ? {} : object(await response.json());
-  }
-  __name(request, "request");
-  async function requirePlatformInbox(inboxId) {
-    if (!config2.inboxIds.has(inboxId))
-      throw new ChatwootApiError(400, "invalid Platform inbox");
-    const inbox2 = await request(`${accountPath}/inboxes/${inboxId}`);
-    if (inbox2.id !== inboxId || inbox2.channel_type !== "Channel::Api" || inbox2.hmac_mandatory !== true)
-      throw new ChatwootDestinationChanged(
-        "Platform inbox must require identity verification"
-      );
-    return inbox2.inbox_identifier;
-  }
-  __name(requirePlatformInbox, "requirePlatformInbox");
-  async function findContact(identifier) {
-    const query2 = new URLSearchParams({
-      q: identifier,
-      include_contact_inboxes: "false"
-    });
-    const result = await request(`${accountPath}/contacts/search?${query2}`);
-    if (!Array.isArray(result.payload))
-      throw new ChatwootApiError(502, "invalid Chatwoot contacts response");
-    const contacts = result.payload.map(object).filter((contact) => contact.identifier === identifier);
-    if (contacts.length > 1 || object(result.meta ?? {}).has_more === true)
-      throw new ChatwootApiError(409, "ambiguous Chatwoot contact");
-    const [match] = contacts;
-    if (!match) return void 0;
-    return verifyContact(match, identifier);
-  }
-  __name(findContact, "findContact");
-  function verifyContact(contact, identifier) {
-    if (!positiveId(contact.id) || contact.identifier !== identifier || contact.blocked === true || contact.account_id !== void 0 && contact.account_id !== config2.accountId)
-      throw new ChatwootApiError(409, "unexpected Chatwoot contact");
-    return contact.id;
-  }
-  __name(verifyContact, "verifyContact");
-  function verifyConversationRequest(input2) {
-    if (!config2.inboxIds.has(input2.inboxId) || !positiveId(input2.contactId) || !PLATFORM_CONTACT.test(input2.identifier) || !PLATFORM_TICKET.test(input2.reference))
-      throw new ChatwootApiError(400, "invalid Platform conversation reference");
-  }
-  __name(verifyConversationRequest, "verifyConversationRequest");
-  function verifyProvisionedConversation(row, input2) {
-    const meta = object(row.meta);
-    const contact = object(meta.sender);
-    if (row.account_id !== config2.accountId || row.inbox_id !== input2.inboxId || !positiveId(row.id) || contact.id !== input2.contactId || contact.identifier !== input2.identifier || meta.hmac_verified !== true || meta.channel !== "Channel::Api" || object(row.additional_attributes).arcforge_ticket_ref !== input2.reference)
-      throw new ChatwootApiError(
-        409,
-        "Chatwoot did not confirm the Platform ticket identity"
-      );
-    return {
-      accountId: config2.accountId,
-      inboxId: input2.inboxId,
-      conversationId: row.id,
-      contactId: input2.contactId
-    };
-  }
-  __name(verifyProvisionedConversation, "verifyProvisionedConversation");
-  const reader = {
-    publishedGuide(portal, locale, question) {
-      return findGuide(
-        request,
-        base.origin,
-        config2.accountId,
-        portal,
-        locale,
-        question
-      );
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/subscribe.js
+import { Buffer as Buffer6 } from "node:buffer";
+var noop2 = /* @__PURE__ */ __name(() => {
+}, "noop");
+function Subscribe(postgres2, options) {
+  const subscribers = /* @__PURE__ */ new Map(), slot = "postgresjs_" + Math.random().toString(36).slice(2), state = {};
+  let connection3, stream, ended = false;
+  const sql = subscribe.sql = postgres2({
+    ...options,
+    transform: { column: {}, value: {}, row: {} },
+    max: 1,
+    fetch_types: false,
+    idle_timeout: null,
+    max_lifetime: null,
+    connection: {
+      ...options.connection,
+      replication: "database"
     },
-    async checkDraft(link, remote, question) {
-      if (!link.expectedIdentifier || !question.trim())
-        throw new ChatwootApiError(409, "Unverified draft");
-      const current5 = await reader.conversation(link);
-      await verifyLinkedContact(link, current5);
-      const path2 = conversationPath(link) + "/messages";
-      const page = await request(path2);
-      const rows2 = Array.isArray(page.payload) ? page.payload.map(object) : [];
-      const latest4 = rows2.find((row) => row.id === remote);
-      if (current5.state !== "open" || !latest4 || rows2.some((row) => !positiveId(row.id) || row.id > remote) || latest4.inbox_id !== link.inboxId || latest4.conversation_id !== link.conversationId || latest4.account_id !== void 0 && latest4.account_id !== link.accountId || textMessage(latest4)?.direction !== "incoming" || latest4.content !== question)
-        throw new ChatwootApiError(409, "Draft no longer current");
-    },
-    async privateDraft(link, remote, question, text6, reserve) {
-      await reader.checkDraft(link, remote, question);
-      if (!text6.trim() || !await reserve())
-        throw new ChatwootApiError(409, "Draft already claimed");
-      const path2 = conversationPath(link) + "/messages";
-      const result = await request(path2, {
-        message_type: "outgoing",
-        content_type: "text",
-        private: true,
-        content: text6
-      });
-      if (!positiveId(result.id) || result.private !== true || result.message_type !== 1 || result.status === "failed" || result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId)
-        throw new ChatwootApiError(502, "Check private note receipt");
-      return result.id;
-    },
-    destinationProof,
-    verifyLinkedContact,
-    // Reads the message again on each call. A deleted message, or one that is
-    // now private, has no file, and an old signed link is never reused.
-    async platformFile(link, messageId, expected, storageOrigin) {
-      if (!link.expectedIdentifier || !positiveId(messageId))
-        throw new ChatwootApiError(400, "invalid Chatwoot file reference");
-      await verifyLinkedContact(link, await reader.conversation(link));
-      const page = await reader.messages(link, messageId + 1);
-      const message2 = page.messages.find((row) => row.id === messageId);
-      if (!message2?.file || message2.sourceId !== expected.sourceId || message2.file.size !== expected.size)
-        throw new ChatwootApiError(404, "Chatwoot file not found");
-      let target = new URL(new URL(message2.file.url).pathname, base);
-      const headers2 = new AbortController();
-      const timer2 = setTimeout(() => headers2.abort(), 15e3);
-      try {
-        for (let hop = 0; hop < 3; hop++) {
-          const stored = target.origin === base.origin && target.pathname.startsWith(STORED_FILE);
-          if (!stored && !(hop > 0 && storageOrigin && target.origin === storageOrigin))
-            break;
-          const response = await fetchImpl(target, {
-            method: "GET",
-            // A compressed reply would not match the recorded size.
-            headers: { "Accept-Encoding": "identity" },
-            redirect: "manual",
-            signal: headers2.signal
-          });
-          const next = response.headers.get("location");
-          if (response.status >= 300 && response.status < 400 && next) {
-            await response.body?.cancel();
-            target = new URL(next, target);
-            continue;
-          }
-          const length = response.headers.get("content-length");
-          if (response.status !== 200 || !response.body || length !== null && Number(length) !== expected.size) {
-            await response.body?.cancel();
-            break;
-          }
-          return response.body;
-        }
-      } finally {
-        clearTimeout(timer2);
-      }
-      throw new ChatwootApiError(502, "Chatwoot file is unavailable");
-    },
-    async conversation(ref2) {
-      const payload = await request(conversationPath(ref2));
-      const state = typeof payload.status === "string" ? STATES2.get(payload.status) : void 0;
-      if (ref2.inboxId === void 0 && (!positiveId(payload.inbox_id) || !config2.inboxIds.has(payload.inbox_id)))
-        throw new ChatwootApiError(404, "Chatwoot inbox is outside the bridge");
-      if (payload.id !== ref2.conversationId || payload.account_id !== ref2.accountId || !positiveId(payload.inbox_id) || ref2.inboxId !== void 0 && payload.inbox_id !== ref2.inboxId || !state || !timestamp(payload.updated_at))
-        throw new ChatwootApiError(502, "unexpected Chatwoot conversation");
-      const meta = object(payload.meta);
-      const sender = object(meta.sender);
-      if (!positiveId(sender.id))
-        throw new ChatwootApiError(502, "Chatwoot conversation has no contact");
-      const channel = typeof meta.channel === "string" ? meta.channel : null;
-      const externalChannel = chatwootExternalChannel(channel);
-      let externalAddress = externalChannel === "email" ? sender.email : null;
-      if (externalChannel === "sms") {
-        const lastMessage = Array.isArray(payload.messages) ? payload.messages[0] : void 0;
-        const message2 = object(
-          payload.last_non_activity_message ?? lastMessage ?? {}
-        );
-        const conversation = object(message2.conversation ?? {});
-        externalAddress = object(conversation.contact_inbox ?? {}).source_id;
-      }
-      const emailSubject = meta.channel === "Channel::Email" ? object(payload.additional_attributes ?? {}).mail_subject : void 0;
-      const subject = typeof emailSubject === "string" ? emailSubject.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX).trim() : "";
-      const customTitle = object(
-        payload.custom_attributes ?? {}
-      ).arcforge_ticket_title;
-      return {
-        ...typeof customTitle === "string" ? { platformTitle: customTitle } : {},
-        inboxId: payload.inbox_id,
-        state,
-        updatedAt: payload.updated_at,
-        ...timestamp(payload.contact_last_seen_at) ? { contactLastSeen: payload.contact_last_seen_at } : {},
-        lastMessageAt: timestamp(payload.last_message_at) ? payload.last_message_at : null,
-        contactId: sender.id,
-        channel,
-        ...typeof externalAddress === "string" && externalAddress.trim() ? { externalAddress: externalAddress.trim().toLowerCase() } : {},
-        ...subject ? { emailSubject: subject } : {},
-        verifiedIdentifier: meta.hmac_verified === true && typeof sender.identifier === "string" && sender.identifier.length > 0 ? sender.identifier : null
-      };
-    },
-    async messages(ref2, before, privateReceipts = false, emailAudience) {
-      if (before !== void 0 && !positiveId(before))
-        throw new ChatwootApiError(400, "invalid Chatwoot message cursor");
-      const query2 = before === void 0 ? "" : `?before=${before}`;
-      const page = await request(`${conversationPath(ref2)}/messages${query2}`);
-      if (!Array.isArray(page.payload))
-        throw new ChatwootApiError(502, "invalid Chatwoot message page");
-      const messages2 = [];
-      const forwardedMessageIds = [];
-      let unsafeClaimReply = false;
-      let cursor2 = null;
-      for (const value of page.payload) {
-        const row = object(value);
-        if (!positiveId(row.id) || before !== void 0 && row.id >= before || row.inbox_id !== ref2.inboxId || row.conversation_id !== ref2.conversationId || row.account_id !== void 0 && row.account_id !== ref2.accountId)
-          throw new ChatwootApiError(502, "unexpected Chatwoot message");
-        cursor2 = cursor2 === null ? row.id : Math.min(cursor2, row.id);
-        const message2 = textMessage(row, privateReceipts);
-        if (emailAudience?.linkCode) {
-          if (row.message_type !== 1 || row.private !== false) continue;
-          const attributes = object(row.content_attributes ?? {});
-          const forwarded = attributes.forwarded_message_id;
-          if (positiveId(forwarded)) forwardedMessageIds.push(forwarded);
-          const subject = object(attributes.email ?? {}).subject;
-          const inBody = typeof row.content === "string" && row.content.toLowerCase().includes(emailAudience.linkCode);
-          const inSubject = typeof subject === "string" && subject.toLowerCase().includes(emailAudience.linkCode);
-          if (!inBody && !inSubject) continue;
-          if (!message2 || !matchesEmailAudience(row, message2, emailAudience))
-            unsafeClaimReply = true;
-          else if (inBody) messages2.push(message2);
-          continue;
-        }
-        if (message2 && (!emailAudience || matchesEmailAudience(row, message2, emailAudience)))
-          messages2.push(message2);
-      }
-      messages2.sort((a, b2) => a.id - b2.id);
-      return {
-        messages: messages2,
-        before: cursor2,
-        ...unsafeClaimReply ? { unsafeClaimReply } : {},
-        ...forwardedMessageIds.length ? { forwardedMessageIds } : {}
-      };
-    }
-  };
-  return {
-    ...reader,
-    async hasEmailClaimReply(link, address, code) {
-      const current5 = await reader.conversation(link);
-      await verifyLinkedContact(link, current5);
-      let before;
-      const codeMessageIds = /* @__PURE__ */ new Set();
-      const forwardedIds = /* @__PURE__ */ new Set();
-      while (true) {
-        const page = await reader.messages(link, before, false, {
-          address,
-          linkCode: code
-        });
-        if (page.unsafeClaimReply) return false;
-        for (const message2 of page.messages) codeMessageIds.add(message2.id);
-        for (const id3 of page.forwardedMessageIds ?? []) forwardedIds.add(id3);
-        if (page.before === null) break;
-        before = page.before;
-      }
-      if (!codeMessageIds.size || [...codeMessageIds].some((id3) => forwardedIds.has(id3)))
-        return false;
-      const latest4 = await reader.conversation(link);
-      await verifyLinkedContact(link, latest4);
-      return latest4.updatedAt === current5.updatedAt && latest4.lastMessageAt === current5.lastMessageAt;
-    },
-    requirePlatformInbox,
-    async getPlatformContact(identifier, name) {
-      if (!PLATFORM_CONTACT.test(identifier))
-        throw new ChatwootApiError(400, "invalid Platform contact identifier");
-      const existing = await findContact(identifier);
-      if (existing !== void 0) return existing;
-      try {
-        const created = await request(`${accountPath}/contacts`, {
-          identifier,
-          name
-        });
-        return verifyContact(
-          object(object(created.payload).contact),
-          identifier
-        );
-      } catch (error) {
-        const found = await findContact(identifier);
-        if (found !== void 0) return found;
-        throw error;
-      }
-    },
-    async createPlatformConversation(input2, identityKey, title, state, beforeSend) {
-      verifyConversationRequest(input2);
-      const identifierHash = await hmac2(identityKey, input2.identifier);
-      if (!await beforeSend()) return;
-      const conversation = await request(`${accountPath}/conversations`, {
-        inbox_id: input2.inboxId,
-        contact_id: input2.contactId,
-        identifier: input2.identifier,
-        identifier_hash: identifierHash,
-        source_id: input2.reference,
-        additional_attributes: {
-          arcforge_ticket_ref: input2.reference,
-          arcforge_ticket_title: title,
-          ...input2.agent && {
-            arcforge_agent_id: input2.agent.id,
-            arcforge_agent_name: input2.agent.name
-          }
-        },
-        status: DESK_STATE[state]
-      });
-      return verifyProvisionedConversation(conversation, input2);
-    },
-    async findPlatformConversation(input2) {
-      verifyConversationRequest(input2);
-      const query2 = new URLSearchParams({
-        inbox_id: String(input2.inboxId),
-        source_id: input2.reference,
-        status: "all",
-        assignee_type: "all"
-      });
-      const response = await request(`${accountPath}/conversations?${query2}`);
-      const result = object(response.data);
-      if (!Array.isArray(result.payload))
-        throw new ChatwootApiError(
-          502,
-          "invalid Chatwoot contact conversations response"
-        );
-      const total = object(result.meta).all_count;
-      if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0)
-        throw new ChatwootApiError(502, "invalid Chatwoot conversation count");
-      if (total > 1 || result.payload.length > 1)
-        throw new ChatwootApiError(409, "ambiguous Chatwoot conversation");
-      if (total !== result.payload.length)
-        throw new ChatwootApiError(409, "Chatwoot conversation lookup changed");
-      if (total === 1)
-        return verifyProvisionedConversation(object(result.payload[0]), input2);
-    },
-    // The account endpoint updates an agent's last-seen. Customer receipts
-    // use the API inbox's contact endpoint and its own signed identity.
-    async markContactSeen(link, identityKey, messageId) {
-      const identifier = link.expectedIdentifier;
-      if (!identifier || !PLATFORM_CONTACT.test(identifier))
-        throw new ChatwootDestinationChanged();
-      const inbox2 = await requirePlatformInbox(link.inboxId);
-      const row = await request(conversationPath(link));
-      const meta = object(row.meta), sender = object(meta.sender);
-      const last = object(row.last_non_activity_message ?? {});
-      const source = object(
-        object(last.conversation ?? {}).contact_inbox ?? {}
-      ).source_id;
-      if (row.id !== link.conversationId || row.account_id !== link.accountId || row.inbox_id !== link.inboxId || sender.id !== link.contactId || sender.identifier !== identifier || meta.hmac_verified !== true || meta.channel !== "Channel::Api" || typeof inbox2 !== "string" || !/^[a-zA-Z0-9_-]+$/.test(inbox2) || typeof source !== "string" || !/^[a-zA-Z0-9_:-]+$/.test(source))
-        throw new ChatwootDestinationChanged();
-      if (last.id !== messageId)
-        throw new ChatwootApiError(409, "Conversation changed");
-      const path2 = "/public/api/v1/inboxes/" + inbox2 + "/contacts/" + encodeURIComponent(source) + "/conversations/" + link.conversationId + "/update_last_seen";
-      const response = await fetchImpl(new URL(path2, base), {
-        method: "POST",
-        redirect: "manual",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          identifier_hash: await hmac2(identityKey, identifier)
-        }),
-        signal: AbortSignal.timeout(1e4)
-      });
-      if (!response.ok)
-        throw new ChatwootApiError(
-          response.status,
-          "Unable to mark conversation read"
-        );
-    },
-    async provisionedReference(ref2) {
-      const row = await request(conversationPath(ref2));
-      const reference2 = object(
-        row.additional_attributes ?? {}
-      ).arcforge_ticket_ref;
-      if (typeof reference2 !== "string" || !PLATFORM_TICKET.test(reference2))
+    onclose: /* @__PURE__ */ __name(async function() {
+      if (ended)
         return;
-      const contact = object(object(row.meta).sender);
-      if (!positiveId(contact.id) || typeof contact.identifier !== "string")
-        return;
-      const input2 = {
-        inboxId: ref2.inboxId,
-        contactId: contact.id,
-        identifier: contact.identifier,
-        reference: reference2
-      };
-      verifyConversationRequest(input2);
-      const verified = verifyProvisionedConversation(row, input2);
-      if (verified.conversationId !== ref2.conversationId)
-        throw new ChatwootApiError(
-          409,
-          "Chatwoot conversation reference changed"
-        );
-      return { ...verified, reference: reference2, identifier: contact.identifier };
-    },
-    // Only for a verified Platform API inbox with server-side merge support.
-    // Creation attributes remain the original receipt. Never copy other fields back.
-    async syncPlatformTitle(link, title, beforeSend) {
-      if (!link.expectedIdentifier || !title.trim() || title.length > TITLE_MAX)
-        throw new ChatwootApiError(400, "Invalid Platform metadata");
-      const current5 = await reader.conversation(link);
-      await verifyLinkedContact(link, current5);
-      if (current5.platformTitle === title || !await beforeSend()) return;
-      await request(
-        conversationPath(link) + "/custom_attributes",
-        { merge: true, custom_attributes: { arcforge_ticket_title: title } },
-        true
-      );
-      const confirmed = await reader.conversation(link);
-      await verifyLinkedContact(link, confirmed);
-      if (confirmed.platformTitle !== title)
-        throw new ChatwootApiError(502, "Chatwoot title not confirmed");
-    },
-    async setPlatformStatus(link, state, beforeSend) {
-      const current5 = await reader.conversation(link);
-      await verifyLinkedContact(link, current5);
-      if (current5.state === state) return current5;
-      if (!await beforeSend()) return;
-      await request(`${conversationPath(link)}/toggle_status`, {
-        status: DESK_STATE[state]
-      });
-      const confirmed = await reader.conversation(link);
-      await verifyLinkedContact(link, confirmed);
-      if (confirmed.state !== state)
-        throw new ChatwootApiError(409, "Chatwoot status was not confirmed");
-      return confirmed;
-    },
-    async sendPlatformMessage(link, message2, beforeSend) {
-      if (!PLATFORM_SOURCE.test(message2.sourceId) || !message2.text.trim())
-        throw new ChatwootApiError(400, "invalid Platform support message");
-      const conversation = await reader.conversation(link);
-      await verifyLinkedContact(link, conversation);
-      const privateNote = message2.noteChannel !== void 0;
-      if (privateNote ? message2.direction !== "outgoing" || chatwootExternalChannel(conversation.channel) !== message2.noteChannel : conversation.channel !== "Channel::Api")
-        throw new ChatwootApiError(
-          409,
-          "Platform message does not match the connected inbox"
-        );
-      if (beforeSend && !await beforeSend())
-        throw new ChatwootApiError(409, "Platform message is already claimed");
-      const fields2 = {
-        content: message2.text,
-        content_type: "text",
-        message_type: message2.direction,
-        private: privateNote,
-        source_id: message2.sourceId
-      };
-      let payload = fields2;
-      if (message2.image || message2.file) {
-        const form = new FormData();
-        for (const [key2, value] of Object.entries(fields2))
-          form.set(key2, String(value));
-        if (message2.image) {
-          const file = decodeImage(message2.image);
-          form.append("attachments[]", file, "image." + file.type.slice(6));
-        } else if (message2.file)
-          form.append("attachments[]", message2.file.data, message2.file.name);
-        payload = form;
-      }
-      const result = await request(
-        conversationPath(link) + "/messages",
-        payload
-      );
-      const posted = textMessage(result, privateNote);
-      if (result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId || posted?.sourceId !== message2.sourceId || message2.image && !posted?.hasImage || message2.file && posted?.file?.size !== message2.file.data.size || posted?.direction !== message2.direction)
-        throw new ChatwootApiError(502, "unexpected Chatwoot message receipt");
-      return posted.id;
-    }
-  };
-}
-__name(createChatwootReader, "createChatwootReader");
-function findPlatformMessage(snapshot2, message2) {
-  const matchingSource = snapshot2.messages.filter(
-    (row) => row.sourceId === message2.sourceId
-  );
-  if (matchingSource.length === 0) return void 0;
-  const [existing] = matchingSource;
-  if (matchingSource.length !== 1 || !existing || existing.direction !== message2.direction || message2.image && !existing.hasImage || message2.file && existing.file?.size !== message2.file.data.size || existing.text !== message2.text)
-    throw new ChatwootApiError(409, "ambiguous Chatwoot message receipt");
-  return existing.id;
-}
-__name(findPlatformMessage, "findPlatformMessage");
-async function readLinkedChatwootConversation(reader, link) {
-  return readConversationMessages(reader, link, false);
-}
-__name(readLinkedChatwootConversation, "readLinkedChatwootConversation");
-async function recoverPlatformMessage(reader, link, message2) {
-  const snapshot2 = await readConversationMessages(
-    reader,
-    link,
-    message2.noteChannel !== void 0
-  );
-  if (message2.noteChannel && chatwootExternalChannel(snapshot2.channel) !== message2.noteChannel)
-    throw new ChatwootApiError(409, "Chatwoot channel changed");
-  return findPlatformMessage(snapshot2, message2);
-}
-__name(recoverPlatformMessage, "recoverPlatformMessage");
-async function readConversationMessages(reader, link, privateReceipts) {
-  const current5 = await reader.conversation(link);
-  await reader.verifyLinkedContact(link, current5);
-  const messages2 = /* @__PURE__ */ new Map();
-  const emailAudience = !privateReceipts && current5.channel === "Channel::Email" && current5.externalAddress ? { address: current5.externalAddress } : void 0;
-  let before;
-  while (true) {
-    const page = await reader.messages(
-      link,
-      before,
-      privateReceipts,
-      emailAudience
-    );
-    for (const message2 of page.messages) messages2.set(message2.id, message2);
-    if (page.before === null) {
-      const latest4 = await reader.conversation(link);
-      await reader.verifyLinkedContact(link, latest4);
-      if (latest4.updatedAt !== current5.updatedAt || latest4.lastMessageAt !== current5.lastMessageAt || latest4.state !== current5.state || latest4.contactId !== current5.contactId || latest4.channel !== current5.channel || latest4.externalAddress !== current5.externalAddress || latest4.verifiedIdentifier !== current5.verifiedIdentifier)
-        throw new ChatwootApiError(
-          409,
-          "Chatwoot conversation changed during reconciliation"
-        );
-      return {
-        ...latest4,
-        messages: [...messages2.values()].sort((a, b2) => a.id - b2.id)
-      };
-    }
-    before = page.before;
-  }
-}
-__name(readConversationMessages, "readConversationMessages");
-
-// worker/chatwoot-webhook.ts
-var ChatwootWebhookError = class extends Error {
-  constructor(status2, message2) {
-    super(message2);
-    this.status = status2;
-  }
-  status;
-  static {
-    __name(this, "ChatwootWebhookError");
-  }
-};
-var CLOCK_SKEW_SECONDS = 300;
-var MAX_BODY_BYTES = 256 * 1024;
-var CONVERSATION_EVENTS = /* @__PURE__ */ new Set([
-  "conversation_created",
-  "conversation_status_changed"
-]);
-var encoder2 = new TextEncoder();
-async function readBody2(request) {
-  if (!request.body) throw new ChatwootWebhookError(400, "missing webhook body");
-  const reader = request.body.getReader();
-  const chunks = [];
-  let length = 0;
-  try {
-    while (true) {
-      const { done: done2, value } = await reader.read();
-      if (done2) break;
-      length += value.byteLength;
-      if (length > MAX_BODY_BYTES) {
-        await reader.cancel();
-        throw new ChatwootWebhookError(413, "webhook body too large");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const body8 = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body8.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return body8;
-}
-__name(readBody2, "readBody");
-function record(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
-}
-__name(record, "record");
-function id(value) {
-  const parsed = typeof value === "string" && /^[1-9][0-9]*$/.test(value) ? Number(value) : value;
-  return typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : void 0;
-}
-__name(id, "id");
-function syncHint(payload, config2) {
-  const event2 = record(payload);
-  if (!event2 || typeof event2.event !== "string") return null;
-  const message2 = event2.event === "message_created" || event2.event === "message_updated";
-  if (!message2 && !CONVERSATION_EVENTS.has(event2.event)) return null;
-  if (event2.event === "message_created" && event2.private !== false) return null;
-  const conversation = message2 ? record(event2.conversation) : event2;
-  if (!conversation) return null;
-  const account2 = id(record(event2.account)?.id);
-  const conversationAccount = id(conversation.account_id);
-  const accountId = account2 ?? conversationAccount;
-  if (accountId !== config2.accountId || conversationAccount !== void 0 && accountId !== conversationAccount)
-    return null;
-  const inbox2 = id(record(event2.inbox)?.id);
-  const conversationInbox = id(conversation.inbox_id);
-  const inboxId = inbox2 ?? conversationInbox;
-  if (!inboxId || !config2.inboxIds.has(inboxId) || conversationInbox !== void 0 && inboxId !== conversationInbox)
-    return null;
-  const conversationId = id(conversation.display_id ?? conversation.id);
-  return conversationId ? { accountId, inboxId, conversationId } : null;
-}
-__name(syncHint, "syncHint");
-async function receiveChatwootWebhook(request, config2, now = Math.floor(Date.now() / 1e3)) {
-  const timestamp2 = request.headers.get("X-Chatwoot-Timestamp") ?? "";
-  const signature = /^sha256=([a-f0-9]{64})$/.exec(
-    request.headers.get("X-Chatwoot-Signature") ?? ""
-  )?.[1];
-  if (!config2.secret || !signature || !/^\d{10}$/.test(timestamp2) || Math.abs(now - Number(timestamp2)) > CLOCK_SKEW_SECONDS)
-    throw new ChatwootWebhookError(401, "invalid webhook signature");
-  const body8 = await readBody2(request);
-  const prefix = encoder2.encode(`${timestamp2}.`);
-  const signed = new Uint8Array(prefix.length + body8.length);
-  signed.set(prefix);
-  signed.set(body8, prefix.length);
-  const supplied = Uint8Array.from(
-    signature.match(/../g),
-    (pair) => Number.parseInt(pair, 16)
-  );
-  const key2 = await crypto.subtle.importKey(
-    "raw",
-    encoder2.encode(config2.secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["verify", "sign"]
-  );
-  if (!await crypto.subtle.verify("HMAC", key2, supplied, signed))
-    throw new ChatwootWebhookError(401, "invalid webhook signature");
-  let reference2;
-  try {
-    const text6 = new TextDecoder("utf-8", {
-      fatal: true,
-      ignoreBOM: false
-    }).decode(body8);
-    reference2 = syncHint(JSON.parse(text6), config2);
-  } catch {
-    throw new ChatwootWebhookError(400, "invalid webhook body");
-  }
-  if (!reference2) return null;
-  const result = { ...reference2, receipt: signature };
-  const delivery = request.headers.get("X-Chatwoot-Delivery") ?? "";
-  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(delivery))
-    return result;
-  const receiptPrefix = encoder2.encode(
-    `chatwoot-delivery-v1.${delivery.toLowerCase()}.`
-  );
-  const receiptBytes = new Uint8Array(receiptPrefix.length + body8.length);
-  receiptBytes.set(receiptPrefix);
-  receiptBytes.set(body8, receiptPrefix.length);
-  const mac = await crypto.subtle.sign("HMAC", key2, receiptBytes);
-  const deliveryReceipt = Array.from(
-    new Uint8Array(mac),
-    (byte) => byte.toString(16).padStart(2, "0")
-  ).join("");
-  return { ...result, deliveryReceipt };
-}
-__name(receiveChatwootWebhook, "receiveChatwootWebhook");
-
-// worker/chatwoot-inbound.ts
-var CHATWOOT_REVIEW_DELAY = 15 * 6e4;
-var CHATWOOT_RECONCILE_INTERVAL = 15 * 6e4;
-var WEBHOOK_RECEIPT_LIFETIME = 24 * 60 * 6e4;
-function referenceValues(ref2) {
-  return [ref2.accountId, ref2.inboxId, ref2.conversationId];
-}
-__name(referenceValues, "referenceValues");
-async function enqueueChatwootConversation(db, ref2, now = Date.now()) {
-  await db.prepare(
-    `
-    INSERT INTO support_chatwoot_inbound (
-      account_id, inbox_id, conversation_id, revision, available_at
-    ) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
-      revision = excluded.revision, available_at = excluded.available_at
-  `
-  ).bind(...referenceValues(ref2), crypto.randomUUID(), now).run();
-}
-__name(enqueueChatwootConversation, "enqueueChatwootConversation");
-async function queueWebhook(db, ref2, now) {
-  const revision = crypto.randomUUID();
-  const keys = ref2.deliveryReceipt ? [ref2.receipt, ref2.deliveryReceipt] : [ref2.receipt];
-  const receipt2 = db.prepare(`
-    INSERT INTO support_chatwoot_webhook_receipts (receipt, revision, expires_at)
-    VALUES (?, ?, ?)
-    ON CONFLICT (receipt) DO UPDATE SET revision = excluded.revision, expires_at = excluded.expires_at
-    WHERE support_chatwoot_webhook_receipts.expires_at <= ?
-  `);
-  await db.batch([
-    ...keys.map(
-      (key2) => receipt2.bind(key2, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
-    ),
-    db.prepare(
-      `
-        INSERT INTO support_chatwoot_inbound (account_id, inbox_id, conversation_id, revision, available_at)
-        SELECT ?, ?, ?, revision, ? FROM support_chatwoot_webhook_receipts WHERE receipt = ? AND revision = ?
-          AND EXISTS (SELECT 1 FROM support_chatwoot_webhook_receipts WHERE receipt = ? AND revision = ?)
-        ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
-          revision = excluded.revision, available_at = excluded.available_at
-      `
-    ).bind(
-      ...referenceValues(ref2),
-      now,
-      ref2.receipt,
-      revision,
-      ref2.deliveryReceipt ?? ref2.receipt,
-      revision
-    )
-  ]);
-}
-__name(queueWebhook, "queueWebhook");
-async function pruneChatwootWebhookReceipts(db, now = Date.now()) {
-  await db.prepare(
-    `
-    DELETE FROM support_chatwoot_webhook_receipts
-     WHERE receipt IN (
-       SELECT receipt FROM support_chatwoot_webhook_receipts
-        WHERE expires_at <= ? ORDER BY expires_at LIMIT 500
-     ) AND expires_at <= ?
-  `
-  ).bind(now, now).run();
-}
-__name(pruneChatwootWebhookReceipts, "pruneChatwootWebhookReceipts");
-async function enqueueChatwootRecheck(db, scope4, now = Date.now()) {
-  const inboxes = [...scope4.inboxIds];
-  if (!inboxes.length) return false;
-  const result = await db.prepare(
-    `
-      INSERT INTO support_chatwoot_inbound (account_id, inbox_id, conversation_id, revision, available_at)
-      SELECT l.account_id, l.inbox_id, l.conversation_id, ?, ?
-        FROM support_chatwoot_links l
-       WHERE l.account_id = ? AND l.reconcile_after <= ? AND l.destination_blocked = 0
-         AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
-         AND NOT EXISTS (
-           SELECT 1 FROM support_chatwoot_inbound q
-            WHERE q.account_id = l.account_id AND q.inbox_id = l.inbox_id
-              AND q.conversation_id = l.conversation_id
-         )
-       ORDER BY l.reconcile_after, l.inbox_id, l.conversation_id LIMIT 1
-      ON CONFLICT (account_id, inbox_id, conversation_id) DO NOTHING
-    `
-  ).bind(crypto.randomUUID(), now, scope4.accountId, now, ...inboxes).run();
-  return result.meta.changes === 1;
-}
-__name(enqueueChatwootRecheck, "enqueueChatwootRecheck");
-async function claimChatwootConversation(db, now = Date.now(), leaseMs = 12e4) {
-  const leaseToken = crypto.randomUUID();
-  const row = await db.prepare(
-    `
-    UPDATE support_chatwoot_inbound
-       SET lease_token = ?, lease_until = ?
-     WHERE (account_id, inbox_id, conversation_id) = (
-       SELECT account_id, inbox_id, conversation_id
-         FROM support_chatwoot_inbound
-        WHERE available_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
-        ORDER BY available_at, account_id, inbox_id, conversation_id
-        LIMIT 1
-     )
-       AND available_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
-    RETURNING account_id, inbox_id, conversation_id, revision
-  `
-  ).bind(leaseToken, now + leaseMs, now, now, now, now).first();
-  if (!row) return null;
-  return {
-    accountId: row.account_id,
-    inboxId: row.inbox_id,
-    conversationId: row.conversation_id,
-    revision: row.revision,
-    leaseToken
-  };
-}
-__name(claimChatwootConversation, "claimChatwootConversation");
-async function completeChatwootConversation(db, claim3) {
-  await db.batch([
-    db.prepare(
-      `
-      DELETE FROM support_chatwoot_inbound
-       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
-         AND lease_token = ? AND revision = ?
-    `
-    ).bind(...referenceValues(claim3), claim3.leaseToken, claim3.revision),
-    db.prepare(
-      `
-      UPDATE support_chatwoot_inbound SET lease_token = NULL, lease_until = NULL
-       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
-         AND lease_token = ?
-    `
-    ).bind(...referenceValues(claim3), claim3.leaseToken)
-  ]);
-}
-__name(completeChatwootConversation, "completeChatwootConversation");
-async function retryChatwootConversation(db, claim3, availableAt) {
-  await db.prepare(
-    `
-    UPDATE support_chatwoot_inbound
-       SET lease_token = NULL, lease_until = NULL,
-           available_at = CASE WHEN revision = ? THEN ? ELSE available_at END
-     WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
-       AND lease_token = ?
-  `
-  ).bind(
-    claim3.revision,
-    availableAt,
-    ...referenceValues(claim3),
-    claim3.leaseToken
-  ).run();
-}
-__name(retryChatwootConversation, "retryChatwootConversation");
-function chatwootId(value) {
-  const id3 = Number(value);
-  return /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(id3) ? id3 : void 0;
-}
-__name(chatwootId, "chatwootId");
-function chatwootBridgeScope(env) {
-  const accountId = chatwootId(env.CHATWOOT_BRIDGE_ACCOUNT_ID ?? "");
-  const inboxIds = (env.CHATWOOT_BRIDGE_INBOX_IDS ?? "").split(",").map((id3) => chatwootId(id3.trim()));
-  return accountId && inboxIds.every((id3) => id3 !== void 0) ? { accountId, inboxIds: new Set(inboxIds) } : void 0;
-}
-__name(chatwootBridgeScope, "chatwootBridgeScope");
-async function handleChatwootInbound(request, env, db, now = Date.now()) {
-  const secret = env.CHATWOOT_WEBHOOK_SECRET;
-  const scope4 = chatwootBridgeScope(env);
-  if (!secret || !scope4) return json({ error: "not found" }, 404);
-  if (request.method !== "POST")
-    return json({ error: "method not allowed" }, 405);
-  try {
-    const reference2 = await receiveChatwootWebhook(
-      request,
-      { secret, ...scope4 },
-      Math.floor(now / 1e3)
-    );
-    if (reference2) {
-      const queue = db();
-      if (!queue) return json({ error: "webhook temporarily unavailable" }, 503);
-      await queueWebhook(queue, reference2, now);
-    }
-    return new Response(null, { status: 204 });
-  } catch (error) {
-    if (error instanceof ChatwootWebhookError)
-      return json({ error: error.message }, error.status);
-    throw error;
-  }
-}
-__name(handleChatwootInbound, "handleChatwootInbound");
-
-// worker/chatwoot-links.ts
-function referenceValues2(ref2) {
-  return [ref2.accountId, ref2.inboxId, ref2.conversationId];
-}
-__name(referenceValues2, "referenceValues");
-async function holdChatwootLink(db, ref2) {
-  await db.prepare(
-    `
-      UPDATE support_chatwoot_links SET destination_blocked = ?
-       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ? AND destination_blocked = 0
-    `
-  ).bind(Date.now(), ...referenceValues2(ref2)).run();
-}
-__name(holdChatwootLink, "holdChatwootLink");
-async function linkChatwootTicket(db, ref2, ticket, verifiedContactId) {
-  if (!Number.isSafeInteger(verifiedContactId) || verifiedContactId < 1)
-    throw new Error("Verified Chatwoot contact required");
-  const [, signal] = await db.batch([
-    db.prepare(
-      `
-    INSERT INTO support_chatwoot_links
-      (ticket_id, account_id, inbox_id, conversation_id, contact_id)
-    SELECT id, ?, ?, ?, ? FROM support_tickets
-      WHERE id = ? AND account_id = ?
-    ON CONFLICT DO NOTHING
-  `
-    ).bind(
-      ...referenceValues2(ref2),
-      verifiedContactId,
-      ticket.id,
-      ticket.account
-    ),
-    db.prepare(
-      `
-    INSERT INTO support_chatwoot_inbound
-      (account_id, inbox_id, conversation_id, revision, available_at)
-    SELECT l.account_id, l.inbox_id, l.conversation_id, ?, ?
-      FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
-     WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
-       AND l.contact_id = ? AND t.id = ? AND t.account_id = ?
-    ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
-      revision = excluded.revision, available_at = excluded.available_at
-  `
-    ).bind(
-      crypto.randomUUID(),
-      Date.now(),
-      ...referenceValues2(ref2),
-      verifiedContactId,
-      ticket.id,
-      ticket.account
-    )
-  ]);
-  if (signal?.meta.changes !== 1)
-    throw new Error("Chatwoot conversation cannot be linked to this ticket");
-}
-__name(linkChatwootTicket, "linkChatwootTicket");
-
-// worker/chatwoot-provision.ts
-var CHECK_DELAY = 6e4;
-function chatwootProvisionConfig(env) {
-  const scope4 = chatwootBridgeScope(env);
-  const inboxId = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID);
-  const identityKey = env.CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY;
-  return scope4?.inboxIds.has(inboxId) && env.CHATWOOT_BRIDGE_URL && env.CHATWOOT_BRIDGE_API_TOKEN && env.CHATWOOT_WEBHOOK_SECRET && identityKey ? { inboxId, identityKey } : void 0;
-}
-__name(chatwootProvisionConfig, "chatwootProvisionConfig");
-async function processChatwootProvision(db, reader, config2, now = Date.now(), review) {
-  const reviewTicketId = review?.id ?? "";
-  const ticket = await db.prepare(
-    `
-    SELECT p.ticket_id, p.ticket_ref, p.contact_id, p.attempted_at, t.account_id,
-           t.opened_by, t.opened_name, t.title, t.state
-      FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
-     WHERE ((? = '' AND p.check_at <= ?) OR
-            (p.ticket_id = ? AND p.attempted_at = ? AND p.attempted_at <= ?))
-       AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
-     ORDER BY p.check_at, p.ticket_id LIMIT 1
-  `
-  ).bind(
-    reviewTicketId,
-    now,
-    reviewTicketId,
-    review?.attemptedAt ?? 0,
-    now - CHATWOOT_REVIEW_DELAY
-  ).first();
-  if (!ticket) return "idle";
-  const ticketId = ticket.ticket_id;
-  let attempted = false;
-  async function defer() {
-    await db.prepare(
-      `
-      UPDATE support_chatwoot_provision SET check_at = ?
-       WHERE ticket_id = ? AND check_at < ?
-    `
-    ).bind(now + CHECK_DELAY, ticketId, now + CHECK_DELAY).run();
-  }
-  __name(defer, "defer");
-  try {
-    await reader.requirePlatformInbox(config2.inboxId);
-    const identifier = await platformContactIdentifier(
-      ticket.account_id,
-      ticket.opened_by
-    );
-    const contactId = ticket.contact_id ?? await reader.getPlatformContact(identifier, ticket.opened_name);
-    const input2 = {
-      inboxId: config2.inboxId,
-      contactId,
-      identifier,
-      reference: ticket.ticket_ref
-    };
-    let conversation = ticket.contact_id ? await reader.findPlatformConversation(input2) : void 0;
-    if (!conversation && reviewTicketId && ticket.attempted_at !== null) {
-      const reset2 = await db.prepare(
-        `
-        UPDATE support_chatwoot_provision SET attempted_at = NULL, check_at = ?
-         WHERE ticket_id = ? AND attempted_at = ?
-           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ?)
-      `
-      ).bind(now, ticketId, ticket.attempted_at, ticketId).run();
-      return reset2.meta.changes === 1 ? "queued" : "idle";
-    }
-    if (!conversation && ticket.attempted_at === null) {
-      conversation = await reader.createPlatformConversation(
-        input2,
-        config2.identityKey,
-        ticket.title,
-        ticket.state,
-        async () => {
-          const result = await db.prepare(
-            `
-            UPDATE support_chatwoot_provision SET attempted_at = ?, contact_id = ?, check_at = ?
-             WHERE ticket_id = ? AND attempted_at IS NULL
-               AND check_at <= ?
-               AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = ?)
-          `
-          ).bind(
-            now,
-            contactId,
-            now + CHECK_DELAY,
-            ticket.ticket_id,
-            now,
-            ticket.ticket_id
-          ).run();
-          attempted = result.meta.changes === 1;
-          return attempted;
-        }
-      );
-    }
-    if (!conversation) {
-      await defer();
-      return "awaiting-receipt";
-    }
-    await linkChatwootTicket(
-      db,
-      conversation,
-      { id: ticket.ticket_id, account: ticket.account_id },
-      contactId
-    );
-    await db.prepare("DELETE FROM support_chatwoot_provision WHERE ticket_id = ?").bind(ticket.ticket_id).run();
-    return "linked";
-  } catch (error) {
-    if (attempted && error instanceof ChatwootRateLimit) {
-      await db.prepare(
-        `
-        UPDATE support_chatwoot_provision SET attempted_at = NULL, check_at = ?
-         WHERE ticket_id = ? AND attempted_at = ?
-           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ?)
-      `
-      ).bind(
-        Math.max(now + CHECK_DELAY, error.retryAt ?? 0),
-        ticketId,
-        now,
-        ticketId
-      ).run();
-      return "rate-limited";
-    }
-    await defer();
-    throw error;
-  }
-}
-__name(processChatwootProvision, "processChatwootProvision");
-async function restoreProvisionedConversation(db, reader, ref2) {
-  const candidate = await reader.provisionedReference(ref2);
-  if (!candidate) return false;
-  const ticket = await db.prepare(
-    `
-    SELECT p.ticket_id, t.account_id, t.opened_by
-      FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
-     WHERE p.ticket_ref = ? AND p.contact_id = ?
-  `
-  ).bind(candidate.reference, candidate.contactId).first();
-  if (!ticket || candidate.identifier !== await platformContactIdentifier(ticket.account_id, ticket.opened_by))
-    return false;
-  await linkChatwootTicket(
-    db,
-    candidate,
-    { id: ticket.ticket_id, account: ticket.account_id },
-    candidate.contactId
-  );
-  await db.prepare("DELETE FROM support_chatwoot_provision WHERE ticket_id = ?").bind(ticket.ticket_id).run();
-  return true;
-}
-__name(restoreProvisionedConversation, "restoreProvisionedConversation");
-
-// worker/chatwoot-claims.ts
-var CODE = /^[a-f0-9]{32}$/;
-var LIFETIME = 24 * 60 * 6e4;
-function chatwootClaimsConfig(env) {
-  const scope4 = chatwootBridgeScope(env);
-  const origin3 = env.CHATWOOT_BRIDGE_URL;
-  const token = env.CHATWOOT_BRIDGE_API_TOKEN;
-  if (!scope4 || !origin3 || !token || !env.CHATWOOT_WEBHOOK_SECRET) return;
-  return {
-    ...scope4,
-    platformInboxId: Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID),
-    provision: chatwootProvisionConfig(env),
-    reader: createChatwootReader({
-      ...scope4,
-      origin: origin3,
-      token,
-      destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY
-    })
-  };
-}
-__name(chatwootClaimsConfig, "chatwootClaimsConfig");
-function hex(bytes2) {
-  return Array.from(bytes2, (byte) => byte.toString(16).padStart(2, "0")).join(
-    ""
-  );
-}
-__name(hex, "hex");
-async function digest(code) {
-  return hex(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code))
-    )
-  );
-}
-__name(digest, "digest");
-function unavailable() {
-  return new HttpError(
-    404,
-    "Support code is invalid, expired, or already used."
-  );
-}
-__name(unavailable, "unavailable");
-async function issueChatwootClaim(db, reader, ref2, now = Date.now()) {
-  const current5 = await reader.conversation(ref2).catch((error) => {
-    if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
-      throw new HttpError(404, "Support conversation was not found.");
-    throw error;
+      stream = null;
+      state.pid = state.secret = void 0;
+      connected(await init(sql, slot, options.publications));
+      subscribers.forEach((event2) => event2.forEach(({ onsubscribe }) => onsubscribe()));
+    }, "onclose"),
+    no_subscribe: true
   });
-  const channel = chatwootExternalChannel(current5.channel);
-  if (!channel) throw new HttpError(400, "Pick an email or SMS conversation.");
-  if (!current5.externalAddress)
-    throw new HttpError(
-      400,
-      "This conversation has no contact address for the selected channel."
-    );
-  if (!await reader.destinationProof(ref2, current5))
-    throw new ChatwootApiError(
-      503,
-      "Support linking is temporarily unavailable."
-    );
-  const code = hex(crypto.getRandomValues(new Uint8Array(16)));
-  const issued = await db.prepare(
-    `
-      INSERT INTO support_chatwoot_claims
-        (account_id, inbox_id, conversation_id, contact_id, channel, code_digest, address_proof, expires_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?
-       WHERE NOT EXISTS (
-         SELECT 1 FROM support_chatwoot_links WHERE account_id = ? AND conversation_id = ?
-       )
-      ON CONFLICT (account_id, conversation_id) DO UPDATE SET
-        inbox_id = excluded.inbox_id, contact_id = excluded.contact_id,
-        channel = excluded.channel, code_digest = excluded.code_digest, address_proof = excluded.address_proof,
-        expires_at = excluded.expires_at
-      WHERE support_chatwoot_claims.claimed_ticket_id IS NULL
-    `
-  ).bind(
-    ref2.accountId,
-    current5.inboxId,
-    ref2.conversationId,
-    current5.contactId,
-    channel,
-    await digest(code),
-    await digest(JSON.stringify([code, current5.externalAddress])),
-    now + LIFETIME,
-    ref2.accountId,
-    ref2.conversationId
-  ).run();
-  if (issued.meta.changes !== 1)
-    throw new HttpError(400, "This conversation is already linked.");
-  return { code, channel, expiresAt: now + LIFETIME };
-}
-__name(issueChatwootClaim, "issueChatwootClaim");
-async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
-  const code = input2.code.trim().toLowerCase();
-  if (!CODE.test(code)) throw unavailable();
-  const codeDigest = await digest(code);
-  const stored = await db.prepare(
-    `
-      SELECT account_id, inbox_id, conversation_id, contact_id, channel, address_proof
-        FROM support_chatwoot_claims
-       WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
-    `
-  ).bind(codeDigest, now).first();
-  if (!stored) throw unavailable();
-  const ref2 = {
-    accountId: stored.account_id,
-    inboxId: stored.inbox_id,
-    conversationId: stored.conversation_id
+  const end = sql.end, close = sql.close;
+  sql.end = async () => {
+    ended = true;
+    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
+    return end();
   };
-  const current5 = await reader.conversation(ref2).catch((error) => {
-    if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
-      throw unavailable();
-    throw error;
-  });
-  if (current5.contactId !== stored.contact_id || chatwootExternalChannel(current5.channel) !== stored.channel || !current5.externalAddress || stored.address_proof !== await digest(JSON.stringify([code, current5.externalAddress])))
-    throw unavailable();
-  const destinationProof = await reader.destinationProof(ref2, current5);
-  if (!destinationProof)
-    throw new ChatwootApiError(
-      503,
-      "Support linking is temporarily unavailable."
-    );
-  if (stored.channel === "email") {
-    const confirmed = await reader.hasEmailClaimReply(
-      { ...ref2, contactId: current5.contactId, destinationProof },
-      current5.externalAddress,
-      code
-    ).catch((error) => {
-      if (error instanceof ChatwootApiError && [400, 404, 409].includes(error.status))
-        throw unavailable();
-      throw error;
+  sql.close = async () => {
+    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
+    return close();
+  };
+  return subscribe;
+  async function subscribe(event2, fn, onsubscribe = noop2, onerror = noop2) {
+    event2 = parseEvent(event2);
+    if (!connection3)
+      connection3 = init(sql, slot, options.publications);
+    const subscriber = { fn, onsubscribe };
+    const fns = subscribers.has(event2) ? subscribers.get(event2).add(subscriber) : subscribers.set(event2, /* @__PURE__ */ new Set([subscriber])).get(event2);
+    const unsubscribe = /* @__PURE__ */ __name(() => {
+      fns.delete(subscriber);
+      fns.size === 0 && subscribers.delete(event2);
+    }, "unsubscribe");
+    return connection3.then((x) => {
+      connected(x);
+      onsubscribe();
+      stream && stream.on("error", onerror);
+      return { unsubscribe, state, sql };
     });
-    if (!confirmed) throw unavailable();
   }
-  const ticket = newTicketId();
-  const claimedAt = Math.max(now, Date.now());
-  const title = stored.channel === "email" ? current5.emailSubject || "Email support request" : "SMS support request";
-  const [take] = await db.batch([
-    db.prepare(
-      `
-      UPDATE support_chatwoot_claims SET claimed_ticket_id = ?, address_proof = NULL
-       WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
-         AND NOT EXISTS (
-           SELECT 1 FROM support_chatwoot_links
-            WHERE account_id = ? AND conversation_id = ?
-         )
-    `
-    ).bind(ticket, codeDigest, claimedAt, ref2.accountId, ref2.conversationId),
-    db.prepare(
-      `
-      INSERT INTO support_tickets
-        (id, account_id, title, state, opened_by, opened_name, source, created_at, updated_at, request_channel)
-      SELECT ?, ?, ?, ?, ?, ?, 'console', ?, ?, channel
-        FROM support_chatwoot_claims WHERE code_digest = ? AND claimed_ticket_id = ?
-    `
-    ).bind(
-      ticket,
-      input2.account,
-      title,
-      current5.state,
-      input2.uid,
-      input2.name,
-      claimedAt,
-      claimedAt,
-      codeDigest,
-      ticket
-    ),
-    db.prepare(
-      `
-      INSERT INTO support_chatwoot_links
-        (ticket_id, account_id, inbox_id, conversation_id, contact_id, destination_proof)
-      SELECT claimed_ticket_id, account_id, inbox_id, conversation_id, contact_id, ?
-        FROM support_chatwoot_claims WHERE code_digest = ? AND claimed_ticket_id = ?
-    `
-    ).bind(destinationProof, codeDigest, ticket),
-    db.prepare(
-      `
-      INSERT INTO support_chatwoot_inbound
-        (account_id, inbox_id, conversation_id, revision, available_at)
-      SELECT account_id, inbox_id, conversation_id, ?, ? FROM support_chatwoot_claims
-       WHERE code_digest = ? AND claimed_ticket_id = ?
-      ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
-        revision = excluded.revision, available_at = excluded.available_at
-    `
-    ).bind(crypto.randomUUID(), claimedAt, codeDigest, ticket)
-  ]);
-  if (take?.meta.changes !== 1) throw unavailable();
-  return { id: ticket };
-}
-__name(claimChatwootTicket, "claimChatwootTicket");
-
-// worker/chatwoot-status.ts
-var LEASE_DURATION = 12e4;
-var RETRY_DELAY = 6e4;
-function chatwootStatusConfigured(env) {
-  return Boolean(
-    env.CHATWOOT_BRIDGE_URL && env.CHATWOOT_BRIDGE_API_TOKEN && env.CHATWOOT_WEBHOOK_SECRET && chatwootBridgeScope(env)
-  );
-}
-__name(chatwootStatusConfigured, "chatwootStatusConfigured");
-async function processChatwootStatus(db, reader, scope4, platformInboxId, now = Date.now()) {
-  const lease = crypto.randomUUID();
-  const inboxes = [...scope4.inboxIds];
-  const unleased = "(chatwoot_status_lease_until IS NULL OR chatwoot_status_lease_until <= ?)";
-  const claimed = await db.prepare(
-    `
-      UPDATE support_tickets
-         SET chatwoot_status_lease = ?, chatwoot_status_lease_until = ?
-       WHERE id = (
-         SELECT t.id FROM support_tickets t JOIN support_chatwoot_links l ON l.ticket_id = t.id
-          WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
-            AND l.destination_blocked = 0
-            AND chatwoot_status_revision IS NOT NULL AND chatwoot_status_check_at <= ?
-            AND ${unleased}
-            AND ((l.inbox_id <> ? AND NOT EXISTS (
-              SELECT 1 FROM support_chatwoot_claims c WHERE c.account_id = l.account_id
-                AND c.inbox_id = l.inbox_id AND c.conversation_id = l.conversation_id
-                AND c.contact_id = l.contact_id AND c.claimed_ticket_id = t.id
-            )) OR NOT EXISTS (
-              SELECT 1 FROM support_messages m
-                LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
-               WHERE m.ticket_id = t.id AND m.chatwoot_message_id IS NULL
-                 AND d.remote_message_id IS NULL
-                 AND (d.attempted_at IS NULL OR d.attempted_at > ?)
-            ))
-          ORDER BY chatwoot_status_check_at, t.id LIMIT 1
-       ) AND ${unleased}
-         AND chatwoot_status_revision IS NOT NULL AND chatwoot_status_check_at <= ?
-      RETURNING id, state, chatwoot_status_revision AS revision
-    `
-  ).bind(
-    lease,
-    now + LEASE_DURATION,
-    scope4.accountId,
-    ...inboxes,
-    now,
-    now,
-    scope4.inboxIds.has(platformInboxId) ? platformInboxId : 0,
-    now - CHATWOOT_REVIEW_DELAY,
-    now,
-    now
-  ).first();
-  if (!claimed) return "idle";
-  const current5 = "id = ? AND chatwoot_status_lease = ? AND chatwoot_status_revision = ?";
-  const currentArgs = [claimed.id, lease, claimed.revision];
-  const release = /* @__PURE__ */ __name((nextCheck) => db.prepare(
-    `
-      UPDATE support_tickets
-         SET chatwoot_status_revision =
-               CASE WHEN chatwoot_status_revision = ? AND ? = 1
-                    THEN NULL ELSE chatwoot_status_revision END,
-             chatwoot_status_check_at =
-               CASE WHEN chatwoot_status_revision = ? THEN ? ELSE chatwoot_status_check_at END,
-             chatwoot_status_lease = NULL, chatwoot_status_lease_until = NULL
-       WHERE id = ? AND chatwoot_status_lease = ?
-    `
-  ).bind(
-    claimed.revision,
-    nextCheck === null ? 1 : 0,
-    claimed.revision,
-    nextCheck,
-    claimed.id,
-    lease
-  ), "release");
-  let link = null;
-  try {
-    const identity3 = await db.prepare(
-      `
-        SELECT l.account_id AS "accountId", l.inbox_id AS "inboxId",
-               l.conversation_id AS "conversationId", l.contact_id AS "contactId",
-               l.destination_proof AS "destinationProof", t.account_id AS "platformAccount",
-               t.opened_by AS "openedBy"
-          FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
-         WHERE l.ticket_id = ? AND l.destination_blocked = 0
-      `
-    ).bind(claimed.id).first();
-    if (identity3) {
-      const { platformAccount, openedBy, ...ref2 } = identity3;
-      link = {
-        ...ref2,
-        expectedIdentifier: ref2.destinationProof ? void 0 : await platformContactIdentifier(platformAccount, openedBy)
-      };
-    }
-    const confirmed = link && await reader.setPlatformStatus(
-      link,
-      claimed.state,
-      async () => Boolean(
-        await db.prepare(
-          `
-          SELECT 1 FROM support_tickets WHERE ${current5} AND chatwoot_status_lease_until > ?
-           AND EXISTS (
-             SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
-           )
-        `
-        ).bind(...currentArgs, Math.max(now, Date.now())).first()
-      )
+  __name(subscribe, "subscribe");
+  function connected(x) {
+    stream = x.stream;
+    state.pid = x.state.pid;
+    state.secret = x.state.secret;
+  }
+  __name(connected, "connected");
+  async function init(sql2, slot2, publications) {
+    if (!publications)
+      throw new Error("Missing publication names");
+    const xs = await sql2.unsafe(
+      `CREATE_REPLICATION_SLOT ${slot2} TEMPORARY LOGICAL pgoutput NOEXPORT_SNAPSHOT`
     );
-    if (!link || !confirmed) {
-      await release(now + RETRY_DELAY).run();
-      return "superseded";
-    }
-    await db.batch([
-      db.prepare(
-        `
-        UPDATE support_tickets SET chatwoot_status_lease = chatwoot_status_lease
-         WHERE ${current5}
-      `
-      ).bind(...currentArgs),
-      db.prepare(
-        `
-        UPDATE support_chatwoot_links SET remote_status_updated_at = ?
-         WHERE ticket_id = ? AND destination_blocked = 0
-           AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
-           AND EXISTS (SELECT 1 FROM support_tickets WHERE ${current5})
-      `
-      ).bind(
-        confirmed.updatedAt,
-        claimed.id,
-        confirmed.updatedAt,
-        ...currentArgs
-      ),
-      release(null)
-    ]);
-    await enqueueChatwootConversation(db, link);
-    return "synced";
-  } catch (error) {
-    if (link && error instanceof ChatwootDestinationChanged) {
-      await holdChatwootLink(db, link);
-      await release(null).run();
-      return "held";
-    }
-    await release(now + RETRY_DELAY).run();
-    throw error;
-  }
-}
-__name(processChatwootStatus, "processChatwootStatus");
-
-// worker/account/scope.ts
-function sameHost(a, b2) {
-  return a.computerId === b2.computerId && a.gatewayId === b2.gatewayId && a.generation === b2.generation;
-}
-__name(sameHost, "sameHost");
-function visible(scope4, account2, uid2, target, now) {
-  if (!scope4) return false;
-  const { access, inventory } = scope4;
-  if (access.version !== 1 || inventory.version !== 1 || access.accountId !== account2 || inventory.accountId !== account2 || access.actorId !== uid2 || !access.grantRevision || !Number.isSafeInteger(access.expiresAt) || access.expiresAt <= now || !access.capabilities.includes("discover") || !target.computerId || !target.gatewayId || !Number.isSafeInteger(target.generation) || target.generation < 1 || !sameHost(access, target) || !sameHost(inventory.computer, target))
-    return false;
-  switch (target.scope) {
-    case "gateway":
-      return true;
-    case "node":
-      return !!target.nodeId && inventory.pairedNodeIds.includes(target.nodeId);
-    case "agent": {
-      const matches2 = inventory.agents.filter(
-        (a) => a.agentId === target.agentId || a.upstreamAgentId === target.upstreamAgentId
-      );
-      return !!target.agentId && !!target.upstreamAgentId && matches2.length === 1 && sameHost(matches2[0], target) && matches2[0].agentId === target.agentId && matches2[0].upstreamAgentId === target.upstreamAgentId;
-    }
-    default:
-      return false;
-  }
-}
-__name(visible, "visible");
-
-// worker/account/delivery.ts
-function envelope(d) {
-  const t = d.target;
-  const target = t && {
-    computerId: t.computerId,
-    gatewayId: t.gatewayId,
-    generation: t.generation,
-    ...t.scope === "agent" ? {
-      scope: t.scope,
-      agentId: t.agentId,
-      upstreamAgentId: t.upstreamAgentId
-    } : t.scope === "node" ? { scope: t.scope, nodeId: t.nodeId } : { scope: t.scope }
-  };
-  const {
-    version,
-    accountId,
-    recipientId,
-    channel,
-    category,
-    enabled: enabled2,
-    preferenceRevision,
-    eventId,
-    incidentId
-  } = d;
-  return {
-    version,
-    accountId,
-    recipientId,
-    channel,
-    category,
-    enabled: enabled2,
-    preferenceRevision,
-    eventId,
-    incidentId,
-    target
-  };
-}
-__name(envelope, "envelope");
-async function keyFor(d) {
-  const key2 = JSON.stringify([d.accountId, d.eventId, d.recipientId, d.channel]);
-  const bytes2 = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(key2)
-  );
-  return Array.from(
-    new Uint8Array(bytes2),
-    (b2) => b2.toString(16).padStart(2, "0")
-  ).join("");
-}
-__name(keyFor, "keyFor");
-function supported(d) {
-  if (d.version !== 1 || !d.accountId || !d.recipientId || !d.eventId || !d.preferenceRevision || d.enabled !== true || !["email", "inbox"].includes(d.channel))
-    return false;
-  switch (d.category) {
-    case "billing":
-      return d.target === null && d.incidentId === null;
-    case "support.reply":
-      return d.incidentId === null;
-    case "agent.ready":
-      return d.target?.scope === "agent" && d.incidentId === null;
-    case "backup.failed":
-      return !!d.target && d.incidentId === null;
-    case "incident":
-      return !!d.incidentId && !!d.target;
-    default:
-      return false;
-  }
-}
-__name(supported, "supported");
-async function resolve(services, d) {
-  if (!supported(d)) return null;
-  const role = await services.directory.roleOf(d.accountId, d.recipientId);
-  if (!role || !allowed(role, d.category === "billing" ? "billing.manage" : "account.read"))
-    return null;
-  const p = await services.preference(d);
-  if (!p || p.version !== 1 || p.accountId !== d.accountId || p.recipientId !== d.recipientId || p.category !== d.category || p.channel !== d.channel || p.enabled !== true || p.preferenceRevision !== d.preferenceRevision)
-    return null;
-  const destination = d.channel === "email" ? await services.destination(d.accountId, d.recipientId) : null;
-  if (d.channel === "email" && (destination?.verified !== true || destination.bounced !== false || !destination.email.trim()))
-    return null;
-  const audience = await services.audience(d);
-  if (!audience || d.target && !visible(
-    audience.scope,
-    d.accountId,
-    d.recipientId,
-    d.target,
-    Date.now()
-  ))
-    return null;
-  return { email: destination?.email };
-}
-__name(resolve, "resolve");
-function notifications(services) {
-  return {
-    async enqueue(d) {
-      if (!services.enabled || !await resolve(services, d)) return null;
-      const key2 = await keyFor(d);
-      await services.store.update(
-        key2,
-        (existing) => existing ?? { delivery: envelope(d), state: "queued", attempts: 0 }
-      );
-      return key2;
-    },
-    async dispatch(key2) {
-      if (!services.enabled) return;
-      const claim3 = crypto.randomUUID();
-      const entry = await services.store.update(key2, (existing) => {
-        return existing?.state === "queued" ? {
-          ...existing,
-          claim: claim3,
-          state: "sending",
-          attempts: existing.attempts + 1
-        } : existing;
-      });
-      if (entry?.claim !== claim3 || entry.state !== "sending") return;
-      const d = entry.delivery;
-      let state = "suppressed";
-      let attempted = false;
-      try {
-        const recipient = await keyFor(d) === key2 ? await resolve(services, d) : null;
-        if (recipient) {
-          attempted = true;
-          const result = await services.send(
-            recipient.email ? { key: key2, category: d.category, email: recipient.email } : {
-              key: key2,
-              category: d.category,
-              accountId: d.accountId,
-              recipientId: d.recipientId,
-              incidentId: d.incidentId
-            }
-          );
-          if (result === "sent") state = "sent";
-          else if (result === "rejected") state = "dead";
-          else if (result === "retry")
-            state = entry.attempts < 3 ? "queued" : "dead";
-          else state = "uncertain";
-        }
-      } catch {
-        state = attempted ? "uncertain" : entry.attempts < 3 ? "queued" : "dead";
-      }
-      await services.store.update(
-        key2,
-        (current5) => current5?.state === "sending" && current5.claim === claim3 ? { ...current5, state } : current5
-      );
-      return state;
-    }
-  };
-}
-__name(notifications, "notifications");
-
-// worker/account/notice-store.ts
-function noticeStore(db, account2) {
-  return {
-    async update(key2, change3) {
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const row = await db.prepare(selectDelivery).bind(account2, key2).first();
-        const current5 = row ? JSON.parse(row.entry_json) : null;
-        if (current5 && current5.delivery.accountId !== account2)
-          throw new Error("Invalid account");
-        const next = change3(current5);
-        if (next === current5) return current5;
-        if (!next || next.delivery.accountId !== account2)
-          throw new Error("Invalid delivery");
-        const revision = crypto.randomUUID();
-        const params = [
-          revision,
-          next.state,
-          JSON.stringify(next),
-          Date.now(),
-          account2,
-          key2
-        ];
-        const result = row ? await db.prepare(replaceDelivery).bind(...params, row.revision).run() : await db.prepare(insertDelivery).bind(...params, next.delivery.category).run();
-        if (result.meta.changes === 1) return next;
-      }
-      throw new Error("Concurrent delivery change");
-    }
-  };
-}
-__name(noticeStore, "noticeStore");
-function identity(p) {
-  return [p.accountId, p.recipientId, p.category, p.channel];
-}
-__name(identity, "identity");
-async function readPreference(db, p) {
-  const row = await db.prepare(selectPreference).bind(...identity(p)).first();
-  const { accountId, recipientId, category, channel } = p;
-  return {
-    version: 1,
-    accountId,
-    recipientId,
-    category,
-    channel,
-    enabled: row?.enabled === 1,
-    preferenceRevision: row?.revision ?? "new"
-  };
-}
-__name(readPreference, "readPreference");
-async function savePreference(db, p) {
-  const revision = crypto.randomUUID();
-  const result = p.preferenceRevision === "new" ? await db.prepare(insertPreference).bind(...identity(p), Number(p.enabled), revision).run() : await db.prepare(replacePreference).bind(
-    Number(p.enabled),
-    revision,
-    ...identity(p),
-    p.preferenceRevision
-  ).run();
-  return result.meta.changes === 1 ? { ...p, preferenceRevision: revision } : null;
-}
-__name(savePreference, "savePreference");
-var selectDelivery = "SELECT revision, entry_json FROM notice_delivery WHERE account_id = ? AND delivery_key = ?";
-var replaceDelivery = "UPDATE notice_delivery SET revision = ?, state = ?, entry_json = ?, updated_at = ? WHERE account_id = ? AND delivery_key = ? AND revision = ?";
-var insertDelivery = "INSERT INTO notice_delivery (revision,state,entry_json,updated_at,account_id,delivery_key,category) VALUES (?,?,?,?,?,?,?) ON CONFLICT (account_id,delivery_key) DO NOTHING";
-var selectPreference = "SELECT enabled,revision FROM notice_preferences WHERE account_id = ? AND recipient_id = ? AND category = ? AND channel = ?";
-var insertPreference = "INSERT INTO notice_preferences (account_id,recipient_id,category,channel,enabled,revision) VALUES (?,?,?,?,?,?) ON CONFLICT (account_id,recipient_id,category,channel) DO NOTHING";
-var replacePreference = "UPDATE notice_preferences SET enabled = ?, revision = ? WHERE account_id = ? AND recipient_id = ? AND category = ? AND channel = ? AND revision = ?";
-
-// worker/account/support-notices.ts
-function event(row) {
-  return "support.reply:" + row.ticket_id + ":" + (row.chatwoot_message_id === null ? "local:" + row.id : "desk:" + row.chatwoot_message_id);
-}
-__name(event, "event");
-var pending = `SELECT m.id,m.ticket_id,m.body,m.chatwoot_message_id,t.opened_by,t.box_id
- FROM support_messages m JOIN support_tickets t ON t.id=m.ticket_id
- WHERE t.account_id=? AND t.source='console' AND m.author_kind='staff'
- AND m.at>=? AND m.notice_published_at IS NULL ORDER BY m.id LIMIT 10`;
-var current = `SELECT m.id,m.ticket_id,m.body,m.chatwoot_message_id,t.opened_by,t.box_id
- FROM support_messages m JOIN support_tickets t ON t.id=m.ticket_id
- WHERE t.account_id=? AND t.source='console' AND m.author_kind='staff'
- AND m.at>=? AND m.ticket_id=? AND (m.chatwoot_message_id=? OR (m.chatwoot_message_id IS NULL AND m.id=?))`;
-var ready = "SELECT delivery_key FROM notice_delivery WHERE account_id=? AND category='support.reply' AND state='queued' ORDER BY updated_at,delivery_key LIMIT 10";
-var complete = "UPDATE support_messages SET notice_published_at=? WHERE id=? AND ticket_id=? AND notice_published_at IS NULL";
-function supportNotices(s) {
-  const { db, account: account2, directory: directory2, since } = s;
-  const enabled2 = s.enabled && Number.isSafeInteger(since) && since > 0;
-  async function audience(d) {
-    if (d.category !== "support.reply" || d.accountId !== account2 || d.target !== null)
-      return null;
-    const match = /^support\.reply:(s[a-z0-9]{9}):(desk|local):([1-9]\d*)$/.exec(d.eventId);
-    if (!match) return null;
-    const id3 = Number(match[3]);
-    if (!Number.isSafeInteger(id3)) return null;
-    const desk = match[2] === "desk";
-    const row = await db.prepare(current).bind(account2, since, match[1], desk ? id3 : null, desk ? null : id3).first();
-    if (!row || event(row) !== d.eventId || row.opened_by !== d.recipientId || invitation.test(row.body))
-      return null;
-    const role = await directory2.roleOf(account2, row.opened_by);
-    if (!role || !allowed(role, "support.tickets") || role !== "owner" && row.box_id && await blockedFrom(directory2, account2, row.box_id, row.opened_by))
-      return null;
-    return { scope: null };
-  }
-  __name(audience, "audience");
-  const q = notifications({
-    ...s,
-    enabled: enabled2,
-    store: noticeStore(db, account2),
-    preference: /* @__PURE__ */ __name((d) => readPreference(db, d), "preference"),
-    audience
-  });
-  return {
-    async publish() {
-      if (!enabled2) return 0;
-      const { results } = await db.prepare(pending).bind(account2, since).all();
-      for (const row of results) {
-        if (!invitation.test(row.body)) {
-          for (const channel of ["inbox", "email"]) {
-            const p = await readPreference(db, {
-              accountId: account2,
-              recipientId: row.opened_by,
-              category: "support.reply",
-              channel
-            });
-            if (p.enabled)
-              await q.enqueue({
-                ...p,
-                eventId: event(row),
-                target: null,
-                incidentId: null
-              });
-          }
-        }
-        await db.prepare(complete).bind(Date.now(), row.id, row.ticket_id).run();
-      }
-      return results.length;
-    },
-    async drain() {
-      if (!enabled2) return 0;
-      const { results } = await db.prepare(ready).bind(account2).all();
-      for (const row of results) await q.dispatch(row.delivery_key);
-      return results.length;
-    }
-  };
-}
-__name(supportNotices, "supportNotices");
-
-// worker/chatwoot-delivery.ts
-var RECOVERY_DELAY = 6e4;
-async function processChatwootDelivery(db, reader, scope4, platformInboxId, now = Date.now(), review) {
-  const reviewMessageId = review?.id ?? 0;
-  const inboxes = [...scope4.inboxIds];
-  const pending2 = await db.prepare(
-    `
-    SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
-           l.destination_proof, t.account_id AS platform_account, t.opened_by,
-           m.author_kind, m.body, m.image_data, c.channel
-      FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
-      JOIN support_tickets t ON t.id = l.ticket_id
-      LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
-      LEFT JOIN support_chatwoot_claims c ON c.account_id = l.account_id
-        AND c.conversation_id = l.conversation_id AND c.inbox_id = l.inbox_id
-        AND c.contact_id = l.contact_id AND c.claimed_ticket_id = l.ticket_id
-     WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
-       AND l.destination_blocked = 0
-       AND (l.inbox_id = ? OR c.channel IS NOT NULL) AND m.chatwoot_message_id IS NULL
-       AND d.remote_message_id IS NULL
-       AND ((? = 0 AND (d.check_at IS NULL OR d.check_at <= ?))
-         OR (m.id = ? AND d.attempted_at = ? AND d.attempted_at <= ?))
-     ORDER BY CASE WHEN d.attempted_at IS NULL THEN 0 ELSE 1 END, d.check_at, m.id
-     LIMIT 1
-  `
-  ).bind(
-    scope4.accountId,
-    ...inboxes,
-    scope4.inboxIds.has(platformInboxId) ? platformInboxId : 0,
-    reviewMessageId,
-    now,
-    reviewMessageId,
-    review?.attemptedAt ?? 0,
-    now - CHATWOOT_REVIEW_DELAY
-  ).first();
-  if (!pending2) return "idle";
-  await db.prepare(
-    `
-    INSERT INTO support_chatwoot_delivery (message_id, source_id)
-    VALUES (?, ?) ON CONFLICT (message_id) DO NOTHING
-  `
-  ).bind(pending2.id, `arcforge-message:${crypto.randomUUID()}`).run();
-  const delivery = await db.prepare(
-    `
-    SELECT source_id, attempted_at, check_at FROM support_chatwoot_delivery
-     WHERE message_id = ? AND remote_message_id IS NULL
-       AND ((? = 0 AND check_at <= ?) OR (? <> 0 AND attempted_at = ? AND attempted_at <= ?))
-  `
-  ).bind(
-    pending2.id,
-    reviewMessageId,
-    now,
-    reviewMessageId,
-    review?.attemptedAt ?? 0,
-    now - CHATWOOT_REVIEW_DELAY
-  ).first();
-  if (!delivery) return "idle";
-  const link = {
-    accountId: pending2.account_id,
-    inboxId: pending2.inbox_id,
-    conversationId: pending2.conversation_id,
-    contactId: pending2.contact_id,
-    destinationProof: pending2.destination_proof,
-    expectedIdentifier: pending2.destination_proof ? void 0 : await platformContactIdentifier(
-      pending2.platform_account,
-      pending2.opened_by
-    )
-  };
-  const message2 = {
-    sourceId: delivery.source_id,
-    ...platformMessage(pending2),
-    ...pending2.image_data ? { image: pending2.image_data } : {}
-  };
-  let remoteId;
-  let attempted = false;
-  try {
-    if (delivery.attempted_at !== null || delivery.check_at > 0)
-      remoteId = await recoverPlatformMessage(reader, link, message2);
-    if (remoteId === void 0 && reviewMessageId && delivery.attempted_at !== null) {
-      const [reset2] = await db.batch([
-        db.prepare(
-          `
-          UPDATE support_chatwoot_delivery SET attempted_at = NULL, check_at = ?
-           WHERE message_id = ? AND attempted_at = ? AND remote_message_id IS NULL
-             AND EXISTS (
-               SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
-             )
-        `
-        ).bind(now, pending2.id, delivery.attempted_at, pending2.ticket_id),
-        db.prepare(
-          `
-          UPDATE support_tickets SET chatwoot_status_revision = ?, chatwoot_status_check_at = ?
-           WHERE id = ? AND EXISTS (
-             SELECT 1 FROM support_chatwoot_delivery
-              WHERE message_id = ? AND attempted_at IS NULL AND check_at = ? AND remote_message_id IS NULL
-           )
-             AND EXISTS (
-               SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
-             )
-        `
-        ).bind(crypto.randomUUID(), now, pending2.ticket_id, pending2.id, now)
-      ]);
-      return reset2?.meta.changes === 1 ? "queued" : "idle";
-    }
-    if (remoteId === void 0 && delivery.attempted_at === null) {
-      remoteId = await reader.sendPlatformMessage(link, message2, async () => {
-        const result = await db.prepare(
-          `
-            UPDATE support_chatwoot_delivery SET attempted_at = ?, check_at = ?
-             WHERE message_id = ? AND attempted_at IS NULL AND remote_message_id IS NULL
-               AND check_at <= ?
-               AND EXISTS (
-                 SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
-               )
-          `
-        ).bind(now, now + RECOVERY_DELAY, pending2.id, now, pending2.ticket_id).run();
-        attempted = result.meta.changes === 1;
-        return attempted;
-      });
-    }
-  } catch (error) {
-    if (error instanceof ChatwootDestinationChanged) {
-      await holdChatwootLink(db, link);
-      return "held";
-    }
-    if (attempted && error instanceof ChatwootRateLimit) {
-      await db.prepare(
-        `
-        UPDATE support_chatwoot_delivery SET attempted_at = NULL, check_at = ?
-         WHERE message_id = ? AND attempted_at = ? AND remote_message_id IS NULL
-      `
-      ).bind(
-        Math.max(now + RECOVERY_DELAY, error.retryAt ?? 0),
-        pending2.id,
-        now
-      ).run();
-      return "rate-limited";
-    }
-    await delayCheck(db, pending2.id, now);
-    throw error;
-  }
-  if (remoteId === void 0) {
-    await delayCheck(db, pending2.id, now);
-    return "awaiting-receipt";
-  }
-  const receipt2 = await db.prepare(
-    `
-    UPDATE support_chatwoot_delivery SET remote_message_id = ?
-     WHERE message_id = ? AND remote_message_id IS NULL
-       AND EXISTS (
-         SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
-       )
-  `
-  ).bind(remoteId, pending2.id, pending2.ticket_id).run();
-  return receipt2.meta.changes ? "delivered" : "idle";
-}
-__name(processChatwootDelivery, "processChatwootDelivery");
-function platformMessage(pending2) {
-  if (!pending2.channel)
-    return {
-      text: pending2.body,
-      direction: pending2.author_kind === "staff" ? "outgoing" : "incoming"
+    const [x] = xs;
+    const stream2 = await sql2.unsafe(
+      `START_REPLICATION SLOT ${slot2} LOGICAL ${x.consistent_point} (proto_version '1', publication_names '${publications}')`
+    ).writable();
+    const state2 = {
+      lsn: Buffer6.concat(x.consistent_point.split("/").map((x2) => Buffer6.from(("00000000" + x2).slice(-8), "hex")))
     };
-  const label = pending2.author_kind === "agent" ? "OpenClaw" : pending2.author_kind === "staff" ? "Arc Forge Support" : "Customer";
-  return {
-    text: `${label} replied in Platform Support:
-
-${pending2.body}`,
-    direction: "outgoing",
-    noteChannel: pending2.channel
-  };
-}
-__name(platformMessage, "platformMessage");
-async function delayCheck(db, messageId, now) {
-  await db.prepare(
-    `
-    UPDATE support_chatwoot_delivery SET check_at = ?
-     WHERE message_id = ? AND remote_message_id IS NULL AND check_at < ?
-  `
-  ).bind(now + RECOVERY_DELAY, messageId, now + RECOVERY_DELAY).run();
-}
-__name(delayCheck, "delayCheck");
-
-// worker/support-read.ts
-function beforeMigration(error) {
-  return error instanceof Error && /no such table: support_read_positions|relation "support_read_positions" does not exist/i.test(
-    error.message
-  );
-}
-__name(beforeMigration, "beforeMigration");
-async function withReceipts(db, viewer4, tickets) {
-  if (!tickets.length) return tickets;
-  try {
-    const { results } = await db.prepare(
-      `SELECT r.ticket_id,r.message_id,r.unread FROM support_read_positions r
- JOIN support_tickets t ON t.id=r.ticket_id WHERE t.account_id=? AND r.viewer=?`
-    ).bind(tickets[0].account, viewer4).all();
-    const positions = new Map(
-      results.map((r) => [
-        r.ticket_id,
-        { messageId: r.message_id, unread: r.unread === 1 }
-      ])
-    );
-    for (const t of tickets) t.receipt = positions.get(t.id) ?? null;
-  } catch (error) {
-    if (!beforeMigration(error)) throw error;
+    stream2.on("data", data);
+    stream2.on("error", error);
+    stream2.on("close", sql2.close);
+    return { stream: stream2, state: xs.state };
+    function error(e) {
+      console.error("Unexpected error during logical streaming - reconnecting", e);
+    }
+    __name(error, "error");
+    function data(x2) {
+      if (x2[0] === 119) {
+        parse(x2.subarray(25), state2, sql2.options.parsers, handle, options.transform);
+      } else if (x2[0] === 107 && x2[17]) {
+        state2.lsn = x2.subarray(1, 9);
+        pong();
+      }
+    }
+    __name(data, "data");
+    function handle(a, b2) {
+      const path2 = b2.relation.schema + "." + b2.relation.table;
+      call("*", a, b2);
+      call("*:" + path2, a, b2);
+      b2.relation.keys.length && call("*:" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
+      call(b2.command, a, b2);
+      call(b2.command + ":" + path2, a, b2);
+      b2.relation.keys.length && call(b2.command + ":" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
+    }
+    __name(handle, "handle");
+    function pong() {
+      const x2 = Buffer6.alloc(34);
+      x2[0] = "r".charCodeAt(0);
+      x2.fill(state2.lsn, 1);
+      x2.writeBigInt64BE(BigInt(Date.now() - Date.UTC(2e3, 0, 1)) * BigInt(1e3), 25);
+      stream2.write(x2);
+    }
+    __name(pong, "pong");
   }
-  return tickets;
-}
-__name(withReceipts, "withReceipts");
-async function importContactSeen(db, ticket, viewer4, seen) {
-  try {
-    await db.prepare(
-      `INSERT INTO support_read_positions(ticket_id,viewer,message_id,unread)
- SELECT m.ticket_id,?,m.id,0 FROM support_messages m
- WHERE m.ticket_id=? AND m.author_kind='staff' AND m.at<=?
- AND (m.chatwoot_message_id IS NOT NULL OR EXISTS (SELECT 1 FROM support_chatwoot_delivery d WHERE d.message_id=m.id AND d.remote_message_id IS NOT NULL))
- AND m.id=(SELECT id FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1)
- ON CONFLICT(ticket_id,viewer) DO UPDATE SET message_id=excluded.message_id,unread=0
- WHERE support_read_positions.message_id<>excluded.message_id`
-    ).bind(viewer4, ticket, Math.floor(seen) * 1e3, ticket).run();
-  } catch (error) {
-    if (!beforeMigration(error)) throw error;
+  __name(init, "init");
+  function call(x, a, b2) {
+    subscribers.has(x) && subscribers.get(x).forEach(({ fn }) => fn(a, b2, x));
   }
+  __name(call, "call");
 }
-__name(importContactSeen, "importContactSeen");
-async function setReceipt(db, ctx, t, messageId, unread) {
-  const viewer4 = ctx.identity.uid;
-  if (!viewer4) return json({ error: "Not found" }, 404);
-  const row = await db.prepare(
-    `SELECT m.id,m.author_kind,COALESCE(m.chatwoot_message_id,d.remote_message_id) AS chatwoot_message_id,l.account_id,l.inbox_id,l.conversation_id,l.contact_id,l.destination_blocked
- FROM support_messages m LEFT JOIN support_chatwoot_delivery d ON d.message_id=m.id LEFT JOIN support_chatwoot_links l ON l.ticket_id=m.ticket_id
- WHERE m.ticket_id=? ORDER BY m.at DESC,m.id DESC LIMIT 1`
-  ).bind(t.id).first();
-  if (!row || row.id !== messageId)
-    return json({ error: "Conversation changed. Refresh and try again." }, 409);
-  if (!unread && viewer4 === t.openedBy && row.author_kind === "staff" && row.chatwoot_message_id && row.account_id && !t.channel) {
-    const desk = ctx.chatwootClaims?.();
-    if (!desk?.provision || row.destination_blocked || desk.accountId !== row.account_id || desk.provision.inboxId !== row.inbox_id)
-      return json({ error: "Unable to update read status." }, 503);
-    try {
-      await desk.reader.markContactSeen(
+__name(Subscribe, "Subscribe");
+function Time(x) {
+  return new Date(Date.UTC(2e3, 0, 1) + Number(x / BigInt(1e3)));
+}
+__name(Time, "Time");
+function parse(x, state, parsers2, handle, transform) {
+  const char = /* @__PURE__ */ __name((acc, [k, v]) => (acc[k.charCodeAt(0)] = v, acc), "char");
+  Object.entries({
+    R: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const r = state[x2.readUInt32BE(i)] = {
+        schema: x2.toString("utf8", i += 4, i = x2.indexOf(0, i)) || "pg_catalog",
+        table: x2.toString("utf8", i + 1, i = x2.indexOf(0, i + 1)),
+        columns: Array(x2.readUInt16BE(i += 2)),
+        keys: []
+      };
+      i += 2;
+      let columnIndex = 0, column;
+      while (i < x2.length) {
+        column = r.columns[columnIndex++] = {
+          key: x2[i++],
+          name: transform.column.from ? transform.column.from(x2.toString("utf8", i, i = x2.indexOf(0, i))) : x2.toString("utf8", i, i = x2.indexOf(0, i)),
+          type: x2.readUInt32BE(i += 1),
+          parser: parsers2[x2.readUInt32BE(i)],
+          atttypmod: x2.readUInt32BE(i += 4)
+        };
+        column.key && r.keys.push(column);
+        i += 4;
+      }
+    }, "R"),
+    Y: /* @__PURE__ */ __name(() => {
+    }, "Y"),
+    // Type
+    O: /* @__PURE__ */ __name(() => {
+    }, "O"),
+    // Origin
+    B: /* @__PURE__ */ __name((x2) => {
+      state.date = Time(x2.readBigInt64BE(9));
+      state.lsn = x2.subarray(1, 9);
+    }, "B"),
+    I: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state[x2.readUInt32BE(i)];
+      const { row } = tuples(x2, relation.columns, i += 7, transform);
+      handle(row, {
+        command: "insert",
+        relation
+      });
+    }, "I"),
+    D: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state[x2.readUInt32BE(i)];
+      i += 4;
+      const key2 = x2[i] === 75;
+      handle(
+        key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
         {
-          accountId: row.account_id,
-          inboxId: row.inbox_id,
-          conversationId: row.conversation_id,
-          contactId: row.contact_id,
-          expectedIdentifier: await platformContactIdentifier(
-            t.account,
-            viewer4
-          )
-        },
-        desk.provision.identityKey,
-        row.chatwoot_message_id
+          command: "delete",
+          relation,
+          key: key2
+        }
       );
-    } catch (e) {
-      return json(
-        { error: "Unable to update read status." },
-        e instanceof ChatwootApiError && e.status === 409 ? 409 : 502
-      );
-    }
-  }
-  const saved = await db.prepare(
-    `INSERT INTO support_read_positions(ticket_id,viewer,message_id,unread)
- SELECT ?,?,?,? WHERE ?=(SELECT id FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1)
- ON CONFLICT(ticket_id,viewer) DO UPDATE SET message_id=excluded.message_id,unread=excluded.unread`
-  ).bind(t.id, viewer4, messageId, unread ? 1 : 0, messageId, t.id).run();
-  if (saved.meta.changes !== 1)
-    return json({ error: "Conversation changed. Refresh and try again." }, 409);
-  return json({ messageId, unread });
+    }, "D"),
+    U: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state[x2.readUInt32BE(i)];
+      i += 4;
+      const key2 = x2[i] === 75;
+      const xs = key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
+      xs && (i = xs.i);
+      const { row } = tuples(x2, relation.columns, i + 3, transform);
+      handle(row, {
+        command: "update",
+        relation,
+        key: key2,
+        old: xs && xs.row
+      });
+    }, "U"),
+    T: /* @__PURE__ */ __name(() => {
+    }, "T"),
+    // Truncate,
+    C: /* @__PURE__ */ __name(() => {
+    }, "C")
+    // Commit
+  }).reduce(char, {})[x[0]](x);
 }
-__name(setReceipt, "setReceipt");
+__name(parse, "parse");
+function tuples(x, columns, xi, transform) {
+  let type, column, value;
+  const row = transform.raw ? new Array(columns.length) : {};
+  for (let i = 0; i < columns.length; i++) {
+    type = x[xi++];
+    column = columns[i];
+    value = type === 110 ? null : type === 117 ? void 0 : column.parser === void 0 ? x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)) : column.parser.array === true ? column.parser(x.toString("utf8", xi + 5, xi += 4 + x.readUInt32BE(xi))) : column.parser(x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)));
+    transform.raw ? row[i] = transform.raw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
+  }
+  return { i: xi, row: transform.row.from ? transform.row.from(row) : row };
+}
+__name(tuples, "tuples");
+function parseEvent(x) {
+  const xs = x.match(/^(\*|insert|update|delete)?:?([^.]+?\.?[^=]+)?=?(.+)?/i) || [];
+  if (!xs)
+    throw new Error("Malformed subscribe pattern: " + x);
+  const [, command, path2, key2] = xs;
+  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key2 ? "=" + key2 : "");
+}
+__name(parseEvent, "parseEvent");
 
-// worker/chatwoot-sync.ts
-var CHATWOOT_INBOUND_CRON = "* * * * *";
-function referenceValues3(ref2) {
-  return [ref2.accountId, ref2.inboxId, ref2.conversationId];
-}
-__name(referenceValues3, "referenceValues");
-async function findLink(db, ref2) {
-  return db.prepare(
-    `
-    SELECT l.ticket_id, l.contact_id, l.destination_proof, l.destination_blocked,
-           t.title, t.updated_at AS ticket_updated_at, t.account_id AS platform_account, t.opened_by
-      FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
-     WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
-  `
-  ).bind(...referenceValues3(ref2)).first();
-}
-__name(findLink, "findLink");
-async function applySnapshot(db, claim3, link, snapshot2, now) {
-  const currentLease = `
-    account_id = ? AND inbox_id = ? AND conversation_id = ?
-    AND lease_token = ? AND revision = ? AND lease_until > ?
-  `;
-  const leaseArgs = [
-    ...referenceValues3(claim3),
-    claim3.leaseToken,
-    claim3.revision,
-    now
-  ];
-  const hasLease = `EXISTS (SELECT 1 FROM support_chatwoot_inbound WHERE ${currentLease})`;
-  const applied = `EXISTS (
-    SELECT 1 FROM support_chatwoot_links
-     WHERE ticket_id = ? AND applied_revision = ? AND remote_updated_at = ?
-       AND destination_blocked = 0
-  ) AND ${hasLease}`;
-  const writeArgs = [
-    link.ticket_id,
-    claim3.revision,
-    snapshot2.updatedAt,
-    ...leaseArgs
-  ];
-  const lastPublicMessageAt = snapshot2.messages.reduce(
-    (latest4, message2) => Math.max(latest4, Math.round(message2.createdAt * 1e3)),
-    0
-  );
-  const closing = snapshot2.state === "closed";
-  const keep = /* @__PURE__ */ __name((column, value) => `, ${column} = ${closing ? `CASE WHEN state = 'closed' THEN ${column} ELSE ${value} END` : "NULL"}`, "keep");
-  const closedBy = await acceptsClosedBy(db) ? keep("closed_by_uid", "'chatwoot'") + keep("closed_by_name", "'Arc Forge Support'") + keep("closed_by_kind", "'staff'") + keep("closed_at", "CAST(? AS BIGINT)") : "";
-  await db.batch([
-    // Hold the queue row through the batch so a new revision cannot interrupt
-    // the write or make stale data eligible after an expired lease is reclaimed.
-    db.prepare(
-      `
-      UPDATE support_chatwoot_inbound SET lease_until = lease_until WHERE ${currentLease}
-    `
-    ).bind(...leaseArgs),
-    db.prepare(
-      `
-        UPDATE support_tickets SET updated_at = updated_at
-         WHERE id = ? AND ${hasLease}
-      `
-    ).bind(link.ticket_id, ...leaseArgs),
-    // Keep the ticket-to-link lock order used by outbound status writes.
-    db.prepare(
-      `
-        UPDATE support_chatwoot_links SET destination_blocked = destination_blocked
-         WHERE ticket_id = ? AND destination_blocked = 0 AND ${hasLease}
-      `
-    ).bind(link.ticket_id, ...leaseArgs),
-    db.prepare(
-      `
-      UPDATE support_tickets SET state = ?, updated_at = ?${closedBy}
-       WHERE id = ? AND updated_at = ? AND (state <> ? OR updated_at < ?)
-         AND chatwoot_status_revision IS NULL
-         AND EXISTS (
-           SELECT 1 FROM support_chatwoot_links
-            WHERE ticket_id = ? AND destination_blocked = 0
-              AND (remote_status_updated_at IS NULL OR remote_status_updated_at <= ?)
-         )
-         AND ${hasLease}
-    `
-    ).bind(
-      snapshot2.state,
-      now,
-      ...closedBy && closing ? [now] : [],
-      link.ticket_id,
-      link.ticket_updated_at,
-      snapshot2.state,
-      lastPublicMessageAt,
-      link.ticket_id,
-      snapshot2.updatedAt,
-      ...leaseArgs
-    ),
-    db.prepare(
-      `
-        UPDATE support_chatwoot_links SET remote_status_updated_at = ?
-         WHERE ticket_id = ? AND destination_blocked = 0
-           AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
-           AND EXISTS (
-             SELECT 1 FROM support_tickets WHERE id = ? AND updated_at IN (?, ?)
-               AND chatwoot_status_revision IS NULL
-           ) AND ${hasLease}
-      `
-    ).bind(
-      snapshot2.updatedAt,
-      link.ticket_id,
-      snapshot2.updatedAt,
-      link.ticket_id,
-      link.ticket_updated_at,
-      now,
-      ...leaseArgs
-    ),
-    db.prepare(
-      `
-        UPDATE support_chatwoot_links SET reconcile_after = ?
-         WHERE ticket_id = ? AND contact_id = ? AND ${hasLease}
-      `
-    ).bind(
-      now + CHATWOOT_RECONCILE_INTERVAL,
-      link.ticket_id,
-      link.contact_id,
-      ...leaseArgs
-    ),
-    db.prepare(
-      `
-      UPDATE support_chatwoot_links SET remote_updated_at = ?, applied_revision = ?
-       WHERE ticket_id = ? AND contact_id = ? AND destination_blocked = 0
-         AND (remote_updated_at IS NULL OR remote_updated_at <= ?) AND ${hasLease}
-    `
-    ).bind(
-      snapshot2.updatedAt,
-      claim3.revision,
-      link.ticket_id,
-      link.contact_id,
-      snapshot2.updatedAt,
-      ...leaseArgs
-    ),
-    ...snapshot2.messages.map(
-      (message2) => db.prepare(
-        `
-        INSERT INTO support_messages
-          (ticket_id, author_uid, author_name, author_kind, body, at,
-           chatwoot_message_id, chatwoot_seen_revision)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${applied}
-          AND NOT EXISTS (
-            SELECT 1 FROM support_chatwoot_delivery d
-              JOIN support_messages native ON native.id = d.message_id
-             WHERE native.ticket_id = ?
-               AND (
-                 d.remote_message_id = ?
-                 OR (d.source_id = ? AND native.body = ?
-                     AND (CASE WHEN native.author_kind = 'staff'
-                               THEN 'outgoing' ELSE 'incoming' END) = ?)
-               )
-          )
-        ON CONFLICT (ticket_id, chatwoot_message_id) DO UPDATE SET
-          body = excluded.body, chatwoot_seen_revision = excluded.chatwoot_seen_revision
-      `
-      ).bind(
-        link.ticket_id,
-        `chatwoot:${claim3.accountId}:${claim3.inboxId}`,
-        message2.direction === "incoming" ? "Customer" : "Arc Forge Support",
-        message2.direction === "incoming" ? "customer" : "staff",
-        message2.text,
-        Math.round(message2.createdAt * 1e3),
-        message2.id,
-        claim3.revision,
-        ...writeArgs,
-        link.ticket_id,
-        message2.id,
-        message2.sourceId ?? null,
-        message2.text,
-        message2.direction
-      )
-    ),
-    db.prepare(
-      `
-      DELETE FROM support_messages
-       WHERE ticket_id = ? AND chatwoot_message_id IS NOT NULL
-         AND chatwoot_seen_revision <> ?
-         AND ${applied}
-    `
-    ).bind(link.ticket_id, claim3.revision, ...writeArgs)
-  ]);
-}
-__name(applySnapshot, "applySnapshot");
-async function processChatwootInbound(db, reader, platformInboxId, syncTitles = false) {
-  const claim3 = await claimChatwootConversation(db);
-  if (!claim3) return "idle";
-  try {
-    const link = await findLink(db, claim3);
-    if (!link) {
-      if (claim3.inboxId === platformInboxId && await restoreProvisionedConversation(db, reader, claim3)) {
-        await completeChatwootConversation(db, claim3);
-        return "linked";
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/large.js
+import Stream2 from "node:stream";
+function largeObject(sql, oid, mode = 131072 | 262144) {
+  return new Promise(async (resolve2, reject3) => {
+    await sql.begin(async (sql2) => {
+      let finish;
+      !oid && ([{ oid }] = await sql2`select lo_creat(-1) as oid`);
+      const [{ fd }] = await sql2`select lo_open(${oid}, ${mode}) as fd`;
+      const lo = {
+        writable,
+        readable,
+        close: /* @__PURE__ */ __name(() => sql2`select lo_close(${fd})`.then(finish), "close"),
+        tell: /* @__PURE__ */ __name(() => sql2`select lo_tell64(${fd})`, "tell"),
+        read: /* @__PURE__ */ __name((x) => sql2`select loread(${fd}, ${x}) as data`, "read"),
+        write: /* @__PURE__ */ __name((x) => sql2`select lowrite(${fd}, ${x})`, "write"),
+        truncate: /* @__PURE__ */ __name((x) => sql2`select lo_truncate64(${fd}, ${x})`, "truncate"),
+        seek: /* @__PURE__ */ __name((x, whence = 0) => sql2`select lo_lseek64(${fd}, ${x}, ${whence})`, "seek"),
+        size: /* @__PURE__ */ __name(() => sql2`
+          select
+            lo_lseek64(${fd}, location, 0) as position,
+            seek.size
+          from (
+            select
+              lo_lseek64($1, 0, 2) as size,
+              tell.location
+            from (select lo_tell64($1) as location) tell
+          ) seek
+        `, "size")
+      };
+      resolve2(lo);
+      return new Promise(async (r) => finish = r);
+      async function readable({
+        highWaterMark = 2048 * 8,
+        start: start2 = 0,
+        end = Infinity
+      } = {}) {
+        let max = end - start2;
+        start2 && await lo.seek(start2);
+        return new Stream2.Readable({
+          highWaterMark,
+          async read(size2) {
+            const l = size2 > max ? size2 - max : size2;
+            max -= size2;
+            const [{ data }] = await lo.read(l);
+            this.push(data);
+            if (data.length < size2)
+              this.push(null);
+          }
+        });
       }
-      await retryChatwootConversation(db, claim3, Date.now() + 15 * 6e4);
-      return "unmatched";
+      __name(readable, "readable");
+      async function writable({
+        highWaterMark = 2048 * 8,
+        start: start2 = 0
+      } = {}) {
+        start2 && await lo.seek(start2);
+        return new Stream2.Writable({
+          highWaterMark,
+          write(chunk, encoding, callback) {
+            lo.write(chunk).then(() => callback(), callback);
+          }
+        });
+      }
+      __name(writable, "writable");
+    }).catch(reject3);
+  });
+}
+__name(largeObject, "largeObject");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/index.js
+Object.assign(Postgres, {
+  PostgresError,
+  toPascal,
+  pascal,
+  toCamel,
+  camel,
+  toKebab,
+  kebab,
+  fromPascal,
+  fromCamel,
+  fromKebab,
+  BigInt: {
+    to: 20,
+    from: [20],
+    parse: /* @__PURE__ */ __name((x) => BigInt(x), "parse"),
+    // eslint-disable-line
+    serialize: /* @__PURE__ */ __name((x) => x.toString(), "serialize")
+  }
+});
+var src_default = Postgres;
+function Postgres(a, b2) {
+  const options = parseOptions(a, b2), subscribe = options.no_subscribe || Subscribe(Postgres, { ...options });
+  let ending = false;
+  const queries = queue_default(), connecting = queue_default(), reserved = queue_default(), closed = queue_default(), ended = queue_default(), open3 = queue_default(), busy = queue_default(), full = queue_default(), queues = { connecting, reserved, closed, ended, open: open3, busy, full };
+  const connections = [...Array(options.max)].map(() => connection_default(options, queues, { onopen, onend, onclose }));
+  const sql = Sql(handler);
+  Object.assign(sql, {
+    get parameters() {
+      return options.parameters;
+    },
+    largeObject: largeObject.bind(null, sql),
+    subscribe,
+    CLOSE,
+    END: CLOSE,
+    PostgresError,
+    options,
+    reserve,
+    listen,
+    begin,
+    close,
+    end
+  });
+  return sql;
+  function Sql(handler2) {
+    handler2.debug = options.debug;
+    Object.entries(options.types).reduce((acc, [name, type]) => {
+      acc[name] = (x) => new Parameter(x, type.to);
+      return acc;
+    }, typed);
+    Object.assign(sql2, {
+      types: typed,
+      typed,
+      unsafe,
+      notify,
+      array,
+      json: json3,
+      file
+    });
+    return sql2;
+    function typed(value, type) {
+      return new Parameter(value, type);
     }
-    if (link.destination_blocked) {
-      await completeChatwootConversation(db, claim3);
-      return "held";
+    __name(typed, "typed");
+    function sql2(strings, ...args) {
+      const query2 = strings && Array.isArray(strings.raw) ? new Query(strings, args, handler2, cancel) : typeof strings === "string" && !args.length ? new Identifier(options.transform.column.to ? options.transform.column.to(strings) : strings) : new Builder(strings, args);
+      return query2;
     }
-    const destination = {
-      ...claim3,
-      contactId: link.contact_id,
-      destinationProof: link.destination_proof,
-      expectedIdentifier: link.destination_proof ? void 0 : await platformContactIdentifier(
-        link.platform_account,
-        link.opened_by
-      )
+    __name(sql2, "sql");
+    function unsafe(string, args = [], options2 = {}) {
+      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
+      const query2 = new Query([string], args, handler2, cancel, {
+        prepare: false,
+        ...options2,
+        simple: "simple" in options2 ? options2.simple : args.length === 0
+      });
+      return query2;
+    }
+    __name(unsafe, "unsafe");
+    function file(path2, args = [], options2 = {}) {
+      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
+      const query2 = new Query([], args, (query3) => {
+        fs.readFile(path2, "utf8", (err, string) => {
+          if (err)
+            return query3.reject(err);
+          query3.strings = [string];
+          handler2(query3);
+        });
+      }, cancel, {
+        ...options2,
+        simple: "simple" in options2 ? options2.simple : args.length === 0
+      });
+      return query2;
+    }
+    __name(file, "file");
+  }
+  __name(Sql, "Sql");
+  async function listen(name, fn, onlisten) {
+    const listener = { fn, onlisten };
+    const sql2 = listen.sql || (listen.sql = Postgres({
+      ...options,
+      max: 1,
+      idle_timeout: null,
+      max_lifetime: null,
+      fetch_types: false,
+      onclose() {
+        Object.entries(listen.channels).forEach(([name2, { listeners }]) => {
+          delete listen.channels[name2];
+          Promise.all(listeners.map((l) => listen(name2, l.fn, l.onlisten).catch(() => {
+          })));
+        });
+      },
+      onnotify(c, x) {
+        c in listen.channels && listen.channels[c].listeners.forEach((l) => l.fn(x));
+      }
+    }));
+    const channels2 = listen.channels || (listen.channels = {}), exists = name in channels2;
+    if (exists) {
+      channels2[name].listeners.push(listener);
+      const result2 = await channels2[name].result;
+      listener.onlisten && listener.onlisten();
+      return { state: result2.state, unlisten };
+    }
+    channels2[name] = { result: sql2`listen ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`, listeners: [listener] };
+    const result = await channels2[name].result;
+    listener.onlisten && listener.onlisten();
+    return { state: result.state, unlisten };
+    async function unlisten() {
+      if (name in channels2 === false)
+        return;
+      channels2[name].listeners = channels2[name].listeners.filter((x) => x !== listener);
+      if (channels2[name].listeners.length)
+        return;
+      delete channels2[name];
+      return sql2`unlisten ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`;
+    }
+    __name(unlisten, "unlisten");
+  }
+  __name(listen, "listen");
+  async function notify(channel, payload) {
+    return await sql`select pg_notify(${channel}, ${"" + payload})`;
+  }
+  __name(notify, "notify");
+  async function reserve() {
+    const queue = queue_default();
+    const c = open3.length ? open3.shift() : await new Promise((resolve2, reject3) => {
+      const query2 = { reserve: resolve2, reject: reject3 };
+      queries.push(query2);
+      closed.length && connect(closed.shift(), query2);
+    });
+    move(c, reserved);
+    c.reserved = () => queue.length ? c.execute(queue.shift()) : move(c, reserved);
+    c.reserved.release = true;
+    const sql2 = Sql(handler2);
+    sql2.release = () => {
+      c.reserved = null;
+      onopen(c);
     };
-    const snapshot2 = await readLinkedChatwootConversation(reader, destination);
-    await applySnapshot(db, claim3, link, snapshot2, Date.now());
-    if (claim3.inboxId === platformInboxId && snapshot2.channel === "Channel::Api" && snapshot2.contactLastSeen)
-      await importContactSeen(
-        db,
-        link.ticket_id,
-        link.opened_by,
-        snapshot2.contactLastSeen
-      );
-    if (syncTitles && claim3.inboxId === platformInboxId && destination.expectedIdentifier && snapshot2.channel === "Channel::Api" && snapshot2.platformTitle !== link.title) {
-      await reader.syncPlatformTitle(
-        destination,
-        link.title,
-        async () => Boolean(
-          await db.prepare(
-            `
-        SELECT 1 FROM support_chatwoot_inbound q
-        JOIN support_chatwoot_links l ON l.account_id=q.account_id AND l.inbox_id=q.inbox_id AND l.conversation_id=q.conversation_id
-        JOIN support_tickets t ON t.id=l.ticket_id
-        WHERE q.account_id=? AND q.inbox_id=? AND q.conversation_id=? AND q.revision=? AND q.lease_token=? AND q.lease_until>?
-        AND l.destination_blocked=0 AND l.contact_id=? AND l.destination_proof IS NULL
-        AND t.id=? AND t.account_id=? AND t.opened_by=? AND t.title=?
-      `
-          ).bind(
-            ...referenceValues3(claim3),
-            claim3.revision,
-            claim3.leaseToken,
-            Date.now(),
-            link.contact_id,
-            link.ticket_id,
-            link.platform_account,
-            link.opened_by,
-            link.title
-          ).first()
-        )
-      );
+    return sql2;
+    function handler2(q) {
+      c.queue === full ? queue.push(q) : c.execute(q) || move(c, full);
     }
-    await completeChatwootConversation(db, claim3);
-    return "processed";
-  } catch (error) {
-    if (error instanceof ChatwootDestinationChanged) {
-      await holdChatwootLink(db, claim3);
-      await completeChatwootConversation(db, claim3);
-      return "held";
+    __name(handler2, "handler");
+  }
+  __name(reserve, "reserve");
+  async function begin(options2, fn) {
+    !fn && (fn = options2, options2 = "");
+    const queries2 = queue_default();
+    let savepoints = 0, connection3, prepare = null;
+    try {
+      await sql.unsafe("begin " + options2.replace(/[^a-z ]/ig, ""), [], { onexecute }).execute();
+      return await Promise.race([
+        scope4(connection3, fn),
+        new Promise((_, reject3) => connection3.onclose = reject3)
+      ]);
+    } catch (error) {
+      throw error;
     }
-    const delay = error instanceof ChatwootApiError && error.status === 409 ? 6e4 : 5 * 6e4;
-    await retryChatwootConversation(db, claim3, Date.now() + delay);
-    throw error;
+    async function scope4(c, fn2, name) {
+      const sql2 = Sql(handler2);
+      sql2.savepoint = savepoint;
+      sql2.prepare = (x) => prepare = x.replace(/[^a-z0-9$-_. ]/gi);
+      let uncaughtError, result;
+      name && await sql2`savepoint ${sql2(name)}`;
+      try {
+        result = await new Promise((resolve2, reject3) => {
+          const x = fn2(sql2);
+          Promise.resolve(Array.isArray(x) ? Promise.all(x) : x).then(resolve2, reject3);
+        });
+        if (uncaughtError)
+          throw uncaughtError;
+      } catch (e) {
+        await (name ? sql2`rollback to ${sql2(name)}` : sql2`rollback`);
+        throw e instanceof PostgresError && e.code === "25P02" && uncaughtError || e;
+      }
+      if (!name) {
+        prepare ? await sql2`prepare transaction '${sql2.unsafe(prepare)}'` : await sql2`commit`;
+      }
+      return result;
+      function savepoint(name2, fn3) {
+        if (name2 && Array.isArray(name2.raw))
+          return savepoint((sql3) => sql3.apply(sql3, arguments));
+        arguments.length === 1 && (fn3 = name2, name2 = null);
+        return scope4(c, fn3, "s" + savepoints++ + (name2 ? "_" + name2 : ""));
+      }
+      __name(savepoint, "savepoint");
+      function handler2(q) {
+        q.catch((e) => uncaughtError || (uncaughtError = e));
+        c.queue === full ? queries2.push(q) : c.execute(q) || move(c, full);
+      }
+      __name(handler2, "handler");
+    }
+    __name(scope4, "scope");
+    function onexecute(c) {
+      connection3 = c;
+      move(c, reserved);
+      c.reserved = () => queries2.length ? c.execute(queries2.shift()) : move(c, reserved);
+    }
+    __name(onexecute, "onexecute");
+  }
+  __name(begin, "begin");
+  function move(c, queue) {
+    c.queue.remove(c);
+    queue.push(c);
+    c.queue = queue;
+    queue === open3 ? c.idleTimer.start() : c.idleTimer.cancel();
+    return c;
+  }
+  __name(move, "move");
+  function json3(x) {
+    return new Parameter(x, 3802);
+  }
+  __name(json3, "json");
+  function array(x, type) {
+    if (!Array.isArray(x))
+      return array(Array.from(arguments));
+    return new Parameter(x, type || (x.length ? inferType(x) || 25 : 0), options.shared.typeArrayMap);
+  }
+  __name(array, "array");
+  function handler(query2) {
+    if (ending)
+      return query2.reject(Errors.connection("CONNECTION_ENDED", options, options));
+    if (open3.length)
+      return go(open3.shift(), query2);
+    if (closed.length)
+      return connect(closed.shift(), query2);
+    busy.length ? go(busy.shift(), query2) : queries.push(query2);
+  }
+  __name(handler, "handler");
+  function go(c, query2) {
+    return c.execute(query2) ? move(c, busy) : move(c, full);
+  }
+  __name(go, "go");
+  function cancel(query2) {
+    return new Promise((resolve2, reject3) => {
+      query2.state ? query2.active ? connection_default(options).cancel(query2.state, resolve2, reject3) : query2.cancelled = { resolve: resolve2, reject: reject3 } : (queries.remove(query2), query2.cancelled = true, query2.reject(Errors.generic("57014", "canceling statement due to user request")), resolve2());
+    });
+  }
+  __name(cancel, "cancel");
+  async function end({ timeout = null } = {}) {
+    if (ending)
+      return ending;
+    await 1;
+    let timer2;
+    return ending = Promise.race([
+      new Promise((r) => timeout !== null && (timer2 = setTimeout(destroy, timeout * 1e3, r))),
+      Promise.all(connections.map((c) => c.end()).concat(
+        listen.sql ? listen.sql.end({ timeout: 0 }) : [],
+        subscribe.sql ? subscribe.sql.end({ timeout: 0 }) : []
+      ))
+    ]).then(() => clearTimeout(timer2));
+  }
+  __name(end, "end");
+  async function close() {
+    await Promise.all(connections.map((c) => c.end()));
+  }
+  __name(close, "close");
+  async function destroy(resolve2) {
+    await Promise.all(connections.map((c) => c.terminate()));
+    while (queries.length)
+      queries.shift().reject(Errors.connection("CONNECTION_DESTROYED", options));
+    resolve2();
+  }
+  __name(destroy, "destroy");
+  function connect(c, query2) {
+    move(c, connecting);
+    c.connect(query2);
+    return c;
+  }
+  __name(connect, "connect");
+  function onend(c) {
+    move(c, ended);
+  }
+  __name(onend, "onend");
+  function onopen(c) {
+    if (queries.length === 0)
+      return move(c, open3);
+    let max = Math.ceil(queries.length / (connecting.length + 1)), ready2 = true;
+    while (ready2 && queries.length && max-- > 0) {
+      const query2 = queries.shift();
+      if (query2.reserve)
+        return query2.reserve(c);
+      ready2 = c.execute(query2);
+    }
+    ready2 ? move(c, busy) : move(c, full);
+  }
+  __name(onopen, "onopen");
+  function onclose(c, e) {
+    move(c, closed);
+    c.reserved = null;
+    c.onclose && (c.onclose(e), c.onclose = null);
+    options.onclose && options.onclose(c.id);
+    queries.length && connect(c, queries.shift());
+  }
+  __name(onclose, "onclose");
+}
+__name(Postgres, "Postgres");
+function parseOptions(a, b2) {
+  if (a && a.shared)
+    return a;
+  const env = process.env, o = (!a || typeof a === "string" ? b2 : a) || {}, { url, multihost } = parseUrl(a), query2 = [...url.searchParams].reduce((a2, [b3, c]) => (a2[b3] = c, a2), {}), host = o.hostname || o.host || multihost || url.hostname || env.PGHOST || "localhost", port = o.port || url.port || env.PGPORT || 5432, user = o.user || o.username || url.username || env.PGUSERNAME || env.PGUSER || osUsername();
+  o.no_prepare && (o.prepare = false);
+  query2.sslmode && (query2.ssl = query2.sslmode, delete query2.sslmode);
+  "timeout" in o && (console.log("The timeout option is deprecated, use idle_timeout instead"), o.idle_timeout = o.timeout);
+  query2.sslrootcert === "system" && (query2.ssl = "verify-full");
+  const ints = ["idle_timeout", "connect_timeout", "max_lifetime", "max_pipeline", "backoff", "keep_alive"];
+  const defaults = {
+    max: 10,
+    ssl: false,
+    idle_timeout: null,
+    connect_timeout: 30,
+    max_lifetime,
+    max_pipeline: 100,
+    backoff,
+    keep_alive: 60,
+    prepare: true,
+    debug: false,
+    fetch_types: true,
+    publications: "alltables",
+    target_session_attrs: null
+  };
+  return {
+    host: Array.isArray(host) ? host : host.split(",").map((x) => x.split(":")[0]),
+    port: Array.isArray(port) ? port : host.split(",").map((x) => parseInt(x.split(":")[1] || port)),
+    path: o.path || host.indexOf("/") > -1 && host + "/.s.PGSQL." + port,
+    database: o.database || o.db || (url.pathname || "").slice(1) || env.PGDATABASE || user,
+    user,
+    pass: o.pass || o.password || url.password || env.PGPASSWORD || "",
+    ...Object.entries(defaults).reduce(
+      (acc, [k, d]) => {
+        const value = k in o ? o[k] : k in query2 ? query2[k] === "disable" || query2[k] === "false" ? false : query2[k] : env["PG" + k.toUpperCase()] || d;
+        acc[k] = typeof value === "string" && ints.includes(k) ? +value : value;
+        return acc;
+      },
+      {}
+    ),
+    connection: {
+      application_name: env.PGAPPNAME || "postgres.js",
+      ...o.connection,
+      ...Object.entries(query2).reduce((acc, [k, v]) => (k in defaults || (acc[k] = v), acc), {})
+    },
+    types: o.types || {},
+    target_session_attrs: tsa(o, url, env),
+    onnotice: o.onnotice,
+    onnotify: o.onnotify,
+    onclose: o.onclose,
+    onparameter: o.onparameter,
+    socket: o.socket,
+    transform: parseTransform(o.transform || { undefined: void 0 }),
+    parameters: {},
+    shared: { retries: 0, typeArrayMap: {} },
+    ...mergeUserTypes(o.types)
+  };
+}
+__name(parseOptions, "parseOptions");
+function tsa(o, url, env) {
+  const x = o.target_session_attrs || url.searchParams.get("target_session_attrs") || env.PGTARGETSESSIONATTRS;
+  if (!x || ["read-write", "read-only", "primary", "standby", "prefer-standby"].includes(x))
+    return x;
+  throw new Error("target_session_attrs " + x + " is not supported");
+}
+__name(tsa, "tsa");
+function backoff(retries) {
+  return (0.5 + Math.random() / 2) * Math.min(3 ** retries / 100, 20);
+}
+__name(backoff, "backoff");
+function max_lifetime() {
+  return 60 * (30 + Math.random() * 30);
+}
+__name(max_lifetime, "max_lifetime");
+function parseTransform(x) {
+  return {
+    undefined: x.undefined,
+    column: {
+      from: typeof x.column === "function" ? x.column : x.column && x.column.from,
+      to: x.column && x.column.to
+    },
+    value: {
+      from: typeof x.value === "function" ? x.value : x.value && x.value.from,
+      to: x.value && x.value.to
+    },
+    row: {
+      from: typeof x.row === "function" ? x.row : x.row && x.row.from,
+      to: x.row && x.row.to
+    }
+  };
+}
+__name(parseTransform, "parseTransform");
+function parseUrl(url) {
+  if (!url || typeof url !== "string")
+    return { url: { searchParams: /* @__PURE__ */ new Map() } };
+  let host = url;
+  host = host.slice(host.indexOf("://") + 3).split(/[?/]/)[0];
+  host = decodeURIComponent(host.slice(host.indexOf("@") + 1));
+  const urlObj = new URL(url.replace(host, host.split(",")[0]));
+  return {
+    url: {
+      username: decodeURIComponent(urlObj.username),
+      password: decodeURIComponent(urlObj.password),
+      host: urlObj.host,
+      hostname: urlObj.hostname,
+      port: urlObj.port,
+      pathname: urlObj.pathname,
+      searchParams: urlObj.searchParams
+    },
+    multihost: host.indexOf(",") > -1 && host
+  };
+}
+__name(parseUrl, "parseUrl");
+function osUsername() {
+  try {
+    return os.userInfo().username;
+  } catch (_) {
+    return process.env.USERNAME || process.env.USER || process.env.LOGNAME;
   }
 }
-__name(processChatwootInbound, "processChatwootInbound");
-async function flushChatwootInbound(env, db, notices) {
-  const outcomes = await Promise.allSettled([
-    flushBridge(env, db),
-    (async () => {
-      if (!notices?.enabled) return;
-      const lane = supportNotices({ ...notices, db });
-      await lane.drain();
-      await lane.publish();
-    })()
-  ]);
-  for (const outcome of outcomes)
-    if (outcome.status === "rejected") throw outcome.reason;
+__name(osUsername, "osUsername");
+
+// worker/pg/hyperdrive.ts
+var numbers = {
+  to: 20,
+  from: [20, 1700],
+  serialize: /* @__PURE__ */ __name((v) => String(v), "serialize"),
+  parse: /* @__PURE__ */ __name((v) => Number(v), "parse")
+};
+var asQuery = /* @__PURE__ */ __name((tx) => async (text6, params) => {
+  const rows2 = await tx.unsafe(
+    text6,
+    params
+  );
+  return {
+    rows: [...rows2],
+    // D1 counts changed rows; a SELECT changes none.
+    count: rows2.command === "SELECT" ? 0 : rows2.count
+  };
+}, "asQuery");
+async function inTransaction(connectionString, fn) {
+  for (let attempt = 0; ; attempt++) {
+    const sql = src_default(connectionString, {
+      max: 1,
+      connect_timeout: 10,
+      // Hyperdrive caches type lookups; skip the extra round trip.
+      fetch_types: false,
+      types: { bigint: numbers }
+    });
+    let started = false;
+    try {
+      return await sql.begin((tx) => {
+        started = true;
+        return fn(tx);
+      });
+    } catch (e) {
+      if (started || attempt > 0 || !connectionLost(e)) throw e;
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  }
 }
-__name(flushChatwootInbound, "flushChatwootInbound");
-async function flushBridge(env, db) {
-  const scope4 = chatwootBridgeScope(env);
-  const origin3 = env.CHATWOOT_BRIDGE_URL;
-  const token = env.CHATWOOT_BRIDGE_API_TOKEN;
-  if (!scope4 || !origin3 || !token) return;
-  const reader = createChatwootReader({
-    ...scope4,
-    origin: origin3,
-    token,
-    destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY
-  });
-  const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID);
-  const provision = chatwootProvisionConfig(env);
-  const syncTitles = env.CHATWOOT_BRIDGE_TITLE_MERGE === "true";
-  const syncToDesk = chatwootStatusConfigured(env);
-  const outcomes = await Promise.allSettled([
-    pruneChatwootWebhookReceipts(db),
-    (async () => {
-      const result = await processChatwootInbound(
-        db,
-        reader,
-        provision?.inboxId,
-        syncTitles
-      );
-      if (result === "idle" && syncToDesk && await enqueueChatwootRecheck(db, scope4))
-        await processChatwootInbound(db, reader, provision?.inboxId, syncTitles);
-    })(),
-    syncToDesk ? processChatwootDelivery(db, reader, scope4, platformInbox) : void 0,
-    provision ? processChatwootProvision(db, reader, provision) : void 0,
-    syncToDesk ? processChatwootStatus(db, reader, scope4, platformInbox) : void 0
-  ]);
-  for (const result of outcomes)
-    if (result.status === "rejected") throw result.reason;
+__name(inTransaction, "inTransaction");
+var LOST = /* @__PURE__ */ new Set([
+  "CONNECT_TIMEOUT",
+  "CONNECTION_CLOSED",
+  "CONNECTION_ENDED",
+  "CONNECTION_DESTROYED",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ETIMEDOUT"
+]);
+function connectionLost(e) {
+  const code = e?.code;
+  return typeof code === "string" && LOST.has(code);
 }
-__name(flushBridge, "flushBridge");
+__name(connectionLost, "connectionLost");
+function hyperdrivePool(connectionString) {
+  return {
+    transaction: /* @__PURE__ */ __name((fn) => inTransaction(connectionString, (tx) => fn(asQuery(tx))), "transaction")
+  };
+}
+__name(hyperdrivePool, "hyperdrivePool");
+function hyperdriveAdmin(connectionString) {
+  return {
+    transaction: /* @__PURE__ */ __name((fn) => inTransaction(
+      connectionString,
+      (tx) => fn({
+        query: asQuery(tx),
+        exec: /* @__PURE__ */ __name(async (text6) => {
+          await tx.unsafe(text6).simple();
+        }, "exec")
+      })
+    ), "transaction")
+  };
+}
+__name(hyperdriveAdmin, "hyperdriveAdmin");
+
+// worker/data.ts
+function trialData(env) {
+  if (!env.PAYG_TEST_DB || env.PAYG_TEST_DB === env.CHECKOUT_DB || env.CONSOLE_WRITE_FREEZE === "true")
+    return;
+  return d1Data(env.PAYG_TEST_DB);
+}
+__name(trialData, "trialData");
+function consoleData(env) {
+  const data = chosen(env);
+  return data && env.CONSOLE_WRITE_FREEZE === "true" ? frozenData(data) : data;
+}
+__name(consoleData, "consoleData");
+function chosen(env) {
+  if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
+    const claws = env.CLAWS;
+    let list3;
+    const pools = {
+      app: hyperdrivePool(env.CONSOLE_PG.connectionString),
+      system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString)
+    };
+    return pgData(pools, async (account2) => {
+      if (!claws) return [];
+      list3 ??= claws.get("claws").then(parseClaws);
+      return (await list3).filter((r) => r.account === account2).map((r) => r.name);
+    });
+  }
+  return env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB) : void 0;
+}
+__name(chosen, "chosen");
+function pgSetupData(env) {
+  if (!env.CONSOLE_PG_ADMIN) return void 0;
+  return {
+    admin: hyperdriveAdmin(env.CONSOLE_PG_ADMIN.connectionString),
+    d1: env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB).system() : void 0,
+    passwords: {
+      app_a: env.PG_APP_A_PASSWORD ?? "",
+      app_b: env.PG_APP_B_PASSWORD ?? "",
+      system_a: env.PG_SYSTEM_A_PASSWORD ?? "",
+      system_b: env.PG_SYSTEM_B_PASSWORD ?? ""
+    },
+    onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
+    frozen: env.CONSOLE_WRITE_FREEZE === "true"
+  };
+}
+__name(pgSetupData, "pgSetupData");
+function pgBackupData(env) {
+  if (!(env.CONSOLE_PG_SYSTEM && env.CONSOLE_PG && env.PG_BACKUPS)) return;
+  if (!env.PG_BACKUP_KEY) return;
+  return {
+    system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString),
+    bucket: env.PG_BACKUPS,
+    key: env.PG_BACKUP_KEY
+  };
+}
+__name(pgBackupData, "pgBackupData");
 
 // node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/Types.js
 var DEFAULT_BASE_ADDRESSES = {
@@ -8225,8 +7683,8 @@ var AccountTokenResource = class extends StripeResource {
    * Retrieves an Account Token.
    * @throws Stripe.RateLimitError
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/core/account_tokens/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/core/account_tokens/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -8246,38 +7704,38 @@ var AccountResource = class extends StripeResource {
   /**
    * Retrieves the details of a Financial Connections Account.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Disables your access to a Financial Connections Account. You will no longer be able to access data associated with the account (e.g. balances, transactions).
    */
-  disconnect(id3, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}/disconnect`, params, options);
+  disconnect(id4, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id4)}/disconnect`, params, options);
   }
   /**
    * Refreshes the data associated with a Financial Connections Account.
    */
-  refresh(id3, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}/refresh`, params, options);
+  refresh(id4, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id4)}/refresh`, params, options);
   }
   /**
    * Subscribes to periodic refreshes of data associated with a Financial Connections Account. When the account status is active, data is typically refreshed once a day.
    */
-  subscribe(id3, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}/subscribe`, params, options);
+  subscribe(id4, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id4)}/subscribe`, params, options);
   }
   /**
    * Unsubscribes from periodic refreshes of data associated with a Financial Connections Account.
    */
-  unsubscribe(id3, params, options) {
-    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}/unsubscribe`, params, options);
+  unsubscribe(id4, params, options) {
+    return this._makeRequest("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id4)}/unsubscribe`, params, options);
   }
   /**
    * Lists all owners for a given Account
    */
-  listOwners(id3, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id3)}/owners`, params, options, {
+  listOwners(id4, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/accounts/${encodeURIComponent(id4)}/owners`, params, options, {
       methodType: "list"
     });
   }
@@ -8344,15 +7802,15 @@ var PersonResource = class extends StripeResource {
    * Delete a Person associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  del(accountId, id3, params, options) {
-    return this._makeRequest("DELETE", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options);
+  del(accountId, id4, params, options) {
+    return this._makeRequest("DELETE", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves a Person associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  retrieve(accountId, id3, params, options) {
-    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(accountId, id4, params, options) {
+    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -8368,8 +7826,8 @@ var PersonResource = class extends StripeResource {
    * Updates a Person associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  update(accountId, id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options, {
+  update(accountId, id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id4)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -8419,8 +7877,8 @@ var PersonTokenResource = class extends StripeResource {
    * Retrieves a Person Token associated with an Account.
    * @throws Stripe.RateLimitError
    */
-  retrieve(accountId, id3, params, options) {
-    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/person_tokens/${encodeURIComponent(id3)}`, params, options);
+  retrieve(accountId, id4, params, options) {
+    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(accountId)}/person_tokens/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -8521,8 +7979,8 @@ var AccountResource2 = class extends StripeResource {
    * Retrieves the details of an Account.
    * @throws Stripe.RateLimitError
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/core/accounts/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -8548,8 +8006,8 @@ var AccountResource2 = class extends StripeResource {
    * Updates the details of an Account.
    * @throws Stripe.RateLimitError
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id4)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -8594,8 +8052,8 @@ var AccountResource2 = class extends StripeResource {
    * Removes access to the Account and its associated resources. Closed Accounts can no longer be operated on, but limited information can still be retrieved through the API in order to be able to track their history.
    * @throws Stripe.RateLimitError
    */
-  close(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id3)}/close`, params, options, {
+  close(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/accounts/${encodeURIComponent(id4)}/close`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -8635,8 +8093,8 @@ var ActiveEntitlementResource = class extends StripeResource {
   /**
    * Retrieve an active entitlement
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/entitlements/active_entitlements/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/entitlements/active_entitlements/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -8656,8 +8114,8 @@ var AdjustmentResource = class extends StripeResource {
   /**
    * Retrieves the details of an Adjustment by ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/adjustments/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/adjustments/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -8683,26 +8141,26 @@ var AlertResource = class extends StripeResource {
   /**
    * Retrieves a billing alert given an ID
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/billing/alerts/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/billing/alerts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Reactivates this alert, allowing it to trigger again.
    */
-  activate(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id3)}/activate`, params, options);
+  activate(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id4)}/activate`, params, options);
   }
   /**
    * Archives this alert, removing it from the list view and APIs. This is non-reversible.
    */
-  archive(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id3)}/archive`, params, options);
+  archive(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id4)}/archive`, params, options);
   }
   /**
    * Deactivates this alert, preventing it from triggering.
    */
-  deactivate(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id3)}/deactivate`, params, options);
+  deactivate(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/alerts/${encodeURIComponent(id4)}/deactivate`, params, options);
   }
 };
 
@@ -8743,21 +8201,21 @@ var AuthenticationResource = class extends StripeResource {
   /**
    * This endpoint retrieves a 3DS Authentication.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/three_d_secure/authentications/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/three_d_secure/authentications/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * This endpoint cancels a 3DS Authentication. You can cancel a 3DS Authentication object when it's in a non-final status:
    * requires_submission or requires_challenge.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id4)}/cancel`, params, options);
   }
   /**
    * This endpoint submits a 3DS Authentication. You can submit a 3DS Authentication object when it has status requires_submission. Refer to the [Submit the 3DS Authentication object section of the Standalone 3DS guide](https://docs.stripe.com/payments/3d-secure/standalone-3d-secure#submit-the-3ds-authentication-object) for more information.
    */
-  submit(id3, params, options) {
-    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id3)}/submit`, params, options);
+  submit(id4, params, options) {
+    return this._makeRequest("POST", `/v1/three_d_secure/authentications/${encodeURIComponent(id4)}/submit`, params, options);
   }
 };
 
@@ -8955,8 +8413,8 @@ var AuthorizationResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Authorization object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/authorizations/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/authorizations/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -9124,8 +8582,8 @@ var AuthorizationResource = class extends StripeResource {
   /**
    * Updates the specified Issuing Authorization object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -9295,8 +8753,8 @@ var AuthorizationResource = class extends StripeResource {
    * This method is deprecated. Instead, [respond directly to the webhook request to approve an authorization](https://docs.stripe.com/docs/issuing/controls/real-time-authorizations#authorization-handling).
    * @deprecated
    */
-  approve(id3, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id3)}/approve`, params, options, {
+  approve(id4, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id4)}/approve`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -9466,8 +8924,8 @@ var AuthorizationResource = class extends StripeResource {
    * This method is deprecated. Instead, [respond directly to the webhook request to decline an authorization](https://docs.stripe.com/docs/issuing/controls/real-time-authorizations#authorization-handling).
    * @deprecated
    */
-  decline(id3, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id3)}/decline`, params, options, {
+  decline(id4, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/authorizations/${encodeURIComponent(id4)}/decline`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -9848,8 +9306,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Capture a test-mode authorization.
    */
-  capture(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/capture`, params, options, {
+  capture(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id4)}/capture`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -10070,8 +9528,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Expire a test-mode Authorization.
    */
-  expire(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/expire`, params, options, {
+  expire(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id4)}/expire`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -10239,8 +9697,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Finalize the amount on an Authorization prior to capture, when the initial authorization was for an estimated amount.
    */
-  finalizeAmount(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/finalize_amount`, params, options, {
+  finalizeAmount(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id4)}/finalize_amount`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -10445,8 +9903,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Respond to a fraud challenge on a testmode Issuing authorization, simulating either a confirmation of fraud or a correction of legitimacy.
    */
-  respond(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/fraud_challenges/respond`, params, options, {
+  respond(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id4)}/fraud_challenges/respond`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -10614,8 +10072,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Increment a test-mode Authorization.
    */
-  increment(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/increment`, params, options, {
+  increment(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id4)}/increment`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -10783,8 +10241,8 @@ var AuthorizationResource2 = class extends StripeResource {
   /**
    * Reverse a test-mode Authorization.
    */
-  reverse(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id3)}/reverse`, params, options, {
+  reverse(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/authorizations/${encodeURIComponent(id4)}/reverse`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -10959,8 +10417,8 @@ var CalculationResource = class extends StripeResource {
   /**
    * Retrieves a Tax Calculation object, if the calculation hasn't expired.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Calculates tax based on the input and returns a Tax Calculation object.
@@ -10971,8 +10429,8 @@ var CalculationResource = class extends StripeResource {
   /**
    * Retrieves the line items of a tax calculation as a collection, if the calculation hasn't expired.
    */
-  listLineItems(id3, params, options) {
-    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id3)}/line_items`, params, options, {
+  listLineItems(id4, params, options) {
+    return this._makeRequest("GET", `/v1/tax/calculations/${encodeURIComponent(id4)}/line_items`, params, options, {
       methodType: "list"
     });
   }
@@ -11000,14 +10458,14 @@ var CardholderResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Cardholder object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/cardholders/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/cardholders/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified Issuing Cardholder object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/cardholders/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/cardholders/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -11033,14 +10491,14 @@ var CardResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Card object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/cards/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/cards/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified Issuing Card object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/cards/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/cards/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -11052,32 +10510,32 @@ var CardResource2 = class extends StripeResource {
   /**
    * Updates the shipping status of the specified Issuing Card object to delivered.
    */
-  deliverCard(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id3)}/shipping/deliver`, params, options);
+  deliverCard(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id4)}/shipping/deliver`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to failure.
    */
-  failCard(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id3)}/shipping/fail`, params, options);
+  failCard(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id4)}/shipping/fail`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to returned.
    */
-  returnCard(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id3)}/shipping/return`, params, options);
+  returnCard(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id4)}/shipping/return`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to shipped.
    */
-  shipCard(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id3)}/shipping/ship`, params, options);
+  shipCard(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id4)}/shipping/ship`, params, options);
   }
   /**
    * Updates the shipping status of the specified Issuing Card object to submitted. This method requires Stripe Version ‘2024-09-30.acacia' or later.
    */
-  submitCard(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id3)}/shipping/submit`, params, options);
+  submitCard(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/cards/${encodeURIComponent(id4)}/shipping/submit`, params, options);
   }
 };
 
@@ -11103,14 +10561,14 @@ var ConfigurationResource = class extends StripeResource {
   /**
    * Retrieves a configuration that describes the functionality of the customer portal.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/billing_portal/configurations/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/billing_portal/configurations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a configuration that describes the functionality of the customer portal.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing_portal/configurations/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing_portal/configurations/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -11122,20 +10580,20 @@ var ConfigurationResource2 = class extends StripeResource {
   /**
    * Deletes a Configuration object.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/terminal/configurations/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/terminal/configurations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves a Configuration object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/terminal/configurations/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/terminal/configurations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a new Configuration object.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/configurations/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/configurations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of Configuration objects.
@@ -11208,8 +10666,8 @@ var CreditBalanceTransactionResource = class extends StripeResource {
   /**
    * Retrieves a credit balance transaction.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/billing/credit_balance_transactions/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/billing/credit_balance_transactions/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -11235,26 +10693,26 @@ var CreditGrantResource = class extends StripeResource {
   /**
    * Retrieves a credit grant.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/billing/credit_grants/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/billing/credit_grants/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a credit grant.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Expires a credit grant.
    */
-  expire(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id3)}/expire`, params, options);
+  expire(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id4)}/expire`, params, options);
   }
   /**
    * Voids a credit grant.
    */
-  voidGrant(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id3)}/void`, params, options);
+  voidGrant(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/credit_grants/${encodeURIComponent(id4)}/void`, params, options);
   }
 };
 
@@ -11280,8 +10738,8 @@ var CreditReversalResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing CreditReversal by passing the unique CreditReversal ID from either the CreditReversal creation request or CreditReversal list
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/credit_reversals/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/credit_reversals/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -11293,8 +10751,8 @@ var CustomerResource = class extends StripeResource {
   /**
    * Create a test incoming bank transfer
    */
-  fundCashBalance(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/customers/${encodeURIComponent(id3)}/fund_cash_balance`, params, options);
+  fundCashBalance(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/customers/${encodeURIComponent(id4)}/fund_cash_balance`, params, options);
   }
 };
 
@@ -11320,8 +10778,8 @@ var DebitReversalResource = class extends StripeResource {
   /**
    * Retrieves a DebitReversal object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/debit_reversals/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/debit_reversals/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -11347,20 +10805,20 @@ var DisputeResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Dispute object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/disputes/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/disputes/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified Issuing Dispute object by setting the values of the parameters passed. Any parameters not provided will be left unchanged. Properties on the evidence object can be unset by passing in an empty string.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Submits an Issuing Dispute to the card network. Stripe validates that all evidence fields required for the dispute's reason are present. For more details, see [Dispute reasons and evidence](https://docs.stripe.com/docs/issuing/purchases/disputes#dispute-reasons-and-evidence).
    */
-  submit(id3, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id3)}/submit`, params, options);
+  submit(id4, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/disputes/${encodeURIComponent(id4)}/submit`, params, options);
   }
 };
 
@@ -11382,8 +10840,8 @@ var EarlyFraudWarningResource = class extends StripeResource {
    *
    * Please refer to the [early fraud warning](https://docs.stripe.com/api#early_fraud_warning_object) object reference for more details.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/radar/early_fraud_warnings/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/radar/early_fraud_warnings/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -11409,38 +10867,38 @@ var EventDestinationResource = class extends StripeResource {
   /**
    * Delete an event destination.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v2/core/event_destinations/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v2/core/event_destinations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the details of an event destination.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/core/event_destinations/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/core/event_destinations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Update the details of an event destination.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Disable an event destination.
    */
-  disable(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id3)}/disable`, params, options);
+  disable(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id4)}/disable`, params, options);
   }
   /**
    * Enable an event destination.
    */
-  enable(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id3)}/enable`, params, options);
+  enable(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id4)}/enable`, params, options);
   }
   /**
    * Send a `ping` event to an event destination.
    */
-  ping(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id3)}/ping`, params, options);
+  ping(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/event_destinations/${encodeURIComponent(id4)}/ping`, params, options);
   }
 };
 
@@ -11468,11 +10926,11 @@ var EventResource = class extends StripeResource {
    * Retrieves the details of an event if it was created in the last 30 days. Supply the unique
    * identifier of the event, which might have been delivered to your event destination.
    */
-  retrieve(id3, params, options) {
+  retrieve(id4, params, options) {
     const transformResponseData = /* @__PURE__ */ __name((response) => {
       return this.addFetchRelatedObjectIfNeeded(response);
     }, "transformResponseData");
-    return this._makeRequest("GET", `/v2/core/events/${encodeURIComponent(id3)}`, params, options, {
+    return this._makeRequest("GET", `/v2/core/events/${encodeURIComponent(id4)}`, params, options, {
       transformResponseData
     });
   }
@@ -11523,14 +10981,14 @@ var FeatureResource = class extends StripeResource {
   /**
    * Retrieves a feature
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/entitlements/features/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/entitlements/features/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Update a feature's metadata or permanently deactivate it.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/entitlements/features/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/entitlements/features/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -11556,20 +11014,20 @@ var FeedbackOptionResource = class extends StripeResource {
   /**
    * Retrieves a feedback option object given an ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/billing/feedback_options/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/billing/feedback_options/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the description of an existing feedback option.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Deactivates a feedback option. Deactivated feedback options cannot be used in portal configurations.
    */
-  deactivate(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id3)}/deactivate`, params, options);
+  deactivate(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/feedback_options/${encodeURIComponent(id4)}/deactivate`, params, options);
   }
 };
 
@@ -11595,32 +11053,32 @@ var FinancialAccountResource = class extends StripeResource {
   /**
    * Retrieves the details of a FinancialAccount.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the details of a FinancialAccount.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Closes a FinancialAccount. A FinancialAccount can only be closed if it has a zero balance, has no pending InboundTransfers, and has canceled all attached Issuing cards.
    */
-  close(id3, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id3)}/close`, params, options);
+  close(id4, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id4)}/close`, params, options);
   }
   /**
    * Updates the Features associated with a FinancialAccount.
    */
-  updateFeatures(id3, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id3)}/features`, params, options);
+  updateFeatures(id4, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/financial_accounts/${encodeURIComponent(id4)}/features`, params, options);
   }
   /**
    * Retrieves Features information associated with the FinancialAccount.
    */
-  retrieveFeatures(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id3)}/features`, params, options);
+  retrieveFeatures(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/financial_accounts/${encodeURIComponent(id4)}/features`, params, options);
   }
 };
 
@@ -11640,14 +11098,14 @@ var FinancialAccountResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing FinancialAccount.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/financial_accounts/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/financial_accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an existing FinancialAccount using the provided parameters.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/financial_accounts/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/financial_accounts/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -11675,8 +11133,8 @@ var FinancialAddressResource = class extends StripeResource {
   /**
    * Retrieve a FinancialAddress (V2 shape).
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/financial_addresses/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/financial_addresses/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -11689,8 +11147,8 @@ var FinancialAddressResource2 = class extends StripeResource {
    * Simulate crediting a FinancialAddress in a Sandbox environment. This can be used to add virtual funds and increase your balance for testing.
    * @throws Stripe.FeatureNotEnabledError
    */
-  credit(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/test_helpers/financial_addresses/${encodeURIComponent(id3)}/credit`, params, options);
+  credit(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/test_helpers/financial_addresses/${encodeURIComponent(id4)}/credit`, params, options);
   }
 };
 
@@ -11720,8 +11178,8 @@ var GbBankAccountResource = class extends StripeResource {
   /**
    * Retrieve a GB bank account.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Archive a GBBankAccount object. Archived GBBankAccount objects cannot be used as outbound destinations
@@ -11729,15 +11187,15 @@ var GbBankAccountResource = class extends StripeResource {
    * @throws Stripe.CannotProceedError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  archive(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id3)}/archive`, params, options);
+  archive(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id4)}/archive`, params, options);
   }
   /**
    * Unarchive a GBBankAccount object.
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  unarchive(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id3)}/unarchive`, params, options);
+  unarchive(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/gb_bank_accounts/${encodeURIComponent(id4)}/unarchive`, params, options);
   }
 };
 
@@ -11850,8 +11308,8 @@ var ImportResource = class extends StripeResource {
   /**
    * Retrieves a ProductCatalogImport by ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/commerce/product_catalog/imports/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/commerce/product_catalog/imports/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -11903,20 +11361,20 @@ var InboundTransferResource = class extends StripeResource {
   /**
    * Transitions a test mode created InboundTransfer to the failed status. The InboundTransfer must already be in the processing state.
    */
-  fail(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id3)}/fail`, params, options);
+  fail(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id4)}/fail`, params, options);
   }
   /**
    * Marks the test mode InboundTransfer object as returned and links the InboundTransfer to a ReceivedDebit. The InboundTransfer must already be in the succeeded state.
    */
-  returnInboundTransfer(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id3)}/return`, params, options);
+  returnInboundTransfer(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id4)}/return`, params, options);
   }
   /**
    * Transitions a test mode created InboundTransfer to the succeeded status. The InboundTransfer must already be in the processing state.
    */
-  succeed(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id3)}/succeed`, params, options);
+  succeed(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/inbound_transfers/${encodeURIComponent(id4)}/succeed`, params, options);
   }
 };
 
@@ -11942,14 +11400,14 @@ var InboundTransferResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing InboundTransfer.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/inbound_transfers/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/inbound_transfers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Cancels an InboundTransfer.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/inbound_transfers/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/inbound_transfers/${encodeURIComponent(id4)}/cancel`, params, options);
   }
 };
 
@@ -11976,8 +11434,8 @@ var InboundTransferResource3 = class extends StripeResource {
   /**
    * Retrieve an InboundTransfer by ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/inbound_transfers/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/inbound_transfers/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -12003,20 +11461,20 @@ var InstallResource = class extends StripeResource {
   /**
    * Retrieves an app install. The installing account, the app's developer (with the keys of the account that owns the app or of the app's managed sandbox), and the embedding platform that created the install can retrieve it.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/apps/installs/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/apps/installs/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Reauthorizes an app install. The installer grants the permissions, content security policy entries, and endpoints that the version being installed requests. An account reauthorizes its own installs on any channel with its own key, which grants all of that access, so only give app_install_write to keys that may approve an app's access. App developers and embedding platforms reauthorize installs on connected accounts through Stripe-Account. An app developer can't grant new access. An embedding platform can grant new access only once the app's developer approves its request to embed the app. For private apps, the version being installed is the newest completed upload.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Uninstalls an app from the account that installed it.
    */
-  uninstall(id3, params, options) {
-    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id3)}/uninstall`, params, options);
+  uninstall(id4, params, options) {
+    return this._makeRequest("POST", `/v1/apps/installs/${encodeURIComponent(id4)}/uninstall`, params, options);
   }
 };
 
@@ -12046,8 +11504,8 @@ var LocationResource = class extends StripeResource {
   /**
    * Fetch the details of a specific tax location using its unique identifier. Use a tax location to calculate taxes based on the location of the end product, such as a performance, instead of the customer address. For more details, check the [integration guide](https://docs.stripe.com/tax/tax-for-tickets/integration-guide).
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/tax/locations/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/tax/locations/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -12059,20 +11517,20 @@ var LocationResource2 = class extends StripeResource {
   /**
    * Deletes a Location object.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/terminal/locations/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/terminal/locations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves a Location object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/terminal/locations/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/terminal/locations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a Location object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/locations/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/locations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of Location objects.
@@ -12194,32 +11652,32 @@ var MeterResource = class extends StripeResource {
   /**
    * Retrieves a billing meter given an ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a billing meter.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * When a meter is deactivated, no more meter events will be accepted for this meter. You can't attach a deactivated meter to a price.
    */
-  deactivate(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id3)}/deactivate`, params, options);
+  deactivate(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id4)}/deactivate`, params, options);
   }
   /**
    * When a meter is reactivated, events for this meter can be accepted and you can attach the meter to a price.
    */
-  reactivate(id3, params, options) {
-    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id3)}/reactivate`, params, options);
+  reactivate(id4, params, options) {
+    return this._makeRequest("POST", `/v1/billing/meters/${encodeURIComponent(id4)}/reactivate`, params, options);
   }
   /**
    * Retrieve a list of billing meter event summaries.
    */
-  listEventSummaries(id3, params, options) {
-    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id3)}/event_summaries`, params, options, {
+  listEventSummaries(id4, params, options) {
+    return this._makeRequest("GET", `/v1/billing/meters/${encodeURIComponent(id4)}/event_summaries`, params, options, {
       methodType: "list"
     });
   }
@@ -12296,8 +11754,8 @@ var OrderResource = class extends StripeResource {
   /**
    * Retrieves the details of a Climate order object with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/climate/orders/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/climate/orders/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons: { kind: "decimal_string" } }
@@ -12307,8 +11765,8 @@ var OrderResource = class extends StripeResource {
   /**
    * Updates the specified order by setting the values of the parameters passed.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons: { kind: "decimal_string" } }
@@ -12321,8 +11779,8 @@ var OrderResource = class extends StripeResource {
    * might cancel reservations if suppliers fail to deliver. If Frontier cancels the reservation, Stripe
    * provides 90 days advance notice and refunds the amount_total.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id3)}/cancel`, params, options, {
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/climate/orders/${encodeURIComponent(id4)}/cancel`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons: { kind: "decimal_string" } }
@@ -12339,26 +11797,26 @@ var OutboundPaymentResource = class extends StripeResource {
   /**
    * Updates a test mode created OutboundPayment with tracking details. The OutboundPayment must not be cancelable, and cannot be in the canceled or failed states.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Transitions a test mode created OutboundPayment to the failed status. The OutboundPayment must already be in the processing state.
    */
-  fail(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id3)}/fail`, params, options);
+  fail(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id4)}/fail`, params, options);
   }
   /**
    * Transitions a test mode created OutboundPayment to the posted status. The OutboundPayment must already be in the processing state.
    */
-  post(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id3)}/post`, params, options);
+  post(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id4)}/post`, params, options);
   }
   /**
    * Transitions a test mode created OutboundPayment to the returned status. The OutboundPayment must already be in the processing state.
    */
-  returnOutboundPayment(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id3)}/return`, params, options);
+  returnOutboundPayment(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_payments/${encodeURIComponent(id4)}/return`, params, options);
   }
 };
 
@@ -12384,14 +11842,14 @@ var OutboundPaymentResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing OutboundPayment by passing the unique OutboundPayment ID from either the OutboundPayment creation request or OutboundPayment list.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/outbound_payments/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/outbound_payments/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Cancel an OutboundPayment.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/outbound_payments/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/outbound_payments/${encodeURIComponent(id4)}/cancel`, params, options);
   }
 };
 
@@ -12423,16 +11881,16 @@ var OutboundPaymentResource3 = class extends StripeResource {
   /**
    * Retrieves the details of an existing OutboundPayment by passing the unique OutboundPayment ID from either the OutboundPayment create or list response.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/outbound_payments/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/outbound_payments/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Cancels an OutboundPayment. Only processing OutboundPayments can be canceled.
    * @throws Stripe.AlreadyCanceledError
    * @throws Stripe.NotCancelableError
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/outbound_payments/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/outbound_payments/${encodeURIComponent(id4)}/cancel`, params, options);
   }
 };
 
@@ -12463,8 +11921,8 @@ var OutboundSetupIntentResource = class extends StripeResource {
   /**
    * Retrieve an OutboundSetupIntent object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Update an OutboundSetupIntent object.
@@ -12472,14 +11930,14 @@ var OutboundSetupIntentResource = class extends StripeResource {
    * @throws Stripe.InvalidPayoutMethodError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Cancel an OutboundSetupIntent object.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/outbound_setup_intents/${encodeURIComponent(id4)}/cancel`, params, options);
   }
 };
 
@@ -12491,26 +11949,26 @@ var OutboundTransferResource = class extends StripeResource {
   /**
    * Updates a test mode created OutboundTransfer with tracking details. The OutboundTransfer must not be cancelable, and cannot be in the canceled or failed states.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Transitions a test mode created OutboundTransfer to the failed status. The OutboundTransfer must already be in the processing state.
    */
-  fail(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id3)}/fail`, params, options);
+  fail(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id4)}/fail`, params, options);
   }
   /**
    * Transitions a test mode created OutboundTransfer to the posted status. The OutboundTransfer must already be in the processing state.
    */
-  post(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id3)}/post`, params, options);
+  post(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id4)}/post`, params, options);
   }
   /**
    * Transitions a test mode created OutboundTransfer to the returned status. The OutboundTransfer must already be in the processing state.
    */
-  returnOutboundTransfer(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id3)}/return`, params, options);
+  returnOutboundTransfer(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/treasury/outbound_transfers/${encodeURIComponent(id4)}/return`, params, options);
   }
 };
 
@@ -12536,14 +11994,14 @@ var OutboundTransferResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing OutboundTransfer by passing the unique OutboundTransfer ID from either the OutboundTransfer creation request or OutboundTransfer list.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/outbound_transfers/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/outbound_transfers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * An OutboundTransfer can be canceled if the funds have not yet been paid out.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/treasury/outbound_transfers/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/treasury/outbound_transfers/${encodeURIComponent(id4)}/cancel`, params, options);
   }
 };
 
@@ -12585,8 +12043,8 @@ var PayoutIntentResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing PayoutIntent by passing the unique PayoutIntent ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/payout_intents/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an editable PayoutIntent in the `pending` or `requires_action` state.
@@ -12594,34 +12052,34 @@ var PayoutIntentResource = class extends StripeResource {
    * @throws Stripe.RecipientNotNotifiableError
    * @throws Stripe.FeatureNotEnabledError
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Cancels a PayoutIntent in the `pending` or `requires_action` state, or a `processing` PayoutIntent with a cancelable OutboundPayment.
    * @throws Stripe.NotCancelableError
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id4)}/cancel`, params, options);
   }
   /**
    * Confirms a PayoutIntent in the `requires_action` state, transitioning it to `pending`.
    * @throws Stripe.FxQuoteNeedsRefreshError
    */
-  confirm(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}/confirm`, params, options);
+  confirm(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id4)}/confirm`, params, options);
   }
   /**
    * Refreshes the FX quote for a PayoutIntent.
    */
-  refreshFxQuote(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}/refresh_fx_quote`, params, options);
+  refreshFxQuote(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id4)}/refresh_fx_quote`, params, options);
   }
   /**
    * Refreshes the recipient verification for a PayoutIntent.
    */
-  refreshRecipientVerification(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id3)}/refresh_recipient_verification`, params, options);
+  refreshRecipientVerification(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_intents/${encodeURIComponent(id4)}/refresh_recipient_verification`, params, options);
   }
 };
 
@@ -12642,8 +12100,8 @@ var PayoutMethodResource = class extends StripeResource {
    * Retrieve a PayoutMethod object.
    * @throws Stripe.InvalidPayoutMethodError
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/payout_methods/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/payout_methods/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Archive a `PayoutMethod`. Archiving prevents the Payout Method from being used for outbound payments
@@ -12653,8 +12111,8 @@ var PayoutMethodResource = class extends StripeResource {
    * @throws Stripe.InvalidPayoutMethodError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  archive(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id3)}/archive`, params, options);
+  archive(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id4)}/archive`, params, options);
   }
   /**
    * Unarchive a `PayoutMethod`. Unarchiving restores the Payout Method to normal list results and clears
@@ -12662,8 +12120,8 @@ var PayoutMethodResource = class extends StripeResource {
    * @throws Stripe.InvalidPayoutMethodError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  unarchive(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id3)}/unarchive`, params, options);
+  unarchive(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/payout_methods/${encodeURIComponent(id4)}/unarchive`, params, options);
   }
 };
 
@@ -12704,14 +12162,14 @@ var PersonalizationDesignResource = class extends StripeResource {
   /**
    * Retrieves a personalization design object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/personalization_designs/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/personalization_designs/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a card personalization object.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/personalization_designs/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/personalization_designs/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -12723,20 +12181,20 @@ var PersonalizationDesignResource2 = class extends StripeResource {
   /**
    * Updates the status of the specified testmode personalization design object to active.
    */
-  activate(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id3)}/activate`, params, options);
+  activate(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id4)}/activate`, params, options);
   }
   /**
    * Updates the status of the specified testmode personalization design object to inactive.
    */
-  deactivate(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id3)}/deactivate`, params, options);
+  deactivate(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id4)}/deactivate`, params, options);
   }
   /**
    * Updates the status of the specified testmode personalization design object to rejected.
    */
-  reject(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id3)}/reject`, params, options);
+  reject(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/personalization_designs/${encodeURIComponent(id4)}/reject`, params, options);
   }
 };
 
@@ -12756,8 +12214,8 @@ var PhysicalBundleResource = class extends StripeResource {
   /**
    * Retrieves a physical bundle object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/physical_bundles/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/physical_bundles/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -12789,8 +12247,8 @@ var ProductResource = class extends StripeResource {
   /**
    * Retrieves the details of a Climate product with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/climate/products/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/climate/products/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: { metric_tons_available: { kind: "decimal_string" } }
@@ -12807,20 +12265,20 @@ var ReaderResource = class extends StripeResource {
   /**
    * Deletes a Reader object.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/terminal/readers/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/terminal/readers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves a Reader object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/terminal/readers/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/terminal/readers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a Reader object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of Reader objects.
@@ -12839,50 +12297,50 @@ var ReaderResource = class extends StripeResource {
   /**
    * Cancels the current reader action. See [Programmatic Cancellation](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven#programmatic-cancellation) for more details.
    */
-  cancelAction(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/cancel_action`, params, options);
+  cancelAction(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id4)}/cancel_action`, params, options);
   }
   /**
    * Initiates an [input collection flow](https://docs.stripe.com/docs/terminal/features/collect-inputs) on a Reader to display input forms and collect information from your customers.
    */
-  collectInputs(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/collect_inputs`, params, options);
+  collectInputs(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id4)}/collect_inputs`, params, options);
   }
   /**
    * Initiates a payment flow on a Reader and updates the PaymentIntent with card details before manual confirmation. See [Collecting a Payment method](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven&process=inspect#collect-a-paymentmethod) for more details.
    */
-  collectPaymentMethod(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/collect_payment_method`, params, options);
+  collectPaymentMethod(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id4)}/collect_payment_method`, params, options);
   }
   /**
    * Finalizes a payment on a Reader. See [Confirming a Payment](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven&process=inspect#confirm-the-paymentintent) for more details.
    */
-  confirmPaymentIntent(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/confirm_payment_intent`, params, options);
+  confirmPaymentIntent(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id4)}/confirm_payment_intent`, params, options);
   }
   /**
    * Initiates a payment flow on a Reader. See [process the payment](https://docs.stripe.com/docs/terminal/payments/collect-card-payment?terminal-sdk-platform=server-driven&process=immediately#process-payment) for more details.
    */
-  processPaymentIntent(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/process_payment_intent`, params, options);
+  processPaymentIntent(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id4)}/process_payment_intent`, params, options);
   }
   /**
    * Initiates a SetupIntent flow on a Reader. See [Save directly without charging](https://docs.stripe.com/docs/terminal/features/saving-payment-details/save-directly) for more details.
    */
-  processSetupIntent(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/process_setup_intent`, params, options);
+  processSetupIntent(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id4)}/process_setup_intent`, params, options);
   }
   /**
    * Initiates an in-person refund on a Reader. See [Refund an Interac Payment](https://docs.stripe.com/docs/terminal/payments/regional?integration-country=CA#refund-an-interac-payment) for more details.
    */
-  refundPayment(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/refund_payment`, params, options);
+  refundPayment(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id4)}/refund_payment`, params, options);
   }
   /**
    * Sets the reader display to show [cart details](https://docs.stripe.com/docs/terminal/features/display).
    */
-  setReaderDisplay(id3, params, options) {
-    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id3)}/set_reader_display`, params, options);
+  setReaderDisplay(id4, params, options) {
+    return this._makeRequest("POST", `/v1/terminal/readers/${encodeURIComponent(id4)}/set_reader_display`, params, options);
   }
 };
 
@@ -12894,20 +12352,20 @@ var ReaderResource2 = class extends StripeResource {
   /**
    * Presents a payment method on a simulated reader. Can be used to simulate accepting a payment, saving a card or refunding a transaction.
    */
-  presentPaymentMethod(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id3)}/present_payment_method`, params, options);
+  presentPaymentMethod(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id4)}/present_payment_method`, params, options);
   }
   /**
    * Use this endpoint to trigger a successful input collection on a simulated reader.
    */
-  succeedInputCollection(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id3)}/succeed_input_collection`, params, options);
+  succeedInputCollection(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id4)}/succeed_input_collection`, params, options);
   }
   /**
    * Use this endpoint to complete an input collection with a timeout error on a simulated reader.
    */
-  timeoutInputCollection(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id3)}/timeout_input_collection`, params, options);
+  timeoutInputCollection(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/terminal/readers/${encodeURIComponent(id4)}/timeout_input_collection`, params, options);
   }
 };
 
@@ -12940,8 +12398,8 @@ var ReceivedCreditResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing ReceivedCredit by passing the unique ReceivedCredit ID from the ReceivedCredit list.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/received_credits/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/received_credits/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -12961,8 +12419,8 @@ var ReceivedCreditResource3 = class extends StripeResource {
   /**
    * Retrieve a ReceivedCredit by ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/received_credits/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/received_credits/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -12995,8 +12453,8 @@ var ReceivedDebitResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing ReceivedDebit by passing the unique ReceivedDebit ID from the ReceivedDebit list
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/received_debits/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/received_debits/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -13014,14 +12472,14 @@ var RecipientVerificationResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing RecipientVerification by passing the unique RecipientVerification ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/recipient_verifications/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/recipient_verifications/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Acknowledges an existing RecipientVerification in the `awaiting_acknowledgement` state.
    */
-  acknowledge(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/recipient_verifications/${encodeURIComponent(id3)}/acknowledge`, params, options);
+  acknowledge(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/recipient_verifications/${encodeURIComponent(id4)}/acknowledge`, params, options);
   }
 };
 
@@ -13033,8 +12491,8 @@ var RefundResource = class extends StripeResource {
   /**
    * Expire a refund with a status of requires_action.
    */
-  expire(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/refunds/${encodeURIComponent(id3)}/expire`, params, options);
+  expire(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/refunds/${encodeURIComponent(id4)}/expire`, params, options);
   }
 };
 
@@ -13060,16 +12518,16 @@ var RegistrationResource = class extends StripeResource {
   /**
    * Returns a Tax Registration object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/tax/registrations/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/tax/registrations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an existing Tax Registration object.
    *
    * A registration cannot be deleted after it has been created. If you wish to end a registration you may do so by setting expires_at.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/tax/registrations/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/tax/registrations/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -13095,8 +12553,8 @@ var ReportRunResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing Report Run.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/reporting/report_runs/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/reporting/report_runs/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -13116,8 +12574,8 @@ var ReportTypeResource = class extends StripeResource {
   /**
    * Retrieves the details of a Report Type. (Certain report types require a [live-mode API key](https://stripe.com/docs/keys#test-live-modes).)
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/reporting/report_types/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/reporting/report_types/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -13143,8 +12601,8 @@ var RequestResource = class extends StripeResource {
   /**
    * Retrieves a ForwardingRequest object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/forwarding/requests/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/forwarding/requests/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -13164,8 +12622,8 @@ var ScheduledQueryRunResource = class extends StripeResource {
   /**
    * Retrieves the details of a scheduled query run.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/sigma/scheduled_query_runs/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/sigma/scheduled_query_runs/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -13425,8 +12883,8 @@ var SessionResource2 = class extends StripeResource {
   /**
    * Retrieves a Checkout Session object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -13515,8 +12973,8 @@ var SessionResource2 = class extends StripeResource {
    *
    * Related guide: [Dynamically update a Checkout Session](https://docs.stripe.com/payments/advanced/dynamic-updates)
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id4)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -13622,8 +13080,8 @@ var SessionResource2 = class extends StripeResource {
    *
    * After it expires, a customer can't complete a Checkout Session and customers loading the Checkout Session see a message saying the Checkout Session is expired.
    */
-  expire(id3, params, options) {
-    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id3)}/expire`, params, options, {
+  expire(id4, params, options) {
+    return this._makeRequest("POST", `/v1/checkout/sessions/${encodeURIComponent(id4)}/expire`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -13710,8 +13168,8 @@ var SessionResource2 = class extends StripeResource {
   /**
    * When retrieving a Checkout Session, there is an includable line_items property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id3, params, options) {
-    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id3)}/line_items`, params, options, {
+  listLineItems(id4, params, options) {
+    return this._makeRequest("GET", `/v1/checkout/sessions/${encodeURIComponent(id4)}/line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -13794,8 +13252,8 @@ var SessionResource3 = class extends StripeResource {
   /**
    * Retrieves the details of a Financial Connections Session
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/sessions/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/sessions/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * To launch the Financial Connections authorization flow, create a Session. The session's client_secret can be used to launch the flow using Stripe.js.
@@ -13840,8 +13298,8 @@ var SupplierResource = class extends StripeResource {
   /**
    * Retrieves a Climate supplier object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/climate/suppliers/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/climate/suppliers/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -13853,14 +13311,14 @@ var TestClockResource = class extends StripeResource {
   /**
    * Deletes a test clock.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/test_helpers/test_clocks/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/test_helpers/test_clocks/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves a test clock.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/test_helpers/test_clocks/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/test_helpers/test_clocks/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of your test clocks.
@@ -13879,8 +13337,8 @@ var TestClockResource = class extends StripeResource {
   /**
    * Starts advancing a test clock to a specified time in the future. Advancement is done when status changes to Ready.
    */
-  advance(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/test_clocks/${encodeURIComponent(id3)}/advance`, params, options);
+  advance(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/test_clocks/${encodeURIComponent(id4)}/advance`, params, options);
   }
 };
 
@@ -13900,14 +13358,14 @@ var TokenResource = class extends StripeResource {
   /**
    * Retrieves an Issuing Token object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/tokens/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/tokens/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Attempts to update the specified Issuing Token object to the status specified.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/tokens/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/tokens/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -14120,8 +13578,8 @@ var TransactionEntryResource = class extends StripeResource {
   /**
    * Retrieves a TransactionEntry object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/transaction_entries/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/transaction_entries/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14327,8 +13785,8 @@ var TransactionEntryResource2 = class extends StripeResource {
   /**
    * Retrieves the details of a TransactionEntry by ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/transaction_entries/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/transaction_entries/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -14348,8 +13806,8 @@ var TransactionResource = class extends StripeResource {
   /**
    * Retrieves the details of a Financial Connections Transaction
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/financial_connections/transactions/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/financial_connections/transactions/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -14459,8 +13917,8 @@ var TransactionResource2 = class extends StripeResource {
   /**
    * Retrieves an Issuing Transaction object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/issuing/transactions/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/issuing/transactions/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14548,8 +14006,8 @@ var TransactionResource2 = class extends StripeResource {
   /**
    * Updates the specified Issuing Transaction object by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/issuing/transactions/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/issuing/transactions/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -14644,8 +14102,8 @@ var TransactionResource3 = class extends StripeResource {
   /**
    * Retrieves a Tax Transaction object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Creates a Tax Transaction from a calculation, if that calculation hasn't expired. Calculations expire after 90 days.
@@ -14662,8 +14120,8 @@ var TransactionResource3 = class extends StripeResource {
   /**
    * Retrieves the line items of a committed standalone transaction as a collection.
    */
-  listLineItems(id3, params, options) {
-    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id3)}/line_items`, params, options, {
+  listLineItems(id4, params, options) {
+    return this._makeRequest("GET", `/v1/tax/transactions/${encodeURIComponent(id4)}/line_items`, params, options, {
       methodType: "list"
     });
   }
@@ -14677,8 +14135,8 @@ var TransactionResource4 = class extends StripeResource {
   /**
    * Refund a test-mode Transaction.
    */
-  refund(id3, params, options) {
-    return this._makeRequest("POST", `/v1/test_helpers/issuing/transactions/${encodeURIComponent(id3)}/refund`, params, options, {
+  refund(id4, params, options) {
+    return this._makeRequest("POST", `/v1/test_helpers/issuing/transactions/${encodeURIComponent(id4)}/refund`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -15284,8 +14742,8 @@ var TransactionResource5 = class extends StripeResource {
   /**
    * Retrieves the details of an existing Transaction.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/treasury/transactions/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/treasury/transactions/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -15517,20 +14975,20 @@ var TransactionResource6 = class extends StripeResource {
   /**
    * Retrieves the details of a Transaction by ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/money_management/transactions/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/money_management/transactions/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an existing Transaction. You can update its description and metadata.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Creates a fresh hosted URL for a Transaction's regulatory receipt.
    */
-  refreshRegulatoryReceipt(id3, params, options) {
-    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id3)}/refresh_regulatory_receipt`, params, options);
+  refreshRegulatoryReceipt(id4, params, options) {
+    return this._makeRequest("POST", `/v2/money_management/transactions/${encodeURIComponent(id4)}/refresh_regulatory_receipt`, params, options);
   }
 };
 
@@ -15556,14 +15014,14 @@ var TrialOfferResource = class extends StripeResource {
   /**
    * Retrieves the trial offer with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/product_catalog/trial_offers/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/product_catalog/trial_offers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified trial offer by setting the values of the parameters passed. Any parameters not provided are left unchanged.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/product_catalog/trial_offers/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/product_catalog/trial_offers/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -15593,8 +15051,8 @@ var UsBankAccountResource = class extends StripeResource {
   /**
    * Retrieve a USBankAccount object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Update a USBankAccount object. This is limited to supplying a previously empty routing_number field.
@@ -15603,8 +15061,8 @@ var UsBankAccountResource = class extends StripeResource {
    * @throws Stripe.QuotaExceededError
    * @throws Stripe.CannotProceedError
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Archive a USBankAccount object. USBankAccount objects will not be automatically archived by Stripe.
@@ -15613,8 +15071,8 @@ var UsBankAccountResource = class extends StripeResource {
    * @throws Stripe.CannotProceedError
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  archive(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}/archive`, params, options);
+  archive(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id4)}/archive`, params, options);
   }
   /**
    * Confirm microdeposits amounts or descriptor code that you have received from the Send Microdeposits request. Once you correctly confirm this, this US Bank Account will be verified and eligible to transfer funds with.
@@ -15623,23 +15081,23 @@ var UsBankAccountResource = class extends StripeResource {
    * @throws Stripe.VerificationNotInitiatedError
    * @throws Stripe.VerificationExpiredError
    */
-  confirmMicrodeposits(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}/confirm_microdeposits`, params, options);
+  confirmMicrodeposits(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id4)}/confirm_microdeposits`, params, options);
   }
   /**
    * Send microdeposits in order to verify your US Bank Account so it is eligible to transfer funds. This will start the verification process and you must Confirm Microdeposits to successfully verify your US Bank Account.
    * @throws Stripe.ControlledByAlternateResourceError
    * @throws Stripe.CannotProceedError
    */
-  sendMicrodeposits(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}/send_microdeposits`, params, options);
+  sendMicrodeposits(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id4)}/send_microdeposits`, params, options);
   }
   /**
    * Unarchive a USBankAccount object.
    * @throws Stripe.ControlledByAlternateResourceError
    */
-  unarchive(id3, params, options) {
-    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id3)}/unarchive`, params, options);
+  unarchive(id4, params, options) {
+    return this._makeRequest("POST", `/v2/core/vault/us_bank_accounts/${encodeURIComponent(id4)}/unarchive`, params, options);
   }
 };
 
@@ -15651,14 +15109,14 @@ var ValueListItemResource = class extends StripeResource {
   /**
    * Deletes a ValueListItem object, removing it from its parent value list.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/radar/value_list_items/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/radar/value_list_items/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves a ValueListItem object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/radar/value_list_items/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/radar/value_list_items/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of ValueListItem objects. The objects are sorted in descending order by creation date, with the most recently created object appearing first.
@@ -15684,20 +15142,20 @@ var ValueListResource = class extends StripeResource {
   /**
    * Deletes a ValueList object, also deleting any items contained within the value list. To be deleted, a value list must not be referenced in any rules.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/radar/value_lists/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/radar/value_lists/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves a ValueList object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/radar/value_lists/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/radar/value_lists/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a ValueList object by setting the values of the parameters passed. Any parameters not provided will be left unchanged. Note that item_type is immutable.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/radar/value_lists/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/radar/value_lists/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of ValueList objects. The objects are sorted in descending order by creation date, with the most recently created object appearing first.
@@ -15731,8 +15189,8 @@ var VerificationReportResource = class extends StripeResource {
   /**
    * Retrieves an existing VerificationReport
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/identity/verification_reports/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/identity/verification_reports/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -15767,8 +15225,8 @@ var VerificationSessionResource = class extends StripeResource {
    * When the session status is requires_input, you can use this method to retrieve a valid
    * client_secret or url to allow re-submission.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/identity/verification_sessions/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/identity/verification_sessions/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a VerificationSession object.
@@ -15776,16 +15234,16 @@ var VerificationSessionResource = class extends StripeResource {
    * When the session status is requires_input, you can use this method to update the
    * verification check and options.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * A VerificationSession object can be canceled when it is in requires_input [status](https://docs.stripe.com/docs/identity/how-sessions-work).
    *
    * Once canceled, future submission attempts are disabled. This cannot be undone. [Learn more](https://docs.stripe.com/docs/identity/verification-sessions#cancel).
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id4)}/cancel`, params, options);
   }
   /**
    * Redact a VerificationSession to remove all collected information from Stripe. This will redact
@@ -15808,8 +15266,8 @@ var VerificationSessionResource = class extends StripeResource {
    *
    * [Learn more](https://docs.stripe.com/docs/identity/verification-sessions#redact).
    */
-  redact(id3, params, options) {
-    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id3)}/redact`, params, options);
+  redact(id4, params, options) {
+    return this._makeRequest("POST", `/v1/identity/verification_sessions/${encodeURIComponent(id4)}/redact`, params, options);
   }
 };
 
@@ -15827,15 +15285,15 @@ var AccountResource3 = class extends StripeResource {
    *
    * If you want to delete your own account, use the [account information tab in your account settings](https://dashboard.stripe.com/settings/account) instead.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the details of an account. Pass `null` as the account id to retrieve details about your own account.
    */
-  retrieve(id3, params, options) {
-    if (typeof id3 === "string") {
-      return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    if (typeof id4 === "string") {
+      return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id4)}`, params, options);
     } else {
       return this._makeRequest("GET", "/v1/account", params, options);
     }
@@ -15855,8 +15313,8 @@ var AccountResource3 = class extends StripeResource {
    * To update your own account, use the [Dashboard](https://dashboard.stripe.com/settings/account). Refer to our
    * [Connect](https://docs.stripe.com/docs/connect/updating-accounts) documentation to learn more about updating accounts.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the details of an account.
@@ -15888,8 +15346,8 @@ var AccountResource3 = class extends StripeResource {
    *
    * Only accounts where your platform is liable for negative account balances, which includes Custom and Express accounts, can be rejected.
    */
-  reject(id3, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}/reject`, params, options);
+  reject(id4, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id4)}/reject`, params, options);
   }
   /**
    * With Connect, you can unreject accounts that you have previously rejected.
@@ -15898,40 +15356,40 @@ var AccountResource3 = class extends StripeResource {
    *
    * Unreject will only enable charges and/or payouts if there are no other restrictions other than those placed by a previous rejection. If you have separately paused charges and/or payouts outside of rejection, those pauses will remain in place after unrejection.
    */
-  unreject(id3, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}/unreject`, params, options);
+  unreject(id4, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id4)}/unreject`, params, options);
   }
   /**
    * Returns a list of capabilities associated with the account. The capabilities are returned sorted by creation date, with the most recent capability appearing first.
    */
-  listCapabilities(id3, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id3)}/capabilities`, params, options, {
+  listCapabilities(id4, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id4)}/capabilities`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Retrieves information about the specified Account Capability.
    */
-  retrieveCapability(accountId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id3)}`, params, options);
+  retrieveCapability(accountId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an existing Account Capability. Request or remove a capability by updating its requested parameter.
    */
-  updateCapability(accountId, id3, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id3)}`, params, options);
+  updateCapability(accountId, id4, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/capabilities/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Delete a specified external account for a given account.
    */
-  deleteExternalAccount(accountId, id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id3)}`, params, options);
+  deleteExternalAccount(accountId, id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieve a specified external account for a given account.
    */
-  retrieveExternalAccount(accountId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id3)}`, params, options);
+  retrieveExternalAccount(accountId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the metadata, account holder name, account holder type of a bank account belonging to
@@ -15943,62 +15401,62 @@ var AccountResource3 = class extends StripeResource {
    * You can re-enable a disabled bank account by performing an update call without providing any
    * arguments or changes.
    */
-  updateExternalAccount(accountId, id3, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id3)}`, params, options);
+  updateExternalAccount(accountId, id4, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/external_accounts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * List external accounts for an account.
    */
-  listExternalAccounts(id3, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id3)}/external_accounts`, params, options, {
+  listExternalAccounts(id4, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id4)}/external_accounts`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Create an external account for a given account.
    */
-  createExternalAccount(id3, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}/external_accounts`, params, options);
+  createExternalAccount(id4, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id4)}/external_accounts`, params, options);
   }
   /**
    * Creates a login link for a connected account to access the Express Dashboard.
    *
    * You can only create login links for accounts that use the [Express Dashboard](https://docs.stripe.com/connect/express-dashboard) and are connected to your platform.
    */
-  createLoginLink(id3, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}/login_links`, params, options);
+  createLoginLink(id4, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id4)}/login_links`, params, options);
   }
   /**
    * Deletes an existing person's relationship to the account's legal entity. Any person with a relationship for an account can be deleted through the API, except if the person is the representative. If your integration is using the executive parameter, you cannot delete the only verified executive on file.
    */
-  deletePerson(accountId, id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options);
+  deletePerson(accountId, id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves an existing person.
    */
-  retrievePerson(accountId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options);
+  retrievePerson(accountId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an existing person.
    */
-  updatePerson(accountId, id3, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id3)}`, params, options);
+  updatePerson(accountId, id4, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(accountId)}/persons/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of people associated with the account's legal entity. The people are returned sorted by creation date, with the most recent people appearing first.
    */
-  listPersons(id3, params, options) {
-    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id3)}/persons`, params, options, {
+  listPersons(id4, params, options) {
+    return this._makeRequest("GET", `/v1/accounts/${encodeURIComponent(id4)}/persons`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates a new person.
    */
-  createPerson(id3, params, options) {
-    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id3)}/persons`, params, options);
+  createPerson(id4, params, options) {
+    return this._makeRequest("POST", `/v1/accounts/${encodeURIComponent(id4)}/persons`, params, options);
   }
 };
 
@@ -16036,14 +15494,14 @@ var ApplePayDomainResource = class extends StripeResource {
   /**
    * Delete an apple pay domain.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/apple_pay/domains/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/apple_pay/domains/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieve an apple pay domain.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/apple_pay/domains/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/apple_pay/domains/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * List apple pay domains.
@@ -16077,28 +15535,28 @@ var ApplicationFeeResource = class extends StripeResource {
   /**
    * Retrieves the details of an application fee that your account has collected. The same information is returned when refunding the application fee.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * By default, you can see the 10 most recent refunds stored directly on the application fee object, but you can also retrieve details about a specific refund stored on the application fee.
    */
-  retrieveRefund(feeId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id3)}`, params, options);
+  retrieveRefund(feeId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified application fee refund by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request only accepts metadata as an argument.
    */
-  updateRefund(feeId, id3, params, options) {
-    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id3)}`, params, options);
+  updateRefund(feeId, id4, params, options) {
+    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(feeId)}/refunds/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * You can see a list of the refunds belonging to a specific application fee. Note that the 10 most recent refunds are always available by default on the application fee object. If you need more than those 10, you can use this API method and the limit and starting_after parameters to page through additional refunds.
    */
-  listRefunds(id3, params, options) {
-    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id3)}/refunds`, params, options, {
+  listRefunds(id4, params, options) {
+    return this._makeRequest("GET", `/v1/application_fees/${encodeURIComponent(id4)}/refunds`, params, options, {
       methodType: "list"
     });
   }
@@ -16113,8 +15571,8 @@ var ApplicationFeeResource = class extends StripeResource {
    * This method will raise an error when called on an already-refunded application fee,
    * or when trying to refund more money than is left on an application fee.
    */
-  createRefund(id3, params, options) {
-    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(id3)}/refunds`, params, options);
+  createRefund(id4, params, options) {
+    return this._makeRequest("POST", `/v1/application_fees/${encodeURIComponent(id4)}/refunds`, params, options);
   }
 };
 
@@ -16173,8 +15631,8 @@ var BalanceTransactionResource = class extends StripeResource {
    *
    * Note that this endpoint previously used the path /v1/balance/history/:id.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/balance_transactions/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/balance_transactions/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -16200,14 +15658,14 @@ var ChargeResource = class extends StripeResource {
   /**
    * Retrieves the details of a charge that has previously been created. Supply the unique charge ID that was returned from your previous request, and Stripe will return the corresponding charge information. The same information is returned when creating or refunding the charge.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/charges/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/charges/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified charge by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Search for charges you've previously created using Stripe's [Search Query Language](https://docs.stripe.com/docs/search#search-query-language).
@@ -16223,8 +15681,8 @@ var ChargeResource = class extends StripeResource {
   /**
    * This method is deprecated and will be removed soon. If your integration uses it, you need to update it to use a different payment flow, such as [the Payment Intents API](https://docs.stripe.com/docs/payments/payment-intents).
    */
-  capture(id3, params, options) {
-    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id3)}/capture`, params, options);
+  capture(id4, params, options) {
+    return this._makeRequest("POST", `/v1/charges/${encodeURIComponent(id4)}/capture`, params, options);
   }
 };
 
@@ -16236,8 +15694,8 @@ var ConfirmationTokenResource2 = class extends StripeResource {
   /**
    * Retrieves an existing ConfirmationToken object
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/confirmation_tokens/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/confirmation_tokens/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -16257,8 +15715,8 @@ var CountrySpecResource = class extends StripeResource {
   /**
    * Returns a Country Spec for a given Country code.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/country_specs/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/country_specs/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -16270,20 +15728,20 @@ var CouponResource = class extends StripeResource {
   /**
    * You can delete coupons via the [coupon management](https://dashboard.stripe.com/coupons) page of the Stripe dashboard. However, deleting a coupon does not affect any customers who have already applied the coupon; it means that new customers can't redeem the coupon. You can also delete coupons via the API.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/coupons/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/coupons/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the coupon with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/coupons/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/coupons/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the metadata of a coupon. Other coupon details (currency, duration, amount_off) are, by design, not editable.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/coupons/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/coupons/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of your coupons.
@@ -16404,8 +15862,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * Retrieves the credit note object with the given identifier.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16433,8 +15891,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * Updates an existing credit note.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16503,8 +15961,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * Marks a credit note as void. Learn more about [voiding credit notes](https://docs.stripe.com/docs/billing/invoices/credit-notes#voiding).
    */
-  voidCreditNote(id3, params, options) {
-    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id3)}/void`, params, options, {
+  voidCreditNote(id4, params, options) {
+    return this._makeRequest("POST", `/v1/credit_notes/${encodeURIComponent(id4)}/void`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16569,8 +16027,8 @@ var CreditNoteResource = class extends StripeResource {
   /**
    * When retrieving a credit note, you'll get a lines property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id3, params, options) {
-    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id3)}/lines`, params, options, {
+  listLineItems(id4, params, options) {
+    return this._makeRequest("GET", `/v1/credit_notes/${encodeURIComponent(id4)}/lines`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -16601,22 +16059,22 @@ var CustomerResource2 = class extends StripeResource {
   /**
    * Permanently deletes a customer. It cannot be undone. Also immediately cancels any active subscriptions on the customer.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves a Customer object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified customer by setting the values of the parameters passed. Any parameters not provided are left unchanged. For example, if you pass the source parameter, that becomes the customer's active source (such as a card) to be used for all charges in the future. When you update a customer to a new valid card source by passing the source parameter: for each of the customer's current subscriptions, if the subscription bills automatically and is in the past_due state, then the latest open invoice for the subscription with automatic collection enabled is retried. This retry doesn't count as an automatic retry, and doesn't affect the next regularly scheduled payment for the invoice. Changing the default_source for a customer doesn't trigger this behavior.
    *
    * This request accepts mostly the same arguments as the customer creation call.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -16735,8 +16193,8 @@ var CustomerResource2 = class extends StripeResource {
   /**
    * Removes the currently applied discount on a customer.
    */
-  deleteDiscount(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id3)}/discount`, params, options);
+  deleteDiscount(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(id4)}/discount`, params, options);
   }
   /**
    * Returns a list of your customers. The customers are returned sorted by creation date, with the most recent customers appearing first.
@@ -17118,82 +16576,82 @@ var CustomerResource2 = class extends StripeResource {
   /**
    * Returns a list of transactions that updated the customer's [balances](https://docs.stripe.com/docs/billing/customer/balance).
    */
-  listBalanceTransactions(id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/balance_transactions`, params, options, {
+  listBalanceTransactions(id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id4)}/balance_transactions`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates an immutable transaction that updates the customer's credit [balance](https://docs.stripe.com/docs/billing/customer/balance).
    */
-  createBalanceTransaction(id3, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}/balance_transactions`, params, options);
+  createBalanceTransaction(id4, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id4)}/balance_transactions`, params, options);
   }
   /**
    * Retrieves a specific customer balance transaction that updated the customer's [balances](https://docs.stripe.com/docs/billing/customer/balance).
    */
-  retrieveBalanceTransaction(customerId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id3)}`, params, options);
+  retrieveBalanceTransaction(customerId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Most credit balance transaction fields are immutable, but you may update its description and metadata.
    */
-  updateBalanceTransaction(customerId, id3, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id3)}`, params, options);
+  updateBalanceTransaction(customerId, id4, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/balance_transactions/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves a customer's cash balance.
    */
-  retrieveCashBalance(id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/cash_balance`, params, options);
+  retrieveCashBalance(id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id4)}/cash_balance`, params, options);
   }
   /**
    * Changes the settings on a customer's cash balance.
    */
-  updateCashBalance(id3, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}/cash_balance`, params, options);
+  updateCashBalance(id4, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id4)}/cash_balance`, params, options);
   }
   /**
    * Returns a list of transactions that modified the customer's [cash balance](https://docs.stripe.com/docs/payments/customer-balance).
    */
-  listCashBalanceTransactions(id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/cash_balance_transactions`, params, options, {
+  listCashBalanceTransactions(id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id4)}/cash_balance_transactions`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Retrieves a specific cash balance transaction, which updated the customer's [cash balance](https://docs.stripe.com/docs/payments/customer-balance).
    */
-  retrieveCashBalanceTransaction(customerId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/cash_balance_transactions/${encodeURIComponent(id3)}`, params, options);
+  retrieveCashBalanceTransaction(customerId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/cash_balance_transactions/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieve funding instructions for a customer cash balance. If funding instructions do not yet exist for the customer, new
    * funding instructions will be created. If funding instructions have already been created for a given customer, the same
    * funding instructions will be retrieved. In other words, we will return the same funding instructions each time.
    */
-  createFundingInstructions(id3, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}/funding_instructions`, params, options);
+  createFundingInstructions(id4, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id4)}/funding_instructions`, params, options);
   }
   /**
    * Returns a list of PaymentMethods for a given Customer
    */
-  listPaymentMethods(id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/payment_methods`, params, options, {
+  listPaymentMethods(id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id4)}/payment_methods`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Retrieves a PaymentMethod object for a given Customer.
    */
-  retrievePaymentMethod(customerId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/payment_methods/${encodeURIComponent(id3)}`, params, options);
+  retrievePaymentMethod(customerId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/payment_methods/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * List sources for a specified customer.
    */
-  listSources(id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/sources`, params, options, {
+  listSources(id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id4)}/sources`, params, options, {
       methodType: "list"
     });
   }
@@ -17204,58 +16662,58 @@ var CustomerResource2 = class extends StripeResource {
    * However, if the owner already has a default, then it will not change.
    * To change the default, you should [update the customer](https://docs.stripe.com/api/customers/update) to have a new default_source.
    */
-  createSource(id3, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}/sources`, params, options);
+  createSource(id4, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id4)}/sources`, params, options);
   }
   /**
    * Retrieve a specified source for a given customer.
    */
-  retrieveSource(customerId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id3)}`, params, options);
+  retrieveSource(customerId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Update a specified source for a given customer.
    */
-  updateSource(customerId, id3, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id3)}`, params, options);
+  updateSource(customerId, id4, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Delete a specified source for a given customer.
    */
-  deleteSource(customerId, id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id3)}`, params, options);
+  deleteSource(customerId, id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Verify a specified bank account for a given customer.
    */
-  verifySource(customerId, id3, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id3)}/verify`, params, options);
+  verifySource(customerId, id4, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(customerId)}/sources/${encodeURIComponent(id4)}/verify`, params, options);
   }
   /**
    * Deletes an existing tax_id object.
    */
-  deleteTaxId(customerId, id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id3)}`, params, options);
+  deleteTaxId(customerId, id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the tax_id object with the given identifier.
    */
-  retrieveTaxId(customerId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id3)}`, params, options);
+  retrieveTaxId(customerId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(customerId)}/tax_ids/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of tax IDs for a customer.
    */
-  listTaxIds(id3, params, options) {
-    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id3)}/tax_ids`, params, options, {
+  listTaxIds(id4, params, options) {
+    return this._makeRequest("GET", `/v1/customers/${encodeURIComponent(id4)}/tax_ids`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates a new tax_id object for a customer.
    */
-  createTaxId(id3, params, options) {
-    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id3)}/tax_ids`, params, options);
+  createTaxId(id4, params, options) {
+    return this._makeRequest("POST", `/v1/customers/${encodeURIComponent(id4)}/tax_ids`, params, options);
   }
 };
 
@@ -17288,24 +16746,24 @@ var DisputeResource2 = class extends StripeResource {
   /**
    * Retrieves the dispute with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/disputes/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/disputes/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * When you get a dispute, contacting your customer is always the best first step. If that doesn't work, you can submit evidence to help us resolve the dispute in your favor. You can do this in your [dashboard](https://dashboard.stripe.com/disputes), but if you prefer, you can use the API to submit evidence programmatically.
    *
    * Depending on your dispute type, different evidence fields will give you a better chance of winning your dispute. To figure out which evidence fields to provide, see our [guide to dispute types](https://docs.stripe.com/docs/disputes/categories).
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Closing the dispute for a charge indicates that you do not have any evidence to submit and are essentially dismissing the dispute (accepting it), acknowledging it as lost.
    *
    * The status of the dispute will change from needs_response to lost. Closing a dispute is irreversible.
    */
-  close(id3, params, options) {
-    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id3)}/close`, params, options);
+  close(id4, params, options) {
+    return this._makeRequest("POST", `/v1/disputes/${encodeURIComponent(id4)}/close`, params, options);
   }
 };
 
@@ -17317,8 +16775,8 @@ var EphemeralKeyResource = class extends StripeResource {
   /**
    * Invalidates a short-lived API key for a given resource.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/ephemeral_keys/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/ephemeral_keys/${encodeURIComponent(id4)}`, params, options);
   }
   create(params, options) {
     return this._makeRequest("POST", "/v1/ephemeral_keys", params, options, {
@@ -17347,8 +16805,8 @@ var EventResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an event if it was created in the last 30 days. Supply the unique identifier of the event, which you might have received in a webhook.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/events/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/events/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -17374,8 +16832,8 @@ var ExchangeRateResource = class extends StripeResource {
    * Retrieves the exchange rates from the given currency to every supported currency.
    * @deprecated
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/exchange_rates/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/exchange_rates/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -17475,8 +16933,8 @@ var FileResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing file object. After you supply a unique file ID, Stripe returns the corresponding file object. Learn how to [access file contents](https://docs.stripe.com/docs/file-upload#download-file-contents).
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/files/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/files/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -17502,14 +16960,14 @@ var FileLinkResource = class extends StripeResource {
   /**
    * Retrieves the file link with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/file_links/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/file_links/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an existing file link object. Expired links can no longer be updated.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/file_links/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/file_links/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -17521,14 +16979,14 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Permanently deletes a one-off invoice draft. This cannot be undone. Attempts to delete invoices that are no longer in a draft state will fail; once an invoice has been finalized or if an invoice is for a subscription, it must be [voided](https://docs.stripe.com/api/invoices/void).
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/invoices/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/invoices/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the invoice with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17574,8 +17032,8 @@ var InvoiceResource = class extends StripeResource {
    * sending reminders for, or [automatically reconciling](https://docs.stripe.com/docs/billing/invoices/reconciliation) invoices, pass
    * auto_advance=false.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17759,8 +17217,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Adds multiple line items to an invoice. This is only possible when an invoice is still a draft.
    */
-  addLines(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/add_lines`, params, options, {
+  addLines(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id4)}/add_lines`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -17827,8 +17285,8 @@ var InvoiceResource = class extends StripeResource {
    *
    * See: [Partial payments](https://docs.stripe.com/docs/invoicing/partial-payments) to learn more.
    */
-  attachPayment(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/attach_payment`, params, options, {
+  attachPayment(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id4)}/attach_payment`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17868,8 +17326,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Stripe automatically finalizes drafts before sending and attempting payment on invoices. However, if you'd like to finalize a draft invoice manually, you can do so using this method.
    */
-  finalizeInvoice(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/finalize`, params, options, {
+  finalizeInvoice(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id4)}/finalize`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17909,8 +17367,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Marking an invoice as uncollectible is useful for keeping track of bad debts that can be written off for accounting purposes.
    */
-  markUncollectible(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/mark_uncollectible`, params, options, {
+  markUncollectible(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id4)}/mark_uncollectible`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17950,8 +17408,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Stripe automatically creates and then attempts to collect payment on invoices for customers on subscriptions according to your [subscriptions settings](https://dashboard.stripe.com/account/billing/automatic). However, if you'd like to attempt payment on an invoice out of the normal collection schedule or for some other reason, you can do so.
    */
-  pay(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/pay`, params, options, {
+  pay(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id4)}/pay`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -17991,8 +17449,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Removes multiple line items from an invoice. This is only possible when an invoice is still a draft.
    */
-  removeLines(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/remove_lines`, params, options, {
+  removeLines(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id4)}/remove_lines`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -18034,8 +17492,8 @@ var InvoiceResource = class extends StripeResource {
    *
    * Requests made in test-mode result in no emails being sent, despite sending an invoice.sent event.
    */
-  sendInvoice(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/send`, params, options, {
+  sendInvoice(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id4)}/send`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -18075,8 +17533,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * Updates multiple line items on an invoice. This is only possible when an invoice is still a draft.
    */
-  updateLines(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/update_lines`, params, options, {
+  updateLines(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id4)}/update_lines`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -18136,8 +17594,8 @@ var InvoiceResource = class extends StripeResource {
    *
    * Consult with local regulations to determine whether and how an invoice might be amended, canceled, or voided in the jurisdiction you're doing business in. You might need to [issue another invoice or <a href="/api/credit_notes/create">credit note](https://docs.stripe.com/api/invoices/create) instead. Stripe recommends that you consult with your legal counsel for advice specific to your business.
    */
-  voidInvoice(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id3)}/void`, params, options, {
+  voidInvoice(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(id4)}/void`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -18303,8 +17761,8 @@ var InvoiceResource = class extends StripeResource {
   /**
    * When retrieving an invoice, you'll get a lines property containing the total count of line items and the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id3, params, options) {
-    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id3)}/lines`, params, options, {
+  listLineItems(id4, params, options) {
+    return this._makeRequest("GET", `/v1/invoices/${encodeURIComponent(id4)}/lines`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -18343,8 +17801,8 @@ var InvoiceResource = class extends StripeResource {
    * item and the invoice line item, so updates on this endpoint will propagate to the invoice item as well.
    * Updating an invoice's line item is only possible before the invoice is finalized.
    */
-  updateLineItem(invoiceId, id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(invoiceId)}/lines/${encodeURIComponent(id3)}`, params, options, {
+  updateLineItem(invoiceId, id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoices/${encodeURIComponent(invoiceId)}/lines/${encodeURIComponent(id4)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -18388,14 +17846,14 @@ var InvoiceItemResource = class extends StripeResource {
   /**
    * Deletes an invoice item, removing it from an invoice. Deleting invoice items is only possible when they're not attached to invoices, or if it's attached to a draft invoice.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/invoiceitems/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/invoiceitems/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the invoice item with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/invoiceitems/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/invoiceitems/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -18419,8 +17877,8 @@ var InvoiceItemResource = class extends StripeResource {
   /**
    * Updates the amount or description of an invoice item on an upcoming invoice. Updating an invoice item is only possible before the invoice it's attached to is closed.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoiceitems/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoiceitems/${encodeURIComponent(id4)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -18540,8 +17998,8 @@ var InvoicePaymentResource = class extends StripeResource {
   /**
    * Retrieves the invoice payment with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/invoice_payments/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/invoice_payments/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -18561,20 +18019,20 @@ var InvoiceRenderingTemplateResource = class extends StripeResource {
   /**
    * Retrieves an invoice rendering template with the given ID. It by default returns the latest version of the template. Optionally, specify a version to see previous versions.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/invoice_rendering_templates/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/invoice_rendering_templates/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the status of an invoice rendering template to ‘archived' so no new Stripe objects (customers, invoices, etc.) can reference it. The template can also no longer be updated. However, if the template is already set on a Stripe object, it will continue to be applied on invoices generated by it.
    */
-  archive(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id3)}/archive`, params, options);
+  archive(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id4)}/archive`, params, options);
   }
   /**
    * Unarchive an invoice rendering template so it can be used on new Stripe objects again.
    */
-  unarchive(id3, params, options) {
-    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id3)}/unarchive`, params, options);
+  unarchive(id4, params, options) {
+    return this._makeRequest("POST", `/v1/invoice_rendering_templates/${encodeURIComponent(id4)}/unarchive`, params, options);
   }
 };
 
@@ -18586,8 +18044,8 @@ var MandateResource = class extends StripeResource {
   /**
    * Retrieves a Mandate object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/mandates/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/mandates/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -18650,8 +18108,8 @@ var PaymentAttemptRecordResource = class extends StripeResource {
   /**
    * Retrieves a Payment Attempt Record with the given ID
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/payment_attempt_records/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/payment_attempt_records/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -18690,8 +18148,8 @@ var PaymentIntentResource = class extends StripeResource {
    *
    * If you retrieve a PaymentIntent with a publishable key, it only returns a subset of properties. Refer to the [payment intent](https://docs.stripe.com/api/payment_intents/object) object reference for more details.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates properties on a PaymentIntent object without confirming.
@@ -18702,8 +18160,8 @@ var PaymentIntentResource = class extends StripeResource {
    * update and confirm at the same time, we recommend updating properties through
    * the [confirm API](https://docs.stripe.com/docs/api/payment_intents/confirm) instead.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Search for PaymentIntents you've previously created using Stripe's [Search Query Language](https://docs.stripe.com/docs/search#search-query-language).
@@ -18719,8 +18177,8 @@ var PaymentIntentResource = class extends StripeResource {
   /**
    * Manually reconcile the remaining amount for a customer_balance PaymentIntent.
    */
-  applyCustomerBalance(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/apply_customer_balance`, params, options);
+  applyCustomerBalance(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id4)}/apply_customer_balance`, params, options);
   }
   /**
    * You can cancel a PaymentIntent object when it's in one of these statuses: requires_payment_method, requires_capture, requires_confirmation, requires_action or, [in rare cases](https://docs.stripe.com/docs/payments/intents), processing.
@@ -18729,8 +18187,8 @@ var PaymentIntentResource = class extends StripeResource {
    *
    * You can directly cancel the PaymentIntent for a Checkout Session only when the PaymentIntent has a status of requires_capture. Otherwise, you must [expire the Checkout Session](https://docs.stripe.com/docs/api/checkout/sessions/expire).
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id4)}/cancel`, params, options);
   }
   /**
    * Capture the funds of an existing uncaptured PaymentIntent when its status is requires_capture.
@@ -18739,8 +18197,8 @@ var PaymentIntentResource = class extends StripeResource {
    *
    * Learn more about [separate authorization and capture](https://docs.stripe.com/docs/payments/capture-later).
    */
-  capture(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/capture`, params, options);
+  capture(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id4)}/capture`, params, options);
   }
   /**
    * Confirm that your customer intends to pay with current or provided
@@ -18774,8 +18232,8 @@ var PaymentIntentResource = class extends StripeResource {
    * After this limit is reached, any further calls to this endpoint will
    * transition the PaymentIntent to the canceled state.
    */
-  confirm(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/confirm`, params, options);
+  confirm(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id4)}/confirm`, params, options);
   }
   /**
    * Perform an incremental authorization on an eligible
@@ -18805,20 +18263,20 @@ var PaymentIntentResource = class extends StripeResource {
    * [in-person payments](https://docs.stripe.com/docs/terminal/features/incremental-authorizations) and
    * [online payments](https://docs.stripe.com/docs/payments/incremental-authorization?platform=web&ui=elements).
    */
-  incrementAuthorization(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/increment_authorization`, params, options);
+  incrementAuthorization(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id4)}/increment_authorization`, params, options);
   }
   /**
    * Verifies microdeposits on a PaymentIntent object.
    */
-  verifyMicrodeposits(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id3)}/verify_microdeposits`, params, options);
+  verifyMicrodeposits(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_intents/${encodeURIComponent(id4)}/verify_microdeposits`, params, options);
   }
   /**
    * Lists all LineItems of a given PaymentIntent.
    */
-  listAmountDetailsLineItems(id3, params, options) {
-    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id3)}/amount_details_line_items`, params, options, {
+  listAmountDetailsLineItems(id4, params, options) {
+    return this._makeRequest("GET", `/v1/payment_intents/${encodeURIComponent(id4)}/amount_details_line_items`, params, options, {
       methodType: "list"
     });
   }
@@ -19020,8 +18478,8 @@ var PaymentLinkResource = class extends StripeResource {
   /**
    * Retrieve a payment link.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19101,8 +18559,8 @@ var PaymentLinkResource = class extends StripeResource {
   /**
    * Updates a payment link.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_links/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_links/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19182,8 +18640,8 @@ var PaymentLinkResource = class extends StripeResource {
   /**
    * When retrieving a payment link, there is an includable line_items property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id3, params, options) {
-    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id3)}/line_items`, params, options, {
+  listLineItems(id4, params, options) {
+    return this._makeRequest("GET", `/v1/payment_links/${encodeURIComponent(id4)}/line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -19282,14 +18740,14 @@ var PaymentMethodResource = class extends StripeResource {
   /**
    * Retrieves a PaymentMethod object attached to the StripeAccount. To retrieve a payment method attached to a Customer, you should use [Retrieve a Customer's PaymentMethods](https://docs.stripe.com/docs/api/payment_methods/customer)
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/payment_methods/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/payment_methods/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a PaymentMethod object. A PaymentMethod must be attached to a customer to be updated.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Attaches a PaymentMethod object to a Customer.
@@ -19306,14 +18764,14 @@ var PaymentMethodResource = class extends StripeResource {
    * set [invoice_settings.default_payment_method](https://docs.stripe.com/docs/api/customers/update#update_customer-invoice_settings-default_payment_method),
    * on the Customer to the PaymentMethod's ID.
    */
-  attach(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id3)}/attach`, params, options);
+  attach(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id4)}/attach`, params, options);
   }
   /**
    * Detaches a PaymentMethod object from a Customer. Detachment is permanent and irreversible — once detached, a PaymentMethod can no longer be used for payments or re-attached to a Customer.
    */
-  detach(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id3)}/detach`, params, options);
+  detach(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_methods/${encodeURIComponent(id4)}/detach`, params, options);
   }
 };
 
@@ -19339,14 +18797,14 @@ var PaymentMethodConfigurationResource = class extends StripeResource {
   /**
    * Retrieve payment method configuration
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/payment_method_configurations/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/payment_method_configurations/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Update payment method configuration
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_method_configurations/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_method_configurations/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -19372,14 +18830,14 @@ var PaymentMethodDomainResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing payment method domain.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/payment_method_domains/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/payment_method_domains/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an existing payment method domain.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Some payment methods might require additional steps to register a domain. If the requirements weren't satisfied when the domain was created, the payment method will be inactive on the domain.
@@ -19389,8 +18847,8 @@ var PaymentMethodDomainResource = class extends StripeResource {
    *
    * Related guides: [Payment method domains](https://docs.stripe.com/docs/payments/payment-methods/pmd-registration).
    */
-  validate(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id3)}/validate`, params, options);
+  validate(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_method_domains/${encodeURIComponent(id4)}/validate`, params, options);
   }
 };
 
@@ -19410,49 +18868,49 @@ var PaymentRecordResource = class extends StripeResource {
   /**
    * Retrieves a Payment Record with the given ID
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/payment_records/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/payment_records/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Report a new payment attempt on the specified Payment Record. A new payment
    *  attempt can only be specified if all other payment attempts are canceled or failed.
    */
-  reportPaymentAttempt(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_payment_attempt`, params, options);
+  reportPaymentAttempt(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id4)}/report_payment_attempt`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  was canceled.
    */
-  reportPaymentAttemptCanceled(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_payment_attempt_canceled`, params, options);
+  reportPaymentAttemptCanceled(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id4)}/report_payment_attempt_canceled`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  failed or errored.
    */
-  reportPaymentAttemptFailed(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_payment_attempt_failed`, params, options);
+  reportPaymentAttemptFailed(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id4)}/report_payment_attempt_failed`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  was guaranteed.
    */
-  reportPaymentAttemptGuaranteed(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_payment_attempt_guaranteed`, params, options);
+  reportPaymentAttemptGuaranteed(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id4)}/report_payment_attempt_guaranteed`, params, options);
   }
   /**
    * Report informational updates on the specified Payment Record.
    */
-  reportPaymentAttemptInformational(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_payment_attempt_informational`, params, options);
+  reportPaymentAttemptInformational(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id4)}/report_payment_attempt_informational`, params, options);
   }
   /**
    * Report that the most recent payment attempt on the specified Payment Record
    *  was refunded.
    */
-  reportRefund(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id3)}/report_refund`, params, options);
+  reportRefund(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payment_records/${encodeURIComponent(id4)}/report_refund`, params, options);
   }
   /**
    * Report a new Payment Record. You may report a Payment Record as it is
@@ -19490,28 +18948,28 @@ var PayoutResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing payout. Supply the unique payout ID from either a payout creation request or the payout list. Stripe returns the corresponding payout information.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/payouts/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/payouts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified payout by setting the values of the parameters you pass. We don't change parameters that you don't provide. This request only accepts the metadata as arguments.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * You can cancel a previously created payout if its status is pending. Stripe refunds the funds to your available balance. You can't cancel automatic Stripe payouts.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id4)}/cancel`, params, options);
   }
   /**
    * Reverses a payout by debiting the destination bank account. At this time, you can only reverse payouts for connected accounts to US and Canadian bank accounts. If the payout is manual and in the pending status, use /v1/payouts/:id/cancel instead.
    *
    * By requesting a reversal through /v1/payouts/:id/reverse, you confirm that the authorized signatory of the selected bank account authorizes the debit on the bank account and that no other authorization is required.
    */
-  reverse(id3, params, options) {
-    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id3)}/reverse`, params, options);
+  reverse(id4, params, options) {
+    return this._makeRequest("POST", `/v1/payouts/${encodeURIComponent(id4)}/reverse`, params, options);
   }
 };
 
@@ -19523,14 +18981,14 @@ var PlanResource = class extends StripeResource {
   /**
    * Deleting plans means new subscribers can't be added. Existing subscribers aren't affected.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/plans/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/plans/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the plan with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/plans/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/plans/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19558,8 +19016,8 @@ var PlanResource = class extends StripeResource {
   /**
    * Updates the specified plan by setting the values of the parameters passed. Any parameters not provided are left unchanged. By design, you cannot change a plan's ID, amount, currency, or billing cycle.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/plans/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/plans/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19844,8 +19302,8 @@ var PriceResource = class extends StripeResource {
   /**
    * Retrieves the price with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/prices/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/prices/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -19904,8 +19362,8 @@ var PriceResource = class extends StripeResource {
   /**
    * Updates the specified price by setting the values of the parameters passed. Any parameters not provided are left unchanged.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/prices/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/prices/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -20043,20 +19501,20 @@ var ProductResource2 = class extends StripeResource {
   /**
    * Delete a product. Deleting a product is only possible if it has no prices associated with it. Additionally, deleting a product with type=good is only possible if it has no SKUs associated with it.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the details of an existing product. Supply the unique product ID from either a product creation request or the product list, and Stripe will return the corresponding product information.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specific product by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of your products. The products are returned sorted by creation date, with the most recently created products appearing first.
@@ -20117,28 +19575,28 @@ var ProductResource2 = class extends StripeResource {
   /**
    * Deletes the feature attachment to a product
    */
-  deleteFeature(productId, id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id3)}`, params, options);
+  deleteFeature(productId, id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves a product_feature, which represents a feature attachment to a product
    */
-  retrieveFeature(productId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id3)}`, params, options);
+  retrieveFeature(productId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(productId)}/features/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieve a list of features for a product
    */
-  listFeatures(id3, params, options) {
-    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id3)}/features`, params, options, {
+  listFeatures(id4, params, options) {
+    return this._makeRequest("GET", `/v1/products/${encodeURIComponent(id4)}/features`, params, options, {
       methodType: "list"
     });
   }
   /**
    * Creates a product_feature, which represents a feature attachment to a product
    */
-  createFeature(id3, params, options) {
-    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id3)}/features`, params, options);
+  createFeature(id4, params, options) {
+    return this._makeRequest("POST", `/v1/products/${encodeURIComponent(id4)}/features`, params, options);
   }
 };
 
@@ -20164,14 +19622,14 @@ var PromotionCodeResource = class extends StripeResource {
   /**
    * Retrieves the promotion code with the given ID. In order to retrieve a promotion code by the customer-facing code use [list](https://docs.stripe.com/docs/api/promotion_codes/list) with the desired code.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/promotion_codes/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/promotion_codes/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified promotion code by setting the values of the parameters passed. Most fields are, by design, not editable.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/promotion_codes/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/promotion_codes/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -20395,8 +19853,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Retrieves the quote with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -20490,8 +19948,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * A quote models prices and services for a customer.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id4)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -20602,8 +20060,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Accepts the specified quote.
    */
-  accept(id3, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id3)}/accept`, params, options, {
+  accept(id4, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id4)}/accept`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -20697,8 +20155,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Cancels the quote.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id3)}/cancel`, params, options, {
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id4)}/cancel`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -20792,8 +20250,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Finalizes the quote.
    */
-  finalizeQuote(id3, params, options) {
-    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id3)}/finalize`, params, options, {
+  finalizeQuote(id4, params, options) {
+    return this._makeRequest("POST", `/v1/quotes/${encodeURIComponent(id4)}/finalize`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -20887,8 +20345,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * Download the PDF for a finalized quote. Explanation for special handling can be found [here](https://docs.stripe.com/quotes/overview#quote_pdf)
    */
-  pdf(id3, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id3)}/pdf`, params, options, {
+  pdf(id4, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id4)}/pdf`, params, options, {
       apiBase: "files",
       streaming: true
     });
@@ -20896,8 +20354,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * When retrieving a quote, there is an includable [computed.upfront.line_items](https://stripe.com/docs/api/quotes/object#quote_object-computed-upfront-line_items) property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of upfront line items.
    */
-  listComputedUpfrontLineItems(id3, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id3)}/computed_upfront_line_items`, params, options, {
+  listComputedUpfrontLineItems(id4, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id4)}/computed_upfront_line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -20973,8 +20431,8 @@ var QuoteResource = class extends StripeResource {
   /**
    * When retrieving a quote, there is an includable line_items property containing the first handful of those items. There is also a URL where you can retrieve the full (paginated) list of line items.
    */
-  listLineItems(id3, params, options) {
-    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id3)}/line_items`, params, options, {
+  listLineItems(id4, params, options) {
+    return this._makeRequest("GET", `/v1/quotes/${encodeURIComponent(id4)}/line_items`, params, options, {
       methodType: "list",
       responseSchema: {
         kind: "object",
@@ -21081,24 +20539,24 @@ var RefundResource2 = class extends StripeResource {
   /**
    * Retrieves the details of an existing refund.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/refunds/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/refunds/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the refund that you specify by setting the values of the passed parameters. Any parameters that you don't provide remain unchanged.
    *
    * This request only accepts metadata as an argument.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Cancels a refund with a status of requires_action.
    *
    * You can't cancel refunds in other states. Only refunds for payment methods that require customer action can enter the requires_action state.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/refunds/${encodeURIComponent(id4)}/cancel`, params, options);
   }
 };
 
@@ -21118,14 +20576,14 @@ var ReviewResource = class extends StripeResource {
   /**
    * Retrieves a Review object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/reviews/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/reviews/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Approves a Review object, closing it and removing it from the list of reviews.
    */
-  approve(id3, params, options) {
-    return this._makeRequest("POST", `/v1/reviews/${encodeURIComponent(id3)}/approve`, params, options);
+  approve(id4, params, options) {
+    return this._makeRequest("POST", `/v1/reviews/${encodeURIComponent(id4)}/approve`, params, options);
   }
 };
 
@@ -21173,22 +20631,22 @@ var SetupIntentResource = class extends StripeResource {
    *
    * When retrieved with a publishable key, only a subset of properties will be returned. Please refer to the [SetupIntent](https://docs.stripe.com/api#setup_intent_object) object reference for more details.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/setup_intents/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/setup_intents/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates a SetupIntent object.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * You can cancel a SetupIntent object when it's in one of these statuses: requires_payment_method, requires_confirmation, or requires_action.
    *
    * After you cancel it, setup is abandoned and any operations on the SetupIntent fail with an error. You can't cancel the SetupIntent for a Checkout Session. [Expire the Checkout Session](https://docs.stripe.com/docs/api/checkout/sessions/expire) instead.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id4)}/cancel`, params, options);
   }
   /**
    * Confirm that your customer intends to set up the current or
@@ -21206,14 +20664,14 @@ var SetupIntentResource = class extends StripeResource {
    * requires_payment_method status or the canceled status if the
    * confirmation limit is reached.
    */
-  confirm(id3, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id3)}/confirm`, params, options);
+  confirm(id4, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id4)}/confirm`, params, options);
   }
   /**
    * Verifies microdeposits on a SetupIntent object.
    */
-  verifyMicrodeposits(id3, params, options) {
-    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id3)}/verify_microdeposits`, params, options);
+  verifyMicrodeposits(id4, params, options) {
+    return this._makeRequest("POST", `/v1/setup_intents/${encodeURIComponent(id4)}/verify_microdeposits`, params, options);
   }
 };
 
@@ -21239,14 +20697,14 @@ var ShippingRateResource = class extends StripeResource {
   /**
    * Returns the shipping rate object with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/shipping_rates/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/shipping_rates/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an existing shipping rate object.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/shipping_rates/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/shipping_rates/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -21258,16 +20716,16 @@ var SourceResource = class extends StripeResource {
   /**
    * Retrieves an existing source object. Supply the unique source ID from a source creation request and Stripe will return the corresponding up-to-date source object information.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified source by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request accepts the metadata and owner as arguments. It is also possible to update type specific information for selected payment methods. Please refer to our [payment method guides](https://docs.stripe.com/docs/sources) for more detail.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Creates a new source object.
@@ -21278,14 +20736,14 @@ var SourceResource = class extends StripeResource {
   /**
    * Verify a given source.
    */
-  verify(id3, params, options) {
-    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id3)}/verify`, params, options);
+  verify(id4, params, options) {
+    return this._makeRequest("POST", `/v1/sources/${encodeURIComponent(id4)}/verify`, params, options);
   }
   /**
    * List source transactions for a given source.
    */
-  listSourceTransactions(id3, params, options) {
-    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id3)}/source_transactions`, params, options, {
+  listSourceTransactions(id4, params, options) {
+    return this._makeRequest("GET", `/v1/sources/${encodeURIComponent(id4)}/source_transactions`, params, options, {
       methodType: "list"
     });
   }
@@ -21303,8 +20761,8 @@ var SubscriptionResource = class extends StripeResource {
    *
    * By default, upon subscription cancellation, Stripe stops automatic collection of all finalized invoices for the customer. This is intended to prevent unexpected payment attempts after the customer has canceled a subscription. However, you can resume automatic collection of the invoices manually after subscription cancellation to have us proceed. Or, you could check for unpaid invoices before allowing the customer to cancel the subscription at all.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id3)}`, params, options, {
+  cancel(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -21406,8 +20864,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Retrieves the subscription with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/subscriptions/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/subscriptions/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -21529,8 +20987,8 @@ var SubscriptionResource = class extends StripeResource {
    *
    * Updating the quantity on a subscription many times in an hour may result in [rate limiting. If you need to bill for a frequently changing quantity, consider integrating <a href="/docs/billing/subscriptions/usage-based">usage-based billing](https://docs.stripe.com/docs/rate-limits) instead.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id4)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -21661,8 +21119,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Removes the currently applied discount on a subscription.
    */
-  deleteDiscount(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id3)}/discount`, params, options);
+  deleteDiscount(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/subscriptions/${encodeURIComponent(id4)}/discount`, params, options);
   }
   /**
    * By default, returns a list of subscriptions that have not been canceled. In order to list canceled subscriptions, specify status=canceled.
@@ -22032,8 +21490,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Upgrade the billing_mode of an existing subscription.
    */
-  migrate(id3, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id3)}/migrate`, params, options, {
+  migrate(id4, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id4)}/migrate`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -22135,8 +21593,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Pauses a subscription by transitioning it to the paused status. A paused subscription does not generate invoices and will not advance to new billing periods. The subscription can be resumed later using the resume endpoint. Cannot pause subscriptions with attached schedules.
    */
-  pause(id3, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id3)}/pause`, params, options, {
+  pause(id4, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id4)}/pause`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -22238,8 +21696,8 @@ var SubscriptionResource = class extends StripeResource {
   /**
    * Initiates resumption of a paused subscription, optionally resetting the billing cycle anchor and creating prorations. Resume is only available for subscriptions that use charge_automatically collection. If Stripe doesn't generate a resumption invoice, the subscription becomes active immediately. When a resumption invoice is generated, Stripe finalizes it immediately. If the invoice is paid or marked uncollectible, the subscription becomes active. If the invoice is manually voided, the subscription stays paused. If there is no payment attempt within 23 hours, Stripe voids the invoice and the subscription stays paused. Learn more about [resuming subscriptions](https://docs.stripe.com/docs/billing/subscriptions/pause#resume-subscriptions).
    */
-  resume(id3, params, options) {
-    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id3)}/resume`, params, options, {
+  resume(id4, params, options) {
+    return this._makeRequest("POST", `/v1/subscriptions/${encodeURIComponent(id4)}/resume`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -22348,14 +21806,14 @@ var SubscriptionItemResource = class extends StripeResource {
   /**
    * Deletes an item from the subscription. Removing a subscription item from a subscription will not cancel the subscription.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/subscription_items/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/subscription_items/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the subscription item with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/subscription_items/${encodeURIComponent(id3)}`, params, options, {
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/subscription_items/${encodeURIComponent(id4)}`, params, options, {
       responseSchema: {
         kind: "object",
         fields: {
@@ -22444,8 +21902,8 @@ var SubscriptionItemResource = class extends StripeResource {
   /**
    * Updates the plan or quantity of an item on a current subscription.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_items/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_items/${encodeURIComponent(id4)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -22804,14 +22262,14 @@ var SubscriptionScheduleResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing subscription schedule. You only need to supply the unique subscription schedule identifier that was returned upon subscription schedule creation.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/subscription_schedules/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/subscription_schedules/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an existing subscription schedule.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id3)}`, params, options, {
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id4)}`, params, options, {
       requestSchema: {
         kind: "object",
         fields: {
@@ -22858,14 +22316,14 @@ var SubscriptionScheduleResource = class extends StripeResource {
   /**
    * Cancels a subscription schedule and its associated subscription immediately (if the subscription schedule has an active subscription). A subscription schedule can only be canceled if its status is not_started or active.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id4)}/cancel`, params, options);
   }
   /**
    * Releases the subscription schedule immediately, which will stop scheduling of its phases, but leave any existing subscription in place. A schedule can only be released if its status is not_started or active. If the subscription schedule is currently associated with a subscription, releasing it will remove its subscription property and set the subscription's ID to the released_subscription property.
    */
-  release(id3, params, options) {
-    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id3)}/release`, params, options);
+  release(id4, params, options) {
+    return this._makeRequest("POST", `/v1/subscription_schedules/${encodeURIComponent(id4)}/release`, params, options);
   }
 };
 
@@ -22885,8 +22343,8 @@ var TaxCodeResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing tax code. Supply the unique tax code ID and Stripe will return the corresponding tax code information.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/tax_codes/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/tax_codes/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -22898,14 +22356,14 @@ var TaxIdResource = class extends StripeResource {
   /**
    * Deletes an existing account or customer tax_id object.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/tax_ids/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/tax_ids/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves an account or customer tax_id object.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/tax_ids/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/tax_ids/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of tax IDs.
@@ -22945,14 +22403,14 @@ var TaxRateResource = class extends StripeResource {
   /**
    * Retrieves a tax rate with the given ID
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/tax_rates/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/tax_rates/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates an existing tax rate.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/tax_rates/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/tax_rates/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -22964,8 +22422,8 @@ var TokenResource2 = class extends StripeResource {
   /**
    * Retrieves the token with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/tokens/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/tokens/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Creates a single-use token that represents a bank account's details.
@@ -22998,20 +22456,20 @@ var TopupResource = class extends StripeResource {
   /**
    * Retrieves the details of a top-up that has previously been created. Supply the unique top-up ID that was returned from your previous request, and Stripe will return the corresponding top-up information.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/topups/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/topups/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the metadata of a top-up. Other top-up details are not editable by design.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Cancels a top-up. Only pending top-ups can be canceled.
    */
-  cancel(id3, params, options) {
-    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id3)}/cancel`, params, options);
+  cancel(id4, params, options) {
+    return this._makeRequest("POST", `/v1/topups/${encodeURIComponent(id4)}/cancel`, params, options);
   }
 };
 
@@ -23037,22 +22495,22 @@ var TransferResource = class extends StripeResource {
   /**
    * Retrieves the details of an existing transfer. Supply the unique transfer ID from either a transfer creation request or the transfer list, and Stripe will return the corresponding transfer information.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified transfer by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request accepts only metadata as an argument.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * You can see a list of the reversals belonging to a specific transfer. Note that the 10 most recent reversals are always available by default on the transfer object. If you need more than those 10, you can use this API method and the limit and starting_after parameters to page through additional reversals.
    */
-  listReversals(id3, params, options) {
-    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id3)}/reversals`, params, options, {
+  listReversals(id4, params, options) {
+    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(id4)}/reversals`, params, options, {
       methodType: "list"
     });
   }
@@ -23063,22 +22521,22 @@ var TransferResource = class extends StripeResource {
    *
    * Once entirely reversed, a transfer can't be reversed again. This method will return an error when called on an already-reversed transfer, or when trying to reverse more money than is left on a transfer.
    */
-  createReversal(id3, params, options) {
-    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id3)}/reversals`, params, options);
+  createReversal(id4, params, options) {
+    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(id4)}/reversals`, params, options);
   }
   /**
    * By default, you can see the 10 most recent reversals stored directly on the transfer object, but you can also retrieve details about a specific reversal stored on the transfer.
    */
-  retrieveReversal(transferId, id3, params, options) {
-    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id3)}`, params, options);
+  retrieveReversal(transferId, id4, params, options) {
+    return this._makeRequest("GET", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the specified reversal by setting the values of the parameters passed. Any parameters not provided will be left unchanged.
    *
    * This request only accepts metadata and description as arguments.
    */
-  updateReversal(transferId, id3, params, options) {
-    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id3)}`, params, options);
+  updateReversal(transferId, id4, params, options) {
+    return this._makeRequest("POST", `/v1/transfers/${encodeURIComponent(transferId)}/reversals/${encodeURIComponent(id4)}`, params, options);
   }
 };
 
@@ -23090,20 +22548,20 @@ var WebhookEndpointResource = class extends StripeResource {
   /**
    * You can also delete webhook endpoints via the [webhook endpoint management](https://dashboard.stripe.com/account/webhooks) page of the Stripe dashboard.
    */
-  del(id3, params, options) {
-    return this._makeRequest("DELETE", `/v1/webhook_endpoints/${encodeURIComponent(id3)}`, params, options);
+  del(id4, params, options) {
+    return this._makeRequest("DELETE", `/v1/webhook_endpoints/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Retrieves the webhook endpoint with the given ID.
    */
-  retrieve(id3, params, options) {
-    return this._makeRequest("GET", `/v1/webhook_endpoints/${encodeURIComponent(id3)}`, params, options);
+  retrieve(id4, params, options) {
+    return this._makeRequest("GET", `/v1/webhook_endpoints/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Updates the webhook endpoint. You may edit the url, the list of enabled_events, and the status of your endpoint.
    */
-  update(id3, params, options) {
-    return this._makeRequest("POST", `/v1/webhook_endpoints/${encodeURIComponent(id3)}`, params, options);
+  update(id4, params, options) {
+    return this._makeRequest("POST", `/v1/webhook_endpoints/${encodeURIComponent(id4)}`, params, options);
   }
   /**
    * Returns a list of your webhook endpoints.
@@ -24685,2811 +24143,1235 @@ Stripe._requestSenderFactory = defaultRequestSenderFactory;
 Stripe.initialize(new WebPlatformFunctions());
 var stripe_esm_worker_default = Stripe;
 
-// worker/claws.ts
-var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-function parseClaws(raw, strictAccount) {
-  if (!raw) return [];
-  const value = JSON.parse(raw);
-  if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
-  return value.filter((c) => {
-    const valid = typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname);
-    if (!valid && strictAccount && c?.account === strictAccount)
-      throw new Error("invalid account inventory");
-    return valid;
-  });
+// worker/routes/context.ts
+var headers = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff"
+};
+function json(body8, status2 = 200) {
+  return new Response(JSON.stringify(body8), { status: status2, headers });
 }
-__name(parseClaws, "parseClaws");
-function clawsFor(email, records, on = []) {
-  const address = email.trim().toLowerCase();
-  const at2 = address.lastIndexOf("@");
-  if (at2 < 1) return [];
-  const domain = address.slice(at2 + 1);
-  return records.filter(
-    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
-  ).concat(on).map((c) => ({
-    name: c.name,
-    label: c.label || c.name,
-    url: `https://${c.hostname}/`,
-    ...c.account ? { account: c.account } : {},
-    status: c.status,
-    version: c.version
-  })).sort((a, b2) => a.label.localeCompare(b2.label));
-}
-__name(clawsFor, "clawsFor");
+__name(json, "json");
 
-// worker/db.ts
-var ACCOUNT = /^[a-z0-9]{6}$/;
-var BOX = /^[a-z0-9]{6}$/;
-function toPostgres(sql) {
-  let out = "";
-  let next = 0;
-  let numbered = null;
-  for (let i = 0; i < sql.length; i++) {
-    const c = sql[i];
-    if (c === "'" || c === '"') {
-      const end = sql.indexOf(c, i + 1);
-      if (end < 0) throw new Error("unclosed quote in SQL");
-      out += sql.slice(i, end + 1);
-      i = end;
-    } else if (c === "/" && sql[i + 1] === "*") {
-      const end = sql.indexOf("*/", i + 2);
-      if (end < 0) throw new Error("unclosed comment in SQL");
-      out += sql.slice(i, end + 2);
-      i = end + 1;
-    } else if (c === "-" && sql[i + 1] === "-") {
-      const end = sql.indexOf("\n", i);
-      const stop = end < 0 ? sql.length : end;
-      out += sql.slice(i, stop);
-      i = stop - 1;
-    } else if (c === "?") {
-      const digits = /^\d+/.exec(sql.slice(i + 1))?.[0];
-      const isNumbered = digits !== void 0;
-      if (numbered !== null && numbered !== isNumbered)
-        throw new Error('SQL mixes "?" and "?N" placeholders');
-      numbered = isNumbered;
-      out += `$${isNumbered ? digits : ++next}`;
-      if (digits) i += digits.length;
-    } else out += c;
+// worker/cancel-feedback.ts
+var CANCEL_REASONS = [
+  ["too_expensive", "It costs too much"],
+  ["missing_features", "It does not have a feature I need"],
+  ["switched_service", "I found an alternative"],
+  ["unused", "I do not use it enough"],
+  ["too_complex", "It is difficult to use"],
+  ["customer_service", "Customer service was less than expected"],
+  ["low_quality", "Quality was less than expected"],
+  ["other", "Other reason"]
+];
+var KNOWN = new Set(CANCEL_REASONS.map(([value]) => value));
+var COMMENT_MAX = 5e3;
+function cancellationDetails(feedback, comment) {
+  const details = {};
+  if (typeof feedback === "string" && KNOWN.has(feedback))
+    details.feedback = feedback;
+  if (typeof comment === "string" && comment.trim())
+    details.comment = comment.trim().slice(0, COMMENT_MAX);
+  return details;
+}
+__name(cancellationDetails, "cancellationDetails");
+function cancelWrite(db, event2, orderId) {
+  if (event2.type !== "customer.subscription.updated" && event2.type !== "customer.subscription.deleted")
+    return null;
+  const sub = event2.data.object;
+  const ended = event2.type === "customer.subscription.deleted";
+  if (!ended && !sub.cancel_at && !sub.cancel_at_period_end && !sub.canceled_at)
+    return null;
+  const asked = cancellationDetails(
+    sub.cancellation_details?.feedback,
+    sub.cancellation_details?.comment
+  );
+  const requested = (sub.canceled_at ?? event2.created) * 1e3;
+  return db.prepare(
+    `INSERT INTO cancel_feedback(subscription_id, order_id, account_id, feedback, comment, reason, requested_at, ended_at, event_id)
+       VALUES (?, ?, (SELECT account_id FROM checkout_orders WHERE id = ?), ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(subscription_id) DO UPDATE SET
+         feedback = COALESCE(excluded.feedback, cancel_feedback.feedback),
+         comment = COALESCE(excluded.comment, cancel_feedback.comment),
+         reason = COALESCE(excluded.reason, cancel_feedback.reason),
+         account_id = COALESCE(cancel_feedback.account_id, excluded.account_id),
+         ended_at = COALESCE(cancel_feedback.ended_at, excluded.ended_at),
+         event_id = excluded.event_id`
+  ).bind(
+    sub.id,
+    orderId,
+    orderId,
+    asked.feedback ?? null,
+    asked.comment ?? null,
+    sub.cancellation_details?.reason ?? null,
+    requested,
+    ended ? (sub.ended_at ?? event2.created) * 1e3 : null,
+    event2.id
+  );
+}
+__name(cancelWrite, "cancelWrite");
+var handleCancelFeedback = /* @__PURE__ */ __name(async (request, ctx) => {
+  if (ctx.url.pathname !== "/api/staff/cancel-feedback") return null;
+  if (!ctx.dir || !ctx.staffAccount || !ctx.data)
+    return json({ error: "not found" }, 404);
+  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  const counts = await ctx.data.system().prepare(
+    "SELECT feedback, count(*) AS count FROM cancel_feedback GROUP BY feedback"
+  ).all();
+  const by = new Map(counts.results.map((r) => [r.feedback, r.count]));
+  const recent = await ctx.data.system().prepare(
+    "SELECT account_id, feedback, comment, reason, requested_at, ended_at FROM cancel_feedback ORDER BY requested_at DESC LIMIT 50"
+  ).all();
+  return json({
+    reasons: [
+      ...CANCEL_REASONS.map(([feedback, label]) => ({
+        feedback,
+        label,
+        count: by.get(feedback) ?? 0
+      })),
+      { feedback: null, label: "No answer", count: by.get(null) ?? 0 }
+    ],
+    recent: recent.results
+  });
+}, "handleCancelFeedback");
+
+// worker/errors.ts
+var PLACEHOLDER_DSN = "https://console@console.invalid/1";
+var MAX_REPORT = 64 * 1024;
+function parseDsn(value) {
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    const projectId = u.pathname.replace(/^\/+/, "");
+    if (u.protocol !== "https:" || !u.username || !/^\d+$/.test(projectId))
+      return null;
+    return { dsn: value, host: u.host, projectId };
+  } catch {
+    return null;
   }
+}
+__name(parseDsn, "parseDsn");
+var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+function redact(text6) {
+  return text6.replace(EMAIL, "[email]");
+}
+__name(redact, "redact");
+function pathOnly(url) {
+  if (typeof url !== "string") return void 0;
+  try {
+    const u = new URL(url, "https://platform.invalid");
+    return u.pathname;
+  } catch {
+    return void 0;
+  }
+}
+__name(pathOnly, "pathOnly");
+function isObject3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+__name(isObject3, "isObject");
+var text = /* @__PURE__ */ __name((value, max = 200) => typeof value === "string" ? redact(value).slice(0, max) : void 0, "text");
+var num = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isFinite(value) ? value : void 0, "num");
+function scrubFrame(frame) {
+  if (!isObject3(frame)) return null;
+  const path2 = /* @__PURE__ */ __name((v) => {
+    if (typeof v !== "string") return void 0;
+    const p = v.startsWith("http") ? pathOnly(v) : v.split(/[?#]/)[0];
+    return p === void 0 ? void 0 : redact(p).slice(0, 500);
+  }, "path");
+  return {
+    filename: path2(frame.filename),
+    abs_path: path2(frame.abs_path),
+    function: text(frame.function),
+    module: text(frame.module),
+    lineno: num(frame.lineno),
+    colno: num(frame.colno),
+    in_app: typeof frame.in_app === "boolean" ? frame.in_app : void 0
+  };
+}
+__name(scrubFrame, "scrubFrame");
+function scrubStack(stack) {
+  if (!isObject3(stack) || !Array.isArray(stack.frames)) return void 0;
+  return {
+    frames: stack.frames.slice(-50).map(scrubFrame).filter((f) => f !== null)
+  };
+}
+__name(scrubStack, "scrubStack");
+function scrubMechanism(mechanism) {
+  if (!isObject3(mechanism)) return void 0;
+  return {
+    type: text(mechanism.type, 50),
+    handled: typeof mechanism.handled === "boolean" ? mechanism.handled : void 0
+  };
+}
+__name(scrubMechanism, "scrubMechanism");
+function scrubTags(tags) {
+  if (!isObject3(tags)) return void 0;
+  const out = {};
+  for (const [k, v] of Object.entries(tags).slice(0, 20))
+    if (typeof v === "string") out[redact(k).slice(0, 32)] = text(v);
   return out;
 }
-__name(toPostgres, "toPostgres");
-var ROLE = { app: "console_app", system: "console_system" };
-async function enter(query2, scope4) {
-  await query2(
-    `SELECT set_config('role', $1, true), set_config('search_path', 'console, pg_temp', true),
-            set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
-    scope4.role === "app" ? [ROLE.app, scope4.account, scope4.boxes.join(",")] : [ROLE.system, "", ""]
-  );
-}
-__name(enter, "enter");
-var PgStatement = class _PgStatement {
-  constructor(db, sql, params = []) {
-    this.db = db;
-    this.sql = sql;
-    this.params = params;
-  }
-  db;
-  sql;
-  params;
-  static {
-    __name(this, "PgStatement");
-  }
-  bind(...values2) {
-    return new _PgStatement(this.db, this.sql, values2);
-  }
-  async first(column) {
-    const [row] = (await this.all()).results;
-    if (!row) return null;
-    return column === void 0 ? row : row[column] ?? null;
-  }
-  async all() {
-    const [result] = await this.db.batch([this]);
-    return result;
-  }
-  async run() {
-    const { success, meta } = await this.all();
-    return { success, meta };
-  }
-};
-var PgDatabase = class {
-  constructor(pool, scope4) {
-    this.pool = pool;
-    this.scope = scope4;
-  }
-  pool;
-  scope;
-  static {
-    __name(this, "PgDatabase");
-  }
-  prepare(sql) {
-    return new PgStatement(this, toPostgres(sql));
-  }
-  batch(statements) {
-    for (const s of statements)
-      if (!(s instanceof PgStatement) || s.db !== this)
-        throw new Error("batch takes statements from this database only");
-    return this.pool.transaction(async (query2) => {
-      await enter(query2, this.scope);
-      const results = [];
-      for (const s of statements) {
-        const { rows: rows2, count } = await query2(s.sql, s.params.map(param));
-        results.push({ success: true, meta: { changes: count }, results: rows2 });
-      }
-      return results;
-    });
-  }
-};
-function param(value) {
-  if (value === void 0) throw new Error("SQL parameter is undefined");
-  return value;
-}
-__name(param, "param");
-function pgDatabase(pool, scope4) {
-  if (scope4.role === "app") {
-    if (!ACCOUNT.test(scope4.account)) throw new Error("bad account id");
-    for (const box5 of scope4.boxes)
-      if (!BOX.test(box5)) throw new Error("bad box id");
-  }
-  return new PgDatabase(pool, scope4);
-}
-__name(pgDatabase, "pgDatabase");
-var WritesPaused = class extends Error {
-  static {
-    __name(this, "WritesPaused");
-  }
-  constructor() {
-    super("Saving is paused for a few minutes.");
-  }
-};
-function readsOnly(sql) {
-  const text6 = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ").trim();
-  if (/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(text6)) return true;
-  return /^WITH\b/i.test(text6) && !/\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT|MERGE)\b/i.test(text6);
-}
-__name(readsOnly, "readsOnly");
-function frozenDb(db) {
-  return {
-    prepare(sql) {
-      if (!readsOnly(sql)) throw new WritesPaused();
-      return db.prepare(sql);
-    },
-    batch: /* @__PURE__ */ __name((statements) => db.batch(statements), "batch")
-  };
-}
-__name(frozenDb, "frozenDb");
-function frozenData(data) {
-  return {
-    system: /* @__PURE__ */ __name(() => frozenDb(data.system()), "system"),
-    forAccount: /* @__PURE__ */ __name(async (account2) => frozenDb(await data.forAccount(account2)), "forAccount")
-  };
-}
-__name(frozenData, "frozenData");
-function d1Data(db) {
-  const shaped = db;
-  return {
-    system: /* @__PURE__ */ __name(() => shaped, "system"),
-    forAccount: /* @__PURE__ */ __name(async (account2) => {
-      if (!ACCOUNT.test(account2)) throw new Error("bad account id");
-      return shaped;
-    }, "forAccount")
-  };
-}
-__name(d1Data, "d1Data");
-function pgData(pools, boxesOf2) {
-  const system = pgDatabase(pools.system, { role: "system" });
-  return {
-    system: /* @__PURE__ */ __name(() => system, "system"),
-    forAccount: /* @__PURE__ */ __name(async (account2) => pgDatabase(pools.app, {
-      role: "app",
-      account: account2,
-      boxes: (await boxesOf2(account2)).filter((b2) => BOX.test(b2))
-    }), "forAccount")
-  };
-}
-__name(pgData, "pgData");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/polyfills.js
-import { EventEmitter } from "node:events";
-import { Buffer as Buffer2 } from "node:buffer";
-var Crypto = globalThis.crypto;
-var ids = 1;
-var tasks = /* @__PURE__ */ new Set();
-var v4Seg = "(?:[0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])";
-var v4Str = `(${v4Seg}[.]){3}${v4Seg}`;
-var IPv4Reg = new RegExp(`^${v4Str}$`);
-var v6Seg = "(?:[0-9a-fA-F]{1,4})";
-var IPv6Reg = new RegExp(
-  `^((?:${v6Seg}:){7}(?:${v6Seg}|:)|(?:${v6Seg}:){6}(?:${v4Str}|:${v6Seg}|:)|(?:${v6Seg}:){5}(?::${v4Str}|(:${v6Seg}){1,2}|:)|(?:${v6Seg}:){4}(?:(:${v6Seg}){0,1}:${v4Str}|(:${v6Seg}){1,3}|:)|(?:${v6Seg}:){3}(?:(:${v6Seg}){0,2}:${v4Str}|(:${v6Seg}){1,4}|:)|(?:${v6Seg}:){2}(?:(:${v6Seg}){0,3}:${v4Str}|(:${v6Seg}){1,5}|:)|(?:${v6Seg}:){1}(?:(:${v6Seg}){0,4}:${v4Str}|(:${v6Seg}){1,6}|:)|(?::((?::${v6Seg}){0,5}:${v4Str}|(?::${v6Seg}){1,7}|:)))(%[0-9a-zA-Z-.:]{1,})?$`
-);
-var textEncoder = new TextEncoder();
-var crypto2 = {
-  randomBytes: /* @__PURE__ */ __name((l) => Crypto.getRandomValues(Buffer2.alloc(l)), "randomBytes"),
-  pbkdf2Sync: /* @__PURE__ */ __name(async (password, salt, iterations, keylen) => Crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      hash: "SHA-256",
-      salt,
-      iterations
-    },
-    await Crypto.subtle.importKey(
-      "raw",
-      textEncoder.encode(password),
-      "PBKDF2",
-      false,
-      ["deriveBits"]
-    ),
-    keylen * 8,
-    ["deriveBits"]
-  ), "pbkdf2Sync"),
-  createHash: /* @__PURE__ */ __name((type) => ({
-    update: /* @__PURE__ */ __name((x) => ({
-      digest: /* @__PURE__ */ __name((encoding) => {
-        if (!(x instanceof Uint8Array)) {
-          x = textEncoder.encode(x);
-        }
-        let prom;
-        if (type === "sha256") {
-          prom = Crypto.subtle.digest("SHA-256", x);
-        } else if (type === "md5") {
-          prom = Crypto.subtle.digest("md5", x);
-        } else {
-          throw Error("createHash only supports sha256 or md5 in this environment, not ${type}.");
-        }
-        if (encoding === "hex") {
-          return prom.then((arrayBuf) => Buffer2.from(arrayBuf).toString("hex"));
-        } else if (encoding) {
-          throw Error(`createHash only supports hex encoding or unencoded in this environment, not ${encoding}`);
-        } else {
-          return prom;
-        }
-      }, "digest")
-    }), "update")
-  }), "createHash"),
-  createHmac: /* @__PURE__ */ __name((type, key2) => ({
-    update: /* @__PURE__ */ __name((x) => ({
-      digest: /* @__PURE__ */ __name(async () => Buffer2.from(
-        await Crypto.subtle.sign(
-          "HMAC",
-          await Crypto.subtle.importKey("raw", key2, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
-          textEncoder.encode(x)
-        )
-      ), "digest")
-    }), "update")
-  }), "createHmac")
-};
-var performance = globalThis.performance;
-var process = {
-  env: {}
-};
-var os = {
-  userInfo() {
-    return { username: "postgres" };
-  }
-};
-var fs = {
-  readFile() {
-    throw new Error("Reading files not supported on CloudFlare");
-  }
-};
-var net = {
-  isIP: /* @__PURE__ */ __name((x) => IPv4Reg.test(x) ? 4 : IPv6Reg.test(x) ? 6 : 0, "isIP"),
-  Socket
-};
-var tls = {
-  connect({ socket: tcp, servername }) {
-    tcp.writer.releaseLock();
-    tcp.reader.releaseLock();
-    tcp.readyState = "upgrading";
-    tcp.raw = tcp.raw.startTls({ servername });
-    tcp.raw.closed.then(
-      () => tcp.emit("close"),
-      (e) => tcp.emit("error", e)
-    );
-    tcp.writer = tcp.raw.writable.getWriter();
-    tcp.reader = tcp.raw.readable.getReader();
-    tcp.writer.ready.then(() => {
-      tcp.read();
-      tcp.readyState = "upgrade";
-    });
-    return tcp;
-  }
-};
-function Socket() {
-  const tcp = Object.assign(new EventEmitter(), {
-    readyState: "open",
-    raw: null,
-    writer: null,
-    reader: null,
-    connect,
-    write: write2,
-    end,
-    destroy,
-    read: read2
-  });
-  return tcp;
-  async function connect(port, host) {
-    try {
-      tcp.readyState = "opening";
-      const { connect: connect2 } = await import("cloudflare:sockets");
-      tcp.raw = connect2(host + ":" + port, tcp.ssl ? { secureTransport: "starttls" } : {});
-      tcp.raw.closed.then(
-        () => {
-          tcp.readyState !== "upgrade" ? close() : (tcp.readyState = "open", tcp.emit("secureConnect"));
-        },
-        (e) => tcp.emit("error", e)
-      );
-      tcp.writer = tcp.raw.writable.getWriter();
-      tcp.reader = tcp.raw.readable.getReader();
-      tcp.ssl ? readFirst() : read2();
-      tcp.writer.ready.then(() => {
-        tcp.readyState = "open";
-        tcp.emit("connect");
-      });
-    } catch (err) {
-      error(err);
-    }
-  }
-  __name(connect, "connect");
-  function close() {
-    if (tcp.readyState === "closed")
-      return;
-    tcp.readyState = "closed";
-    tcp.emit("close");
-  }
-  __name(close, "close");
-  function write2(data, cb) {
-    tcp.writer.write(data).then(cb, error);
-    return true;
-  }
-  __name(write2, "write");
-  function end(data) {
-    return data ? tcp.write(data, () => tcp.raw.close()) : tcp.raw.close();
-  }
-  __name(end, "end");
-  function destroy() {
-    tcp.destroyed = true;
-    tcp.end();
-  }
-  __name(destroy, "destroy");
-  async function read2() {
-    try {
-      let done2, value;
-      while ({ done: done2, value } = await tcp.reader.read(), !done2)
-        tcp.emit("data", Buffer2.from(value));
-    } catch (err) {
-      error(err);
-    }
-  }
-  __name(read2, "read");
-  async function readFirst() {
-    const { value } = await tcp.reader.read();
-    tcp.emit("data", Buffer2.from(value));
-  }
-  __name(readFirst, "readFirst");
-  function error(err) {
-    tcp.emit("error", err);
-    tcp.emit("close");
-  }
-  __name(error, "error");
-}
-__name(Socket, "Socket");
-function setImmediate(fn) {
-  const id3 = ids++;
-  tasks.add(id3);
-  queueMicrotask(() => {
-    if (tasks.has(id3)) {
-      fn();
-      tasks.delete(id3);
-    }
-  });
-  return id3;
-}
-__name(setImmediate, "setImmediate");
-function clearImmediate(id3) {
-  tasks.delete(id3);
-}
-__name(clearImmediate, "clearImmediate");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
-import { Buffer as Buffer3 } from "node:buffer";
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/query.js
-var originCache = /* @__PURE__ */ new Map();
-var originStackCache = /* @__PURE__ */ new Map();
-var originError = /* @__PURE__ */ Symbol("OriginError");
-var CLOSE = {};
-var Query = class extends Promise {
-  static {
-    __name(this, "Query");
-  }
-  constructor(strings, args, handler, canceller, options = {}) {
-    let resolve2, reject3;
-    super((a, b2) => {
-      resolve2 = a;
-      reject3 = b2;
-    });
-    this.tagged = Array.isArray(strings.raw);
-    this.strings = strings;
-    this.args = args;
-    this.handler = handler;
-    this.canceller = canceller;
-    this.options = options;
-    this.state = null;
-    this.statement = null;
-    this.resolve = (x) => (this.active = false, resolve2(x));
-    this.reject = (x) => (this.active = false, reject3(x));
-    this.active = false;
-    this.cancelled = null;
-    this.executed = false;
-    this.signature = "";
-    this[originError] = this.handler.debug ? new Error() : this.tagged && cachedError(this.strings);
-  }
-  get origin() {
-    return (this.handler.debug ? this[originError].stack : this.tagged && originStackCache.has(this.strings) ? originStackCache.get(this.strings) : originStackCache.set(this.strings, this[originError].stack).get(this.strings)) || "";
-  }
-  static get [Symbol.species]() {
-    return Promise;
-  }
-  cancel() {
-    return this.canceller && (this.canceller(this), this.canceller = null);
-  }
-  simple() {
-    this.options.simple = true;
-    this.options.prepare = false;
-    return this;
-  }
-  async readable() {
-    this.simple();
-    this.streaming = true;
-    return this;
-  }
-  async writable() {
-    this.simple();
-    this.streaming = true;
-    return this;
-  }
-  cursor(rows2 = 1, fn) {
-    this.options.simple = false;
-    if (typeof rows2 === "function") {
-      fn = rows2;
-      rows2 = 1;
-    }
-    this.cursorRows = rows2;
-    if (typeof fn === "function")
-      return this.cursorFn = fn, this;
-    let prev;
-    return {
-      [Symbol.asyncIterator]: () => ({
-        next: /* @__PURE__ */ __name(() => {
-          if (this.executed && !this.active)
-            return { done: true };
-          prev && prev();
-          const promise = new Promise((resolve2, reject3) => {
-            this.cursorFn = (value) => {
-              resolve2({ value, done: false });
-              return new Promise((r) => prev = r);
-            };
-            this.resolve = () => (this.active = false, resolve2({ done: true }));
-            this.reject = (x) => (this.active = false, reject3(x));
-          });
-          this.execute();
-          return promise;
-        }, "next"),
-        return() {
-          prev && prev(CLOSE);
-          return { done: true };
-        }
-      })
+__name(scrubTags, "scrubTags");
+function scrubEvent(event2) {
+  const out = {};
+  for (const k of [
+    "event_id",
+    "timestamp",
+    "platform",
+    "level",
+    "logger",
+    "release",
+    "environment"
+  ])
+    if (typeof event2[k] === "string" || typeof event2[k] === "number")
+      out[k] = event2[k];
+  const tags = scrubTags(event2.tags);
+  if (tags) out.tags = tags;
+  if (isObject3(event2.sdk))
+    out.sdk = {
+      name: text(event2.sdk.name, 64),
+      version: text(event2.sdk.version, 32)
     };
-  }
-  describe() {
-    this.options.simple = false;
-    this.onlyDescribe = this.options.prepare = true;
-    return this;
-  }
-  stream() {
-    throw new Error(".stream has been renamed to .forEach");
-  }
-  forEach(fn) {
-    this.forEachFn = fn;
-    this.handle();
-    return this;
-  }
-  raw() {
-    this.isRaw = true;
-    return this;
-  }
-  values() {
-    this.isRaw = "values";
-    return this;
-  }
-  async handle() {
-    !this.executed && (this.executed = true) && await 1 && this.handler(this);
-  }
-  execute() {
-    this.handle();
-    return this;
-  }
-  then() {
-    this.handle();
-    return super.then.apply(this, arguments);
-  }
-  catch() {
-    this.handle();
-    return super.catch.apply(this, arguments);
-  }
-  finally() {
-    this.handle();
-    return super.finally.apply(this, arguments);
-  }
-};
-function cachedError(xs) {
-  if (originCache.has(xs))
-    return originCache.get(xs);
-  const x = Error.stackTraceLimit;
-  Error.stackTraceLimit = 4;
-  originCache.set(xs, new Error());
-  Error.stackTraceLimit = x;
-  return originCache.get(xs);
-}
-__name(cachedError, "cachedError");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/errors.js
-var PostgresError = class extends Error {
-  static {
-    __name(this, "PostgresError");
-  }
-  constructor(x) {
-    super(x.message);
-    this.name = this.constructor.name;
-    Object.assign(this, x);
-  }
-};
-var Errors = {
-  connection: connection2,
-  postgres,
-  generic,
-  notSupported
-};
-function connection2(x, options, socket) {
-  const { host, port } = socket || options;
-  const error = Object.assign(
-    new Error("write " + x + " " + (options.path || host + ":" + port)),
-    {
-      code: x,
-      errno: x,
-      address: options.path || host
-    },
-    options.path ? {} : { port }
-  );
-  Error.captureStackTrace(error, connection2);
-  return error;
-}
-__name(connection2, "connection");
-function postgres(x) {
-  const error = new PostgresError(x);
-  Error.captureStackTrace(error, postgres);
-  return error;
-}
-__name(postgres, "postgres");
-function generic(code, message2) {
-  const error = Object.assign(new Error(code + ": " + message2), { code });
-  Error.captureStackTrace(error, generic);
-  return error;
-}
-__name(generic, "generic");
-function notSupported(x) {
-  const error = Object.assign(
-    new Error(x + " (B) is not supported"),
-    {
-      code: "MESSAGE_NOT_SUPPORTED",
-      name: x
+  if (typeof event2.message === "string") out.message = text(event2.message, 2e3);
+  const exception = event2.exception;
+  if (isObject3(exception) && Array.isArray(exception.values))
+    out.exception = {
+      values: exception.values.slice(0, 5).filter(isObject3).map((v) => ({
+        type: text(v.type),
+        value: text(v.value, 2e3),
+        mechanism: scrubMechanism(v.mechanism),
+        stacktrace: scrubStack(v.stacktrace)
+      }))
+    };
+  const path2 = isObject3(event2.request) ? pathOnly(event2.request.url) : void 0;
+  if (path2) out.request = { url: path2 };
+  const contexts = event2.contexts;
+  if (isObject3(contexts)) {
+    const keep = {};
+    for (const k of ["browser", "os", "device", "runtime"]) {
+      const c = contexts[k];
+      if (isObject3(c))
+        keep[k] = Object.fromEntries(
+          ["name", "version", "family", "model"].filter((f) => typeof c[f] === "string").map((f) => [f, text(c[f], 64)])
+        );
     }
-  );
-  Error.captureStackTrace(error, notSupported);
-  return error;
-}
-__name(notSupported, "notSupported");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
-var types = {
-  string: {
-    to: 25,
-    from: null,
-    // defaults to string
-    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize")
-  },
-  number: {
-    to: 0,
-    from: [21, 23, 26, 700, 701],
-    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize"),
-    parse: /* @__PURE__ */ __name((x) => +x, "parse")
-  },
-  json: {
-    to: 114,
-    from: [114, 3802],
-    serialize: /* @__PURE__ */ __name((x) => JSON.stringify(x), "serialize"),
-    parse: /* @__PURE__ */ __name((x) => JSON.parse(x), "parse")
-  },
-  boolean: {
-    to: 16,
-    from: 16,
-    serialize: /* @__PURE__ */ __name((x) => x === true ? "t" : "f", "serialize"),
-    parse: /* @__PURE__ */ __name((x) => x === "t", "parse")
-  },
-  date: {
-    to: 1184,
-    from: [1082, 1114, 1184],
-    serialize: /* @__PURE__ */ __name((x) => (x instanceof Date ? x : new Date(x)).toISOString(), "serialize"),
-    parse: /* @__PURE__ */ __name((x) => new Date(x), "parse")
-  },
-  bytea: {
-    to: 17,
-    from: 17,
-    serialize: /* @__PURE__ */ __name((x) => "\\x" + Buffer3.from(x).toString("hex"), "serialize"),
-    parse: /* @__PURE__ */ __name((x) => Buffer3.from(x.slice(2), "hex"), "parse")
+    out.contexts = keep;
   }
-};
-var NotTagged = class {
-  static {
-    __name(this, "NotTagged");
-  }
-  then() {
-    notTagged();
-  }
-  catch() {
-    notTagged();
-  }
-  finally() {
-    notTagged();
-  }
-};
-var Identifier = class extends NotTagged {
-  static {
-    __name(this, "Identifier");
-  }
-  constructor(value) {
-    super();
-    this.value = escapeIdentifier(value);
-  }
-};
-var Parameter = class extends NotTagged {
-  static {
-    __name(this, "Parameter");
-  }
-  constructor(value, type, array) {
-    super();
-    this.value = value;
-    this.type = type;
-    this.array = array;
-  }
-};
-var Builder = class extends NotTagged {
-  static {
-    __name(this, "Builder");
-  }
-  constructor(first, rest) {
-    super();
-    this.first = first;
-    this.rest = rest;
-  }
-  build(before, parameters, types2, options) {
-    const keyword = builders.map(([x, fn]) => ({ fn, i: before.search(x) })).sort((a, b2) => a.i - b2.i).pop();
-    return keyword.i === -1 ? escapeIdentifiers(this.first, options) : keyword.fn(this.first, this.rest, parameters, types2, options);
-  }
-};
-function handleValue(x, parameters, types2, options) {
-  let value = x instanceof Parameter ? x.value : x;
-  if (value === void 0) {
-    x instanceof Parameter ? x.value = options.transform.undefined : value = x = options.transform.undefined;
-    if (value === void 0)
-      throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
-  }
-  return "$" + types2.push(
-    x instanceof Parameter ? (parameters.push(x.value), x.array ? x.array[x.type || inferType(x.value)] || x.type || firstIsString(x.value) : x.type) : (parameters.push(x), inferType(x))
-  );
-}
-__name(handleValue, "handleValue");
-var defaultHandlers = typeHandlers(types);
-function stringify(q, string, value, parameters, types2, options) {
-  for (let i = 1; i < q.strings.length; i++) {
-    string += stringifyValue(string, value, parameters, types2, options) + q.strings[i];
-    value = q.args[i];
-  }
-  return string;
-}
-__name(stringify, "stringify");
-function stringifyValue(string, value, parameters, types2, o) {
-  return value instanceof Builder ? value.build(string, parameters, types2, o) : value instanceof Query ? fragment(value, parameters, types2, o) : value instanceof Identifier ? value.value : value && value[0] instanceof Query ? value.reduce((acc, x) => acc + " " + fragment(x, parameters, types2, o), "") : handleValue(value, parameters, types2, o);
-}
-__name(stringifyValue, "stringifyValue");
-function fragment(q, parameters, types2, options) {
-  q.fragment = true;
-  return stringify(q, q.strings[0], q.args[0], parameters, types2, options);
-}
-__name(fragment, "fragment");
-function valuesBuilder(first, parameters, types2, columns, options) {
-  return first.map(
-    (row) => "(" + columns.map(
-      (column) => stringifyValue("values", row[column], parameters, types2, options)
-    ).join(",") + ")"
-  ).join(",");
-}
-__name(valuesBuilder, "valuesBuilder");
-function values(first, rest, parameters, types2, options) {
-  const multi = Array.isArray(first[0]);
-  const columns = rest.length ? rest.flat() : Object.keys(multi ? first[0] : first);
-  return valuesBuilder(multi ? first : [first], parameters, types2, columns, options);
-}
-__name(values, "values");
-function select(first, rest, parameters, types2, options) {
-  typeof first === "string" && (first = [first].concat(rest));
-  if (Array.isArray(first))
-    return escapeIdentifiers(first, options);
-  let value;
-  const columns = rest.length ? rest.flat() : Object.keys(first);
-  return columns.map((x) => {
-    value = first[x];
-    return (value instanceof Query ? fragment(value, parameters, types2, options) : value instanceof Identifier ? value.value : handleValue(value, parameters, types2, options)) + " as " + escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x);
-  }).join(",");
-}
-__name(select, "select");
-var builders = Object.entries({
-  values,
-  in: /* @__PURE__ */ __name((...xs) => {
-    const x = values(...xs);
-    return x === "()" ? "(null)" : x;
-  }, "in"),
-  select,
-  as: select,
-  returning: select,
-  "\\(": select,
-  update(first, rest, parameters, types2, options) {
-    return (rest.length ? rest.flat() : Object.keys(first)).map(
-      (x) => escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x) + "=" + stringifyValue("values", first[x], parameters, types2, options)
-    );
-  },
-  insert(first, rest, parameters, types2, options) {
-    const columns = rest.length ? rest.flat() : Object.keys(Array.isArray(first) ? first[0] : first);
-    return "(" + escapeIdentifiers(columns, options) + ")values" + valuesBuilder(Array.isArray(first) ? first : [first], parameters, types2, columns, options);
-  }
-}).map(([x, fn]) => [new RegExp("((?:^|[\\s(])" + x + "(?:$|[\\s(]))(?![\\s\\S]*\\1)", "i"), fn]);
-function notTagged() {
-  throw Errors.generic("NOT_TAGGED_CALL", "Query not called as a tagged template literal");
-}
-__name(notTagged, "notTagged");
-var serializers = defaultHandlers.serializers;
-var parsers = defaultHandlers.parsers;
-function firstIsString(x) {
-  if (Array.isArray(x))
-    return firstIsString(x[0]);
-  return typeof x === "string" ? 1009 : 0;
-}
-__name(firstIsString, "firstIsString");
-var mergeUserTypes = /* @__PURE__ */ __name(function(types2) {
-  const user = typeHandlers(types2 || {});
-  return {
-    serializers: Object.assign({}, serializers, user.serializers),
-    parsers: Object.assign({}, parsers, user.parsers)
-  };
-}, "mergeUserTypes");
-function typeHandlers(types2) {
-  return Object.keys(types2).reduce((acc, k) => {
-    types2[k].from && [].concat(types2[k].from).forEach((x) => acc.parsers[x] = types2[k].parse);
-    if (types2[k].serialize) {
-      acc.serializers[types2[k].to] = types2[k].serialize;
-      types2[k].from && [].concat(types2[k].from).forEach((x) => acc.serializers[x] = types2[k].serialize);
-    }
-    return acc;
-  }, { parsers: {}, serializers: {} });
-}
-__name(typeHandlers, "typeHandlers");
-function escapeIdentifiers(xs, { transform: { column } }) {
-  return xs.map((x) => escapeIdentifier(column.to ? column.to(x) : x)).join(",");
-}
-__name(escapeIdentifiers, "escapeIdentifiers");
-var escapeIdentifier = /* @__PURE__ */ __name(function escape(str) {
-  return '"' + str.replace(/"/g, '""').replace(/\./g, '"."') + '"';
-}, "escape");
-var inferType = /* @__PURE__ */ __name(function inferType2(x) {
-  return x instanceof Parameter ? x.type : x instanceof Date ? 1184 : x instanceof Uint8Array ? 17 : x === true || x === false ? 16 : typeof x === "bigint" ? 20 : Array.isArray(x) ? inferType2(x[0]) : 0;
-}, "inferType");
-var escapeBackslash = /\\/g;
-var escapeQuote = /"/g;
-function arrayEscape(x) {
-  return x.replace(escapeBackslash, "\\\\").replace(escapeQuote, '\\"');
-}
-__name(arrayEscape, "arrayEscape");
-var arraySerializer = /* @__PURE__ */ __name(function arraySerializer2(xs, serializer, options, typarray) {
-  if (Array.isArray(xs) === false)
-    return xs;
-  if (!xs.length)
-    return "{}";
-  const first = xs[0];
-  const delimiter = typarray === 1020 ? ";" : ",";
-  if (Array.isArray(first) && !first.type)
-    return "{" + xs.map((x) => arraySerializer2(x, serializer, options, typarray)).join(delimiter) + "}";
-  return "{" + xs.map((x) => {
-    if (x === void 0) {
-      x = options.transform.undefined;
-      if (x === void 0)
-        throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
-    }
-    return x === null ? "null" : '"' + arrayEscape(serializer ? serializer(x.type ? x.value : x) : "" + x) + '"';
-  }).join(delimiter) + "}";
-}, "arraySerializer");
-var arrayParserState = {
-  i: 0,
-  char: null,
-  str: "",
-  quoted: false,
-  last: 0
-};
-var arrayParser = /* @__PURE__ */ __name(function arrayParser2(x, parser, typarray) {
-  arrayParserState.i = arrayParserState.last = 0;
-  return arrayParserLoop(arrayParserState, x, parser, typarray);
-}, "arrayParser");
-function arrayParserLoop(s, x, parser, typarray) {
-  const xs = [];
-  const delimiter = typarray === 1020 ? ";" : ",";
-  for (; s.i < x.length; s.i++) {
-    s.char = x[s.i];
-    if (s.quoted) {
-      if (s.char === "\\") {
-        s.str += x[++s.i];
-      } else if (s.char === '"') {
-        xs.push(parser ? parser(s.str) : s.str);
-        s.str = "";
-        s.quoted = x[s.i + 1] === '"';
-        s.last = s.i + 2;
-      } else {
-        s.str += s.char;
-      }
-    } else if (s.char === '"') {
-      s.quoted = true;
-    } else if (s.char === "{") {
-      s.last = ++s.i;
-      xs.push(arrayParserLoop(s, x, parser, typarray));
-    } else if (s.char === "}") {
-      s.quoted = false;
-      s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
-      s.last = s.i + 1;
-      break;
-    } else if (s.char === delimiter && s.p !== "}" && s.p !== '"') {
-      xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
-      s.last = s.i + 1;
-    }
-    s.p = s.char;
-  }
-  s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i + 1)) : x.slice(s.last, s.i + 1));
-  return xs;
-}
-__name(arrayParserLoop, "arrayParserLoop");
-var toCamel = /* @__PURE__ */ __name((x) => {
-  let str = x[0];
-  for (let i = 1; i < x.length; i++)
-    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
-  return str;
-}, "toCamel");
-var toPascal = /* @__PURE__ */ __name((x) => {
-  let str = x[0].toUpperCase();
-  for (let i = 1; i < x.length; i++)
-    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
-  return str;
-}, "toPascal");
-var toKebab = /* @__PURE__ */ __name((x) => x.replace(/_/g, "-"), "toKebab");
-var fromCamel = /* @__PURE__ */ __name((x) => x.replace(/([A-Z])/g, "_$1").toLowerCase(), "fromCamel");
-var fromPascal = /* @__PURE__ */ __name((x) => (x.slice(0, 1) + x.slice(1).replace(/([A-Z])/g, "_$1")).toLowerCase(), "fromPascal");
-var fromKebab = /* @__PURE__ */ __name((x) => x.replace(/-/g, "_"), "fromKebab");
-function createJsonTransform(fn) {
-  return /* @__PURE__ */ __name(function jsonTransform(x, column) {
-    return typeof x === "object" && x !== null && (column.type === 114 || column.type === 3802) ? Array.isArray(x) ? x.map((x2) => jsonTransform(x2, column)) : Object.entries(x).reduce((acc, [k, v]) => Object.assign(acc, { [fn(k)]: jsonTransform(v, column) }), {}) : x;
-  }, "jsonTransform");
-}
-__name(createJsonTransform, "createJsonTransform");
-toCamel.column = { from: toCamel };
-toCamel.value = { from: createJsonTransform(toCamel) };
-fromCamel.column = { to: fromCamel };
-var camel = { ...toCamel };
-camel.column.to = fromCamel;
-toPascal.column = { from: toPascal };
-toPascal.value = { from: createJsonTransform(toPascal) };
-fromPascal.column = { to: fromPascal };
-var pascal = { ...toPascal };
-pascal.column.to = fromPascal;
-toKebab.column = { from: toKebab };
-toKebab.value = { from: createJsonTransform(toKebab) };
-fromKebab.column = { to: fromKebab };
-var kebab = { ...toKebab };
-kebab.column.to = fromKebab;
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
-import { Buffer as Buffer5 } from "node:buffer";
-import Stream from "node:stream";
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/result.js
-var Result = class extends Array {
-  static {
-    __name(this, "Result");
-  }
-  constructor() {
-    super();
-    Object.defineProperties(this, {
-      count: { value: null, writable: true },
-      state: { value: null, writable: true },
-      command: { value: null, writable: true },
-      columns: { value: null, writable: true },
-      statement: { value: null, writable: true }
-    });
-  }
-  static get [Symbol.species]() {
-    return Array;
-  }
-};
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/queue.js
-var queue_default = Queue;
-function Queue(initial = []) {
-  let xs = initial.slice();
-  let index = 0;
-  return {
-    get length() {
-      return xs.length - index;
-    },
-    remove: /* @__PURE__ */ __name((x) => {
-      const index2 = xs.indexOf(x);
-      return index2 === -1 ? null : (xs.splice(index2, 1), x);
-    }, "remove"),
-    push: /* @__PURE__ */ __name((x) => (xs.push(x), x), "push"),
-    shift: /* @__PURE__ */ __name(() => {
-      const out = xs[index++];
-      if (index === xs.length) {
-        index = 0;
-        xs = [];
-      } else {
-        xs[index - 1] = void 0;
-      }
-      return out;
-    }, "shift")
-  };
-}
-__name(Queue, "Queue");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/bytes.js
-import { Buffer as Buffer4 } from "node:buffer";
-var size = 256;
-var buffer = Buffer4.allocUnsafe(size);
-var messages = "BCcDdEFfHPpQSX".split("").reduce((acc, x) => {
-  const v = x.charCodeAt(0);
-  acc[x] = () => {
-    buffer[0] = v;
-    b.i = 5;
-    return b;
-  };
-  return acc;
-}, {});
-var b = Object.assign(reset, messages, {
-  N: String.fromCharCode(0),
-  i: 0,
-  inc(x) {
-    b.i += x;
-    return b;
-  },
-  str(x) {
-    const length = Buffer4.byteLength(x);
-    fit(length);
-    b.i += buffer.write(x, b.i, length, "utf8");
-    return b;
-  },
-  i16(x) {
-    fit(2);
-    buffer.writeUInt16BE(x, b.i);
-    b.i += 2;
-    return b;
-  },
-  i32(x, i) {
-    if (i || i === 0) {
-      buffer.writeUInt32BE(x, i);
-      return b;
-    }
-    fit(4);
-    buffer.writeUInt32BE(x, b.i);
-    b.i += 4;
-    return b;
-  },
-  z(x) {
-    fit(x);
-    buffer.fill(0, b.i, b.i + x);
-    b.i += x;
-    return b;
-  },
-  raw(x) {
-    buffer = Buffer4.concat([buffer.subarray(0, b.i), x]);
-    b.i = buffer.length;
-    return b;
-  },
-  end(at2 = 1) {
-    buffer.writeUInt32BE(b.i - at2, at2);
-    const out = buffer.subarray(0, b.i);
-    b.i = 0;
-    buffer = Buffer4.allocUnsafe(size);
-    return out;
-  }
-});
-var bytes_default = b;
-function fit(x) {
-  if (buffer.length - b.i < x) {
-    const prev = buffer, length = prev.length;
-    buffer = Buffer4.allocUnsafe(length + (length >> 1) + x);
-    prev.copy(buffer);
-  }
-}
-__name(fit, "fit");
-function reset() {
-  b.i = 0;
-  return b;
-}
-__name(reset, "reset");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
-var connection_default = Connection;
-var uid = 1;
-var Sync = bytes_default().S().end();
-var Flush = bytes_default().H().end();
-var SSLRequest = bytes_default().i32(8).i32(80877103).end(8);
-var ExecuteUnnamed = Buffer5.concat([bytes_default().E().str(bytes_default.N).i32(0).end(), Sync]);
-var DescribeUnnamed = bytes_default().D().str("S").str(bytes_default.N).end();
-var noop = /* @__PURE__ */ __name(() => {
-}, "noop");
-var retryRoutines = /* @__PURE__ */ new Set([
-  "FetchPreparedStatement",
-  "RevalidateCachedQuery",
-  "transformAssignedExpr"
-]);
-var errorFields = {
-  83: "severity_local",
-  // S
-  86: "severity",
-  // V
-  67: "code",
-  // C
-  77: "message",
-  // M
-  68: "detail",
-  // D
-  72: "hint",
-  // H
-  80: "position",
-  // P
-  112: "internal_position",
-  // p
-  113: "internal_query",
-  // q
-  87: "where",
-  // W
-  115: "schema_name",
-  // s
-  116: "table_name",
-  // t
-  99: "column_name",
-  // c
-  100: "data type_name",
-  // d
-  110: "constraint_name",
-  // n
-  70: "file",
-  // F
-  76: "line",
-  // L
-  82: "routine"
-  // R
-};
-function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = noop } = {}) {
-  const {
-    ssl,
-    max,
-    user,
-    host,
-    port,
-    database,
-    parsers: parsers2,
-    transform,
-    onnotice,
-    onnotify,
-    onparameter,
-    max_pipeline,
-    keep_alive,
-    backoff: backoff2,
-    target_session_attrs
-  } = options;
-  const sent = queue_default(), id3 = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
-  let socket = null, cancelMessage, result = new Result(), incoming = Buffer5.alloc(0), needsTypes = options.fetch_types, backendParameters = {}, statements = {}, statementId = Math.random().toString(36).slice(2), statementCount = 1, closedDate = 0, remaining = 0, hostIndex = 0, retries = 0, length = 0, delay = 0, rows2 = 0, serverSignature = null, nextWriteTimer = null, terminated = false, incomings = null, results = null, initial = null, ending = null, stream = null, chunk = null, ended = null, nonce = null, query2 = null, final = null;
-  const connection3 = {
-    queue: queues.closed,
-    idleTimer,
-    connect(query3) {
-      initial = query3;
-      reconnect();
-    },
-    terminate,
-    execute,
-    cancel,
-    end,
-    count: 0,
-    id: id3
-  };
-  queues.closed && queues.closed.push(connection3);
-  return connection3;
-  async function createSocket() {
-    let x;
-    try {
-      x = options.socket ? await Promise.resolve(options.socket(options)) : new net.Socket();
-    } catch (e) {
-      error(e);
-      return;
-    }
-    x.on("error", error);
-    x.on("close", closed);
-    x.on("drain", drain);
-    return x;
-  }
-  __name(createSocket, "createSocket");
-  async function cancel({ pid, secret }, resolve2, reject3) {
-    try {
-      cancelMessage = bytes_default().i32(16).i32(80877102).i32(pid).i32(secret).end(16);
-      await connect();
-      socket.once("error", reject3);
-      socket.once("close", resolve2);
-    } catch (error2) {
-      reject3(error2);
-    }
-  }
-  __name(cancel, "cancel");
-  function execute(q) {
-    if (terminated)
-      return queryError(q, Errors.connection("CONNECTION_DESTROYED", options));
-    if (q.cancelled)
-      return;
-    try {
-      q.state = backend;
-      query2 ? sent.push(q) : (query2 = q, query2.active = true);
-      build2(q);
-      return write2(toBuffer(q)) && !q.describeFirst && !q.cursorFn && sent.length < max_pipeline && (!q.options.onexecute || q.options.onexecute(connection3));
-    } catch (error2) {
-      sent.length === 0 && write2(Sync);
-      errored(error2);
-      return true;
-    }
-  }
-  __name(execute, "execute");
-  function toBuffer(q) {
-    if (q.parameters.length >= 65534)
-      throw Errors.generic("MAX_PARAMETERS_EXCEEDED", "Max number of parameters (65534) exceeded");
-    return q.options.simple ? bytes_default().Q().str(q.statement.string + bytes_default.N).end() : q.describeFirst ? Buffer5.concat([describe(q), Flush]) : q.prepare ? q.prepared ? prepared(q) : Buffer5.concat([describe(q), prepared(q)]) : unnamed2(q);
-  }
-  __name(toBuffer, "toBuffer");
-  function describe(q) {
-    return Buffer5.concat([
-      Parse(q.statement.string, q.parameters, q.statement.types, q.statement.name),
-      Describe("S", q.statement.name)
-    ]);
-  }
-  __name(describe, "describe");
-  function prepared(q) {
-    return Buffer5.concat([
-      Bind(q.parameters, q.statement.types, q.statement.name, q.cursorName),
-      q.cursorFn ? Execute("", q.cursorRows) : ExecuteUnnamed
-    ]);
-  }
-  __name(prepared, "prepared");
-  function unnamed2(q) {
-    return Buffer5.concat([
-      Parse(q.statement.string, q.parameters, q.statement.types),
-      DescribeUnnamed,
-      prepared(q)
-    ]);
-  }
-  __name(unnamed2, "unnamed");
-  function build2(q) {
-    const parameters = [], types2 = [];
-    const string = stringify(q, q.strings[0], q.args[0], parameters, types2, options);
-    !q.tagged && q.args.forEach((x) => handleValue(x, parameters, types2, options));
-    q.prepare = options.prepare && ("prepare" in q.options ? q.options.prepare : true);
-    q.string = string;
-    q.signature = q.prepare && types2 + string;
-    q.onlyDescribe && delete statements[q.signature];
-    q.parameters = q.parameters || parameters;
-    q.prepared = q.prepare && q.signature in statements;
-    q.describeFirst = q.onlyDescribe || parameters.length && !q.prepared;
-    q.statement = q.prepared ? statements[q.signature] : { string, types: types2, name: q.prepare ? statementId + statementCount++ : "" };
-    typeof options.debug === "function" && options.debug(id3, string, parameters, types2);
-  }
-  __name(build2, "build");
-  function write2(x, fn) {
-    chunk = chunk ? Buffer5.concat([chunk, x]) : Buffer5.from(x);
-    if (fn || chunk.length >= 1024)
-      return nextWrite(fn);
-    nextWriteTimer === null && (nextWriteTimer = setImmediate(nextWrite));
-    return true;
-  }
-  __name(write2, "write");
-  function nextWrite(fn) {
-    const x = socket.write(chunk, fn);
-    nextWriteTimer !== null && clearImmediate(nextWriteTimer);
-    chunk = nextWriteTimer = null;
-    return x;
-  }
-  __name(nextWrite, "nextWrite");
-  function connectTimedOut() {
-    errored(Errors.connection("CONNECT_TIMEOUT", options, socket));
-    socket.destroy();
-  }
-  __name(connectTimedOut, "connectTimedOut");
-  async function secure() {
-    write2(SSLRequest);
-    const canSSL = await new Promise((r) => socket.once("data", (x) => r(x[0] === 83)));
-    if (!canSSL && ssl === "prefer")
-      return connected();
-    socket.removeAllListeners();
-    socket = tls.connect({
-      socket,
-      servername: net.isIP(socket.host) ? void 0 : socket.host,
-      ...ssl === "require" || ssl === "allow" || ssl === "prefer" ? { rejectUnauthorized: false } : ssl === "verify-full" ? {} : typeof ssl === "object" ? ssl : {}
-    });
-    socket.on("secureConnect", connected);
-    socket.on("error", error);
-    socket.on("close", closed);
-    socket.on("drain", drain);
-  }
-  __name(secure, "secure");
-  function drain() {
-    !query2 && onopen(connection3);
-  }
-  __name(drain, "drain");
-  function data(x) {
-    if (incomings) {
-      incomings.push(x);
-      remaining -= x.length;
-      if (remaining > 0)
-        return;
-    }
-    incoming = incomings ? Buffer5.concat(incomings, length - remaining) : incoming.length === 0 ? x : Buffer5.concat([incoming, x], incoming.length + x.length);
-    while (incoming.length > 4) {
-      length = incoming.readUInt32BE(1);
-      if (length >= incoming.length) {
-        remaining = length - incoming.length;
-        incomings = [incoming];
-        break;
-      }
-      try {
-        handle(incoming.subarray(0, length + 1));
-      } catch (e) {
-        query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
-        errored(e);
-      }
-      incoming = incoming.subarray(length + 1);
-      remaining = 0;
-      incomings = null;
-    }
-  }
-  __name(data, "data");
-  async function connect() {
-    terminated = false;
-    backendParameters = {};
-    socket || (socket = await createSocket());
-    if (!socket)
-      return;
-    connectTimer.start();
-    if (options.socket)
-      return ssl ? secure() : connected();
-    socket.on("connect", ssl ? secure : connected);
-    if (options.path)
-      return socket.connect(options.path);
-    socket.ssl = ssl;
-    socket.connect(port[hostIndex], host[hostIndex]);
-    socket.host = host[hostIndex];
-    socket.port = port[hostIndex];
-    hostIndex = (hostIndex + 1) % port.length;
-  }
-  __name(connect, "connect");
-  function reconnect() {
-    setTimeout(connect, closedDate ? closedDate + delay - performance.now() : 0);
-  }
-  __name(reconnect, "reconnect");
-  function connected() {
-    try {
-      statements = {};
-      needsTypes = options.fetch_types;
-      statementId = Math.random().toString(36).slice(2);
-      statementCount = 1;
-      lifeTimer.start();
-      socket.on("data", data);
-      keep_alive && socket.setKeepAlive && socket.setKeepAlive(true, 1e3 * keep_alive);
-      const s = StartupMessage();
-      write2(s);
-    } catch (err) {
-      error(err);
-    }
-  }
-  __name(connected, "connected");
-  function error(err) {
-    if (connection3.queue === queues.connecting && options.host[retries + 1])
-      return;
-    errored(err);
-    while (sent.length)
-      queryError(sent.shift(), err);
-  }
-  __name(error, "error");
-  function errored(err) {
-    stream && (stream.destroy(err), stream = null);
-    query2 && queryError(query2, err);
-    initial && (queryError(initial, err), initial = null);
-  }
-  __name(errored, "errored");
-  function queryError(query3, err) {
-    if (query3.reserve)
-      return query3.reject(err);
-    if (!err || typeof err !== "object")
-      err = new Error(err);
-    "query" in err || "parameters" in err || Object.defineProperties(err, {
-      stack: { value: err.stack + query3.origin.replace(/.*\n/, "\n"), enumerable: options.debug },
-      query: { value: query3.string, enumerable: options.debug },
-      parameters: { value: query3.parameters, enumerable: options.debug },
-      args: { value: query3.args, enumerable: options.debug },
-      types: { value: query3.statement && query3.statement.types, enumerable: options.debug }
-    });
-    query3.reject(err);
-  }
-  __name(queryError, "queryError");
-  function end() {
-    return ending || (!connection3.reserved && onend(connection3), !connection3.reserved && !initial && !query2 && sent.length === 0 ? (terminate(), new Promise((r) => socket && socket.readyState !== "closed" ? socket.once("close", r) : r())) : ending = new Promise((r) => ended = r));
-  }
-  __name(end, "end");
-  function terminate() {
-    terminated = true;
-    if (stream || query2 || initial || sent.length)
-      error(Errors.connection("CONNECTION_DESTROYED", options));
-    clearImmediate(nextWriteTimer);
-    if (socket) {
-      socket.removeListener("data", data);
-      socket.removeListener("connect", connected);
-      socket.readyState === "open" && socket.end(bytes_default().X().end());
-    }
-    ended && (ended(), ending = ended = null);
-  }
-  __name(terminate, "terminate");
-  async function closed(hadError) {
-    incoming = Buffer5.alloc(0);
-    remaining = 0;
-    incomings = null;
-    clearImmediate(nextWriteTimer);
-    socket.removeListener("data", data);
-    socket.removeListener("connect", connected);
-    idleTimer.cancel();
-    lifeTimer.cancel();
-    connectTimer.cancel();
-    socket.removeAllListeners();
-    socket = null;
-    if (initial)
-      return reconnect();
-    !hadError && (query2 || sent.length) && error(Errors.connection("CONNECTION_CLOSED", options, socket));
-    closedDate = performance.now();
-    hadError && options.shared.retries++;
-    delay = (typeof backoff2 === "function" ? backoff2(options.shared.retries) : backoff2) * 1e3;
-    onclose(connection3, Errors.connection("CONNECTION_CLOSED", options, socket));
-  }
-  __name(closed, "closed");
-  function handle(xs, x = xs[0]) {
-    (x === 68 ? DataRow : (
-      // D
-      x === 100 ? CopyData : (
-        // d
-        x === 65 ? NotificationResponse : (
-          // A
-          x === 83 ? ParameterStatus : (
-            // S
-            x === 90 ? ReadyForQuery : (
-              // Z
-              x === 67 ? CommandComplete : (
-                // C
-                x === 50 ? BindComplete : (
-                  // 2
-                  x === 49 ? ParseComplete : (
-                    // 1
-                    x === 116 ? ParameterDescription : (
-                      // t
-                      x === 84 ? RowDescription : (
-                        // T
-                        x === 82 ? Authentication : (
-                          // R
-                          x === 110 ? NoData : (
-                            // n
-                            x === 75 ? BackendKeyData : (
-                              // K
-                              x === 69 ? ErrorResponse : (
-                                // E
-                                x === 115 ? PortalSuspended : (
-                                  // s
-                                  x === 51 ? CloseComplete : (
-                                    // 3
-                                    x === 71 ? CopyInResponse : (
-                                      // G
-                                      x === 78 ? NoticeResponse : (
-                                        // N
-                                        x === 72 ? CopyOutResponse : (
-                                          // H
-                                          x === 99 ? CopyDone : (
-                                            // c
-                                            x === 73 ? EmptyQueryResponse : (
-                                              // I
-                                              x === 86 ? FunctionCallResponse : (
-                                                // V
-                                                x === 118 ? NegotiateProtocolVersion : (
-                                                  // v
-                                                  x === 87 ? CopyBothResponse : (
-                                                    // W
-                                                    /* c8 ignore next */
-                                                    UnknownMessage
-                                                  )
-                                                )
-                                              )
-                                            )
-                                          )
-                                        )
-                                      )
-                                    )
-                                  )
-                                )
-                              )
-                            )
-                          )
-                        )
-                      )
-                    )
-                  )
-                )
-              )
-            )
-          )
-        )
-      )
-    ))(xs);
-  }
-  __name(handle, "handle");
-  function DataRow(x) {
-    let index = 7;
-    let length2;
-    let column;
-    let value;
-    const row = query2.isRaw ? new Array(query2.statement.columns.length) : {};
-    for (let i = 0; i < query2.statement.columns.length; i++) {
-      column = query2.statement.columns[i];
-      length2 = x.readInt32BE(index);
-      index += 4;
-      value = length2 === -1 ? null : query2.isRaw === true ? x.subarray(index, index += length2) : column.parser === void 0 ? x.toString("utf8", index, index += length2) : column.parser.array === true ? column.parser(x.toString("utf8", index + 1, index += length2)) : column.parser(x.toString("utf8", index, index += length2));
-      query2.isRaw ? row[i] = query2.isRaw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
-    }
-    query2.forEachFn ? query2.forEachFn(transform.row.from ? transform.row.from(row) : row, result) : result[rows2++] = transform.row.from ? transform.row.from(row) : row;
-  }
-  __name(DataRow, "DataRow");
-  function ParameterStatus(x) {
-    const [k, v] = x.toString("utf8", 5, x.length - 1).split(bytes_default.N);
-    backendParameters[k] = v;
-    if (options.parameters[k] !== v) {
-      options.parameters[k] = v;
-      onparameter && onparameter(k, v);
-    }
-  }
-  __name(ParameterStatus, "ParameterStatus");
-  function ReadyForQuery(x) {
-    query2 && query2.options.simple && query2.resolve(results || result);
-    query2 = results = null;
-    result = new Result();
-    connectTimer.cancel();
-    if (initial) {
-      if (target_session_attrs) {
-        if (!backendParameters.in_hot_standby || !backendParameters.default_transaction_read_only)
-          return fetchState();
-        else if (tryNext(target_session_attrs, backendParameters))
-          return terminate();
-      }
-      if (needsTypes) {
-        initial.reserve && (initial = null);
-        return fetchArrayTypes();
-      }
-      initial && !initial.reserve && execute(initial);
-      options.shared.retries = retries = 0;
-      initial = null;
-      return;
-    }
-    while (sent.length && (query2 = sent.shift()) && (query2.active = true, query2.cancelled))
-      Connection(options).cancel(query2.state, query2.cancelled.resolve, query2.cancelled.reject);
-    if (query2)
-      return;
-    connection3.reserved ? !connection3.reserved.release && x[5] === 73 ? ending ? terminate() : (connection3.reserved = null, onopen(connection3)) : connection3.reserved() : ending ? terminate() : onopen(connection3);
-  }
-  __name(ReadyForQuery, "ReadyForQuery");
-  function CommandComplete(x) {
-    rows2 = 0;
-    for (let i = x.length - 1; i > 0; i--) {
-      if (x[i] === 32 && x[i + 1] < 58 && result.count === null)
-        result.count = +x.toString("utf8", i + 1, x.length - 1);
-      if (x[i - 1] >= 65) {
-        result.command = x.toString("utf8", 5, i);
-        result.state = backend;
-        break;
-      }
-    }
-    final && (final(), final = null);
-    if (result.command === "BEGIN" && max !== 1 && !connection3.reserved)
-      return errored(Errors.generic("UNSAFE_TRANSACTION", "Only use sql.begin, sql.reserved or max: 1"));
-    if (query2.options.simple)
-      return BindComplete();
-    if (query2.cursorFn) {
-      result.count && query2.cursorFn(result);
-      write2(Sync);
-    }
-    query2.resolve(result);
-  }
-  __name(CommandComplete, "CommandComplete");
-  function ParseComplete() {
-    query2.parsing = false;
-  }
-  __name(ParseComplete, "ParseComplete");
-  function BindComplete() {
-    !result.statement && (result.statement = query2.statement);
-    result.columns = query2.statement.columns;
-  }
-  __name(BindComplete, "BindComplete");
-  function ParameterDescription(x) {
-    const length2 = x.readUInt16BE(5);
-    for (let i = 0; i < length2; ++i)
-      !query2.statement.types[i] && (query2.statement.types[i] = x.readUInt32BE(7 + i * 4));
-    query2.prepare && (statements[query2.signature] = query2.statement);
-    query2.describeFirst && !query2.onlyDescribe && (write2(prepared(query2)), query2.describeFirst = false);
-  }
-  __name(ParameterDescription, "ParameterDescription");
-  function RowDescription(x) {
-    if (result.command) {
-      results = results || [result];
-      results.push(result = new Result());
-      result.count = null;
-      query2.statement.columns = null;
-    }
-    const length2 = x.readUInt16BE(5);
-    let index = 7;
-    let start2;
-    query2.statement.columns = Array(length2);
-    for (let i = 0; i < length2; ++i) {
-      start2 = index;
-      while (x[index++] !== 0) ;
-      const table2 = x.readUInt32BE(index);
-      const number = x.readUInt16BE(index + 4);
-      const type = x.readUInt32BE(index + 6);
-      query2.statement.columns[i] = {
-        name: transform.column.from ? transform.column.from(x.toString("utf8", start2, index - 1)) : x.toString("utf8", start2, index - 1),
-        parser: parsers2[type],
-        table: table2,
-        number,
-        type
+  const crumbs = event2.breadcrumbs;
+  const list3 = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
+  if (Array.isArray(list3))
+    out.breadcrumbs = list3.filter(isObject3).filter((b2) => b2.category === "navigation").slice(-20).map((b2) => {
+      const data = isObject3(b2.data) ? b2.data : {};
+      return {
+        category: "navigation",
+        timestamp: num(b2.timestamp),
+        data: { from: pathOnly(data.from), to: pathOnly(data.to) }
       };
-      index += 18;
-    }
-    result.statement = query2.statement;
-    if (query2.onlyDescribe)
-      return query2.resolve(query2.statement), write2(Sync);
-  }
-  __name(RowDescription, "RowDescription");
-  async function Authentication(x, type = x.readUInt32BE(5)) {
-    (type === 3 ? AuthenticationCleartextPassword : type === 5 ? AuthenticationMD5Password : type === 10 ? SASL : type === 11 ? SASLContinue : type === 12 ? SASLFinal : type !== 0 ? UnknownAuth : noop)(x, type);
-  }
-  __name(Authentication, "Authentication");
-  async function AuthenticationCleartextPassword() {
-    const payload = await Pass();
-    write2(
-      bytes_default().p().str(payload).z(1).end()
-    );
-  }
-  __name(AuthenticationCleartextPassword, "AuthenticationCleartextPassword");
-  async function AuthenticationMD5Password(x) {
-    const payload = "md5" + await md5(
-      Buffer5.concat([
-        Buffer5.from(await md5(await Pass() + user)),
-        x.subarray(9)
-      ])
-    );
-    write2(
-      bytes_default().p().str(payload).z(1).end()
-    );
-  }
-  __name(AuthenticationMD5Password, "AuthenticationMD5Password");
-  async function SASL() {
-    nonce = (await crypto2.randomBytes(18)).toString("base64");
-    bytes_default().p().str("SCRAM-SHA-256" + bytes_default.N);
-    const i = bytes_default.i;
-    write2(bytes_default.inc(4).str("n,,n=*,r=" + nonce).i32(bytes_default.i - i - 4, i).end());
-  }
-  __name(SASL, "SASL");
-  async function SASLContinue(x) {
-    const res = x.toString("utf8", 9).split(",").reduce((acc, x2) => (acc[x2[0]] = x2.slice(2), acc), {});
-    const saltedPassword = await crypto2.pbkdf2Sync(
-      await Pass(),
-      Buffer5.from(res.s, "base64"),
-      parseInt(res.i),
-      32,
-      "sha256"
-    );
-    const clientKey = await hmac3(saltedPassword, "Client Key");
-    const auth = "n=*,r=" + nonce + ",r=" + res.r + ",s=" + res.s + ",i=" + res.i + ",c=biws,r=" + res.r;
-    serverSignature = (await hmac3(await hmac3(saltedPassword, "Server Key"), auth)).toString("base64");
-    const payload = "c=biws,r=" + res.r + ",p=" + xor(
-      clientKey,
-      Buffer5.from(await hmac3(await sha256(clientKey), auth))
-    ).toString("base64");
-    write2(
-      bytes_default().p().str(payload).end()
-    );
-  }
-  __name(SASLContinue, "SASLContinue");
-  function SASLFinal(x) {
-    if (x.toString("utf8", 9).split(bytes_default.N, 1)[0].slice(2) === serverSignature)
-      return;
-    errored(Errors.generic("SASL_SIGNATURE_MISMATCH", "The server did not return the correct signature"));
-    socket.destroy();
-  }
-  __name(SASLFinal, "SASLFinal");
-  function Pass() {
-    return Promise.resolve(
-      typeof options.pass === "function" ? options.pass() : options.pass
-    );
-  }
-  __name(Pass, "Pass");
-  function NoData() {
-    result.statement = query2.statement;
-    result.statement.columns = [];
-    if (query2.onlyDescribe)
-      return query2.resolve(query2.statement), write2(Sync);
-  }
-  __name(NoData, "NoData");
-  function BackendKeyData(x) {
-    backend.pid = x.readUInt32BE(5);
-    backend.secret = x.readUInt32BE(9);
-  }
-  __name(BackendKeyData, "BackendKeyData");
-  async function fetchArrayTypes() {
-    needsTypes = false;
-    const types2 = await new Query([`
-      select b.oid, b.typarray
-      from pg_catalog.pg_type a
-      left join pg_catalog.pg_type b on b.oid = a.typelem
-      where a.typcategory = 'A'
-      group by b.oid, b.typarray
-      order by b.oid
-    `], [], execute);
-    types2.forEach(({ oid, typarray }) => addArrayType(oid, typarray));
-  }
-  __name(fetchArrayTypes, "fetchArrayTypes");
-  function addArrayType(oid, typarray) {
-    if (!!options.parsers[typarray] && !!options.serializers[typarray]) return;
-    const parser = options.parsers[oid];
-    options.shared.typeArrayMap[oid] = typarray;
-    options.parsers[typarray] = (xs) => arrayParser(xs, parser, typarray);
-    options.parsers[typarray].array = true;
-    options.serializers[typarray] = (xs) => arraySerializer(xs, options.serializers[oid], options, typarray);
-  }
-  __name(addArrayType, "addArrayType");
-  function tryNext(x, xs) {
-    return x === "read-write" && xs.default_transaction_read_only === "on" || x === "read-only" && xs.default_transaction_read_only === "off" || x === "primary" && xs.in_hot_standby === "on" || x === "standby" && xs.in_hot_standby === "off" || x === "prefer-standby" && xs.in_hot_standby === "off" && options.host[retries];
-  }
-  __name(tryNext, "tryNext");
-  function fetchState() {
-    const query3 = new Query([`
-      show transaction_read_only;
-      select pg_catalog.pg_is_in_recovery()
-    `], [], execute, null, { simple: true });
-    query3.resolve = ([[a], [b2]]) => {
-      backendParameters.default_transaction_read_only = a.transaction_read_only;
-      backendParameters.in_hot_standby = b2.pg_is_in_recovery ? "on" : "off";
-    };
-    query3.execute();
-  }
-  __name(fetchState, "fetchState");
-  function ErrorResponse(x) {
-    query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
-    const error2 = Errors.postgres(parseError(x));
-    query2 && query2.retried ? errored(query2.retried) : query2 && query2.prepared && retryRoutines.has(error2.routine) ? retry(query2, error2) : errored(error2);
-  }
-  __name(ErrorResponse, "ErrorResponse");
-  function retry(q, error2) {
-    delete statements[q.signature];
-    q.retried = error2;
-    execute(q);
-  }
-  __name(retry, "retry");
-  function NotificationResponse(x) {
-    if (!onnotify)
-      return;
-    let index = 9;
-    while (x[index++] !== 0) ;
-    onnotify(
-      x.toString("utf8", 9, index - 1),
-      x.toString("utf8", index, x.length - 1)
-    );
-  }
-  __name(NotificationResponse, "NotificationResponse");
-  async function PortalSuspended() {
-    try {
-      const x = await Promise.resolve(query2.cursorFn(result));
-      rows2 = 0;
-      x === CLOSE ? write2(Close(query2.portal)) : (result = new Result(), write2(Execute("", query2.cursorRows)));
-    } catch (err) {
-      write2(Sync);
-      query2.reject(err);
-    }
-  }
-  __name(PortalSuspended, "PortalSuspended");
-  function CloseComplete() {
-    result.count && query2.cursorFn(result);
-    query2.resolve(result);
-  }
-  __name(CloseComplete, "CloseComplete");
-  function CopyInResponse() {
-    stream = new Stream.Writable({
-      autoDestroy: true,
-      write(chunk2, encoding, callback) {
-        socket.write(bytes_default().d().raw(chunk2).end(), callback);
-      },
-      destroy(error2, callback) {
-        callback(error2);
-        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
-        stream = null;
-      },
-      final(callback) {
-        socket.write(bytes_default().c().end());
-        final = callback;
-      }
     });
-    query2.resolve(stream);
-  }
-  __name(CopyInResponse, "CopyInResponse");
-  function CopyOutResponse() {
-    stream = new Stream.Readable({
-      read() {
-        socket.resume();
-      }
-    });
-    query2.resolve(stream);
-  }
-  __name(CopyOutResponse, "CopyOutResponse");
-  function CopyBothResponse() {
-    stream = new Stream.Duplex({
-      autoDestroy: true,
-      read() {
-        socket.resume();
-      },
-      /* c8 ignore next 11 */
-      write(chunk2, encoding, callback) {
-        socket.write(bytes_default().d().raw(chunk2).end(), callback);
-      },
-      destroy(error2, callback) {
-        callback(error2);
-        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
-        stream = null;
-      },
-      final(callback) {
-        socket.write(bytes_default().c().end());
-        final = callback;
-      }
-    });
-    query2.resolve(stream);
-  }
-  __name(CopyBothResponse, "CopyBothResponse");
-  function CopyData(x) {
-    stream && (stream.push(x.subarray(5)) || socket.pause());
-  }
-  __name(CopyData, "CopyData");
-  function CopyDone() {
-    stream && stream.push(null);
-    stream = null;
-  }
-  __name(CopyDone, "CopyDone");
-  function NoticeResponse(x) {
-    onnotice ? onnotice(parseError(x)) : console.log(parseError(x));
-  }
-  __name(NoticeResponse, "NoticeResponse");
-  function EmptyQueryResponse() {
-  }
-  __name(EmptyQueryResponse, "EmptyQueryResponse");
-  function FunctionCallResponse() {
-    errored(Errors.notSupported("FunctionCallResponse"));
-  }
-  __name(FunctionCallResponse, "FunctionCallResponse");
-  function NegotiateProtocolVersion() {
-    errored(Errors.notSupported("NegotiateProtocolVersion"));
-  }
-  __name(NegotiateProtocolVersion, "NegotiateProtocolVersion");
-  function UnknownMessage(x) {
-    console.error("Postgres.js : Unknown Message:", x[0]);
-  }
-  __name(UnknownMessage, "UnknownMessage");
-  function UnknownAuth(x, type) {
-    console.error("Postgres.js : Unknown Auth:", type);
-  }
-  __name(UnknownAuth, "UnknownAuth");
-  function Bind(parameters, types2, statement2 = "", portal = "") {
-    let prev, type;
-    bytes_default().B().str(portal + bytes_default.N).str(statement2 + bytes_default.N).i16(0).i16(parameters.length);
-    parameters.forEach((x, i) => {
-      if (x === null)
-        return bytes_default.i32(4294967295);
-      type = types2[i];
-      parameters[i] = x = type in options.serializers ? options.serializers[type](x) : "" + x;
-      prev = bytes_default.i;
-      bytes_default.inc(4).str(x).i32(bytes_default.i - prev - 4, prev);
-    });
-    bytes_default.i16(0);
-    return bytes_default.end();
-  }
-  __name(Bind, "Bind");
-  function Parse(str, parameters, types2, name = "") {
-    bytes_default().P().str(name + bytes_default.N).str(str + bytes_default.N).i16(parameters.length);
-    parameters.forEach((x, i) => bytes_default.i32(types2[i] || 0));
-    return bytes_default.end();
-  }
-  __name(Parse, "Parse");
-  function Describe(x, name = "") {
-    return bytes_default().D().str(x).str(name + bytes_default.N).end();
-  }
-  __name(Describe, "Describe");
-  function Execute(portal = "", rows3 = 0) {
-    return Buffer5.concat([
-      bytes_default().E().str(portal + bytes_default.N).i32(rows3).end(),
-      Flush
-    ]);
-  }
-  __name(Execute, "Execute");
-  function Close(portal = "") {
-    return Buffer5.concat([
-      bytes_default().C().str("P").str(portal + bytes_default.N).end(),
-      bytes_default().S().end()
-    ]);
-  }
-  __name(Close, "Close");
-  function StartupMessage() {
-    return cancelMessage || bytes_default().inc(4).i16(3).z(2).str(
-      Object.entries(Object.assign(
-        {
-          user,
-          database,
-          client_encoding: "UTF8"
-        },
-        options.connection
-      )).filter(([, v]) => v).map(([k, v]) => k + bytes_default.N + v).join(bytes_default.N)
-    ).z(2).end(0);
-  }
-  __name(StartupMessage, "StartupMessage");
+  return out;
 }
-__name(Connection, "Connection");
-function parseError(x) {
-  const error = {};
-  let start2 = 5;
-  for (let i = 5; i < x.length - 1; i++) {
-    if (x[i] === 0) {
-      error[errorFields[x[start2]]] = x.toString("utf8", start2 + 1, i);
-      start2 = i + 1;
-    }
-  }
-  return error;
-}
-__name(parseError, "parseError");
-function md5(x) {
-  return crypto2.createHash("md5").update(x).digest("hex");
-}
-__name(md5, "md5");
-function hmac3(key2, x) {
-  return crypto2.createHmac("sha256", key2).update(x).digest();
-}
-__name(hmac3, "hmac");
-function sha256(x) {
-  return crypto2.createHash("sha256").update(x).digest();
-}
-__name(sha256, "sha256");
-function xor(a, b2) {
-  const length = Math.max(a.length, b2.length);
-  const buffer2 = Buffer5.allocUnsafe(length);
-  for (let i = 0; i < length; i++)
-    buffer2[i] = a[i] ^ b2[i];
-  return buffer2;
-}
-__name(xor, "xor");
-function timer(fn, seconds) {
-  seconds = typeof seconds === "function" ? seconds() : seconds;
-  if (!seconds)
-    return { cancel: noop, start: noop };
-  let timer2;
-  return {
-    cancel() {
-      timer2 && (clearTimeout(timer2), timer2 = null);
-    },
-    start() {
-      timer2 && clearTimeout(timer2);
-      timer2 = setTimeout(done2, seconds * 1e3, arguments);
-    }
-  };
-  function done2(args) {
-    fn.apply(null, args);
-    timer2 = null;
-  }
-  __name(done2, "done");
-}
-__name(timer, "timer");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/subscribe.js
-import { Buffer as Buffer6 } from "node:buffer";
-var noop2 = /* @__PURE__ */ __name(() => {
-}, "noop");
-function Subscribe(postgres2, options) {
-  const subscribers = /* @__PURE__ */ new Map(), slot = "postgresjs_" + Math.random().toString(36).slice(2), state = {};
-  let connection3, stream, ended = false;
-  const sql = subscribe.sql = postgres2({
-    ...options,
-    transform: { column: {}, value: {}, row: {} },
-    max: 1,
-    fetch_types: false,
-    idle_timeout: null,
-    max_lifetime: null,
-    connection: {
-      ...options.connection,
-      replication: "database"
-    },
-    onclose: /* @__PURE__ */ __name(async function() {
-      if (ended)
-        return;
-      stream = null;
-      state.pid = state.secret = void 0;
-      connected(await init(sql, slot, options.publications));
-      subscribers.forEach((event2) => event2.forEach(({ onsubscribe }) => onsubscribe()));
-    }, "onclose"),
-    no_subscribe: true
-  });
-  const end = sql.end, close = sql.close;
-  sql.end = async () => {
-    ended = true;
-    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
-    return end();
-  };
-  sql.close = async () => {
-    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
-    return close();
-  };
-  return subscribe;
-  async function subscribe(event2, fn, onsubscribe = noop2, onerror = noop2) {
-    event2 = parseEvent(event2);
-    if (!connection3)
-      connection3 = init(sql, slot, options.publications);
-    const subscriber = { fn, onsubscribe };
-    const fns = subscribers.has(event2) ? subscribers.get(event2).add(subscriber) : subscribers.set(event2, /* @__PURE__ */ new Set([subscriber])).get(event2);
-    const unsubscribe = /* @__PURE__ */ __name(() => {
-      fns.delete(subscriber);
-      fns.size === 0 && subscribers.delete(event2);
-    }, "unsubscribe");
-    return connection3.then((x) => {
-      connected(x);
-      onsubscribe();
-      stream && stream.on("error", onerror);
-      return { unsubscribe, state, sql };
-    });
-  }
-  __name(subscribe, "subscribe");
-  function connected(x) {
-    stream = x.stream;
-    state.pid = x.state.pid;
-    state.secret = x.state.secret;
-  }
-  __name(connected, "connected");
-  async function init(sql2, slot2, publications) {
-    if (!publications)
-      throw new Error("Missing publication names");
-    const xs = await sql2.unsafe(
-      `CREATE_REPLICATION_SLOT ${slot2} TEMPORARY LOGICAL pgoutput NOEXPORT_SNAPSHOT`
-    );
-    const [x] = xs;
-    const stream2 = await sql2.unsafe(
-      `START_REPLICATION SLOT ${slot2} LOGICAL ${x.consistent_point} (proto_version '1', publication_names '${publications}')`
-    ).writable();
-    const state2 = {
-      lsn: Buffer6.concat(x.consistent_point.split("/").map((x2) => Buffer6.from(("00000000" + x2).slice(-8), "hex")))
-    };
-    stream2.on("data", data);
-    stream2.on("error", error);
-    stream2.on("close", sql2.close);
-    return { stream: stream2, state: xs.state };
-    function error(e) {
-      console.error("Unexpected error during logical streaming - reconnecting", e);
-    }
-    __name(error, "error");
-    function data(x2) {
-      if (x2[0] === 119) {
-        parse(x2.subarray(25), state2, sql2.options.parsers, handle, options.transform);
-      } else if (x2[0] === 107 && x2[17]) {
-        state2.lsn = x2.subarray(1, 9);
-        pong();
-      }
-    }
-    __name(data, "data");
-    function handle(a, b2) {
-      const path2 = b2.relation.schema + "." + b2.relation.table;
-      call("*", a, b2);
-      call("*:" + path2, a, b2);
-      b2.relation.keys.length && call("*:" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
-      call(b2.command, a, b2);
-      call(b2.command + ":" + path2, a, b2);
-      b2.relation.keys.length && call(b2.command + ":" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
-    }
-    __name(handle, "handle");
-    function pong() {
-      const x2 = Buffer6.alloc(34);
-      x2[0] = "r".charCodeAt(0);
-      x2.fill(state2.lsn, 1);
-      x2.writeBigInt64BE(BigInt(Date.now() - Date.UTC(2e3, 0, 1)) * BigInt(1e3), 25);
-      stream2.write(x2);
-    }
-    __name(pong, "pong");
-  }
-  __name(init, "init");
-  function call(x, a, b2) {
-    subscribers.has(x) && subscribers.get(x).forEach(({ fn }) => fn(a, b2, x));
-  }
-  __name(call, "call");
-}
-__name(Subscribe, "Subscribe");
-function Time(x) {
-  return new Date(Date.UTC(2e3, 0, 1) + Number(x / BigInt(1e3)));
-}
-__name(Time, "Time");
-function parse(x, state, parsers2, handle, transform) {
-  const char = /* @__PURE__ */ __name((acc, [k, v]) => (acc[k.charCodeAt(0)] = v, acc), "char");
-  Object.entries({
-    R: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const r = state[x2.readUInt32BE(i)] = {
-        schema: x2.toString("utf8", i += 4, i = x2.indexOf(0, i)) || "pg_catalog",
-        table: x2.toString("utf8", i + 1, i = x2.indexOf(0, i + 1)),
-        columns: Array(x2.readUInt16BE(i += 2)),
-        keys: []
-      };
-      i += 2;
-      let columnIndex = 0, column;
-      while (i < x2.length) {
-        column = r.columns[columnIndex++] = {
-          key: x2[i++],
-          name: transform.column.from ? transform.column.from(x2.toString("utf8", i, i = x2.indexOf(0, i))) : x2.toString("utf8", i, i = x2.indexOf(0, i)),
-          type: x2.readUInt32BE(i += 1),
-          parser: parsers2[x2.readUInt32BE(i)],
-          atttypmod: x2.readUInt32BE(i += 4)
-        };
-        column.key && r.keys.push(column);
-        i += 4;
-      }
-    }, "R"),
-    Y: /* @__PURE__ */ __name(() => {
-    }, "Y"),
-    // Type
-    O: /* @__PURE__ */ __name(() => {
-    }, "O"),
-    // Origin
-    B: /* @__PURE__ */ __name((x2) => {
-      state.date = Time(x2.readBigInt64BE(9));
-      state.lsn = x2.subarray(1, 9);
-    }, "B"),
-    I: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const relation = state[x2.readUInt32BE(i)];
-      const { row } = tuples(x2, relation.columns, i += 7, transform);
-      handle(row, {
-        command: "insert",
-        relation
-      });
-    }, "I"),
-    D: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const relation = state[x2.readUInt32BE(i)];
-      i += 4;
-      const key2 = x2[i] === 75;
-      handle(
-        key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
-        {
-          command: "delete",
-          relation,
-          key: key2
-        }
-      );
-    }, "D"),
-    U: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const relation = state[x2.readUInt32BE(i)];
-      i += 4;
-      const key2 = x2[i] === 75;
-      const xs = key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
-      xs && (i = xs.i);
-      const { row } = tuples(x2, relation.columns, i + 3, transform);
-      handle(row, {
-        command: "update",
-        relation,
-        key: key2,
-        old: xs && xs.row
-      });
-    }, "U"),
-    T: /* @__PURE__ */ __name(() => {
-    }, "T"),
-    // Truncate,
-    C: /* @__PURE__ */ __name(() => {
-    }, "C")
-    // Commit
-  }).reduce(char, {})[x[0]](x);
-}
-__name(parse, "parse");
-function tuples(x, columns, xi, transform) {
-  let type, column, value;
-  const row = transform.raw ? new Array(columns.length) : {};
-  for (let i = 0; i < columns.length; i++) {
-    type = x[xi++];
-    column = columns[i];
-    value = type === 110 ? null : type === 117 ? void 0 : column.parser === void 0 ? x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)) : column.parser.array === true ? column.parser(x.toString("utf8", xi + 5, xi += 4 + x.readUInt32BE(xi))) : column.parser(x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)));
-    transform.raw ? row[i] = transform.raw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
-  }
-  return { i: xi, row: transform.row.from ? transform.row.from(row) : row };
-}
-__name(tuples, "tuples");
-function parseEvent(x) {
-  const xs = x.match(/^(\*|insert|update|delete)?:?([^.]+?\.?[^=]+)?=?(.+)?/i) || [];
-  if (!xs)
-    throw new Error("Malformed subscribe pattern: " + x);
-  const [, command, path2, key2] = xs;
-  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key2 ? "=" + key2 : "");
-}
-__name(parseEvent, "parseEvent");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/large.js
-import Stream2 from "node:stream";
-function largeObject(sql, oid, mode = 131072 | 262144) {
-  return new Promise(async (resolve2, reject3) => {
-    await sql.begin(async (sql2) => {
-      let finish;
-      !oid && ([{ oid }] = await sql2`select lo_creat(-1) as oid`);
-      const [{ fd }] = await sql2`select lo_open(${oid}, ${mode}) as fd`;
-      const lo = {
-        writable,
-        readable,
-        close: /* @__PURE__ */ __name(() => sql2`select lo_close(${fd})`.then(finish), "close"),
-        tell: /* @__PURE__ */ __name(() => sql2`select lo_tell64(${fd})`, "tell"),
-        read: /* @__PURE__ */ __name((x) => sql2`select loread(${fd}, ${x}) as data`, "read"),
-        write: /* @__PURE__ */ __name((x) => sql2`select lowrite(${fd}, ${x})`, "write"),
-        truncate: /* @__PURE__ */ __name((x) => sql2`select lo_truncate64(${fd}, ${x})`, "truncate"),
-        seek: /* @__PURE__ */ __name((x, whence = 0) => sql2`select lo_lseek64(${fd}, ${x}, ${whence})`, "seek"),
-        size: /* @__PURE__ */ __name(() => sql2`
-          select
-            lo_lseek64(${fd}, location, 0) as position,
-            seek.size
-          from (
-            select
-              lo_lseek64($1, 0, 2) as size,
-              tell.location
-            from (select lo_tell64($1) as location) tell
-          ) seek
-        `, "size")
-      };
-      resolve2(lo);
-      return new Promise(async (r) => finish = r);
-      async function readable({
-        highWaterMark = 2048 * 8,
-        start: start2 = 0,
-        end = Infinity
-      } = {}) {
-        let max = end - start2;
-        start2 && await lo.seek(start2);
-        return new Stream2.Readable({
-          highWaterMark,
-          async read(size2) {
-            const l = size2 > max ? size2 - max : size2;
-            max -= size2;
-            const [{ data }] = await lo.read(l);
-            this.push(data);
-            if (data.length < size2)
-              this.push(null);
-          }
-        });
-      }
-      __name(readable, "readable");
-      async function writable({
-        highWaterMark = 2048 * 8,
-        start: start2 = 0
-      } = {}) {
-        start2 && await lo.seek(start2);
-        return new Stream2.Writable({
-          highWaterMark,
-          write(chunk, encoding, callback) {
-            lo.write(chunk).then(() => callback(), callback);
-          }
-        });
-      }
-      __name(writable, "writable");
-    }).catch(reject3);
-  });
-}
-__name(largeObject, "largeObject");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/index.js
-Object.assign(Postgres, {
-  PostgresError,
-  toPascal,
-  pascal,
-  toCamel,
-  camel,
-  toKebab,
-  kebab,
-  fromPascal,
-  fromCamel,
-  fromKebab,
-  BigInt: {
-    to: 20,
-    from: [20],
-    parse: /* @__PURE__ */ __name((x) => BigInt(x), "parse"),
-    // eslint-disable-line
-    serialize: /* @__PURE__ */ __name((x) => x.toString(), "serialize")
-  }
-});
-var src_default = Postgres;
-function Postgres(a, b2) {
-  const options = parseOptions(a, b2), subscribe = options.no_subscribe || Subscribe(Postgres, { ...options });
-  let ending = false;
-  const queries = queue_default(), connecting = queue_default(), reserved = queue_default(), closed = queue_default(), ended = queue_default(), open3 = queue_default(), busy = queue_default(), full = queue_default(), queues = { connecting, reserved, closed, ended, open: open3, busy, full };
-  const connections = [...Array(options.max)].map(() => connection_default(options, queues, { onopen, onend, onclose }));
-  const sql = Sql(handler);
-  Object.assign(sql, {
-    get parameters() {
-      return options.parameters;
-    },
-    largeObject: largeObject.bind(null, sql),
-    subscribe,
-    CLOSE,
-    END: CLOSE,
-    PostgresError,
-    options,
-    reserve,
-    listen,
-    begin,
-    close,
-    end
-  });
-  return sql;
-  function Sql(handler2) {
-    handler2.debug = options.debug;
-    Object.entries(options.types).reduce((acc, [name, type]) => {
-      acc[name] = (x) => new Parameter(x, type.to);
-      return acc;
-    }, typed);
-    Object.assign(sql2, {
-      types: typed,
-      typed,
-      unsafe,
-      notify,
-      array,
-      json: json3,
-      file
-    });
-    return sql2;
-    function typed(value, type) {
-      return new Parameter(value, type);
-    }
-    __name(typed, "typed");
-    function sql2(strings, ...args) {
-      const query2 = strings && Array.isArray(strings.raw) ? new Query(strings, args, handler2, cancel) : typeof strings === "string" && !args.length ? new Identifier(options.transform.column.to ? options.transform.column.to(strings) : strings) : new Builder(strings, args);
-      return query2;
-    }
-    __name(sql2, "sql");
-    function unsafe(string, args = [], options2 = {}) {
-      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
-      const query2 = new Query([string], args, handler2, cancel, {
-        prepare: false,
-        ...options2,
-        simple: "simple" in options2 ? options2.simple : args.length === 0
-      });
-      return query2;
-    }
-    __name(unsafe, "unsafe");
-    function file(path2, args = [], options2 = {}) {
-      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
-      const query2 = new Query([], args, (query3) => {
-        fs.readFile(path2, "utf8", (err, string) => {
-          if (err)
-            return query3.reject(err);
-          query3.strings = [string];
-          handler2(query3);
-        });
-      }, cancel, {
-        ...options2,
-        simple: "simple" in options2 ? options2.simple : args.length === 0
-      });
-      return query2;
-    }
-    __name(file, "file");
-  }
-  __name(Sql, "Sql");
-  async function listen(name, fn, onlisten) {
-    const listener = { fn, onlisten };
-    const sql2 = listen.sql || (listen.sql = Postgres({
-      ...options,
-      max: 1,
-      idle_timeout: null,
-      max_lifetime: null,
-      fetch_types: false,
-      onclose() {
-        Object.entries(listen.channels).forEach(([name2, { listeners }]) => {
-          delete listen.channels[name2];
-          Promise.all(listeners.map((l) => listen(name2, l.fn, l.onlisten).catch(() => {
-          })));
-        });
-      },
-      onnotify(c, x) {
-        c in listen.channels && listen.channels[c].listeners.forEach((l) => l.fn(x));
-      }
-    }));
-    const channels2 = listen.channels || (listen.channels = {}), exists = name in channels2;
-    if (exists) {
-      channels2[name].listeners.push(listener);
-      const result2 = await channels2[name].result;
-      listener.onlisten && listener.onlisten();
-      return { state: result2.state, unlisten };
-    }
-    channels2[name] = { result: sql2`listen ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`, listeners: [listener] };
-    const result = await channels2[name].result;
-    listener.onlisten && listener.onlisten();
-    return { state: result.state, unlisten };
-    async function unlisten() {
-      if (name in channels2 === false)
-        return;
-      channels2[name].listeners = channels2[name].listeners.filter((x) => x !== listener);
-      if (channels2[name].listeners.length)
-        return;
-      delete channels2[name];
-      return sql2`unlisten ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`;
-    }
-    __name(unlisten, "unlisten");
-  }
-  __name(listen, "listen");
-  async function notify(channel, payload) {
-    return await sql`select pg_notify(${channel}, ${"" + payload})`;
-  }
-  __name(notify, "notify");
-  async function reserve() {
-    const queue = queue_default();
-    const c = open3.length ? open3.shift() : await new Promise((resolve2, reject3) => {
-      const query2 = { reserve: resolve2, reject: reject3 };
-      queries.push(query2);
-      closed.length && connect(closed.shift(), query2);
-    });
-    move(c, reserved);
-    c.reserved = () => queue.length ? c.execute(queue.shift()) : move(c, reserved);
-    c.reserved.release = true;
-    const sql2 = Sql(handler2);
-    sql2.release = () => {
-      c.reserved = null;
-      onopen(c);
-    };
-    return sql2;
-    function handler2(q) {
-      c.queue === full ? queue.push(q) : c.execute(q) || move(c, full);
-    }
-    __name(handler2, "handler");
-  }
-  __name(reserve, "reserve");
-  async function begin(options2, fn) {
-    !fn && (fn = options2, options2 = "");
-    const queries2 = queue_default();
-    let savepoints = 0, connection3, prepare = null;
-    try {
-      await sql.unsafe("begin " + options2.replace(/[^a-z ]/ig, ""), [], { onexecute }).execute();
-      return await Promise.race([
-        scope4(connection3, fn),
-        new Promise((_, reject3) => connection3.onclose = reject3)
-      ]);
-    } catch (error) {
-      throw error;
-    }
-    async function scope4(c, fn2, name) {
-      const sql2 = Sql(handler2);
-      sql2.savepoint = savepoint;
-      sql2.prepare = (x) => prepare = x.replace(/[^a-z0-9$-_. ]/gi);
-      let uncaughtError, result;
-      name && await sql2`savepoint ${sql2(name)}`;
-      try {
-        result = await new Promise((resolve2, reject3) => {
-          const x = fn2(sql2);
-          Promise.resolve(Array.isArray(x) ? Promise.all(x) : x).then(resolve2, reject3);
-        });
-        if (uncaughtError)
-          throw uncaughtError;
-      } catch (e) {
-        await (name ? sql2`rollback to ${sql2(name)}` : sql2`rollback`);
-        throw e instanceof PostgresError && e.code === "25P02" && uncaughtError || e;
-      }
-      if (!name) {
-        prepare ? await sql2`prepare transaction '${sql2.unsafe(prepare)}'` : await sql2`commit`;
-      }
-      return result;
-      function savepoint(name2, fn3) {
-        if (name2 && Array.isArray(name2.raw))
-          return savepoint((sql3) => sql3.apply(sql3, arguments));
-        arguments.length === 1 && (fn3 = name2, name2 = null);
-        return scope4(c, fn3, "s" + savepoints++ + (name2 ? "_" + name2 : ""));
-      }
-      __name(savepoint, "savepoint");
-      function handler2(q) {
-        q.catch((e) => uncaughtError || (uncaughtError = e));
-        c.queue === full ? queries2.push(q) : c.execute(q) || move(c, full);
-      }
-      __name(handler2, "handler");
-    }
-    __name(scope4, "scope");
-    function onexecute(c) {
-      connection3 = c;
-      move(c, reserved);
-      c.reserved = () => queries2.length ? c.execute(queries2.shift()) : move(c, reserved);
-    }
-    __name(onexecute, "onexecute");
-  }
-  __name(begin, "begin");
-  function move(c, queue) {
-    c.queue.remove(c);
-    queue.push(c);
-    c.queue = queue;
-    queue === open3 ? c.idleTimer.start() : c.idleTimer.cancel();
-    return c;
-  }
-  __name(move, "move");
-  function json3(x) {
-    return new Parameter(x, 3802);
-  }
-  __name(json3, "json");
-  function array(x, type) {
-    if (!Array.isArray(x))
-      return array(Array.from(arguments));
-    return new Parameter(x, type || (x.length ? inferType(x) || 25 : 0), options.shared.typeArrayMap);
-  }
-  __name(array, "array");
-  function handler(query2) {
-    if (ending)
-      return query2.reject(Errors.connection("CONNECTION_ENDED", options, options));
-    if (open3.length)
-      return go(open3.shift(), query2);
-    if (closed.length)
-      return connect(closed.shift(), query2);
-    busy.length ? go(busy.shift(), query2) : queries.push(query2);
-  }
-  __name(handler, "handler");
-  function go(c, query2) {
-    return c.execute(query2) ? move(c, busy) : move(c, full);
-  }
-  __name(go, "go");
-  function cancel(query2) {
-    return new Promise((resolve2, reject3) => {
-      query2.state ? query2.active ? connection_default(options).cancel(query2.state, resolve2, reject3) : query2.cancelled = { resolve: resolve2, reject: reject3 } : (queries.remove(query2), query2.cancelled = true, query2.reject(Errors.generic("57014", "canceling statement due to user request")), resolve2());
-    });
-  }
-  __name(cancel, "cancel");
-  async function end({ timeout = null } = {}) {
-    if (ending)
-      return ending;
-    await 1;
-    let timer2;
-    return ending = Promise.race([
-      new Promise((r) => timeout !== null && (timer2 = setTimeout(destroy, timeout * 1e3, r))),
-      Promise.all(connections.map((c) => c.end()).concat(
-        listen.sql ? listen.sql.end({ timeout: 0 }) : [],
-        subscribe.sql ? subscribe.sql.end({ timeout: 0 }) : []
-      ))
-    ]).then(() => clearTimeout(timer2));
-  }
-  __name(end, "end");
-  async function close() {
-    await Promise.all(connections.map((c) => c.end()));
-  }
-  __name(close, "close");
-  async function destroy(resolve2) {
-    await Promise.all(connections.map((c) => c.terminate()));
-    while (queries.length)
-      queries.shift().reject(Errors.connection("CONNECTION_DESTROYED", options));
-    resolve2();
-  }
-  __name(destroy, "destroy");
-  function connect(c, query2) {
-    move(c, connecting);
-    c.connect(query2);
-    return c;
-  }
-  __name(connect, "connect");
-  function onend(c) {
-    move(c, ended);
-  }
-  __name(onend, "onend");
-  function onopen(c) {
-    if (queries.length === 0)
-      return move(c, open3);
-    let max = Math.ceil(queries.length / (connecting.length + 1)), ready2 = true;
-    while (ready2 && queries.length && max-- > 0) {
-      const query2 = queries.shift();
-      if (query2.reserve)
-        return query2.reserve(c);
-      ready2 = c.execute(query2);
-    }
-    ready2 ? move(c, busy) : move(c, full);
-  }
-  __name(onopen, "onopen");
-  function onclose(c, e) {
-    move(c, closed);
-    c.reserved = null;
-    c.onclose && (c.onclose(e), c.onclose = null);
-    options.onclose && options.onclose(c.id);
-    queries.length && connect(c, queries.shift());
-  }
-  __name(onclose, "onclose");
-}
-__name(Postgres, "Postgres");
-function parseOptions(a, b2) {
-  if (a && a.shared)
-    return a;
-  const env = process.env, o = (!a || typeof a === "string" ? b2 : a) || {}, { url, multihost } = parseUrl(a), query2 = [...url.searchParams].reduce((a2, [b3, c]) => (a2[b3] = c, a2), {}), host = o.hostname || o.host || multihost || url.hostname || env.PGHOST || "localhost", port = o.port || url.port || env.PGPORT || 5432, user = o.user || o.username || url.username || env.PGUSERNAME || env.PGUSER || osUsername();
-  o.no_prepare && (o.prepare = false);
-  query2.sslmode && (query2.ssl = query2.sslmode, delete query2.sslmode);
-  "timeout" in o && (console.log("The timeout option is deprecated, use idle_timeout instead"), o.idle_timeout = o.timeout);
-  query2.sslrootcert === "system" && (query2.ssl = "verify-full");
-  const ints = ["idle_timeout", "connect_timeout", "max_lifetime", "max_pipeline", "backoff", "keep_alive"];
-  const defaults = {
-    max: 10,
-    ssl: false,
-    idle_timeout: null,
-    connect_timeout: 30,
-    max_lifetime,
-    max_pipeline: 100,
-    backoff,
-    keep_alive: 60,
-    prepare: true,
-    debug: false,
-    fetch_types: true,
-    publications: "alltables",
-    target_session_attrs: null
-  };
-  return {
-    host: Array.isArray(host) ? host : host.split(",").map((x) => x.split(":")[0]),
-    port: Array.isArray(port) ? port : host.split(",").map((x) => parseInt(x.split(":")[1] || port)),
-    path: o.path || host.indexOf("/") > -1 && host + "/.s.PGSQL." + port,
-    database: o.database || o.db || (url.pathname || "").slice(1) || env.PGDATABASE || user,
-    user,
-    pass: o.pass || o.password || url.password || env.PGPASSWORD || "",
-    ...Object.entries(defaults).reduce(
-      (acc, [k, d]) => {
-        const value = k in o ? o[k] : k in query2 ? query2[k] === "disable" || query2[k] === "false" ? false : query2[k] : env["PG" + k.toUpperCase()] || d;
-        acc[k] = typeof value === "string" && ints.includes(k) ? +value : value;
-        return acc;
-      },
-      {}
-    ),
-    connection: {
-      application_name: env.PGAPPNAME || "postgres.js",
-      ...o.connection,
-      ...Object.entries(query2).reduce((acc, [k, v]) => (k in defaults || (acc[k] = v), acc), {})
-    },
-    types: o.types || {},
-    target_session_attrs: tsa(o, url, env),
-    onnotice: o.onnotice,
-    onnotify: o.onnotify,
-    onclose: o.onclose,
-    onparameter: o.onparameter,
-    socket: o.socket,
-    transform: parseTransform(o.transform || { undefined: void 0 }),
-    parameters: {},
-    shared: { retries: 0, typeArrayMap: {} },
-    ...mergeUserTypes(o.types)
-  };
-}
-__name(parseOptions, "parseOptions");
-function tsa(o, url, env) {
-  const x = o.target_session_attrs || url.searchParams.get("target_session_attrs") || env.PGTARGETSESSIONATTRS;
-  if (!x || ["read-write", "read-only", "primary", "standby", "prefer-standby"].includes(x))
-    return x;
-  throw new Error("target_session_attrs " + x + " is not supported");
-}
-__name(tsa, "tsa");
-function backoff(retries) {
-  return (0.5 + Math.random() / 2) * Math.min(3 ** retries / 100, 20);
-}
-__name(backoff, "backoff");
-function max_lifetime() {
-  return 60 * (30 + Math.random() * 30);
-}
-__name(max_lifetime, "max_lifetime");
-function parseTransform(x) {
-  return {
-    undefined: x.undefined,
-    column: {
-      from: typeof x.column === "function" ? x.column : x.column && x.column.from,
-      to: x.column && x.column.to
-    },
-    value: {
-      from: typeof x.value === "function" ? x.value : x.value && x.value.from,
-      to: x.value && x.value.to
-    },
-    row: {
-      from: typeof x.row === "function" ? x.row : x.row && x.row.from,
-      to: x.row && x.row.to
-    }
-  };
-}
-__name(parseTransform, "parseTransform");
-function parseUrl(url) {
-  if (!url || typeof url !== "string")
-    return { url: { searchParams: /* @__PURE__ */ new Map() } };
-  let host = url;
-  host = host.slice(host.indexOf("://") + 3).split(/[?/]/)[0];
-  host = decodeURIComponent(host.slice(host.indexOf("@") + 1));
-  const urlObj = new URL(url.replace(host, host.split(",")[0]));
-  return {
-    url: {
-      username: decodeURIComponent(urlObj.username),
-      password: decodeURIComponent(urlObj.password),
-      host: urlObj.host,
-      hostname: urlObj.hostname,
-      port: urlObj.port,
-      pathname: urlObj.pathname,
-      searchParams: urlObj.searchParams
-    },
-    multihost: host.indexOf(",") > -1 && host
-  };
-}
-__name(parseUrl, "parseUrl");
-function osUsername() {
+__name(scrubEvent, "scrubEvent");
+function rewriteEnvelope(body8, dsn) {
+  const lines = body8.split("\n");
+  let header;
   try {
-    return os.userInfo().username;
-  } catch (_) {
-    return process.env.USERNAME || process.env.USER || process.env.LOGNAME;
+    header = JSON.parse(lines[0]);
+  } catch {
+    return null;
+  }
+  if (!isObject3(header) || header.dsn !== PLACEHOLDER_DSN) return null;
+  const items = [];
+  for (let i = 1; i + 1 < lines.length; i += 2) {
+    let item;
+    let payload;
+    try {
+      item = JSON.parse(lines[i]);
+      if (!isObject3(item) || item.type !== "event") continue;
+      payload = JSON.parse(lines[i + 1]);
+    } catch {
+      return null;
+    }
+    if (!isObject3(payload)) return null;
+    const clean = JSON.stringify(scrubEvent(payload));
+    items.push(
+      JSON.stringify({
+        type: "event",
+        length: new TextEncoder().encode(clean).length
+      }),
+      clean
+    );
+  }
+  if (!items.length) return null;
+  const head = {
+    event_id: text(header.event_id, 64),
+    sent_at: text(header.sent_at, 64),
+    dsn
+  };
+  return [JSON.stringify(head), ...items].join("\n") + "\n";
+}
+__name(rewriteEnvelope, "rewriteEnvelope");
+async function readCapped(request, max) {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size2 = 0;
+  for (; ; ) {
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
+    size2 += value.byteLength;
+    if (size2 > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size2);
+  let at2 = 0;
+  for (const c of chunks) {
+    all.set(c, at2);
+    at2 += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+__name(readCapped, "readCapped");
+async function forward(target, envelope2, fetcher) {
+  return fetcher(`https://${target.host}/api/${target.projectId}/envelope/`, {
+    method: "POST",
+    headers: { "content-type": "application/x-sentry-envelope" },
+    body: envelope2
+  });
+}
+__name(forward, "forward");
+async function handleErrorReport(request, env, fetcher = fetch) {
+  if (request.method !== "POST") return new Response(null, { status: 405 });
+  if (!env.CONSOLE_ORIGIN || request.headers.get("origin") !== env.CONSOLE_ORIGIN)
+    return new Response(null, { status: 403 });
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (!Number.isFinite(length) || length > MAX_REPORT)
+    return new Response(null, { status: 413 });
+  const target = parseDsn(env.SENTRY_DSN);
+  if (!target) return new Response(null, { status: 204 });
+  const body8 = await readCapped(request, MAX_REPORT);
+  if (body8 === null) return new Response(null, { status: 413 });
+  const envelope2 = rewriteEnvelope(body8, target.dsn);
+  if (!envelope2) return new Response(null, { status: 400 });
+  const res = await forward(target, envelope2, fetcher);
+  return new Response(null, { status: res.ok ? 200 : 502 });
+}
+__name(handleErrorReport, "handleErrorReport");
+function workerEvent(error, path2, now = Date.now()) {
+  const e = error instanceof Error ? error : new Error(String(error));
+  return {
+    event_id: crypto.randomUUID().replace(/-/g, ""),
+    timestamp: now / 1e3,
+    platform: "javascript",
+    level: "error",
+    logger: "worker",
+    environment: "production",
+    tags: { side: "worker" },
+    exception: {
+      values: [
+        {
+          type: redact(e.name),
+          value: redact(e.message),
+          stacktrace: e.stack ? {
+            frames: e.stack.split("\n").slice(1, 30).reverse().map((l) => ({ function: redact(l.trim()) }))
+          } : void 0
+        }
+      ]
+    },
+    request: { url: path2 }
+  };
+}
+__name(workerEvent, "workerEvent");
+async function reportWorkerError(error, path2, env, fetcher = fetch) {
+  await send(scrubEvent(workerEvent(error, path2)), env, fetcher);
+}
+__name(reportWorkerError, "reportWorkerError");
+async function reportPurchase(order, env, fetcher = fetch) {
+  const mode = order.live ? "live" : "test";
+  await send(
+    {
+      event_id: crypto.randomUUID().replace(/-/g, ""),
+      timestamp: Date.now() / 1e3,
+      platform: "javascript",
+      level: "info",
+      logger: "worker",
+      environment: "production",
+      message: `New purchase (${mode}): ${order.sku}`,
+      fingerprint: ["purchase", order.id],
+      tags: { side: "worker", notice: "purchase", plan: order.sku, mode }
+    },
+    env,
+    fetcher
+  );
+}
+__name(reportPurchase, "reportPurchase");
+async function send(body8, env, fetcher) {
+  const target = parseDsn(env.SENTRY_DSN);
+  if (!target) return;
+  const event2 = JSON.stringify(body8);
+  const envelope2 = [
+    JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
+    JSON.stringify({
+      type: "event",
+      length: new TextEncoder().encode(event2).length
+    }),
+    event2
+  ].join("\n") + "\n";
+  try {
+    await forward(target, envelope2, fetcher);
+  } catch {
   }
 }
-__name(osUsername, "osUsername");
+__name(send, "send");
 
-// worker/pg/hyperdrive.ts
-var numbers = {
-  to: 20,
-  from: [20, 1700],
-  serialize: /* @__PURE__ */ __name((v) => String(v), "serialize"),
-  parse: /* @__PURE__ */ __name((v) => Number(v), "parse")
+// worker/checkout.ts
+var amount = /* @__PURE__ */ __name((v) => v === void 0 || v === null || typeof v === "number" && Number.isFinite(v) && v > 0, "amount");
+var Rejection = class extends Error {
+  constructor(status2, message2) {
+    super(message2);
+    this.status = status2;
+  }
+  status;
+  static {
+    __name(this, "Rejection");
+  }
 };
-var asQuery = /* @__PURE__ */ __name((tx) => async (text6, params) => {
-  const rows2 = await tx.unsafe(
-    text6,
-    params
-  );
-  return {
-    rows: [...rows2],
-    // D1 counts changed rows; a SELECT changes none.
-    count: rows2.command === "SELECT" ? 0 : rows2.count
-  };
-}, "asQuery");
-async function inTransaction(connectionString, fn) {
-  for (let attempt = 0; ; attempt++) {
-    const sql = src_default(connectionString, {
-      max: 1,
-      connect_timeout: 10,
-      // Hyperdrive caches type lookups; skip the extra round trip.
-      fetch_types: false,
-      types: { bigint: numbers }
+var reject = /* @__PURE__ */ __name((status2, message2) => {
+  throw new Rejection(status2, message2);
+}, "reject");
+var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
+function catalogue(env) {
+  const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
+  if (!Array.isArray(rows2) || rows2.some(
+    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || p.summary != null && typeof p.summary !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
+  ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
+    reject(503, "Catalogue unavailable");
+  return rows2;
+}
+__name(catalogue, "catalogue");
+function planAllowance(env, sku2) {
+  try {
+    return catalogue(env).find((p) => p.sku === sku2)?.router_budget_aud_month ?? null;
+  } catch {
+    return null;
+  }
+}
+__name(planAllowance, "planAllowance");
+function keyMode(key2) {
+  if (/^(?:sk|rk)_test_.+/.test(key2 || "")) return false;
+  if (/^rk_live_.+/.test(key2 || "")) return true;
+  return null;
+}
+__name(keyMode, "keyMode");
+function coupons(env) {
+  let rows2;
+  try {
+    rows2 = JSON.parse(env.CHECKOUT_COUPONS || "{}");
+  } catch {
+    return reject(503, "Checkout is not configured");
+  }
+  if (!rows2 || typeof rows2 !== "object" || Array.isArray(rows2) || Object.values(rows2).some(
+    (c) => !c || !/^[A-Za-z0-9_-]{1,64}$/.test(c.coupon) || !Array.isArray(c.products) || c.products.some((p) => typeof p !== "string")
+  ))
+    reject(503, "Checkout is not configured");
+  return rows2;
+}
+__name(coupons, "coupons");
+function gstRates(env) {
+  if (!env.GST_TAX_RATES) return null;
+  let rates;
+  try {
+    rates = JSON.parse(env.GST_TAX_RATES);
+  } catch {
+    return reject(503, "Checkout is not configured");
+  }
+  const r = rates;
+  if (!r || typeof r !== "object" || Object.keys(r).length !== 2 || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || "") || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || ""))
+    reject(503, "Checkout is not configured");
+  return r;
+}
+__name(gstRates, "gstRates");
+function stripeTax(env) {
+  if (env.STRIPE_TAX === void 0) return false;
+  if (env.STRIPE_TAX !== "automatic") reject(503, "Checkout is not configured");
+  return true;
+}
+__name(stripeTax, "stripeTax");
+function checkoutTax(env, behaviour) {
+  if (stripeTax(env))
+    return {
+      line: {},
+      session: {
+        automatic_tax: { enabled: true },
+        billing_address_collection: "required",
+        tax_id_collection: { enabled: true }
+      }
+    };
+  const gst = gstRates(env);
+  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} };
+}
+__name(checkoutTax, "checkoutTax");
+async function australiaRegistered(stripe) {
+  try {
+    const list3 = await stripe.tax.registrations.list({
+      status: "active",
+      limit: 100
     });
-    let started = false;
-    try {
-      return await sql.begin((tx) => {
-        started = true;
-        return fn(tx);
+    return list3.data.some((r) => r.country === "AU");
+  } catch {
+    return false;
+  }
+}
+__name(australiaRegistered, "australiaRegistered");
+async function admit(env, db, live, product, accountId) {
+  const grant3 = accountId ? await db.prepare(
+    "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
+  ).bind(accountId, product.sku).first() : null;
+  const known = grant3 ? coupons(env)[grant3.promotion] : void 0;
+  const coupon = known && known.products.includes(product.sku) ? known.coupon : null;
+  if (live && product.price_state !== "locked" && !coupon)
+    reject(403, "This product is not on sale yet");
+  return coupon;
+}
+__name(admit, "admit");
+async function requireGst(env, stripe, live, coupon) {
+  if (!live) return;
+  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return;
+  if (coupon) {
+    const c = await stripe.coupons.retrieve(coupon);
+    if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
+      return;
+  }
+  reject(503, "Checkout is not configured");
+}
+__name(requireGst, "requireGst");
+function configured(env, webhookOnly = false) {
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  const data = consoleData(env);
+  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://") && !(webhookOnly && live === false && env.CHECKOUT_ORIGIN === "http://127.0.0.1:32886"))
+    reject(503, "Checkout is not configured");
+  return {
+    live,
+    db: data.system(),
+    stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
+      httpClient: stripe_esm_worker_default.createFetchHttpClient(),
+      maxNetworkRetries: 0,
+      timeout: 1e4
+    })
+  };
+}
+__name(configured, "configured");
+async function bounded(request, max) {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks = [];
+  let size2 = 0;
+  for (; ; ) {
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
+    size2 += value.byteLength;
+    if (size2 > max) {
+      await reader.cancel();
+      reject(413, "Request too large");
+    }
+    chunks.push(value);
+  }
+  const bytes2 = new Uint8Array(size2);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes2.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+    bytes2
+  );
+}
+__name(bounded, "bounded");
+async function input(request) {
+  try {
+    return JSON.parse(await bounded(request, 8192));
+  } catch (e) {
+    if (e instanceof Rejection) throw e;
+    return reject(400, "Invalid JSON");
+  }
+}
+__name(input, "input");
+async function hash(value) {
+  return Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
+    ),
+    (b2) => b2.toString(16).padStart(2, "0")
+  ).join("");
+}
+__name(hash, "hash");
+async function limited(request, env) {
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!env.CHECKOUT_LIMITER || !ip)
+    reject(503, "Checkout protection unavailable");
+  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash(ip) })).success)
+    reject(429, "Too many requests. Try again later.");
+}
+__name(limited, "limited");
+async function owner(request, db) {
+  const raw = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-checkout=([a-f0-9-]{36})\.([a-f0-9]{64})(?:;|$)/);
+  if (!raw) reject(404, "Order not found");
+  const order = await db.prepare(
+    "SELECT * FROM checkout_orders WHERE id = ? AND capability_hash = ?"
+  ).bind(raw[1], await hash(raw[2])).first();
+  if (!order) reject(404, "Order not found");
+  return order;
+}
+__name(owner, "owner");
+async function verifyHuman(request, env, token) {
+  if (!env.TURNSTILE_SECRET_KEY || typeof token !== "string" || !token || token.length > 2048)
+    reject(400, "Complete the security check");
+  const result = await fetch(
+    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    {
+      method: "POST",
+      body: new URLSearchParams({
+        secret: env.TURNSTILE_SECRET_KEY,
+        response: token,
+        remoteip: request.headers.get("CF-Connecting-IP")
+      }),
+      signal: AbortSignal.timeout(1e4)
+    }
+  );
+  const body8 = await result.json();
+  if (!result.ok || body8.success !== true || body8.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body8.action !== "checkout")
+    reject(400, "Security check failed. Try again.");
+}
+__name(verifyHuman, "verifyHuman");
+async function createSession(order, env, returnPath = "/buy/status") {
+  const { db, stripe, live } = configured(env);
+  if (order.session_id) {
+    const session2 = await stripe.checkout.sessions.retrieve(order.session_id);
+    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
+      reject(502, "Provider order mismatch");
+    return session2;
+  }
+  if (Date.now() - order.created_at >= 23 * 36e5)
+    reject(409, "Order expired. Contact support before starting again.");
+  if ((order.request_version ?? 1) >= 2) {
+    if (order.request_livemode !== Number(live))
+      reject(409, "Order mode changed. Contact support.");
+    if (!order.request_params) reject(409, "Order needs support reconciliation");
+    const session2 = await stripe.checkout.sessions.create(
+      JSON.parse(order.request_params),
+      {
+        idempotencyKey: `checkout-v${order.request_version}-${order.id}`,
+        apiVersion: "2026-10-28.endive"
+      }
+    );
+    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
+      reject(502, "Provider order mismatch");
+    await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session2.id, order.id).run();
+    return session2;
+  }
+  await requireGst(env, stripe, live, order.coupon);
+  const tax = checkoutTax(env, "exclusive");
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: "subscription",
+      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
+      client_reference_id: order.id,
+      metadata: { order_id: order.id },
+      subscription_data: { metadata: { order_id: order.id } },
+      // The cost lever (12 and 13 November 2026): a waived price or
+      // a deal is a Stripe coupon that the account's grant names. We put it
+      // on the session; no person types a code. The order, subscription and
+      // account are the same as any other. A fully waived order asks for
+      // no card.
+      ...order.coupon ? { discounts: [{ coupon: order.coupon }] } : {},
+      payment_method_collection: "if_required",
+      success_url: order.origin + returnPath,
+      cancel_url: order.origin + returnPath
+    },
+    { idempotencyKey: "checkout-v1-" + order.id }
+  );
+  if (session.livemode !== live) reject(502, "Unexpected provider mode");
+  await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session.id, order.id).run();
+  return session;
+}
+__name(createSession, "createSession");
+async function status(order, stripe, live) {
+  if (!order.session_id) return { status: "pending" };
+  const session = await stripe.checkout.sessions.retrieve(order.session_id, {
+    expand: ["line_items"]
+  });
+  if (session.livemode !== live || session.metadata?.order_id !== order.id || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
+    reject(502, "Provider order mismatch");
+  if (!session.subscription)
+    return { status: session.status === "expired" ? "failure" : "pending" };
+  const subscription = await stripe.subscriptions.retrieve(
+    typeof session.subscription === "string" ? session.subscription : session.subscription.id,
+    { expand: ["latest_invoice"] }
+  );
+  if (subscription.livemode !== live || subscription.metadata.order_id !== order.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== order.price_id)
+    reject(502, "Provider subscription mismatch");
+  const invoice = subscription.latest_invoice;
+  let paymentFailed = false;
+  if (invoice && typeof invoice !== "string") {
+    if (invoice.livemode !== live) reject(502, "Unexpected provider mode");
+    paymentFailed = ["void", "uncollectible"].includes(invoice.status || "");
+    if (invoice.status === "open") {
+      const payments = await stripe.invoicePayments.list({
+        invoice: invoice.id,
+        limit: 100,
+        expand: ["data.payment.payment_intent"]
       });
-    } catch (e) {
-      if (started || attempt > 0 || !connectionLost(e)) throw e;
-    } finally {
-      await sql.end({ timeout: 5 });
+      const payment = payments.data.find((p) => p.is_default);
+      const intent = payment?.payment.payment_intent;
+      if (payment && payment.livemode !== live || intent && typeof intent !== "string" && intent.livemode !== live)
+        reject(502, "Unexpected provider mode");
+      paymentFailed ||= payment?.status === "canceled" || Boolean(
+        intent && typeof intent !== "string" && (intent.status === "canceled" || intent.status === "requires_payment_method" && intent.last_payment_error)
+      );
     }
   }
-}
-__name(inTransaction, "inTransaction");
-var LOST = /* @__PURE__ */ new Set([
-  "CONNECT_TIMEOUT",
-  "CONNECTION_CLOSED",
-  "CONNECTION_ENDED",
-  "CONNECTION_DESTROYED",
-  "ECONNRESET",
-  "ECONNREFUSED",
-  "EPIPE",
-  "ETIMEDOUT"
-]);
-function connectionLost(e) {
-  const code = e?.code;
-  return typeof code === "string" && LOST.has(code);
-}
-__name(connectionLost, "connectionLost");
-function hyperdrivePool(connectionString) {
+  const paid = invoice && typeof invoice !== "string" && invoice.livemode === live && invoice.status === "paid";
   return {
-    transaction: /* @__PURE__ */ __name((fn) => inTransaction(connectionString, (tx) => fn(asQuery(tx))), "transaction")
+    status: paid && subscription.status === "active" ? "confirmed" : paymentFailed || ["past_due", "unpaid", "canceled", "incomplete_expired"].includes(
+      subscription.status
+    ) ? "failure" : "pending"
   };
 }
-__name(hyperdrivePool, "hyperdrivePool");
-function hyperdriveAdmin(connectionString) {
-  return {
-    transaction: /* @__PURE__ */ __name((fn) => inTransaction(
-      connectionString,
-      (tx) => fn({
-        query: asQuery(tx),
-        exec: /* @__PURE__ */ __name(async (text6) => {
-          await tx.unsafe(text6).simple();
-        }, "exec")
-      })
-    ), "transaction")
-  };
-}
-__name(hyperdriveAdmin, "hyperdriveAdmin");
-
-// worker/data.ts
-function trialData(env) {
-  if (!env.PAYG_TEST_DB || env.PAYG_TEST_DB === env.CHECKOUT_DB || env.CONSOLE_WRITE_FREEZE === "true")
-    return;
-  return d1Data(env.PAYG_TEST_DB);
-}
-__name(trialData, "trialData");
-function consoleData(env) {
-  const data = chosen(env);
-  return data && env.CONSOLE_WRITE_FREEZE === "true" ? frozenData(data) : data;
-}
-__name(consoleData, "consoleData");
-function chosen(env) {
-  if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
-    const claws = env.CLAWS;
-    let list3;
-    const pools = {
-      app: hyperdrivePool(env.CONSOLE_PG.connectionString),
-      system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString)
-    };
-    return pgData(pools, async (account2) => {
-      if (!claws) return [];
-      list3 ??= claws.get("claws").then(parseClaws);
-      return (await list3).filter((r) => r.account === account2).map((r) => r.name);
+__name(status, "status");
+async function flushCheckoutOutbox(env) {
+  const db = consoleData(env)?.system();
+  if (!db) throw new Error("Checkout outbox unavailable");
+  if (!env.PROVISIONING_QUEUE) return;
+  const rows2 = await db.prepare(
+    "SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50"
+  ).all();
+  for (const row of rows2.results) {
+    await env.PROVISIONING_QUEUE.send({
+      schema_version: 1,
+      source: "stripe",
+      event_id: row.event_id,
+      order_id: row.order_id,
+      subscription_id: row.subscription_id
     });
+    await db.prepare("UPDATE checkout_outbox SET sent_at = ? WHERE event_id = ?").bind(Date.now(), row.event_id).run();
   }
-  return env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB) : void 0;
 }
-__name(chosen, "chosen");
-function pgSetupData(env) {
-  if (!env.CONSOLE_PG_ADMIN) return void 0;
+__name(flushCheckoutOutbox, "flushCheckoutOutbox");
+async function openAccount(db, orderId, accounts) {
+  const row = await db.prepare(
+    "SELECT created_by, account_name FROM checkout_orders WHERE id = ? AND account_id IS NULL AND account_name IS NOT NULL"
+  ).bind(orderId).first();
+  if (!row) return;
+  if (!accounts) reject(503, "Accounts unavailable");
+  let made;
+  try {
+    made = await accounts.createAccount(row.created_by, row.account_name, {
+      orderId
+    });
+  } catch {
+    return reject(503, "Account not made yet");
+  }
+  await db.batch([
+    db.prepare(
+      "UPDATE checkout_orders SET account_id = ? WHERE id = ? AND account_id IS NULL"
+    ).bind(made.id, orderId),
+    db.prepare(
+      "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(made.id, row.created_by, "account.create", orderId, Date.now())
+  ]);
+}
+__name(openAccount, "openAccount");
+var TEST_OFFER = "personal-sandbox";
+function grant(env) {
+  if (!env.SANDBOX_ORDER) return;
+  let g;
+  try {
+    g = JSON.parse(env.SANDBOX_ORDER);
+    if (!g || typeof g !== "object") return;
+  } catch {
+    return;
+  }
+  if (!/^c[0-9a-hjkmnp-tv-z]{5}$/.test(g.account) || !/^[a-f0-9]{64}$/.test(g.buyer) || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+    g.order
+  ) || !/^price_[a-zA-Z0-9]+$/.test(g.price) || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(env.SANDBOX_CHECKOUT_KEY ?? "") || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(env.SANDBOX_WEBHOOK_SECRET ?? "") || env.SANDBOX_WEBHOOK_SECRET === env.STRIPE_WEBHOOK_SECRET || keyMode(env.STRIPE_SECRET_KEY) !== true)
+    return;
+  return g;
+}
+__name(grant, "grant");
+function isolated(env, g) {
   return {
-    admin: hyperdriveAdmin(env.CONSOLE_PG_ADMIN.connectionString),
-    d1: env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB).system() : void 0,
-    passwords: {
-      app_a: env.PG_APP_A_PASSWORD ?? "",
-      app_b: env.PG_APP_B_PASSWORD ?? "",
-      system_a: env.PG_SYSTEM_A_PASSWORD ?? "",
-      system_b: env.PG_SYSTEM_B_PASSWORD ?? ""
-    },
-    onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
-    frozen: env.CONSOLE_WRITE_FREEZE === "true"
+    ...env,
+    STRIPE_SECRET_KEY: env.SANDBOX_CHECKOUT_KEY,
+    STRIPE_WEBHOOK_SECRET: env.SANDBOX_WEBHOOK_SECRET,
+    STRIPE_PUBLISHABLE_KEY: void 0,
+    CHECKOUT_CATALOGUE: JSON.stringify([
+      {
+        sku: "personal",
+        label: "Sandbox",
+        price_id: g.price,
+        price_aud_month: 865
+      }
+    ]),
+    CHECKOUT_COUPONS: void 0,
+    STRIPE_TAX: void 0,
+    GST_TAX_RATES: void 0,
+    PORTAL_CONFIGURATION: void 0
   };
 }
-__name(pgSetupData, "pgSetupData");
-function pgBackupData(env) {
-  if (!(env.CONSOLE_PG_SYSTEM && env.CONSOLE_PG && env.PG_BACKUPS)) return;
-  if (!env.PG_BACKUP_KEY) return;
+__name(isolated, "isolated");
+async function permittedTest(env, account2, email) {
+  const g = grant(env);
+  return g && account2 === g.account && email && await hash(email.trim().toLowerCase()) === g.buyer ? g : void 0;
+}
+__name(permittedTest, "permittedTest");
+async function orderEnv(env, account2, email, id4) {
+  if (grant(env)?.order !== id4) return env;
+  const g = await permittedTest(env, account2, email);
+  if (!g) return reject(403, "Test purchase unavailable");
+  return isolated(env, g);
+}
+__name(orderEnv, "orderEnv");
+async function testInvoice(env, g, event2) {
+  if (event2.type !== "invoice.paid") return json2({ received: true });
+  const invoice = event2.data.object;
+  const details = invoice.parent?.subscription_details;
+  if (details?.metadata?.order_id !== g.order || invoice.billing_reason !== "subscription_create")
+    return json2({ received: true });
+  const sub = typeof details.subscription === "string" ? details.subscription : details.subscription?.id;
+  const { db, stripe } = configured(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(g.order, g.account).first();
+  if (!sub || !order?.session_id || order.request_livemode !== 0 || order.sku !== "personal" || order.price_id !== g.price || !order.created_by || invoice.status !== "paid" || invoice.livemode !== false)
+    return reject(400, "Invalid test invoice");
+  const session = await stripe.checkout.sessions.retrieve(order.session_id);
+  if (session.livemode !== false || session.metadata?.order_id !== g.order || session.subscription !== sub || session.status !== "complete" || session.payment_status !== "paid" || session.mode !== "subscription")
+    return reject(400, "Invalid test session");
+  const subscription = await stripe.subscriptions.retrieve(sub);
+  if (subscription.livemode !== false || subscription.metadata.order_id !== g.order || subscription.latest_invoice !== invoice.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== g.price || subscription.items.data[0].quantity !== 1)
+    return reject(400, "Invalid test subscription");
+  await db.batch([
+    db.prepare(
+      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event2.id, g.order, sub, Date.now()),
+    db.prepare(
+      "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
+    ).bind(Date.now(), g.order)
+  ]);
+  return json2({ received: true });
+}
+__name(testInvoice, "testInvoice");
+async function webhook(request, env, accounts) {
+  const test = new URL(request.url).searchParams.get("sandbox") === "1";
+  const g = grant(env);
+  if (test) {
+    if (!g) return reject(404, "Unavailable");
+    env = isolated(env, g);
+  }
+  const { db, stripe, live } = configured(env, true);
+  if (!env.STRIPE_WEBHOOK_SECRET) reject(503, "Webhook not configured");
+  const payload = await bounded(request, 262144);
+  let event2;
+  try {
+    event2 = await stripe.webhooks.constructEventAsync(
+      payload,
+      request.headers.get("stripe-signature") || "",
+      env.STRIPE_WEBHOOK_SECRET,
+      300,
+      stripe_esm_worker_default.createSubtleCryptoProvider()
+    );
+  } catch {
+    return reject(400, "Invalid Stripe signature");
+  }
+  if (event2.livemode !== live || "livemode" in event2.data.object && event2.data.object.livemode !== live)
+    reject(400, "Events from the other Stripe mode are not accepted");
+  if (test) return testInvoice(env, g, event2);
+  let orderId;
+  let subscriptionId;
+  switch (event2.type) {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded":
+    case "checkout.session.async_payment_failed": {
+      const session = event2.data.object;
+      if (session.mode === "payment" && session.metadata?.topup_id) {
+        await creditEvent(env, event2);
+        return json2({ received: true });
+      }
+      if (session.livemode !== live || session.mode !== "subscription")
+        reject(400, "Invalid subscription");
+      orderId = session.metadata?.order_id;
+      subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
+      break;
+    }
+    case "invoice.paid":
+    case "invoice.payment_failed": {
+      const details = event2.data.object.parent?.subscription_details;
+      orderId = details?.metadata?.order_id;
+      subscriptionId = typeof details?.subscription === "string" ? details.subscription : details?.subscription?.id;
+      break;
+    }
+    case "customer.subscription.updated":
+    case "customer.subscription.deleted":
+      orderId = event2.data.object.metadata.order_id;
+      subscriptionId = event2.data.object.id;
+      break;
+    default:
+      return json2({ received: true });
+  }
+  if (!orderId || !subscriptionId) reject(400, "Missing order reference");
+  const order = await db.prepare(
+    "SELECT id, sku, origin, request_livemode FROM checkout_orders WHERE id = ?"
+  ).bind(orderId).first();
+  if (order?.origin === "prepaid-sandbox")
+    reject(400, "Invalid subscription order");
+  if (order?.request_livemode != null && order.request_livemode !== Number(live))
+    return reject(400, "Wrong order mode");
+  if (!order) reject(400, "Unknown order");
+  const writes = [
+    db.prepare(
+      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event2.id, orderId, subscriptionId, Date.now()),
+    db.prepare(
+      "INSERT INTO checkout_outbox(event_id) VALUES (?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event2.id)
+  ];
+  const cancel = cancelWrite(db, event2, orderId);
+  if (cancel) writes.push(cancel);
+  const marksPaid = event2.type === "invoice.paid" ? writes.length : -1;
+  if (marksPaid >= 0)
+    writes.push(
+      db.prepare(
+        "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
+      ).bind(Date.now(), orderId)
+    );
+  const done2 = await db.batch(writes);
+  if (marksPaid >= 0 && done2[marksPaid]?.meta?.changes === 1)
+    await reportPurchase(
+      { id: orderId, sku: order.sku, live },
+      env
+    );
+  if (event2.type === "invoice.paid") await openAccount(db, orderId, accounts);
+  await flushCheckoutOutbox(env);
+  if (event2.type === "invoice.paid") {
+    const invoice = event2.data.object;
+    const period = invoice.lines?.data?.[0]?.period;
+    await meterOrder(
+      env,
+      orderId,
+      invoice.id && period ? {
+        invoice: invoice.id,
+        start: period.start * 1e3,
+        end: period.end * 1e3
+      } : void 0
+    );
+  }
+  return json2({ received: true });
+}
+__name(webhook, "webhook");
+function trialFrom(env) {
+  if (!env.PAYG_TEST_SETTINGS) return;
+  return bindTrial(env, consoleData(env)?.system(), trialData(env)?.system());
+}
+__name(trialFrom, "trialFrom");
+async function handleCheckout(request, env, accounts) {
+  try {
+    const path2 = new URL(request.url).pathname;
+    if (path2 === "/webhooks/stripe/payg") {
+      if (request.method !== "POST") reject(405, "Method not allowed");
+      const trial = trialFrom(env);
+      if (!trial) return new Response(null, { status: 404 });
+      return await trial.webhook(request);
+    }
+    if (path2 === "/webhooks/stripe") {
+      if (request.method !== "POST") reject(405, "Method not allowed");
+      return await webhook(request, env, accounts);
+    }
+    if (path2 === "/checkout/catalogue" && request.method === "GET") {
+      return json2({
+        products: catalogue(env).map(({ sku: sku2, label }) => ({ sku: sku2, label })),
+        site_key: env.TURNSTILE_SITE_KEY || null
+      });
+    }
+    const { db, stripe, live } = configured(env);
+    await limited(request, env);
+    if (request.method === "GET" && path2 === "/checkout/status")
+      return json2(await status(await owner(request, db), stripe, live));
+    if (request.method !== "POST") reject(405, "Method not allowed");
+    if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
+      reject(403, "Origin not allowed");
+    if (path2 === "/checkout/orders") {
+      if (live)
+        reject(410, "Plans are in the console. Sign in and create an agent.");
+      const body8 = await input(request);
+      if (!body8 || Object.keys(body8).some((k) => !["sku", "turnstile_token"].includes(k)))
+        reject(400, "Only a catalogue selection is accepted");
+      const product = catalogue(env).find((p) => p.sku === body8.sku);
+      if (!product) reject(400, "Select an available product");
+      await verifyHuman(request, env, body8.turnstile_token);
+      const price = await stripe.prices.retrieve(product.price_id);
+      if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
+        reject(503, "Subscription price unavailable");
+      const id4 = crypto.randomUUID();
+      const secret = Array.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+        (b2) => b2.toString(16).padStart(2, "0")
+      ).join("");
+      await db.prepare(
+        "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(
+        id4,
+        await hash(secret),
+        product.sku,
+        product.price_id,
+        Date.now(),
+        env.CHECKOUT_ORIGIN
+      ).run();
+      const response = json2({ order_id: id4 }, 201);
+      response.headers.set(
+        "set-cookie",
+        "__Host-checkout=" + id4 + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
+      );
+      return response;
+    }
+    if (path2 === "/checkout/session") {
+      const session = await createSession(await owner(request, db), env);
+      if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+        reject(409, "Checkout is closed. Check payment status.");
+      return json2({ url: session.url });
+    }
+    return json2({ error: "Not found" }, 404);
+  } catch (error) {
+    if (error instanceof Rejection)
+      return json2({ error: error.message }, error.status);
+    return json2({ error: "Checkout unavailable. Retry this order later." }, 503);
+  }
+}
+__name(handleCheckout, "handleCheckout");
+async function readSubscription(env, id4) {
+  const { stripe, live } = configured(env);
+  if (!/^sub_[A-Za-z0-9]{8,64}$/.test(id4)) reject(400, "Give a subscription ID");
+  let sub;
+  try {
+    sub = await stripe.subscriptions.retrieve(id4, {
+      expand: ["latest_invoice"]
+    });
+  } catch {
+    return reject(404, "Subscription not found");
+  }
+  if (sub.livemode !== live)
+    reject(400, "The subscription is in the other Stripe mode");
+  const invoice = typeof sub.latest_invoice === "object" ? sub.latest_invoice : null;
+  const item = sub.items.data[0];
   return {
-    system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString),
-    bucket: env.PG_BACKUPS,
-    key: env.PG_BACKUP_KEY
+    id: sub.id,
+    livemode: sub.livemode,
+    active: sub.status === "active",
+    paid: invoice?.status === "paid",
+    priceId: item?.price.id ?? "",
+    quantity: item?.quantity ?? null,
+    items: sub.items.data.length,
+    orderId: sub.metadata?.order_id ?? null
   };
 }
-__name(pgBackupData, "pgBackupData");
+__name(readSubscription, "readSubscription");
+function publishableKey(env) {
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  const key2 = env.STRIPE_PUBLISHABLE_KEY || "";
+  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key2))
+    reject(503, "Embedded checkout is not configured");
+  return key2;
+}
+__name(publishableKey, "publishableKey");
+async function buyerLimit(env, uid2) {
+  if (!env.CHECKOUT_LIMITER) reject(503, "Checkout protection unavailable");
+  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + uid2) })).success)
+    reject(429, "Too many requests. Try again later.");
+}
+__name(buyerLimit, "buyerLimit");
+async function createAccountOrder(env, input2, email = "") {
+  const test = input2.sku === TEST_OFFER;
+  const g = test ? await permittedTest(env, input2.accountId, email) : void 0;
+  if (test && !g) return reject(403, "Test purchase unavailable");
+  if (g) env = isolated(env, g);
+  const { db, stripe, live } = configured(env);
+  if (!test) publishableKey(env);
+  await buyerLimit(env, input2.uid);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+    input2.requestId || ""
+  ))
+    reject(400, "A purchase request ID is required");
+  const scope4 = input2.accountId || "first";
+  const selectionFor = /* @__PURE__ */ __name((name) => JSON.stringify([scope4, input2.sku, name, input2.accountName ?? null]), "selectionFor");
+  const selection = selectionFor(input2.agentName);
+  const matches2 = /* @__PURE__ */ __name((saved2) => saved2.selection === selection || input2.previousDefaultAgentName !== void 0 && saved2.selection === selectionFor(input2.previousDefaultAgentName), "matches");
+  const find = /* @__PURE__ */ __name(() => db.prepare(
+    "SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?"
+  ).bind(input2.uid, input2.requestId).first(), "find");
+  const existing = await find();
+  if (existing) {
+    if (g && existing.id !== g.order || !matches2(existing))
+      reject(409, "Purchase request already used for another selection");
+    return { order_id: existing.id };
+  }
+  const product = catalogue(env).find(
+    (p) => p.sku === (test ? "personal" : input2.sku)
+  );
+  if (!product) reject(400, "Select an available product");
+  const coupon = await admit(env, db, live, product, input2.accountId);
+  await requireGst(env, stripe, live, coupon);
+  const price = await stripe.prices.retrieve(product.price_id);
+  if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
+    reject(503, "Subscription price unavailable");
+  const id4 = g?.order ?? crypto.randomUUID();
+  const tax = checkoutTax(env, "exclusive");
+  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id4 + (input2.accountId ? "?account=" + input2.accountId : "");
+  const params = {
+    mode: "subscription",
+    ui_mode: "hosted_page",
+    line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
+    ...tax.session,
+    client_reference_id: id4,
+    metadata: { order_id: id4 },
+    subscription_data: { metadata: { order_id: id4 } },
+    ...coupon ? { discounts: [{ coupon }] } : {},
+    payment_method_collection: "if_required",
+    adaptive_pricing: { enabled: false },
+    success_url: back2,
+    cancel_url: env.CHECKOUT_ORIGIN + (input2.accountId ? "/create-agent" : "/")
+  };
+  await db.prepare(
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+  ).bind(
+    id4,
+    await hash(crypto.randomUUID()),
+    product.sku,
+    product.price_id,
+    Date.now(),
+    test ? "sandbox-order" : env.CHECKOUT_ORIGIN,
+    input2.accountId,
+    input2.uid,
+    input2.agentName,
+    input2.accountId ? null : input2.accountName ?? null,
+    coupon,
+    JSON.stringify(params),
+    input2.requestId,
+    selection,
+    Number(live)
+  ).run();
+  const saved = await find();
+  if (!saved || g && saved.id !== g.order || !matches2(saved))
+    reject(409, "Purchase request already used for another selection");
+  return { order_id: saved.id };
+}
+__name(createAccountOrder, "createAccountOrder");
+async function resumeAccountOrder(env, uid2, orderId, accountId) {
+  const { db, stripe, live } = configured(env);
+  await buyerLimit(env, uid2);
+  const order = await db.prepare(
+    accountId ? "SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?" : "SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL"
+  ).bind(orderId, accountId || uid2).first();
+  if (!order) reject(404, "Order not found");
+  const version = order.request_version ?? 1;
+  const embedded = version === 2;
+  if (version < 2 && !order.session_id)
+    reject(
+      409,
+      "Legacy checkout needs support reconciliation. Do not start another order."
+    );
+  if (version >= 2) {
+    if (embedded) publishableKey(env);
+    if (order.request_livemode !== Number(live))
+      reject(409, "Order mode changed. Contact support.");
+  }
+  const sessionId = order.session_id || (await createSession(order, env)).id;
+  const session = await stripe.checkout.sessions.retrieve(sessionId, {
+    expand: ["line_items"]
+  });
+  if (session.livemode !== live || session.mode !== "subscription" || session.metadata?.order_id !== orderId || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
+    reject(502, "Provider order mismatch");
+  if (session.ui_mode !== (embedded ? "embedded_page" : "hosted_page"))
+    reject(502, "Provider presentation mismatch");
+  if (session.status === "complete") return { state: "complete" };
+  if (session.status === "expired") return { state: "expired" };
+  if (session.status !== "open") reject(502, "Unexpected provider state");
+  if (embedded) {
+    if (session.ui_mode !== "embedded_page" || !session.client_secret)
+      reject(502, "Provider presentation mismatch");
+    return {
+      state: "embedded",
+      client_secret: session.client_secret,
+      publishable_key: publishableKey(env)
+    };
+  }
+  if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+    reject(502, "Provider presentation mismatch");
+  return { state: "hosted", url: session.url };
+}
+__name(resumeAccountOrder, "resumeAccountOrder");
+async function setupStatus(db, orderId) {
+  const row = await db.prepare("SELECT state FROM runner_orders WHERE order_id = ?").bind(orderId).first();
+  return row?.state === "built" ? "ready" : row?.state === "building" ? "in_progress" : row?.state === "halted" ? "stopped" : "pending";
+}
+__name(setupStatus, "setupStatus");
+async function accountOrderStatus(env, accountId, orderId) {
+  const { db, stripe, live } = configured(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(orderId, accountId).first();
+  if (!order) reject(404, "Order not found");
+  return {
+    ...await status(order, stripe, live),
+    setup: await setupStatus(db, orderId)
+  };
+}
+__name(accountOrderStatus, "accountOrderStatus");
+async function firstBoxStatus(env, uid2, orderId) {
+  const { db, stripe, live } = configured(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid2).first();
+  if (!order) reject(404, "Order not found");
+  return {
+    ...await status(order, stripe, live),
+    account_id: order.account_id,
+    // A safe route hint for old /?order= returns, not payment authority.
+    purchase_account: order.account_name ? null : order.account_id,
+    setup: await setupStatus(db, orderId)
+  };
+}
+__name(firstBoxStatus, "firstBoxStatus");
+function shownPrice(product, price) {
+  return product.price_aud_month == null || price.currency === "aud" && price.unit_amount === Math.round(product.price_aud_month * 100);
+}
+__name(shownPrice, "shownPrice");
+async function accountProducts(env, accountId = null) {
+  const { db, live } = configured(env);
+  const automatic = stripeTax(env);
+  const gst = automatic || gstRates(env) ? 10 : 0;
+  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
+  const granted = /* @__PURE__ */ new Set();
+  if (live && accountId) {
+    const known = coupons(env);
+    const { results } = await db.prepare("SELECT sku, promotion FROM account_grants WHERE account_id = ?").bind(accountId).all();
+    for (const g of results ?? [])
+      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku);
+  }
+  return catalogue(env).map((p) => ({
+    sku: p.sku,
+    label: p.label,
+    ...p.price_aud_month != null ? {
+      price_aud_month: p.price_aud_month,
+      gst_percent: gst,
+      ...gst && automatic ? { gst_australia_only: true } : {}
+    } : {},
+    ...p.summary ? { summary: p.summary } : {},
+    ...p.router_budget_aud_month != null ? { ai_allowance: true } : {},
+    cancel_anytime: cancel,
+    on_sale: !live || p.price_state === "locked" || granted.has(p.sku)
+  }));
+}
+__name(accountProducts, "accountProducts");
 
 // worker/credits.ts
 function creditsMode(env) {
@@ -27504,7 +25386,7 @@ __name(creditsMode, "creditsMode");
 var METRONOME = "https://api.metronome.com";
 var LIFE_YEARS = 2;
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var reject = /* @__PURE__ */ __name((status2, message2) => {
+var reject2 = /* @__PURE__ */ __name((status2, message2) => {
   throw new Rejection(status2, message2);
 }, "reject");
 var faceValueSku = "credits-face-50";
@@ -27513,17 +25395,17 @@ function packs(env) {
   try {
     rows2 = JSON.parse(env.CREDIT_PACKS || "[]");
   } catch {
-    return reject(503, "Credit packs unavailable");
+    return reject2(503, "Credit packs unavailable");
   }
   const whole = /* @__PURE__ */ __name((n) => Number.isSafeInteger(n) && n > 0, "whole");
   if (!Array.isArray(rows2) || rows2.some(
     (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id) || !whole(p.price_cents) || !whole(p.commit_cents) || p.commit_cents > p.price_cents
   ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
-    reject(503, "Credit packs unavailable");
+    reject2(503, "Credit packs unavailable");
   return rows2;
 }
 __name(packs, "packs");
-function configured(env) {
+function configured2(env) {
   let mc;
   try {
     mc = JSON.parse(env.METRONOME_CONFIG || "null");
@@ -27533,7 +25415,7 @@ function configured(env) {
   const live = creditsMode(env);
   const data = consoleData(env);
   if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") && !(live === false && env.CHECKOUT_ORIGIN === "http://127.0.0.1:32886") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.usage_product_id !== void 0 && (!UUID.test(mc.usage_product_id) || mc.usage_product_id === mc.credit_product_id || mc.ai_product_id != null) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
-    reject(503, "Credits are not configured");
+    reject2(503, "Credits are not configured");
   return {
     live,
     db: data.system(),
@@ -27546,7 +25428,7 @@ function configured(env) {
     metronome: metronomeClient(env.METRONOME_API_KEY)
   };
 }
-__name(configured, "configured");
+__name(configured2, "configured");
 function metronomeClient(key2) {
   return async (method, path2, body8) => {
     const res = await fetch(METRONOME + path2, {
@@ -27581,14 +25463,14 @@ var hour = /* @__PURE__ */ __name((ms) => {
   d.setUTCMinutes(0, 0, 0);
   return d;
 }, "hour");
-function unavailable2() {
-  return reject(503, "Credits provider unavailable");
+function unavailable() {
+  return reject2(503, "Credits provider unavailable");
 }
-__name(unavailable2, "unavailable");
+__name(unavailable, "unavailable");
 function single(reply2, requireCursor = false) {
   const data = at(reply2.data, "data");
   if (reply2.status !== 200 || !Array.isArray(data) || data.length > 1 || requireCursor && at(reply2.data, "next_page") !== null || at(reply2.data, "cursor") != null || at(reply2.data, "next_page") != null || data.length && !text2(at(data[0], "id")))
-    unavailable2();
+    unavailable();
   return data[0];
 }
 __name(single, "single");
@@ -27607,14 +25489,14 @@ function noInvoiceSchedule(schedule) {
 }
 __name(noInvoiceSchedule, "noInvoiceSchedule");
 function checkContract(record3, customer, mc, now) {
-  const id3 = text2(at(record3, "id"));
+  const id4 = text2(at(record3, "id"));
   const commits = at(record3, "commits");
   const credits = at(record3, "credits") ?? [];
   if (!Array.isArray(commits) || !Array.isArray(credits) || !Array.isArray(at(record3, "transitions")) || !Array.isArray(at(record3, "scheduled_charges")) || commits.some(
     (c) => at(c, "type") !== "PREPAID" || !noInvoiceSchedule(at(c, "invoice_schedule")) || at(c, "invoice_contract") != null
   ) || credits.some((c) => at(c, "invoice_schedule") != null))
-    unavailable2();
-  if (!id3 || at(record3, "customer_id") !== customer || at(record3, "rate_card_id") !== mc.rate_card_id || !active(record3, now) || [
+    unavailable();
+  if (!id4 || at(record3, "customer_id") !== customer || at(record3, "rate_card_id") !== mc.rate_card_id || !active(record3, now) || [
     "archived_at",
     "minimum_config",
     "hierarchy_configuration",
@@ -27636,14 +25518,14 @@ function checkContract(record3, customer, mc, now) {
   ].some(
     (k) => at(record3, k) != null && (!Array.isArray(at(record3, k)) || rows(at(record3, k)).length)
   ) || Object.values(at(record3, "has_more") ?? {}).some((v) => v !== false))
-    unavailable2();
+    unavailable();
   if (mc.usage_product_id) {
     const schedule = at(record3, "usage_statement_schedule");
     const anchor = text2(at(schedule, "billing_anchor_date")) ?? "";
-    if (!UUID.test(id3) || !Array.isArray(at(record3, "usage_filter")) || at(schedule, "minimum_config") != null || id3 === customer || !["MONTHLY", "monthly"].includes(text2(at(schedule, "frequency")) ?? "") || !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.test(anchor) || !Number.isFinite(Date.parse(anchor)))
-      unavailable2();
+    if (!UUID.test(id4) || !Array.isArray(at(record3, "usage_filter")) || at(schedule, "minimum_config") != null || id4 === customer || !["MONTHLY", "monthly"].includes(text2(at(schedule, "frequency")) ?? "") || !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.test(anchor) || !Number.isFinite(Date.parse(anchor)))
+      unavailable();
   }
-  return id3;
+  return id4;
 }
 __name(checkContract, "checkContract");
 async function checkEntitlement(metronome, customer, contract, mc, now) {
@@ -27659,14 +25541,14 @@ async function checkEntitlement(metronome, customer, contract, mc, now) {
   );
   const data = at(reply2.data, "data");
   if (reply2.status !== 200 || !Array.isArray(data) || data.length !== 1 || at(reply2.data, "cursor") != null || at(reply2.data, "next_page") != null)
-    unavailable2();
+    unavailable();
   const row = data[0];
   const rate = at(row, "override_rate") ?? at(row, "list_rate");
   const noGroups = /* @__PURE__ */ __name((value) => value == null || typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0, "noGroups");
   if (at(row, "product_id") !== mc.usage_product_id || at(row, "rate_card_id") !== mc.rate_card_id || at(row, "entitled") !== true || !active(row, now) || !noGroups(at(row, "pricing_group_values")) || !noGroups(at(rate, "pricing_group_values")) || at(row, "billing_frequency") !== void 0 && at(row, "billing_frequency") !== "MONTHLY" || at(row, "minimum_config") != null || at(rate, "rate_type") !== "FLAT" || at(rate, "price") !== 1 || at(rate, "minimum_config") != null || at(rate, "tiers") != null && (!Array.isArray(at(rate, "tiers")) || rows(at(rate, "tiers")).length) || at(rate, "credit_type", "id") !== mc.credit_type_id || !["AUD", "AUD (dollars)"].includes(
     text2(at(rate, "credit_type", "name")) ?? ""
   ))
-    unavailable2();
+    unavailable();
 }
 __name(checkEntitlement, "checkEntitlement");
 async function ensureContract(db, metronome, mc, accountId, now) {
@@ -27692,22 +25574,22 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
   if (customer) {
     const aliases = at(found, "ingest_aliases");
     if (!Array.isArray(aliases) || aliases.length !== 1 || aliases[0] !== accountId || at(found, "archived_at") != null || row && row.metronome_customer_id !== customer)
-      unavailable2();
+      unavailable();
   } else {
-    if (row || pin) unavailable2();
+    if (row || pin) unavailable();
     const made = await metronome("POST", "/v1/customers", {
       name: accountId,
       ingest_aliases: [accountId]
     });
     customer = text2(at(made.data, "data", "id"));
-    if (made.status !== 200 || !customer) unavailable2();
+    if (made.status !== 200 || !customer) unavailable();
   }
   if (mc.usage_product_id && !UUID.test(customer) || pin && customer !== pin.customer)
-    unavailable2();
+    unavailable();
   if (mc.usage_product_id && await db.prepare(
     "SELECT account_id FROM credit_accounts WHERE account_id <> ? AND (lower(trim(account_id)) = ? OR lower(trim(metronome_customer_id)) = ?) LIMIT 1"
   ).bind(accountId, accountId, customer).first())
-    unavailable2();
+    unavailable();
   const list3 = /* @__PURE__ */ __name(async () => single(
     await metronome("POST", "/v2/contracts/list", {
       customer_id: customer,
@@ -27717,7 +25599,7 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
   let record3 = await list3();
   let contract;
   if (!record3) {
-    if (pin || row?.metronome_contract_id) unavailable2();
+    if (pin || row?.metronome_contract_id) unavailable();
     const starting_at = hour(now).toISOString();
     const made = await metronome("POST", "/v1/contracts/create", {
       customer_id: customer,
@@ -27736,21 +25618,21 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
     });
     if (made.status === 200) {
       contract = text2(at(made.data, "data", "id"));
-      if (!contract) unavailable2();
-    } else if (made.status !== 409) unavailable2();
+      if (!contract) unavailable();
+    } else if (made.status !== 409) unavailable();
     if (mc.usage_product_id || !contract) record3 = await list3();
   }
   if (record3 || mc.usage_product_id || !contract) {
     const checked3 = checkContract(record3, customer, mc, now);
-    if (contract && checked3 !== contract) unavailable2();
+    if (contract && checked3 !== contract) unavailable();
     contract = checked3;
   }
   if (!contract || pin && pin.contract !== contract || row?.metronome_contract_id && row.metronome_contract_id !== contract)
-    unavailable2();
+    unavailable();
   if (mc.usage_product_id)
     await checkEntitlement(metronome, customer, contract, mc, now);
   if (pin && (rows(at(record3, "commits")).length || rows(at(record3, "credits")).length))
-    unavailable2();
+    unavailable();
   if (!row?.metronome_contract_id) {
     const statement2 = mc.usage_product_id ? db.prepare(
       `INSERT INTO credit_accounts(account_id, metronome_customer_id, metronome_contract_id)
@@ -27777,18 +25659,18 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
   }
   const saved = await link();
   if (saved?.metronome_customer_id !== customer || saved.metronome_contract_id !== contract)
-    unavailable2();
+    unavailable();
   if (mc.usage_product_id && await db.prepare(
     "SELECT account_id FROM credit_accounts WHERE account_id <> ? AND (lower(trim(metronome_contract_id)) = ? OR lower(trim(metronome_customer_id)) = ?) LIMIT 1"
   ).bind(accountId, contract, customer).first())
-    unavailable2();
+    unavailable();
   return { customer, contract };
 }
 __name(resolveContract, "resolveContract");
 async function meterOrder(env, orderId, month, now = Date.now()) {
   let c;
   try {
-    c = configured(env);
+    c = configured2(env);
   } catch {
     return "skipped";
   }
@@ -27809,7 +25691,7 @@ async function meterOrder(env, orderId, month, now = Date.now()) {
     return "made";
   } catch {
     if (month && owner2?.account_id && allowanceDue(env, c.mc, owner2.sku))
-      reject(503, "AI allowance not added yet");
+      reject2(503, "AI allowance not added yet");
     return "failed";
   }
 }
@@ -27821,7 +25703,7 @@ __name(allowanceDue, "allowanceDue");
 async function addAllowance(metronome, mc, ids2, month, amount3) {
   const start2 = hour(month.start);
   const end = hour(month.end);
-  if (end <= start2) reject(502, "The paid month has no period");
+  if (end <= start2) reject2(502, "The paid month has no period");
   const edit = await metronome("POST", "/v2/contracts/edit", {
     customer_id: ids2.customer,
     contract_id: ids2.contract,
@@ -27846,26 +25728,26 @@ async function addAllowance(metronome, mc, ids2, month, amount3) {
     ]
   });
   if (edit.status !== 200 && edit.status !== 409)
-    reject(503, "AI allowance not added yet");
+    reject2(503, "AI allowance not added yet");
 }
 __name(addAllowance, "addAllowance");
 async function createTopUp(env, input2) {
-  const { db, stripe, live } = configured(env);
+  const { db, stripe, live } = configured2(env);
   const pack = packs(env).find((p) => p.sku === input2.sku);
-  if (!pack) reject(400, "Select an available credit pack");
+  if (!pack) reject2(400, "Select an available credit pack");
   if (live && stripeTax(env) && !await australiaRegistered(stripe))
-    reject(503, "Credits are not configured");
+    reject2(503, "Credits are not configured");
   const face = pack.sku === faceValueSku;
   if (face && (live !== false || !stripeTax(env) || pack.price_cents !== 5e3 || pack.commit_cents !== 5e3))
-    reject(503, "Credit price unavailable");
+    reject2(503, "Credit price unavailable");
   const price = await stripe.prices.retrieve(pack.price_id);
   if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents || face && (price.id !== pack.price_id || price.tax_behavior !== "exclusive"))
-    reject(503, "Credit price unavailable");
-  const id3 = crypto.randomUUID();
+    reject2(503, "Credit price unavailable");
+  const id4 = crypto.randomUUID();
   await db.prepare(
     "INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(
-    id3,
+    id4,
     input2.accountId,
     input2.uid,
     pack.sku,
@@ -27880,33 +25762,33 @@ async function createTopUp(env, input2) {
       mode: "payment",
       line_items: [{ price: pack.price_id, quantity: 1, ...tax.line }],
       ...tax.session,
-      client_reference_id: id3,
-      metadata: { topup_id: id3, account_id: input2.accountId },
+      client_reference_id: id4,
+      metadata: { topup_id: id4, account_id: input2.accountId },
       payment_intent_data: {
-        metadata: { topup_id: id3, account_id: input2.accountId }
+        metadata: { topup_id: id4, account_id: input2.accountId }
       },
       // A tax invoice for the GST collected now (cash basis).
       invoice_creation: { enabled: true },
       // Adaptive pricing showed US dollars in the sandbox proof.
       adaptive_pricing: { enabled: false },
-      success_url: env.CHECKOUT_ORIGIN + "/?topup=" + id3,
-      cancel_url: env.CHECKOUT_ORIGIN + "/?topup=" + id3
+      success_url: env.CHECKOUT_ORIGIN + "/?topup=" + id4,
+      cancel_url: env.CHECKOUT_ORIGIN + "/?topup=" + id4
     },
-    { idempotencyKey: "topup-v1-" + id3 }
+    { idempotencyKey: "topup-v1-" + id4 }
   );
   if (session.livemode !== live || !session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-    reject(502, "Unexpected provider answer");
-  await db.prepare("UPDATE credit_topups SET session_id = ? WHERE id = ?").bind(session.id, id3).run();
-  return { topup_id: id3, url: session.url };
+    reject2(502, "Unexpected provider answer");
+  await db.prepare("UPDATE credit_topups SET session_id = ? WHERE id = ?").bind(session.id, id4).run();
+  return { topup_id: id4, url: session.url };
 }
 __name(createTopUp, "createTopUp");
 async function creditEvent(env, event2) {
-  const { db, stripe, metronome, mc, live: mode } = configured(env);
+  const { db, stripe, metronome, mc, live: mode } = configured2(env);
   const session = event2.data.object;
   const topupId = session.metadata?.topup_id;
-  if (!topupId || !UUID.test(topupId)) reject(400, "Missing top-up reference");
+  if (!topupId || !UUID.test(topupId)) reject2(400, "Missing top-up reference");
   const row = await db.prepare("SELECT * FROM credit_topups WHERE id = ?").bind(topupId).first();
-  if (!row || row.session_id !== session.id) reject(400, "Unknown top-up");
+  if (!row || row.session_id !== session.id) reject2(400, "Unknown top-up");
   await db.prepare(
     "INSERT INTO credit_events(event_id, topup_id, type, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
   ).bind(event2.id, topupId, event2.type, Date.now()).run();
@@ -27917,7 +25799,7 @@ async function creditEvent(env, event2) {
     face ? { expand: ["line_items"] } : {}
   );
   if (live.livemode !== mode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || !face && live.amount_total !== row.price_cents)
-    reject(502, "Provider top-up mismatch");
+    reject2(502, "Provider top-up mismatch");
   if (live.payment_status !== "paid") {
     if (event2.type === "checkout.session.async_payment_failed")
       await db.prepare(
@@ -27930,11 +25812,11 @@ async function creditEvent(env, event2) {
     const line = live.line_items?.data[0];
     const tax = live.total_details?.amount_tax;
     if (mode !== false || !stripeTax(env) || row.commit_cents !== 5e3 || row.price_cents !== 5e3 || live.id !== row.session_id || live.client_reference_id !== row.id || live.metadata?.account_id !== row.account_id || live.status !== "complete" || live.automatic_tax?.enabled !== true || live.automatic_tax.status !== "complete" || live.line_items?.has_more !== false || live.line_items.data.length !== 1 || line?.price?.id !== row.price_id || line.price.tax_behavior !== "exclusive" || line.quantity !== 1 || line.amount_subtotal !== row.price_cents || live.amount_subtotal !== row.price_cents || live.total_details?.amount_discount !== 0 || live.total_details.amount_shipping !== 0 || tax == null || !Number.isSafeInteger(tax) || tax < 0 || live.amount_total !== row.price_cents + tax || line.amount_total !== live.amount_total)
-      reject(502, "Provider top-up mismatch");
+      reject2(502, "Provider top-up mismatch");
   }
   const commit = face ? row.commit_cents : stripeTax(env) ? row.price_cents - (live.total_details?.amount_tax ?? 0) : row.commit_cents;
   if (!Number.isInteger(commit) || commit <= 0 || commit > row.price_cents)
-    reject(502, "Provider top-up mismatch");
+    reject2(502, "Provider top-up mismatch");
   await db.prepare(
     "UPDATE credit_topups SET paid_at = ?, commit_cents = ? WHERE id = ? AND paid_at IS NULL"
   ).bind(paidAt, commit, row.id).run();
@@ -27993,7 +25875,7 @@ async function addCommit(db, metronome, mc, row, paidAt) {
       )
     );
   }
-  if (!commitId) reject(503, "Credit not added yet");
+  if (!commitId) reject2(503, "Credit not added yet");
   await db.prepare(
     "UPDATE credit_topups SET commit_id = ? WHERE id = ? AND commit_id IS NULL"
   ).bind(commitId, row.id).run();
@@ -28032,13 +25914,13 @@ __name(signedBody, "signedBody");
 
 // worker/billing/credit-sandbox.ts
 var card = "cdf72c4a-ffd1-436c-8450-280717703301";
-function unavailable3() {
+function unavailable2() {
   throw new Error("Credit sandbox unavailable");
 }
-__name(unavailable3, "unavailable");
+__name(unavailable2, "unavailable");
 async function readSandboxProviders(b2) {
   if (!/^acct_[A-Za-z0-9]+$/.test(b2.stripeAccount) || !/^(sk|rk)_test_[a-zA-Z0-9]+$/.test(b2.stripeKey) || !b2.metronomeSandboxKey?.trim() || /^(?:sk|rk|pk)_(?:test|live)_/.test(b2.metronomeSandboxKey.trim()))
-    unavailable3();
+    unavailable2();
   const stripe = new stripe_esm_worker_default(b2.stripeKey, {
     httpClient: stripe_esm_worker_default.createFetchHttpClient(
       (url, init) => fetch(url, { ...init, redirect: "error" })
@@ -28047,7 +25929,7 @@ async function readSandboxProviders(b2) {
     timeout: 1e4
   });
   if ((await stripe.accounts.retrieveCurrent()).id !== b2.stripeAccount)
-    unavailable3();
+    unavailable2();
   const metronome = metronomeClient(b2.metronomeSandboxKey);
   const result = await metronome(
     "POST",
@@ -28056,7 +25938,7 @@ async function readSandboxProviders(b2) {
   );
   const data = result.data;
   if (result.status !== 200 || data?.data?.id !== card || data.data.archived_at)
-    unavailable3();
+    unavailable2();
   return { stripe, metronome };
 }
 __name(readSandboxProviders, "readSandboxProviders");
@@ -28258,8 +26140,8 @@ function prepaidOrder(trial, orders, quote) {
     belongs,
     // Only the runner service route calls this. These identifiers locate the
     // provider evidence. They never stand in for payment or a wallet hold.
-    async fundingReferences(id3) {
-      if (id3 !== order) return null;
+    async fundingReferences(id4) {
+      if (id4 !== order) return null;
       valid({ account: account2, uid: uid2 });
       const receipt2 = await intent();
       if (!receipt2?.paid || receipt2.paid < trial.start || receipt2.paid >= trial.expires)
@@ -28335,11 +26217,11 @@ function prepaidOrder(trial, orders, quote) {
         stage: current5?.stage ?? null
       };
     },
-    async start(actor, id3, name) {
+    async start(actor, id4, name) {
       valid(actor);
       const previous2 = await intent();
       requireProof(
-        id3 === order && /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(name) && Date.now() >= trial.start && Date.now() + (previous2 ? 15 : 46) * 6e4 <= trial.expires
+        id4 === order && /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(name) && Date.now() >= trial.start && Date.now() + (previous2 ? 15 : 46) * 6e4 <= trial.expires
       );
       await orders.prepare(
         `INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,account_id,created_by,agent_name,request_id,selection,request_livemode)
@@ -28438,1140 +26320,3438 @@ function bindTrial(env, orders, trialStore) {
 }
 __name(bindTrial, "bindTrial");
 
-// worker/errors.ts
-var PLACEHOLDER_DSN = "https://console@console.invalid/1";
-var MAX_REPORT = 64 * 1024;
-function parseDsn(value) {
-  if (!value) return null;
+// worker/billing/target2-relay.ts
+var id = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+var denied = /* @__PURE__ */ __name(() => new Response(null, { status: 404, headers: { "cache-control": "no-store" } }), "denied");
+var internal = "https://pair.invalid/";
+var gatewayPath = "/api/runner/target2-pair";
+var boxPath = "/api/target2/box-pair";
+function lease(env) {
+  const hold = env.TARGET2_HOLD;
+  if (!env.PAYG_TEST_SETTINGS || !hold || !id.test(hold) || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET)
+    return;
+  const { account: account2, order, uid: uid2, candidate, start: start2, expires } = JSON.parse(
+    env.PAYG_TEST_SETTINGS
+  );
+  if (account2 !== "cmanat" || !id.test(order) || !id.test(uid2) || (/* @__PURE__ */ new Set([uid2, order, hold])).size !== 3 || !/^[a-f0-9]{40}$/.test(candidate) || !Number.isSafeInteger(start2) || !Number.isSafeInteger(expires) || start2 > Date.now() || Date.now() >= expires || expires - start2 < 276e4 || expires - start2 > 36e5)
+    return;
+  return { order, hold, candidate, expires };
+}
+__name(lease, "lease");
+async function active2(env, pin) {
+  const current5 = lease(env);
+  if (!current5 || JSON.stringify(current5) !== JSON.stringify(pin)) return false;
+  const db = consoleData(env)?.system();
+  if (!db || !bindTrial(env, db, trialData(env)?.system())) return false;
+  const p = JSON.parse(env.PAYG_TEST_SETTINGS);
+  return !!await db.prepare(
+    `SELECT 1 AS ok FROM checkout_orders o JOIN runner_orders r ON o.id=r.order_id
+    WHERE o.id=? AND o.account_id='cmanat' AND o.created_by=? AND o.origin='prepaid-sandbox'
+    AND o.request_livemode=0 AND o.sku='personal' AND o.price_id=? AND o.paid_at>=? AND o.paid_at<?
+    AND o.selection=? AND r.box_id='cmanat' AND r.state='built' AND r.stage=9
+    AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
+    AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=o.id)
+    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE order_id=o.id OR box_id='cmanat')`
+  ).bind(
+    p.order,
+    p.uid,
+    p.price,
+    p.start,
+    p.expires,
+    JSON.stringify([
+      p.candidate,
+      p.price,
+      p.usageProduct,
+      p.stripeAccount,
+      p.hourlyE8,
+      p.holdE8,
+      p.expires
+    ])
+  ).first();
+}
+__name(active2, "active");
+async function connectTrial(req, env, verify2 = verifyService) {
   try {
-    const u = new URL(value);
-    const projectId = u.pathname.replace(/^\/+/, "");
-    if (u.protocol !== "https:" || !u.username || !/^\d+$/.test(projectId))
-      return null;
-    return { dsn: value, host: u.host, projectId };
-  } catch {
-    return null;
-  }
-}
-__name(parseDsn, "parseDsn");
-var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-function redact(text6) {
-  return text6.replace(EMAIL, "[email]");
-}
-__name(redact, "redact");
-function pathOnly(url) {
-  if (typeof url !== "string") return void 0;
-  try {
-    const u = new URL(url, "https://platform.invalid");
-    return u.pathname;
-  } catch {
-    return void 0;
-  }
-}
-__name(pathOnly, "pathOnly");
-function isObject3(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-__name(isObject3, "isObject");
-var text3 = /* @__PURE__ */ __name((value, max = 200) => typeof value === "string" ? redact(value).slice(0, max) : void 0, "text");
-var num = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isFinite(value) ? value : void 0, "num");
-function scrubFrame(frame) {
-  if (!isObject3(frame)) return null;
-  const path2 = /* @__PURE__ */ __name((v) => {
-    if (typeof v !== "string") return void 0;
-    const p = v.startsWith("http") ? pathOnly(v) : v.split(/[?#]/)[0];
-    return p === void 0 ? void 0 : redact(p).slice(0, 500);
-  }, "path");
-  return {
-    filename: path2(frame.filename),
-    abs_path: path2(frame.abs_path),
-    function: text3(frame.function),
-    module: text3(frame.module),
-    lineno: num(frame.lineno),
-    colno: num(frame.colno),
-    in_app: typeof frame.in_app === "boolean" ? frame.in_app : void 0
-  };
-}
-__name(scrubFrame, "scrubFrame");
-function scrubStack(stack) {
-  if (!isObject3(stack) || !Array.isArray(stack.frames)) return void 0;
-  return {
-    frames: stack.frames.slice(-50).map(scrubFrame).filter((f) => f !== null)
-  };
-}
-__name(scrubStack, "scrubStack");
-function scrubMechanism(mechanism) {
-  if (!isObject3(mechanism)) return void 0;
-  return {
-    type: text3(mechanism.type, 50),
-    handled: typeof mechanism.handled === "boolean" ? mechanism.handled : void 0
-  };
-}
-__name(scrubMechanism, "scrubMechanism");
-function scrubTags(tags) {
-  if (!isObject3(tags)) return void 0;
-  const out = {};
-  for (const [k, v] of Object.entries(tags).slice(0, 20))
-    if (typeof v === "string") out[redact(k).slice(0, 32)] = text3(v);
-  return out;
-}
-__name(scrubTags, "scrubTags");
-function scrubEvent(event2) {
-  const out = {};
-  for (const k of [
-    "event_id",
-    "timestamp",
-    "platform",
-    "level",
-    "logger",
-    "release",
-    "environment"
-  ])
-    if (typeof event2[k] === "string" || typeof event2[k] === "number")
-      out[k] = event2[k];
-  const tags = scrubTags(event2.tags);
-  if (tags) out.tags = tags;
-  if (isObject3(event2.sdk))
-    out.sdk = {
-      name: text3(event2.sdk.name, 64),
-      version: text3(event2.sdk.version, 32)
-    };
-  if (typeof event2.message === "string") out.message = text3(event2.message, 2e3);
-  const exception = event2.exception;
-  if (isObject3(exception) && Array.isArray(exception.values))
-    out.exception = {
-      values: exception.values.slice(0, 5).filter(isObject3).map((v) => ({
-        type: text3(v.type),
-        value: text3(v.value, 2e3),
-        mechanism: scrubMechanism(v.mechanism),
-        stacktrace: scrubStack(v.stacktrace)
-      }))
-    };
-  const path2 = isObject3(event2.request) ? pathOnly(event2.request.url) : void 0;
-  if (path2) out.request = { url: path2 };
-  const contexts = event2.contexts;
-  if (isObject3(contexts)) {
-    const keep = {};
-    for (const k of ["browser", "os", "device", "runtime"]) {
-      const c = contexts[k];
-      if (isObject3(c))
-        keep[k] = Object.fromEntries(
-          ["name", "version", "family", "model"].filter((f) => typeof c[f] === "string").map((f) => [f, text3(c[f], 64)])
-        );
-    }
-    out.contexts = keep;
-  }
-  const crumbs = event2.breadcrumbs;
-  const list3 = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
-  if (Array.isArray(list3))
-    out.breadcrumbs = list3.filter(isObject3).filter((b2) => b2.category === "navigation").slice(-20).map((b2) => {
-      const data = isObject3(b2.data) ? b2.data : {};
-      return {
-        category: "navigation",
-        timestamp: num(b2.timestamp),
-        data: { from: pathOnly(data.from), to: pathOnly(data.to) }
-      };
+    const url = new URL(req.url);
+    const side = url.pathname === boxPath ? "box" : url.pathname === gatewayPath ? "gateway" : void 0;
+    const room = env.TARGET2_PAIR;
+    const pin = lease(env);
+    const {
+      TARGET2_BOX_AUD: ba,
+      TARGET2_BOX_CLIENT: bc,
+      RUNNER_ACCESS_AUD: ga,
+      RUNNER_CLIENT_ID: gc
+    } = env;
+    if (!side || !room || !pin || !ba || !bc || !ga || !gc || ba === ga || bc === gc || url.origin !== "https://platform.arcforge.au" || url.search || req.method !== "GET" || req.headers.has("origin") || req.headers.get("upgrade")?.toLowerCase() !== "websocket")
+      return denied();
+    await verify2(req, {
+      teamDomain: env.ACCESS_TEAM_DOMAIN,
+      audience: side === "box" ? ba : ga,
+      clientId: side === "box" ? bc : gc
     });
-  return out;
-}
-__name(scrubEvent, "scrubEvent");
-function rewriteEnvelope(body8, dsn) {
-  const lines = body8.split("\n");
-  let header;
-  try {
-    header = JSON.parse(lines[0]);
+    if (!await active2(env, pin)) return denied();
+    const roomId = room.idFromName(JSON.stringify(pin));
+    return await room.get(roomId).fetch(internal + side, { headers: { Upgrade: "websocket" } });
   } catch {
-    return null;
+    return denied();
   }
-  if (!isObject3(header) || header.dsn !== PLACEHOLDER_DSN) return null;
-  const items = [];
-  for (let i = 1; i + 1 < lines.length; i += 2) {
-    let item;
-    let payload;
-    try {
-      item = JSON.parse(lines[i]);
-      if (!isObject3(item) || item.type !== "event") continue;
-      payload = JSON.parse(lines[i + 1]);
-    } catch {
-      return null;
-    }
-    if (!isObject3(payload)) return null;
-    const clean = JSON.stringify(scrubEvent(payload));
-    items.push(
-      JSON.stringify({
-        type: "event",
-        length: new TextEncoder().encode(clean).length
-      }),
-      clean
+}
+__name(connectTrial, "connectTrial");
+var Pair = class {
+  constructor(pin, allowed2) {
+    this.pin = pin;
+    this.allowed = allowed2;
+    this.timer = setTimeout(
+      () => this.close(),
+      Math.max(0, Math.min(12e4, pin.expires - Date.now()))
     );
   }
-  if (!items.length) return null;
-  const head = {
-    event_id: text3(header.event_id, 64),
-    sent_at: text3(header.sent_at, 64),
-    dsn
-  };
-  return [JSON.stringify(head), ...items].join("\n") + "\n";
-}
-__name(rewriteEnvelope, "rewriteEnvelope");
-async function readCapped(request, max) {
-  if (!request.body) return "";
-  const reader = request.body.getReader();
-  const chunks = [];
-  let size2 = 0;
-  for (; ; ) {
-    const { done: done2, value } = await reader.read();
-    if (done2) break;
-    size2 += value.byteLength;
-    if (size2 > max) {
-      await reader.cancel();
-      return null;
+  pin;
+  allowed;
+  static {
+    __name(this, "Pair");
+  }
+  peers = {};
+  pending;
+  busy = false;
+  closed = false;
+  timer;
+  get ended() {
+    return this.closed;
+  }
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    clearTimeout(this.timer);
+    for (const peer of Object.values(this.peers)) {
+      try {
+        peer.close(1e3, "Trial ended");
+      } catch {
+        continue;
+      }
     }
-    chunks.push(value);
+    this.peers = {};
+    this.pending = void 0;
   }
-  const all = new Uint8Array(size2);
-  let at2 = 0;
-  for (const c of chunks) {
-    all.set(c, at2);
-    at2 += c.byteLength;
+  join(side, socket) {
+    if (this.closed || this.peers[side] || Date.now() >= this.pin.expires)
+      return false;
+    this.peers[side] = socket;
+    socket.accept();
+    socket.addEventListener("close", () => this.close());
+    socket.addEventListener("error", () => this.close());
+    socket.addEventListener("message", (e) => {
+      void this.relay(side, e.data);
+    });
+    if (this.peers.box && this.peers.gateway) {
+      for (const p of Object.values(this.peers))
+        p.send(JSON.stringify({ op: "ready", ...this.pin }));
+    }
+    return true;
   }
-  return new TextDecoder().decode(all);
-}
-__name(readCapped, "readCapped");
-async function forward(target, envelope2, fetcher) {
-  return fetcher(`https://${target.host}/api/${target.projectId}/envelope/`, {
-    method: "POST",
-    headers: { "content-type": "application/x-sentry-envelope" },
-    body: envelope2
-  });
-}
-__name(forward, "forward");
-async function handleErrorReport(request, env, fetcher = fetch) {
-  if (request.method !== "POST") return new Response(null, { status: 405 });
-  if (!env.CONSOLE_ORIGIN || request.headers.get("origin") !== env.CONSOLE_ORIGIN)
-    return new Response(null, { status: 403 });
-  const length = Number(request.headers.get("content-length") ?? "0");
-  if (!Number.isFinite(length) || length > MAX_REPORT)
-    return new Response(null, { status: 413 });
-  const target = parseDsn(env.SENTRY_DSN);
-  if (!target) return new Response(null, { status: 204 });
-  const body8 = await readCapped(request, MAX_REPORT);
-  if (body8 === null) return new Response(null, { status: 413 });
-  const envelope2 = rewriteEnvelope(body8, target.dsn);
-  if (!envelope2) return new Response(null, { status: 400 });
-  const res = await forward(target, envelope2, fetcher);
-  return new Response(null, { status: res.ok ? 200 : 502 });
-}
-__name(handleErrorReport, "handleErrorReport");
-function workerEvent(error, path2, now = Date.now()) {
-  const e = error instanceof Error ? error : new Error(String(error));
-  return {
-    event_id: crypto.randomUUID().replace(/-/g, ""),
-    timestamp: now / 1e3,
-    platform: "javascript",
-    level: "error",
-    logger: "worker",
-    environment: "production",
-    tags: { side: "worker" },
-    exception: {
-      values: [
-        {
-          type: redact(e.name),
-          value: redact(e.message),
-          stacktrace: e.stack ? {
-            frames: e.stack.split("\n").slice(1, 30).reverse().map((l) => ({ function: redact(l.trim()) }))
-          } : void 0
-        }
-      ]
-    },
-    request: { url: path2 }
-  };
-}
-__name(workerEvent, "workerEvent");
-async function reportWorkerError(error, path2, env, fetcher = fetch) {
-  await send(scrubEvent(workerEvent(error, path2)), env, fetcher);
-}
-__name(reportWorkerError, "reportWorkerError");
-async function reportPurchase(order, env, fetcher = fetch) {
-  const mode = order.live ? "live" : "test";
-  await send(
-    {
-      event_id: crypto.randomUUID().replace(/-/g, ""),
-      timestamp: Date.now() / 1e3,
-      platform: "javascript",
-      level: "info",
-      logger: "worker",
-      environment: "production",
-      message: `New purchase (${mode}): ${order.sku}`,
-      fingerprint: ["purchase", order.id],
-      tags: { side: "worker", notice: "purchase", plan: order.sku, mode }
-    },
-    env,
-    fetcher
-  );
-}
-__name(reportPurchase, "reportPurchase");
-async function send(body8, env, fetcher) {
-  const target = parseDsn(env.SENTRY_DSN);
-  if (!target) return;
-  const event2 = JSON.stringify(body8);
-  const envelope2 = [
-    JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
-    JSON.stringify({
-      type: "event",
-      length: new TextEncoder().encode(event2).length
-    }),
-    event2
-  ].join("\n") + "\n";
+  async relay(side, data) {
+    try {
+      const dest = this.peers[side === "box" ? "gateway" : "box"];
+      if (!dest || this.busy || typeof data !== "string" || data.length > 65536 || Date.now() >= this.pin.expires)
+        return this.close();
+      this.busy = true;
+      const m = JSON.parse(data);
+      if (!m || Object.keys(m).sort().join(",") !== "id,op,text" || typeof m.id !== "string" || !id.test(m.id) || typeof m.text !== "string" || !m.text.trim() || new TextEncoder().encode(m.text).length > 32768 || (side === "box" ? m.op !== "respond" || this.pending !== void 0 : m.op !== "reply" || this.pending !== m.id))
+        return this.close();
+      if (!await this.allowed() || this.closed || Date.now() >= this.pin.expires)
+        return this.close();
+      this.pending = m.id;
+      dest.send(JSON.stringify({ op: m.op, id: m.id, text: m.text }));
+      this.busy = false;
+      if (side === "gateway") this.close();
+    } catch {
+      this.close();
+    }
+  }
+};
+var Target2Pair = class {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+  state;
+  env;
+  static {
+    __name(this, "Target2Pair");
+  }
+  pair;
+  async fetch(request) {
+    let joined;
+    try {
+      const side = request.url === internal + "box" ? "box" : request.url === internal + "gateway" ? "gateway" : void 0;
+      const pin = lease(this.env);
+      if (!pin || !side || request.method !== "GET" || request.headers.get("upgrade") !== "websocket" || this.env.TARGET2_PAIR?.idFromName(JSON.stringify(pin)).toString() !== this.state.id.toString() || !await active2(this.env, pin))
+        return denied();
+      if (!this.pair || this.pair.ended)
+        this.pair = new Pair(pin, () => active2(this.env, pin));
+      const [client, edge] = Object.values(new WebSocketPair());
+      joined = this.pair;
+      if (!joined.join(side, edge)) return denied();
+      return new Response(null, { status: 101, webSocket: client });
+    } catch {
+      joined?.close();
+      return denied();
+    }
+  }
+};
+
+// worker/box-status.ts
+var NOW = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))';
+var CHECKS = 24;
+var STEP = 60;
+var RANGE = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[1m]))';
+function parseRead(raw) {
+  if (!raw) return null;
   try {
-    await forward(target, envelope2, fetcher);
+    const v = JSON.parse(raw);
+    if (typeof v.url === "string" && /^https:\/\/[a-z0-9.-]+\/api\/prom$/.test(v.url) && typeof v.user === "string" && typeof v.token === "string")
+      return v;
   } catch {
   }
+  return null;
 }
-__name(send, "send");
+__name(parseRead, "parseRead");
+async function query(read2, promql, fetcher) {
+  const res = await fetcher(
+    `${read2.url}/api/v1/query?query=${encodeURIComponent(promql)}`,
+    {
+      headers: {
+        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
+        accept: "application/json"
+      },
+      signal: AbortSignal.timeout(3e3)
+    }
+  );
+  if (!res.ok) throw new Error(`grafana ${res.status}`);
+  const body8 = await res.json();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of body8.data?.result ?? []) {
+    const box5 = r.metric?.box;
+    const value = Number(r.value?.[1]);
+    if (box5 && Number.isFinite(value)) out.set(box5, value);
+  }
+  return out;
+}
+__name(query, "query");
+async function gatewayCheck(env, box5, fetcher = fetch) {
+  const read2 = parseRead(env.BOX_STATUS_READ);
+  if (!read2 || !/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(box5)) return null;
+  try {
+    const metric = `probe_success{collector="alloy-status",box="${box5}",host="prod-gw-${box5}-01"}`;
+    const result = await query(
+      read2,
+      `timestamp(${metric}) and (${metric} == 1)`,
+      fetcher
+    );
+    return result.get(box5) ?? null;
+  } catch {
+    return null;
+  }
+}
+__name(gatewayCheck, "gatewayCheck");
+async function history(read2, end, fetcher) {
+  const start2 = end - (CHECKS - 1) * STEP;
+  const res = await fetcher(
+    `${read2.url}/api/v1/query_range?query=${encodeURIComponent(RANGE)}&start=${start2}&end=${end}&step=${STEP}`,
+    {
+      headers: {
+        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
+        accept: "application/json"
+      },
+      signal: AbortSignal.timeout(3e3)
+    }
+  );
+  if (!res.ok) throw new Error(`grafana ${res.status}`);
+  const body8 = await res.json();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of body8.data?.result ?? []) {
+    const box5 = r.metric?.box;
+    if (!box5) continue;
+    const points2 = /* @__PURE__ */ new Map();
+    for (const [at2, v] of r.values ?? []) {
+      const value = Number(v);
+      if (Number.isFinite(value)) points2.set(Math.round(at2), value);
+    }
+    out.set(box5, points2);
+  }
+  return out;
+}
+__name(history, "history");
+function checksOf(points2, end) {
+  const checks = [];
+  if (!points2) return checks;
+  for (let i = CHECKS - 1; i >= 0; i--) {
+    const at2 = end - i * STEP;
+    const v = points2.get(at2);
+    if (v === void 0 && checks.length === 0) continue;
+    checks.push({
+      at: new Date(at2 * 1e3).toISOString(),
+      state: v === void 0 ? "unknown" : v === 1 ? "ok" : "down"
+    });
+  }
+  return checks;
+}
+__name(checksOf, "checksOf");
+async function boxStatuses(env, boxes, fetcher = fetch, nowMs = Date.now()) {
+  const out = /* @__PURE__ */ new Map();
+  const read2 = parseRead(env.BOX_STATUS_READ);
+  if (!read2 || boxes.length === 0) return out;
+  const end = Math.floor(nowMs / 1e3 / STEP) * STEP;
+  try {
+    const [now, past] = await Promise.all([
+      query(read2, NOW, fetcher),
+      history(read2, end, fetcher)
+    ]);
+    for (const box5 of boxes) {
+      const checks = checksOf(past.get(box5), end);
+      if (now.get(box5) === 1) out.set(box5, { status: "online", checks });
+      else if (now.get(box5) === 0) out.set(box5, { status: "offline", checks });
+    }
+  } catch {
+    return /* @__PURE__ */ new Map();
+  }
+  return out;
+}
+__name(boxStatuses, "boxStatuses");
 
-// worker/checkout.ts
-var amount = /* @__PURE__ */ __name((v) => v === void 0 || v === null || typeof v === "number" && Number.isFinite(v) && v > 0, "amount");
-var Rejection = class extends Error {
+// worker/support-desk.ts
+var SUPPORT_DESK_PAGE = "/desk-panel";
+function deskOrigin(env) {
+  const value = env.CHATWOOT_URL ?? "";
+  return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value) ? value : null;
+}
+__name(deskOrigin, "deskOrigin");
+function configuredDeskOrigin(env) {
+  return deskOrigin({ CHATWOOT_URL: env.CHATWOOT_BRIDGE_URL }) ?? deskOrigin(env);
+}
+__name(configuredDeskOrigin, "configuredDeskOrigin");
+function deskSignInLink(head) {
+  return new Response(
+    head ? null : `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arc Forge staff ticket tools</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 1rem; font: 1rem/1.5 system-ui, sans-serif; }
+</style>
+<main>
+  <p>To generate a support code, copy this conversation's link and paste it in Staff \u2192 Tickets.</p>
+  <a href="/staff/tickets" target="_blank" rel="noopener noreferrer">Open staff ticket tools in a new tab</a>
+</main>
+</html>`,
+    { headers: { "content-type": "text/html; charset=utf-8" } }
+  );
+}
+__name(deskSignInLink, "deskSignInLink");
+async function supportChat(env, uid2) {
+  const url = deskOrigin(env);
+  const token = env.CHATWOOT_WEBSITE_TOKEN ?? "";
+  const key2 = env.CHATWOOT_IDENTITY_KEY ?? "";
+  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key2 || !uid2) return null;
+  return {
+    url,
+    websiteToken: token,
+    identifier: uid2,
+    identifierHash: await hmac3(key2, uid2)
+  };
+}
+__name(supportChat, "supportChat");
+async function hmac3(key2, text6) {
+  const enc3 = new TextEncoder();
+  const k = await crypto.subtle.importKey(
+    "raw",
+    enc3.encode(key2),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig2 = await crypto.subtle.sign("HMAC", k, enc3.encode(text6));
+  return [...new Uint8Array(sig2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+}
+__name(hmac3, "hmac");
+function withDesk(csp, origin3) {
+  if (!origin3) return csp;
+  return csp.replace("script-src 'self'", `script-src 'self' ${origin3}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin3} `);
+}
+__name(withDesk, "withDesk");
+function framedByDesk(csp, origin3) {
+  return csp.replace("frame-ancestors 'none'", `frame-ancestors ${origin3}`);
+}
+__name(framedByDesk, "framedByDesk");
+
+// worker/support-guides.ts
+var slug = /^[a-zA-Z0-9_-]{1,120}$/;
+var words = /* @__PURE__ */ __name((s) => new Set(
+  s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter(
+    (w) => ![
+      "how",
+      "the",
+      "can",
+      "you",
+      "and",
+      "for",
+      "what",
+      "which",
+      "should",
+      "use",
+      "with",
+      "from",
+      "please",
+      "this",
+      "your"
+    ].includes(w)
+  )
+), "words");
+async function findGuide(request, origin3, account2, portal, locale, question) {
+  const query2 = words(question);
+  if (!query2.size) return null;
+  const guides = await publishedGuides(request, origin3, account2, portal, locale);
+  if (!guides) return null;
+  let best = null, score = 0;
+  for (const guide of guides) {
+    const tokens = words(guide.title);
+    const hits = [...query2].filter((w) => tokens.has(w)).length;
+    if (!hits || hits < Math.min(query2.size, 2)) continue;
+    if (hits === score) best = null;
+    if (hits > score) {
+      score = hits;
+      best = guide;
+    }
+  }
+  return best;
+}
+__name(findGuide, "findGuide");
+async function publishedGuides(request, origin3, account2, portal, locale) {
+  if (!slug.test(portal) || !/^[a-z]{2,3}(?:-[a-zA-Z]{2,4})?$/.test(locale))
+    return null;
+  const guides = [];
+  const seen = /* @__PURE__ */ new Set();
+  let count;
+  for (let page = 1; page <= 6; page++) {
+    const result = await request(
+      "/api/v1/accounts/" + account2 + "/portals/" + portal + "/articles?status=published&locale=" + locale + "&page=" + page
+    );
+    const meta = result.meta;
+    if (!meta || !Number.isSafeInteger(meta.published_count) || meta.published_count < 1 || String(meta.current_page) !== String(page) || !Array.isArray(result.payload) || !result.payload.length)
+      return null;
+    count ??= meta.published_count;
+    if (count !== meta.published_count) return null;
+    for (const row of result.payload) {
+      if (!row || row.account_id !== account2 || row.locale !== locale || row.status !== "published" || !Number.isSafeInteger(row.id) || row.id < 1 || seen.has(row.id) || !Number.isSafeInteger(row.updated_at) || row.updated_at < 1 || typeof row.slug !== "string" || !slug.test(row.slug) || typeof row.title !== "string" || typeof row.content !== "string")
+        return null;
+      seen.add(row.id);
+      const title = row.title.trim(), text6 = row.content.trim();
+      if (!title || title.length > 200 || !text6 || text6.length > 8e3) continue;
+      guides.push({
+        id: row.id,
+        revision: row.updated_at,
+        title,
+        text: text6,
+        url: origin3 + "/hc/" + portal + "/articles/" + row.slug
+      });
+    }
+    if (seen.size >= count) return seen.size === count ? guides : null;
+  }
+  return null;
+}
+__name(publishedGuides, "publishedGuides");
+
+// worker/support-image.ts
+function decodeImage(data) {
+  const invalid2 = /* @__PURE__ */ __name(() => new HttpError(400, "Choose a PNG, JPEG or WebP image up to 1.4 MB."), "invalid");
+  if (typeof data !== "string" || data.length > 1866691) throw invalid2();
+  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(data);
+  if (!match) throw invalid2();
+  let raw;
+  try {
+    raw = atob(match[2]);
+  } catch {
+    throw invalid2();
+  }
+  const type = match[1];
+  if (raw.length > 14e5 || raw.length < 16 || !(type === "png" ? raw.startsWith("\x89PNG\r\n\n") : type === "jpeg" ? raw.startsWith("\xFF\xD8\xFF") : raw.startsWith("RIFF") && raw.slice(8, 12) === "WEBP"))
+    throw invalid2();
+  return new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], {
+    type: "image/" + type
+  });
+}
+__name(decodeImage, "decodeImage");
+async function readImage(db, ticket, id4, request) {
+  if (request.method !== "GET") return new Response(null, { status: 405 });
+  const row = await db.prepare(
+    "SELECT image_data FROM support_messages WHERE ticket_id = ? AND id = ?"
+  ).bind(ticket, Number(id4)).first();
+  if (!row?.image_data) throw new HttpError(404, "not found");
+  return new Response(decodeImage(row.image_data), {
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox"
+    }
+  });
+}
+__name(readImage, "readImage");
+
+// worker/reef-chat.ts
+var invitation = /^(.{1,80}) asks to check channel connections on cw42km for 15 minutes to find missed replies\. No messages or SSH access\. Chat #([1-9][0-9]{0,14})$/;
+
+// worker/support-tickets.ts
+var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
+var STATES = ["open", "waiting", "closed"];
+var TITLE_MAX = 120;
+var BODY_MAX = 4e3;
+var OPEN_MAX = 50;
+var MESSAGES_MAX = 200;
+var ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+function newTicketId() {
+  const bytes2 = crypto.getRandomValues(new Uint8Array(9));
+  return "s" + [...bytes2].map((b2) => ALPHABET[b2 % 32]).join("");
+}
+__name(newTicketId, "newTicketId");
+var INSERT_COLUMNS = "id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at";
+function toTicket(r) {
+  const box5 = AGENT_ORIGIN.exec(r.closed_by_uid ?? "")?.[1];
+  return {
+    id: r.id,
+    account: r.account_id,
+    box: r.box_id,
+    originBox: r.origin_box,
+    title: r.title,
+    state: r.state,
+    openedBy: r.opened_by,
+    openedName: r.opened_name,
+    source: r.source,
+    ...r.request_channel ? { channel: r.request_channel } : {},
+    created: new Date(r.created_at).toISOString(),
+    updated: new Date(r.updated_at).toISOString(),
+    ...r.state === "closed" && r.closed_by_name && r.closed_by_kind && r.closed_at ? {
+      closedBy: {
+        name: r.closed_by_name,
+        kind: r.closed_by_kind,
+        at: new Date(r.closed_at).toISOString(),
+        ...box5 ? { box: box5 } : {}
+      }
+    } : {}
+  };
+}
+__name(toTicket, "toTicket");
+async function readBody(request, keys, hint) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    throw new HttpError(400, hint);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !keys.includes(k)))
+    throw new HttpError(400, hint);
+  return value;
+}
+__name(readBody, "readBody");
+function text3(value, max, what) {
+  const v = typeof value === "string" ? value.trim() : "";
+  if (!v || v.length > max)
+    throw new HttpError(400, `Give ${what} in 1 to ${max} characters.`);
+  return v;
+}
+__name(text3, "text");
+var AGENT_ORIGIN = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/;
+var AGENT_SESSION_KEY = /^agent:([a-z0-9][a-z0-9_-]{0,63}):/;
+async function acceptsSessionOrigin(db) {
+  try {
+    await db.prepare(
+      "SELECT origin_session_key, origin_session_id, origin_session_revision FROM support_messages LIMIT 0"
+    ).all();
+    return true;
+  } catch (error) {
+    if (error instanceof Error && /(?:no such column: origin_session_(?:key|id|revision)|column "origin_session_(?:key|id|revision)" does not exist)/i.test(
+      error.message
+    ))
+      return false;
+    throw error;
+  }
+}
+__name(acceptsSessionOrigin, "acceptsSessionOrigin");
+function insertMessage(db, ticketId, input2, now) {
+  const { by, name, kind, body: body8, originSession } = input2;
+  if (kind === "customer" && input2.requestId) {
+    return db.prepare(insertKeyedMessage).bind(
+      ticketId,
+      by,
+      name,
+      kind,
+      body8,
+      now,
+      input2.requestId,
+      input2.image ?? null
+    );
+  }
+  if (kind === "agent" && originSession) {
+    return db.prepare(
+      "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at, origin_session_key, origin_session_id, origin_session_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      ticketId,
+      by,
+      name,
+      kind,
+      body8,
+      now,
+      originSession.key,
+      originSession.id,
+      originSession.revision
+    );
+  }
+  return db.prepare(
+    "INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(ticketId, by, name, kind, body8, now);
+}
+__name(insertMessage, "insertMessage");
+async function creationReceipt(db, account2, uid2, key2, body8, box5, suppliedTitle) {
+  const bytes2 = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(
+      JSON.stringify([account2, uid2, key2, body8, box5, suppliedTitle])
+    )
+  );
+  const digest2 = btoa(String.fromCharCode(...new Uint8Array(bytes2)));
+  return {
+    receipt: { key: key2, digest: digest2 },
+    async lookup() {
+      const row = await db.prepare(findReceipt).bind(account2, uid2, key2).first();
+      if (!row) return null;
+      if (row.creation_digest !== digest2) return "conflict";
+      const ticket = await getTicket(db, row.id);
+      if (!ticket) throw new HttpError(404, "not found");
+      return ticket;
+    }
+  };
+}
+__name(creationReceipt, "creationReceipt");
+var findReceipt = "SELECT id, creation_digest FROM support_tickets WHERE account_id = ? AND opened_by = ? AND creation_key = ?";
+async function createTicket(db, input2, now = Date.now()) {
+  const open3 = await db.prepare(
+    "SELECT COUNT(*) AS n FROM support_tickets WHERE account_id = ? AND state != 'closed'"
+  ).bind(input2.account).first();
+  if ((open3?.n ?? 0) >= OPEN_MAX)
+    throw new HttpError(
+      400,
+      `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
+    );
+  const id4 = newTicketId();
+  const source = input2.kind === "agent" ? "agent" : "console";
+  await db.batch([
+    db.prepare(
+      `INSERT INTO support_tickets (${INSERT_COLUMNS}${input2.receipt ? ", creation_key, creation_digest" : ""})
+         VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?${input2.receipt ? ", ?, ?" : ""})`
+    ).bind(
+      id4,
+      input2.account,
+      input2.box,
+      input2.originBox,
+      input2.title,
+      input2.by,
+      input2.name,
+      source,
+      now,
+      now,
+      ...input2.receipt ? [input2.receipt.key, input2.receipt.digest] : []
+    ),
+    insertMessage(db, id4, input2, now),
+    ...input2.provisionInChatwoot ? [
+      db.prepare(
+        "INSERT INTO support_chatwoot_provision (ticket_id, ticket_ref, check_at) VALUES (?, ?, ?)"
+      ).bind(id4, `arcforge-ticket:${crypto.randomUUID()}`, now)
+    ] : []
+  ]);
+  return toTicket({
+    id: id4,
+    account_id: input2.account,
+    box_id: input2.box,
+    origin_box: input2.originBox,
+    title: input2.title,
+    state: "open",
+    opened_by: input2.by,
+    opened_name: input2.name,
+    source,
+    created_at: now,
+    updated_at: now
+  });
+}
+__name(createTicket, "createTicket");
+async function listTickets(db, filter, limit = 200) {
+  const where = [];
+  const args = [];
+  if (filter.account) {
+    where.push("account_id = ?");
+    args.push(filter.account);
+  }
+  if (filter.by) {
+    where.push("opened_by = ?");
+    args.push(filter.by);
+  }
+  if (filter.state) {
+    where.push("state = ?");
+    args.push(filter.state);
+  }
+  if (filter.after) {
+    where.push("(updated_at < ? OR (updated_at = ? AND id > ?))");
+    const time3 = Date.parse(filter.after.updated);
+    args.push(time3, time3, filter.after.id);
+  }
+  const page = `SELECT * FROM support_tickets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, id LIMIT ?`;
+  const preview = filter.account && filter.includeLatest;
+  const columns = preview ? ", m.id AS latest_id, m.author_kind AS latest_kind, substr(m.body,1,160) AS latest_body" : "";
+  const join = preview ? `LEFT JOIN support_messages m ON m.ticket_id = t.id AND m.id = (
+      SELECT z.id FROM support_messages z WHERE z.ticket_id = t.id ORDER BY z.at DESC, z.id DESC LIMIT 1
+    )` : "";
+  const rows2 = await db.prepare(
+    `SELECT t.*${columns} FROM (${page}) t ${join} ORDER BY t.updated_at DESC, t.id`
+  ).bind(...args, limit).all();
+  return rows2.results.map((row) => {
+    const ticket = toTicket(row);
+    if (row.latest_id != null)
+      ticket.latest = {
+        id: row.latest_id,
+        kind: row.latest_kind,
+        body: row.latest_body
+      };
+    return ticket;
+  });
+}
+__name(listTickets, "listTickets");
+async function getTicket(db, id4) {
+  if (!TICKET_ID.test(id4)) return null;
+  const row = await db.prepare(`SELECT * FROM support_tickets WHERE id = ?`).bind(id4).first();
+  return row ? toTicket(row) : null;
+}
+__name(getTicket, "getTicket");
+async function ticketMessages(db, id4, maySeeOrigin, sessionLink) {
+  return (await ticketMessagePage(db, id4, maySeeOrigin, sessionLink)).messages;
+}
+__name(ticketMessages, "ticketMessages");
+async function ticketMessagePage(db, id4, maySeeOrigin, sessionLink, before) {
+  const cursor2 = before !== void 0 && before !== null ? /^(\d{1,15})\.([1-9]\d{0,15})$/.exec(before) : null;
+  const at2 = cursor2 ? Number(cursor2[1]) : Number.MAX_SAFE_INTEGER;
+  const messageId = cursor2 ? Number(cursor2[2]) : Number.MAX_SAFE_INTEGER;
+  if (before != null && !cursor2 || !Number.isSafeInteger(messageId))
+    throw new HttpError(400, "This message page is unavailable.");
+  const includeSession = !!sessionLink && await acceptsSessionOrigin(db);
+  const rows2 = await db.prepare(
+    `SELECT id, author_uid, author_name, author_kind, body, at, CASE WHEN image_data IS NULL THEN 0 ELSE 1 END AS has_image${includeSession ? ", origin_session_key, origin_session_id, origin_session_revision" : ""}
+       FROM support_messages WHERE ticket_id = ? AND (at, id) < (?, ?)
+       ORDER BY at DESC, id DESC LIMIT ?`
+  ).bind(id4, at2, messageId, MESSAGES_MAX + 1).all();
+  const page = rows2.results.slice(0, MESSAGES_MAX).reverse();
+  const oldest = page[0];
+  const messages2 = await Promise.all(
+    page.map(async (m) => {
+      const message2 = {
+        id: m.id,
+        author: m.author_name,
+        kind: m.author_kind,
+        body: m.body,
+        ...m.has_image ? { hasImage: true } : {},
+        at: new Date(m.at).toISOString()
+      };
+      if (m.author_kind === "staff" && /^chatwoot:[1-9]\d*:[1-9]\d*$/.test(m.author_uid) && invitation.test(m.body))
+        message2.chatRequest = true;
+      const origin3 = AGENT_ORIGIN.exec(m.author_uid)?.[1];
+      if (m.author_kind === "agent" && origin3 && maySeeOrigin) {
+        if (await maySeeOrigin(origin3)) {
+          message2.originBox = origin3;
+          if (m.origin_session_id && m.origin_session_revision && AGENT_SESSION_KEY.test(m.origin_session_key ?? ""))
+            message2.sessionLink = sessionLink?.(m.id);
+        } else message2.author = "OpenClaw";
+      }
+      return message2;
+    })
+  );
+  return {
+    messages: messages2,
+    ...oldest && rows2.results.length > MESSAGES_MAX ? { before: `${oldest.at}.${oldest.id}` } : {}
+  };
+}
+__name(ticketMessagePage, "ticketMessagePage");
+async function ticketMessageSession(db, ticket, messageId) {
+  if (!Number.isSafeInteger(messageId) || !await acceptsSessionOrigin(db))
+    return;
+  const row = await db.prepare(
+    "SELECT author_uid, origin_session_key, origin_session_id, origin_session_revision FROM support_messages WHERE ticket_id = ? AND id = ? AND author_kind = 'agent'"
+  ).bind(ticket, messageId).first();
+  if (!row?.origin_session_id || !row.origin_session_key || !row.origin_session_revision)
+    return;
+  const box5 = AGENT_ORIGIN.exec(row.author_uid)?.[1];
+  const agent2 = AGENT_SESSION_KEY.exec(row.origin_session_key)?.[1];
+  if (box5 && agent2)
+    return {
+      box: box5,
+      agent: agent2,
+      session: row.origin_session_id,
+      revision: row.origin_session_revision
+    };
+}
+__name(ticketMessageSession, "ticketMessageSession");
+var keyProbe = "SELECT request_id FROM support_messages LIMIT 0";
+var creationProbe = "SELECT creation_key, creation_digest FROM support_tickets LIMIT 0";
+async function acceptsCreationKeys(db) {
+  try {
+    await db.prepare(creationProbe).all();
+    return true;
+  } catch (e) {
+    if (e instanceof Error && /no such column: creation_(?:key|digest)|column "creation_(?:key|digest)" does not exist/i.test(
+      e.message
+    ))
+      return false;
+    throw e;
+  }
+}
+__name(acceptsCreationKeys, "acceptsCreationKeys");
+async function acceptsClosedBy(db) {
+  try {
+    await db.prepare(closedByProbe).all();
+    return true;
+  } catch (e) {
+    if (e instanceof Error && /no such column: closed_|column "closed_\w+" does not exist/i.test(
+      e.message
+    ))
+      return false;
+    throw e;
+  }
+}
+__name(acceptsClosedBy, "acceptsClosedBy");
+var closedByProbe = "SELECT closed_by_uid, closed_by_name, closed_by_kind, closed_at FROM support_tickets LIMIT 0";
+async function closedByWrite(db, state, actor, now) {
+  if (!await acceptsClosedBy(db)) return { set: "", args: [] };
+  if (state !== "closed")
+    return {
+      set: ", closed_by_uid = NULL, closed_by_name = NULL, closed_by_kind = NULL, closed_at = NULL",
+      args: []
+    };
+  const keep = /* @__PURE__ */ __name((column, value = "?") => `, ${column} = CASE WHEN state = 'closed' THEN ${column} ELSE ${value} END`, "keep");
+  return {
+    set: keep("closed_by_uid") + keep("closed_by_name") + keep("closed_by_kind") + keep("closed_at", "CAST(? AS BIGINT)"),
+    args: [actor.by, actor.name, actor.kind, now]
+  };
+}
+__name(closedByWrite, "closedByWrite");
+async function acceptsReplyKeys(db) {
+  try {
+    await db.prepare(keyProbe).all();
+    return true;
+  } catch (e) {
+    if (e instanceof Error && /no such column: request_id|column "request_id" does not exist/i.test(
+      e.message
+    ))
+      return false;
+    throw e;
+  }
+}
+__name(acceptsReplyKeys, "acceptsReplyKeys");
+async function customerReply(db, ticket, input2) {
+  const receipt2 = /* @__PURE__ */ __name(() => db.prepare(readKeyedMessage).bind(ticket.id, input2.by, input2.requestId).first(), "receipt");
+  let row = await receipt2();
+  if (!row) {
+    try {
+      await reply(db, ticket, { ...input2, kind: "customer", state: "open" });
+    } catch (error) {
+      row = await receipt2();
+      if (!row) throw error;
+    }
+    row ??= await receipt2();
+  }
+  if (!row || !Number.isSafeInteger(row.id))
+    throw new Error("Unconfirmed support reply");
+  return row.body === input2.body && row.image_data === (input2.image ?? null) ? row.id : null;
+}
+__name(customerReply, "customerReply");
+async function assertRoom(db, ticketId) {
+  const count = await db.prepare(
+    "SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ? AND author_uid NOT LIKE 'chatwoot:%'"
+  ).bind(ticketId).first();
+  if ((count?.n ?? 0) >= MESSAGES_MAX)
+    throw new HttpError(
+      400,
+      "This ticket is full. Open a new ticket and name this one."
+    );
+}
+__name(assertRoom, "assertRoom");
+async function reply(db, ticket, input2, now = Date.now()) {
+  await assertRoom(db, ticket.id);
+  const state = await ticketStateWrite(
+    db,
+    ticket.id,
+    input2.state,
+    input2,
+    now,
+    input2.syncStatusInChatwoot
+  );
+  await db.batch([insertMessage(db, ticket.id, input2, now), state]);
+}
+__name(reply, "reply");
+async function updateCustomerState(db, ticket, state, actor, sync = false) {
+  const previous2 = Date.parse(ticket.updated);
+  const now = Math.max(Date.now(), previous2 + 1);
+  const closed = await closedByWrite(db, state, actor, now);
+  const write2 = sync ? db.prepare(
+    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set}, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?`
+  ).bind(
+    state,
+    now,
+    ...closed.args,
+    crypto.randomUUID(),
+    now,
+    ticket.id,
+    ticket.account,
+    previous2,
+    ticket.state
+  ) : db.prepare(
+    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?`
+  ).bind(
+    state,
+    now,
+    ...closed.args,
+    ticket.id,
+    ticket.account,
+    previous2,
+    ticket.state
+  );
+  return (await write2.run()).meta.changes === 1;
+}
+__name(updateCustomerState, "updateCustomerState");
+async function setState(db, id4, state, actor, now = Date.now(), syncStatusInChatwoot = false) {
+  await (await ticketStateWrite(db, id4, state, actor, now, syncStatusInChatwoot)).run();
+}
+__name(setState, "setState");
+async function ticketStateWrite(db, id4, state, actor, now, syncStatusInChatwoot = false, only3 = { sql: "", args: [] }) {
+  const closed = await closedByWrite(db, state, actor, now);
+  return syncStatusInChatwoot ? db.prepare(
+    `
+        UPDATE support_tickets SET state = ?, updated_at = ?${closed.set},
+          chatwoot_status_revision = ?, chatwoot_status_check_at = ?
+        WHERE id = ?${only3.sql}
+      `
+  ).bind(
+    state,
+    now,
+    ...closed.args,
+    crypto.randomUUID(),
+    now,
+    id4,
+    ...only3.args
+  ) : db.prepare(
+    `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ?${only3.sql}`
+  ).bind(state, now, ...closed.args, id4, ...only3.args);
+}
+__name(ticketStateWrite, "ticketStateWrite");
+async function renameTicket(db, ticket, title) {
+  const write2 = db.prepare(
+    "UPDATE support_tickets SET title = ? WHERE id = ? AND account_id = ? AND title = ?"
+  ).bind(title, ticket.id, ticket.account, ticket.title);
+  return (await write2.run()).meta.changes === 1;
+}
+__name(renameTicket, "renameTicket");
+async function setBox(db, id4, box5, now = Date.now()) {
+  await db.prepare(
+    "UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?"
+  ).bind(box5, now, id4).run();
+}
+__name(setBox, "setBox");
+var insertKeyedMessage = "INSERT INTO support_messages (ticket_id,author_uid,author_name,author_kind,body,at,request_id,image_data) VALUES (?,?,?,?,?,?,?,?)";
+var readKeyedMessage = "SELECT id,body,image_data FROM support_messages WHERE ticket_id = ? AND author_uid = ? AND request_id = ? AND author_kind = 'customer'";
+
+// worker/chatwoot-api.ts
+function emailAddresses(value) {
+  return Array.isArray(value) ? value.map(
+    (item) => typeof item === "string" ? item.trim().toLowerCase() : ""
+  ) : [];
+}
+__name(emailAddresses, "emailAddresses");
+function emptyEmailRecipients(value) {
+  return value == null || Array.isArray(value) && value.length === 0;
+}
+__name(emptyEmailRecipients, "emptyEmailRecipients");
+function matchesEmailAudience(row, message2, audience) {
+  const attributes = object(row.content_attributes ?? {});
+  if (message2.direction === "incoming") {
+    const from = emailAddresses(object(attributes.email ?? {}).from);
+    return !audience.linkCode && from.length === 1 && from[0] === audience.address;
+  }
+  const to2 = emailAddresses(attributes.to_emails);
+  if (!audience.linkCode)
+    return [
+      ...to2,
+      ...emailAddresses(attributes.cc_emails),
+      ...emailAddresses(attributes.bcc_emails)
+    ].includes(audience.address);
+  return to2.length === 1 && to2[0] === audience.address && emptyEmailRecipients(attributes.cc_emails) && emptyEmailRecipients(attributes.bcc_emails);
+}
+__name(matchesEmailAudience, "matchesEmailAudience");
+var PLATFORM_SOURCE = /^arcforge-message:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var PLATFORM_TICKET = /^arcforge-ticket:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var PLATFORM_CONTACT = /^arcforge-[a-f0-9]{64}$/;
+async function platformContactIdentifier(account2, openedBy) {
+  const encoded = new TextEncoder().encode(JSON.stringify([account2, openedBy]));
+  const digest2 = await crypto.subtle.digest("SHA-256", encoded);
+  const hex2 = Array.from(
+    new Uint8Array(digest2),
+    (byte) => byte.toString(16).padStart(2, "0")
+  ).join("");
+  return `arcforge-${hex2}`;
+}
+__name(platformContactIdentifier, "platformContactIdentifier");
+var ChatwootApiError = class extends Error {
   constructor(status2, message2) {
     super(message2);
     this.status = status2;
   }
   status;
   static {
-    __name(this, "Rejection");
+    __name(this, "ChatwootApiError");
   }
 };
-var reject2 = /* @__PURE__ */ __name((status2, message2) => {
-  throw new Rejection(status2, message2);
-}, "reject");
-var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
-function catalogue(env) {
-  const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
-  if (!Array.isArray(rows2) || rows2.some(
-    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || p.summary != null && typeof p.summary !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
-  ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
-    reject2(503, "Catalogue unavailable");
-  return rows2;
+var ChatwootDestinationChanged = class extends ChatwootApiError {
+  static {
+    __name(this, "ChatwootDestinationChanged");
+  }
+  constructor(message2 = "Chatwoot delivery destination changed") {
+    super(409, message2);
+  }
+};
+var ChatwootRateLimit = class extends ChatwootApiError {
+  constructor(retryAt2) {
+    super(429, "Chatwoot rate limit");
+    this.retryAt = retryAt2;
+  }
+  retryAt;
+  static {
+    __name(this, "ChatwootRateLimit");
+  }
+};
+function retryAt(header) {
+  if (!header) return;
+  const time3 = /^\d+$/.test(header) ? Date.now() + Number(header) * 1e3 : Date.parse(header);
+  return Number.isSafeInteger(time3) ? time3 : void 0;
 }
-__name(catalogue, "catalogue");
-function planAllowance(env, sku2) {
+__name(retryAt, "retryAt");
+var STATES2 = /* @__PURE__ */ new Map([
+  ["open", "open"],
+  ["pending", "waiting"],
+  ["snoozed", "waiting"],
+  ["resolved", "closed"]
+]);
+var DESK_STATE = {
+  open: "open",
+  waiting: "pending",
+  closed: "resolved"
+};
+function object(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new ChatwootApiError(502, "invalid Chatwoot response");
+  return value;
+}
+__name(object, "object");
+function positiveId(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+__name(positiveId, "positiveId");
+function timestamp(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+__name(timestamp, "timestamp");
+function chatwootExternalChannel(channel) {
+  if (channel === "Channel::Email") return "email";
+  if (channel === "Channel::TwilioSms" || channel === "Channel::Sms")
+    return "sms";
+}
+__name(chatwootExternalChannel, "chatwootExternalChannel");
+function textMessage(row, privateNote = false) {
+  if (row.private !== privateNote || row.status === "failed") return void 0;
+  const { id: id4, content, content_type, created_at, message_type } = row;
+  const direction = message_type === 0 ? "incoming" : message_type === 1 ? "outgoing" : null;
+  const attributes = row.content_attributes == null ? void 0 : object(row.content_attributes);
+  if (attributes?.deleted === true || attributes?.forwarded_message_id != null || !direction || !positiveId(id4) || !timestamp(created_at) || content_type !== "text" && content_type !== "incoming_email")
+    return void 0;
+  const sourceId = row.source_id;
+  const platformSource = typeof sourceId === "string" && PLATFORM_SOURCE.test(sourceId);
+  if (privateNote && (!platformSource || direction !== "outgoing"))
+    return void 0;
+  let text6 = content;
+  if (direction === "incoming" && content_type === "incoming_email") {
+    const email = object(attributes?.email ?? {});
+    const plain = object(email.text_content ?? {}).quoted;
+    const fromHtml = object(email.html_content ?? {}).quoted;
+    text6 = typeof plain === "string" ? plain : typeof fromHtml === "string" ? fromHtml : content;
+  }
+  if (typeof text6 !== "string" || !text6.trim()) return void 0;
+  return {
+    id: id4,
+    direction,
+    text: text6,
+    createdAt: created_at,
+    ...direction === "outgoing" && row.sender && typeof row.sender === "object" && "type" in row.sender && row.sender.type === "user" && "id" in row.sender && positiveId(row.sender.id) && "name" in row.sender && typeof row.sender.name === "string" ? { staffName: row.sender.name, staffId: row.sender.id } : {},
+    ...Array.isArray(row.attachments) && row.attachments.some((a) => a?.file_type === "image") ? { hasImage: true } : {},
+    ...oneFile(row.attachments),
+    ...platformSource ? { sourceId } : {}
+  };
+}
+__name(textMessage, "textMessage");
+function oneFile(attachments) {
+  if (!Array.isArray(attachments) || attachments.length !== 1) return {};
+  const { file_type, file_size, data_url } = object(attachments[0]);
+  return file_type === "file" && positiveId(file_size) && typeof data_url === "string" ? { file: { size: file_size, url: data_url } } : {};
+}
+__name(oneFile, "oneFile");
+var STORED_FILE = "/rails/active_storage/";
+function createChatwootReader(config2, fetchImpl = fetch) {
+  const origin3 = deskOrigin({ CHATWOOT_URL: config2.origin });
+  if (!origin3 || !config2.token || !positiveId(config2.accountId))
+    throw new ChatwootApiError(503, "Chatwoot bridge is not configured");
+  const base = new URL(origin3);
+  const accountPath = `/api/v1/accounts/${config2.accountId}`;
+  async function destinationProof(ref2, conversation) {
+    const channel = chatwootExternalChannel(conversation.channel);
+    if (!channel || !conversation.externalAddress || !config2.destinationKey)
+      return;
+    return hmac3(
+      config2.destinationKey,
+      JSON.stringify([
+        "chatwoot-external-destination-v1",
+        ref2.accountId,
+        conversation.inboxId,
+        ref2.conversationId,
+        conversation.contactId,
+        channel,
+        conversation.externalAddress
+      ])
+    );
+  }
+  __name(destinationProof, "destinationProof");
+  async function verifyLinkedContact(link, conversation) {
+    if (conversation.contactId !== link.contactId)
+      throw new ChatwootDestinationChanged("Chatwoot contact changed");
+    if (link.expectedIdentifier) {
+      if (conversation.channel !== "Channel::Api" || conversation.verifiedIdentifier !== link.expectedIdentifier)
+        throw new ChatwootDestinationChanged(
+          "Chatwoot Platform contact identity changed or is unverified"
+        );
+      await requirePlatformInbox(link.inboxId);
+      return;
+    }
+    const channel = chatwootExternalChannel(conversation.channel);
+    if (!link.destinationProof && !channel) return;
+    if (!channel) throw new ChatwootDestinationChanged();
+    const currentProof = await destinationProof(link, conversation);
+    if (!link.destinationProof || !currentProof)
+      throw new ChatwootApiError(
+        409,
+        "Chatwoot delivery destination is unverified"
+      );
+    if (currentProof !== link.destinationProof)
+      throw new ChatwootDestinationChanged();
+  }
+  __name(verifyLinkedContact, "verifyLinkedContact");
+  function conversationPath(ref2) {
+    if (ref2.accountId !== config2.accountId || ref2.inboxId !== void 0 && !config2.inboxIds.has(ref2.inboxId) || !positiveId(ref2.conversationId))
+      throw new ChatwootApiError(400, "invalid Chatwoot conversation reference");
+    return `${accountPath}/conversations/${ref2.conversationId}`;
+  }
+  __name(conversationPath, "conversationPath");
+  async function request(path2, body8, ignoreBody = false) {
+    const response = await fetchImpl(new URL(path2, base), {
+      method: body8 === void 0 ? "GET" : "POST",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${config2.token}`,
+        ...body8 === void 0 || body8 instanceof FormData ? {} : { "Content-Type": "application/json" }
+      },
+      body: body8 instanceof FormData ? body8 : body8 === void 0 ? void 0 : JSON.stringify(body8),
+      // Workers supports manual redirects. A 3xx fails the status check below.
+      redirect: "manual",
+      signal: AbortSignal.timeout(15e3)
+    });
+    if (response.status === 429)
+      throw new ChatwootRateLimit(retryAt(response.headers.get("retry-after")));
+    if (!response.ok)
+      throw new ChatwootApiError(response.status, "Chatwoot request failed");
+    return ignoreBody ? {} : object(await response.json());
+  }
+  __name(request, "request");
+  async function requirePlatformInbox(inboxId) {
+    if (!config2.inboxIds.has(inboxId))
+      throw new ChatwootApiError(400, "invalid Platform inbox");
+    const inbox2 = await request(`${accountPath}/inboxes/${inboxId}`);
+    if (inbox2.id !== inboxId || inbox2.channel_type !== "Channel::Api" || inbox2.hmac_mandatory !== true)
+      throw new ChatwootDestinationChanged(
+        "Platform inbox must require identity verification"
+      );
+    return inbox2.inbox_identifier;
+  }
+  __name(requirePlatformInbox, "requirePlatformInbox");
+  async function findContact(identifier) {
+    const query2 = new URLSearchParams({
+      q: identifier,
+      include_contact_inboxes: "false"
+    });
+    const result = await request(`${accountPath}/contacts/search?${query2}`);
+    if (!Array.isArray(result.payload))
+      throw new ChatwootApiError(502, "invalid Chatwoot contacts response");
+    const contacts = result.payload.map(object).filter((contact) => contact.identifier === identifier);
+    if (contacts.length > 1 || object(result.meta ?? {}).has_more === true)
+      throw new ChatwootApiError(409, "ambiguous Chatwoot contact");
+    const [match] = contacts;
+    if (!match) return void 0;
+    return verifyContact(match, identifier);
+  }
+  __name(findContact, "findContact");
+  function verifyContact(contact, identifier) {
+    if (!positiveId(contact.id) || contact.identifier !== identifier || contact.blocked === true || contact.account_id !== void 0 && contact.account_id !== config2.accountId)
+      throw new ChatwootApiError(409, "unexpected Chatwoot contact");
+    return contact.id;
+  }
+  __name(verifyContact, "verifyContact");
+  function verifyConversationRequest(input2) {
+    if (!config2.inboxIds.has(input2.inboxId) || !positiveId(input2.contactId) || !PLATFORM_CONTACT.test(input2.identifier) || !PLATFORM_TICKET.test(input2.reference))
+      throw new ChatwootApiError(400, "invalid Platform conversation reference");
+  }
+  __name(verifyConversationRequest, "verifyConversationRequest");
+  function verifyProvisionedConversation(row, input2) {
+    const meta = object(row.meta);
+    const contact = object(meta.sender);
+    if (row.account_id !== config2.accountId || row.inbox_id !== input2.inboxId || !positiveId(row.id) || contact.id !== input2.contactId || contact.identifier !== input2.identifier || meta.hmac_verified !== true || meta.channel !== "Channel::Api" || object(row.additional_attributes).arcforge_ticket_ref !== input2.reference)
+      throw new ChatwootApiError(
+        409,
+        "Chatwoot did not confirm the Platform ticket identity"
+      );
+    return {
+      accountId: config2.accountId,
+      inboxId: input2.inboxId,
+      conversationId: row.id,
+      contactId: input2.contactId
+    };
+  }
+  __name(verifyProvisionedConversation, "verifyProvisionedConversation");
+  const reader = {
+    publishedGuide(portal, locale, question) {
+      return findGuide(
+        request,
+        base.origin,
+        config2.accountId,
+        portal,
+        locale,
+        question
+      );
+    },
+    async checkDraft(link, remote, question) {
+      if (!link.expectedIdentifier || !question.trim())
+        throw new ChatwootApiError(409, "Unverified draft");
+      const current5 = await reader.conversation(link);
+      await verifyLinkedContact(link, current5);
+      const path2 = conversationPath(link) + "/messages";
+      const page = await request(path2);
+      const rows2 = Array.isArray(page.payload) ? page.payload.map(object) : [];
+      const latest4 = rows2.find((row) => row.id === remote);
+      if (current5.state !== "open" || !latest4 || rows2.some((row) => !positiveId(row.id) || row.id > remote) || latest4.inbox_id !== link.inboxId || latest4.conversation_id !== link.conversationId || latest4.account_id !== void 0 && latest4.account_id !== link.accountId || textMessage(latest4)?.direction !== "incoming" || latest4.content !== question)
+        throw new ChatwootApiError(409, "Draft no longer current");
+    },
+    async privateDraft(link, remote, question, text6, reserve) {
+      await reader.checkDraft(link, remote, question);
+      if (!text6.trim() || !await reserve())
+        throw new ChatwootApiError(409, "Draft already claimed");
+      const path2 = conversationPath(link) + "/messages";
+      const result = await request(path2, {
+        message_type: "outgoing",
+        content_type: "text",
+        private: true,
+        content: text6
+      });
+      if (!positiveId(result.id) || result.private !== true || result.message_type !== 1 || result.status === "failed" || result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId)
+        throw new ChatwootApiError(502, "Check private note receipt");
+      return result.id;
+    },
+    destinationProof,
+    verifyLinkedContact,
+    // Reads the message again on each call. A deleted message, or one that is
+    // now private, has no file, and an old signed link is never reused.
+    async platformFile(link, messageId, expected, storageOrigin) {
+      if (!link.expectedIdentifier || !positiveId(messageId))
+        throw new ChatwootApiError(400, "invalid Chatwoot file reference");
+      await verifyLinkedContact(link, await reader.conversation(link));
+      const page = await reader.messages(link, messageId + 1);
+      const message2 = page.messages.find((row) => row.id === messageId);
+      if (!message2?.file || message2.sourceId !== expected.sourceId || message2.file.size !== expected.size)
+        throw new ChatwootApiError(404, "Chatwoot file not found");
+      let target = new URL(new URL(message2.file.url).pathname, base);
+      const headers2 = new AbortController();
+      const timer2 = setTimeout(() => headers2.abort(), 15e3);
+      try {
+        for (let hop = 0; hop < 3; hop++) {
+          const stored = target.origin === base.origin && target.pathname.startsWith(STORED_FILE);
+          if (!stored && !(hop > 0 && storageOrigin && target.origin === storageOrigin))
+            break;
+          const response = await fetchImpl(target, {
+            method: "GET",
+            // A compressed reply would not match the recorded size.
+            headers: { "Accept-Encoding": "identity" },
+            redirect: "manual",
+            signal: headers2.signal
+          });
+          const next = response.headers.get("location");
+          if (response.status >= 300 && response.status < 400 && next) {
+            await response.body?.cancel();
+            target = new URL(next, target);
+            continue;
+          }
+          const length = response.headers.get("content-length");
+          if (response.status !== 200 || !response.body || length !== null && Number(length) !== expected.size) {
+            await response.body?.cancel();
+            break;
+          }
+          return response.body;
+        }
+      } finally {
+        clearTimeout(timer2);
+      }
+      throw new ChatwootApiError(502, "Chatwoot file is unavailable");
+    },
+    async conversation(ref2) {
+      const payload = await request(conversationPath(ref2));
+      const state = typeof payload.status === "string" ? STATES2.get(payload.status) : void 0;
+      if (ref2.inboxId === void 0 && (!positiveId(payload.inbox_id) || !config2.inboxIds.has(payload.inbox_id)))
+        throw new ChatwootApiError(404, "Chatwoot inbox is outside the bridge");
+      if (payload.id !== ref2.conversationId || payload.account_id !== ref2.accountId || !positiveId(payload.inbox_id) || ref2.inboxId !== void 0 && payload.inbox_id !== ref2.inboxId || !state || !timestamp(payload.updated_at))
+        throw new ChatwootApiError(502, "unexpected Chatwoot conversation");
+      const meta = object(payload.meta);
+      const sender = object(meta.sender);
+      if (!positiveId(sender.id))
+        throw new ChatwootApiError(502, "Chatwoot conversation has no contact");
+      const channel = typeof meta.channel === "string" ? meta.channel : null;
+      const externalChannel = chatwootExternalChannel(channel);
+      let externalAddress = externalChannel === "email" ? sender.email : null;
+      if (externalChannel === "sms") {
+        const lastMessage = Array.isArray(payload.messages) ? payload.messages[0] : void 0;
+        const message2 = object(
+          payload.last_non_activity_message ?? lastMessage ?? {}
+        );
+        const conversation = object(message2.conversation ?? {});
+        externalAddress = object(conversation.contact_inbox ?? {}).source_id;
+      }
+      const emailSubject = meta.channel === "Channel::Email" ? object(payload.additional_attributes ?? {}).mail_subject : void 0;
+      const subject = typeof emailSubject === "string" ? emailSubject.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX).trim() : "";
+      const customTitle = object(
+        payload.custom_attributes ?? {}
+      ).arcforge_ticket_title;
+      return {
+        ...typeof customTitle === "string" ? { platformTitle: customTitle } : {},
+        inboxId: payload.inbox_id,
+        state,
+        updatedAt: payload.updated_at,
+        ...timestamp(payload.contact_last_seen_at) ? { contactLastSeen: payload.contact_last_seen_at } : {},
+        lastMessageAt: timestamp(payload.last_message_at) ? payload.last_message_at : null,
+        contactId: sender.id,
+        channel,
+        ...typeof externalAddress === "string" && externalAddress.trim() ? { externalAddress: externalAddress.trim().toLowerCase() } : {},
+        ...subject ? { emailSubject: subject } : {},
+        verifiedIdentifier: meta.hmac_verified === true && typeof sender.identifier === "string" && sender.identifier.length > 0 ? sender.identifier : null
+      };
+    },
+    async messages(ref2, before, privateReceipts = false, emailAudience) {
+      if (before !== void 0 && !positiveId(before))
+        throw new ChatwootApiError(400, "invalid Chatwoot message cursor");
+      const query2 = before === void 0 ? "" : `?before=${before}`;
+      const page = await request(`${conversationPath(ref2)}/messages${query2}`);
+      if (!Array.isArray(page.payload))
+        throw new ChatwootApiError(502, "invalid Chatwoot message page");
+      const messages2 = [];
+      const forwardedMessageIds = [];
+      let unsafeClaimReply = false;
+      let cursor2 = null;
+      for (const value of page.payload) {
+        const row = object(value);
+        if (!positiveId(row.id) || before !== void 0 && row.id >= before || row.inbox_id !== ref2.inboxId || row.conversation_id !== ref2.conversationId || row.account_id !== void 0 && row.account_id !== ref2.accountId)
+          throw new ChatwootApiError(502, "unexpected Chatwoot message");
+        cursor2 = cursor2 === null ? row.id : Math.min(cursor2, row.id);
+        const message2 = textMessage(row, privateReceipts);
+        if (emailAudience?.linkCode) {
+          if (row.message_type !== 1 || row.private !== false) continue;
+          const attributes = object(row.content_attributes ?? {});
+          const forwarded = attributes.forwarded_message_id;
+          if (positiveId(forwarded)) forwardedMessageIds.push(forwarded);
+          const subject = object(attributes.email ?? {}).subject;
+          const inBody = typeof row.content === "string" && row.content.toLowerCase().includes(emailAudience.linkCode);
+          const inSubject = typeof subject === "string" && subject.toLowerCase().includes(emailAudience.linkCode);
+          if (!inBody && !inSubject) continue;
+          if (!message2 || !matchesEmailAudience(row, message2, emailAudience))
+            unsafeClaimReply = true;
+          else if (inBody) messages2.push(message2);
+          continue;
+        }
+        if (message2 && (!emailAudience || matchesEmailAudience(row, message2, emailAudience)))
+          messages2.push(message2);
+      }
+      messages2.sort((a, b2) => a.id - b2.id);
+      return {
+        messages: messages2,
+        before: cursor2,
+        ...unsafeClaimReply ? { unsafeClaimReply } : {},
+        ...forwardedMessageIds.length ? { forwardedMessageIds } : {}
+      };
+    }
+  };
+  return {
+    ...reader,
+    async hasEmailClaimReply(link, address, code) {
+      const current5 = await reader.conversation(link);
+      await verifyLinkedContact(link, current5);
+      let before;
+      const codeMessageIds = /* @__PURE__ */ new Set();
+      const forwardedIds = /* @__PURE__ */ new Set();
+      while (true) {
+        const page = await reader.messages(link, before, false, {
+          address,
+          linkCode: code
+        });
+        if (page.unsafeClaimReply) return false;
+        for (const message2 of page.messages) codeMessageIds.add(message2.id);
+        for (const id4 of page.forwardedMessageIds ?? []) forwardedIds.add(id4);
+        if (page.before === null) break;
+        before = page.before;
+      }
+      if (!codeMessageIds.size || [...codeMessageIds].some((id4) => forwardedIds.has(id4)))
+        return false;
+      const latest4 = await reader.conversation(link);
+      await verifyLinkedContact(link, latest4);
+      return latest4.updatedAt === current5.updatedAt && latest4.lastMessageAt === current5.lastMessageAt;
+    },
+    requirePlatformInbox,
+    async getPlatformContact(identifier, name) {
+      if (!PLATFORM_CONTACT.test(identifier))
+        throw new ChatwootApiError(400, "invalid Platform contact identifier");
+      const existing = await findContact(identifier);
+      if (existing !== void 0) return existing;
+      try {
+        const created = await request(`${accountPath}/contacts`, {
+          identifier,
+          name
+        });
+        return verifyContact(
+          object(object(created.payload).contact),
+          identifier
+        );
+      } catch (error) {
+        const found = await findContact(identifier);
+        if (found !== void 0) return found;
+        throw error;
+      }
+    },
+    async createPlatformConversation(input2, identityKey, title, state, beforeSend) {
+      verifyConversationRequest(input2);
+      const identifierHash = await hmac3(identityKey, input2.identifier);
+      if (!await beforeSend()) return;
+      const conversation = await request(`${accountPath}/conversations`, {
+        inbox_id: input2.inboxId,
+        contact_id: input2.contactId,
+        identifier: input2.identifier,
+        identifier_hash: identifierHash,
+        source_id: input2.reference,
+        additional_attributes: {
+          arcforge_ticket_ref: input2.reference,
+          arcforge_ticket_title: title,
+          ...input2.agent && {
+            arcforge_agent_id: input2.agent.id,
+            arcforge_agent_name: input2.agent.name
+          }
+        },
+        status: DESK_STATE[state]
+      });
+      return verifyProvisionedConversation(conversation, input2);
+    },
+    async findPlatformConversation(input2) {
+      verifyConversationRequest(input2);
+      const query2 = new URLSearchParams({
+        inbox_id: String(input2.inboxId),
+        source_id: input2.reference,
+        status: "all",
+        assignee_type: "all"
+      });
+      const response = await request(`${accountPath}/conversations?${query2}`);
+      const result = object(response.data);
+      if (!Array.isArray(result.payload))
+        throw new ChatwootApiError(
+          502,
+          "invalid Chatwoot contact conversations response"
+        );
+      const total = object(result.meta).all_count;
+      if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0)
+        throw new ChatwootApiError(502, "invalid Chatwoot conversation count");
+      if (total > 1 || result.payload.length > 1)
+        throw new ChatwootApiError(409, "ambiguous Chatwoot conversation");
+      if (total !== result.payload.length)
+        throw new ChatwootApiError(409, "Chatwoot conversation lookup changed");
+      if (total === 1)
+        return verifyProvisionedConversation(object(result.payload[0]), input2);
+    },
+    // The account endpoint updates an agent's last-seen. Customer receipts
+    // use the API inbox's contact endpoint and its own signed identity.
+    async markContactSeen(link, identityKey, messageId) {
+      const identifier = link.expectedIdentifier;
+      if (!identifier || !PLATFORM_CONTACT.test(identifier))
+        throw new ChatwootDestinationChanged();
+      const inbox2 = await requirePlatformInbox(link.inboxId);
+      const row = await request(conversationPath(link));
+      const meta = object(row.meta), sender = object(meta.sender);
+      const last = object(row.last_non_activity_message ?? {});
+      const source = object(
+        object(last.conversation ?? {}).contact_inbox ?? {}
+      ).source_id;
+      if (row.id !== link.conversationId || row.account_id !== link.accountId || row.inbox_id !== link.inboxId || sender.id !== link.contactId || sender.identifier !== identifier || meta.hmac_verified !== true || meta.channel !== "Channel::Api" || typeof inbox2 !== "string" || !/^[a-zA-Z0-9_-]+$/.test(inbox2) || typeof source !== "string" || !/^[a-zA-Z0-9_:-]+$/.test(source))
+        throw new ChatwootDestinationChanged();
+      if (last.id !== messageId)
+        throw new ChatwootApiError(409, "Conversation changed");
+      const path2 = "/public/api/v1/inboxes/" + inbox2 + "/contacts/" + encodeURIComponent(source) + "/conversations/" + link.conversationId + "/update_last_seen";
+      const response = await fetchImpl(new URL(path2, base), {
+        method: "POST",
+        redirect: "manual",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          identifier_hash: await hmac3(identityKey, identifier)
+        }),
+        signal: AbortSignal.timeout(1e4)
+      });
+      if (!response.ok)
+        throw new ChatwootApiError(
+          response.status,
+          "Unable to mark conversation read"
+        );
+    },
+    async provisionedReference(ref2) {
+      const row = await request(conversationPath(ref2));
+      const reference2 = object(
+        row.additional_attributes ?? {}
+      ).arcforge_ticket_ref;
+      if (typeof reference2 !== "string" || !PLATFORM_TICKET.test(reference2))
+        return;
+      const contact = object(object(row.meta).sender);
+      if (!positiveId(contact.id) || typeof contact.identifier !== "string")
+        return;
+      const input2 = {
+        inboxId: ref2.inboxId,
+        contactId: contact.id,
+        identifier: contact.identifier,
+        reference: reference2
+      };
+      verifyConversationRequest(input2);
+      const verified = verifyProvisionedConversation(row, input2);
+      if (verified.conversationId !== ref2.conversationId)
+        throw new ChatwootApiError(
+          409,
+          "Chatwoot conversation reference changed"
+        );
+      return { ...verified, reference: reference2, identifier: contact.identifier };
+    },
+    // Only for a verified Platform API inbox with server-side merge support.
+    // Creation attributes remain the original receipt. Never copy other fields back.
+    async syncPlatformTitle(link, title, beforeSend) {
+      if (!link.expectedIdentifier || !title.trim() || title.length > TITLE_MAX)
+        throw new ChatwootApiError(400, "Invalid Platform metadata");
+      const current5 = await reader.conversation(link);
+      await verifyLinkedContact(link, current5);
+      if (current5.platformTitle === title || !await beforeSend()) return;
+      await request(
+        conversationPath(link) + "/custom_attributes",
+        { merge: true, custom_attributes: { arcforge_ticket_title: title } },
+        true
+      );
+      const confirmed = await reader.conversation(link);
+      await verifyLinkedContact(link, confirmed);
+      if (confirmed.platformTitle !== title)
+        throw new ChatwootApiError(502, "Chatwoot title not confirmed");
+    },
+    async setPlatformStatus(link, state, beforeSend) {
+      const current5 = await reader.conversation(link);
+      await verifyLinkedContact(link, current5);
+      if (current5.state === state) return current5;
+      if (!await beforeSend()) return;
+      await request(`${conversationPath(link)}/toggle_status`, {
+        status: DESK_STATE[state]
+      });
+      const confirmed = await reader.conversation(link);
+      await verifyLinkedContact(link, confirmed);
+      if (confirmed.state !== state)
+        throw new ChatwootApiError(409, "Chatwoot status was not confirmed");
+      return confirmed;
+    },
+    async sendPlatformMessage(link, message2, beforeSend) {
+      if (!PLATFORM_SOURCE.test(message2.sourceId) || !message2.text.trim())
+        throw new ChatwootApiError(400, "invalid Platform support message");
+      const conversation = await reader.conversation(link);
+      await verifyLinkedContact(link, conversation);
+      const privateNote = message2.noteChannel !== void 0;
+      if (privateNote ? message2.direction !== "outgoing" || chatwootExternalChannel(conversation.channel) !== message2.noteChannel : conversation.channel !== "Channel::Api")
+        throw new ChatwootApiError(
+          409,
+          "Platform message does not match the connected inbox"
+        );
+      if (beforeSend && !await beforeSend())
+        throw new ChatwootApiError(409, "Platform message is already claimed");
+      const fields2 = {
+        content: message2.text,
+        content_type: "text",
+        message_type: message2.direction,
+        private: privateNote,
+        source_id: message2.sourceId
+      };
+      let payload = fields2;
+      if (message2.image || message2.file) {
+        const form = new FormData();
+        for (const [key2, value] of Object.entries(fields2))
+          form.set(key2, String(value));
+        if (message2.image) {
+          const file = decodeImage(message2.image);
+          form.append("attachments[]", file, "image." + file.type.slice(6));
+        } else if (message2.file)
+          form.append("attachments[]", message2.file.data, message2.file.name);
+        payload = form;
+      }
+      const result = await request(
+        conversationPath(link) + "/messages",
+        payload
+      );
+      const posted = textMessage(result, privateNote);
+      if (result.inbox_id !== link.inboxId || result.conversation_id !== link.conversationId || result.account_id !== void 0 && result.account_id !== link.accountId || posted?.sourceId !== message2.sourceId || message2.image && !posted?.hasImage || message2.file && posted?.file?.size !== message2.file.data.size || posted?.direction !== message2.direction)
+        throw new ChatwootApiError(502, "unexpected Chatwoot message receipt");
+      return posted.id;
+    }
+  };
+}
+__name(createChatwootReader, "createChatwootReader");
+function findPlatformMessage(snapshot2, message2) {
+  const matchingSource = snapshot2.messages.filter(
+    (row) => row.sourceId === message2.sourceId
+  );
+  if (matchingSource.length === 0) return void 0;
+  const [existing] = matchingSource;
+  if (matchingSource.length !== 1 || !existing || existing.direction !== message2.direction || message2.image && !existing.hasImage || message2.file && existing.file?.size !== message2.file.data.size || existing.text !== message2.text)
+    throw new ChatwootApiError(409, "ambiguous Chatwoot message receipt");
+  return existing.id;
+}
+__name(findPlatformMessage, "findPlatformMessage");
+async function readLinkedChatwootConversation(reader, link) {
+  return readConversationMessages(reader, link, false);
+}
+__name(readLinkedChatwootConversation, "readLinkedChatwootConversation");
+async function recoverPlatformMessage(reader, link, message2) {
+  const snapshot2 = await readConversationMessages(
+    reader,
+    link,
+    message2.noteChannel !== void 0
+  );
+  if (message2.noteChannel && chatwootExternalChannel(snapshot2.channel) !== message2.noteChannel)
+    throw new ChatwootApiError(409, "Chatwoot channel changed");
+  return findPlatformMessage(snapshot2, message2);
+}
+__name(recoverPlatformMessage, "recoverPlatformMessage");
+async function readConversationMessages(reader, link, privateReceipts) {
+  const current5 = await reader.conversation(link);
+  await reader.verifyLinkedContact(link, current5);
+  const messages2 = /* @__PURE__ */ new Map();
+  const emailAudience = !privateReceipts && current5.channel === "Channel::Email" && current5.externalAddress ? { address: current5.externalAddress } : void 0;
+  let before;
+  while (true) {
+    const page = await reader.messages(
+      link,
+      before,
+      privateReceipts,
+      emailAudience
+    );
+    for (const message2 of page.messages) messages2.set(message2.id, message2);
+    if (page.before === null) {
+      const latest4 = await reader.conversation(link);
+      await reader.verifyLinkedContact(link, latest4);
+      if (latest4.updatedAt !== current5.updatedAt || latest4.lastMessageAt !== current5.lastMessageAt || latest4.state !== current5.state || latest4.contactId !== current5.contactId || latest4.channel !== current5.channel || latest4.externalAddress !== current5.externalAddress || latest4.verifiedIdentifier !== current5.verifiedIdentifier)
+        throw new ChatwootApiError(
+          409,
+          "Chatwoot conversation changed during reconciliation"
+        );
+      return {
+        ...latest4,
+        messages: [...messages2.values()].sort((a, b2) => a.id - b2.id)
+      };
+    }
+    before = page.before;
+  }
+}
+__name(readConversationMessages, "readConversationMessages");
+
+// worker/chatwoot-webhook.ts
+var ChatwootWebhookError = class extends Error {
+  constructor(status2, message2) {
+    super(message2);
+    this.status = status2;
+  }
+  status;
+  static {
+    __name(this, "ChatwootWebhookError");
+  }
+};
+var CLOCK_SKEW_SECONDS = 300;
+var MAX_BODY_BYTES = 256 * 1024;
+var CONVERSATION_EVENTS = /* @__PURE__ */ new Set([
+  "conversation_created",
+  "conversation_status_changed"
+]);
+var encoder2 = new TextEncoder();
+async function readBody2(request) {
+  if (!request.body) throw new ChatwootWebhookError(400, "missing webhook body");
+  const reader = request.body.getReader();
+  const chunks = [];
+  let length = 0;
   try {
-    return catalogue(env).find((p) => p.sku === sku2)?.router_budget_aud_month ?? null;
-  } catch {
+    while (true) {
+      const { done: done2, value } = await reader.read();
+      if (done2) break;
+      length += value.byteLength;
+      if (length > MAX_BODY_BYTES) {
+        await reader.cancel();
+        throw new ChatwootWebhookError(413, "webhook body too large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const body8 = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body8.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body8;
+}
+__name(readBody2, "readBody");
+function record(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+}
+__name(record, "record");
+function id2(value) {
+  const parsed = typeof value === "string" && /^[1-9][0-9]*$/.test(value) ? Number(value) : value;
+  return typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : void 0;
+}
+__name(id2, "id");
+function syncHint(payload, config2) {
+  const event2 = record(payload);
+  if (!event2 || typeof event2.event !== "string") return null;
+  const message2 = event2.event === "message_created" || event2.event === "message_updated";
+  if (!message2 && !CONVERSATION_EVENTS.has(event2.event)) return null;
+  if (event2.event === "message_created" && event2.private !== false) return null;
+  const conversation = message2 ? record(event2.conversation) : event2;
+  if (!conversation) return null;
+  const account2 = id2(record(event2.account)?.id);
+  const conversationAccount = id2(conversation.account_id);
+  const accountId = account2 ?? conversationAccount;
+  if (accountId !== config2.accountId || conversationAccount !== void 0 && accountId !== conversationAccount)
     return null;
-  }
+  const inbox2 = id2(record(event2.inbox)?.id);
+  const conversationInbox = id2(conversation.inbox_id);
+  const inboxId = inbox2 ?? conversationInbox;
+  if (!inboxId || !config2.inboxIds.has(inboxId) || conversationInbox !== void 0 && inboxId !== conversationInbox)
+    return null;
+  const conversationId = id2(conversation.display_id ?? conversation.id);
+  return conversationId ? { accountId, inboxId, conversationId } : null;
 }
-__name(planAllowance, "planAllowance");
-function keyMode(key2) {
-  if (/^(?:sk|rk)_test_.+/.test(key2 || "")) return false;
-  if (/^rk_live_.+/.test(key2 || "")) return true;
-  return null;
-}
-__name(keyMode, "keyMode");
-function coupons(env) {
-  let rows2;
+__name(syncHint, "syncHint");
+async function receiveChatwootWebhook(request, config2, now = Math.floor(Date.now() / 1e3)) {
+  const timestamp2 = request.headers.get("X-Chatwoot-Timestamp") ?? "";
+  const signature = /^sha256=([a-f0-9]{64})$/.exec(
+    request.headers.get("X-Chatwoot-Signature") ?? ""
+  )?.[1];
+  if (!config2.secret || !signature || !/^\d{10}$/.test(timestamp2) || Math.abs(now - Number(timestamp2)) > CLOCK_SKEW_SECONDS)
+    throw new ChatwootWebhookError(401, "invalid webhook signature");
+  const body8 = await readBody2(request);
+  const prefix = encoder2.encode(`${timestamp2}.`);
+  const signed = new Uint8Array(prefix.length + body8.length);
+  signed.set(prefix);
+  signed.set(body8, prefix.length);
+  const supplied = Uint8Array.from(
+    signature.match(/../g),
+    (pair) => Number.parseInt(pair, 16)
+  );
+  const key2 = await crypto.subtle.importKey(
+    "raw",
+    encoder2.encode(config2.secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify", "sign"]
+  );
+  if (!await crypto.subtle.verify("HMAC", key2, supplied, signed))
+    throw new ChatwootWebhookError(401, "invalid webhook signature");
+  let reference2;
   try {
-    rows2 = JSON.parse(env.CHECKOUT_COUPONS || "{}");
+    const text6 = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: false
+    }).decode(body8);
+    reference2 = syncHint(JSON.parse(text6), config2);
   } catch {
-    return reject2(503, "Checkout is not configured");
+    throw new ChatwootWebhookError(400, "invalid webhook body");
   }
-  if (!rows2 || typeof rows2 !== "object" || Array.isArray(rows2) || Object.values(rows2).some(
-    (c) => !c || !/^[A-Za-z0-9_-]{1,64}$/.test(c.coupon) || !Array.isArray(c.products) || c.products.some((p) => typeof p !== "string")
-  ))
-    reject2(503, "Checkout is not configured");
-  return rows2;
+  if (!reference2) return null;
+  const result = { ...reference2, receipt: signature };
+  const delivery = request.headers.get("X-Chatwoot-Delivery") ?? "";
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(delivery))
+    return result;
+  const receiptPrefix = encoder2.encode(
+    `chatwoot-delivery-v1.${delivery.toLowerCase()}.`
+  );
+  const receiptBytes = new Uint8Array(receiptPrefix.length + body8.length);
+  receiptBytes.set(receiptPrefix);
+  receiptBytes.set(body8, receiptPrefix.length);
+  const mac = await crypto.subtle.sign("HMAC", key2, receiptBytes);
+  const deliveryReceipt = Array.from(
+    new Uint8Array(mac),
+    (byte) => byte.toString(16).padStart(2, "0")
+  ).join("");
+  return { ...result, deliveryReceipt };
 }
-__name(coupons, "coupons");
-function gstRates(env) {
-  if (!env.GST_TAX_RATES) return null;
-  let rates;
+__name(receiveChatwootWebhook, "receiveChatwootWebhook");
+
+// worker/chatwoot-inbound.ts
+var CHATWOOT_REVIEW_DELAY = 15 * 6e4;
+var CHATWOOT_RECONCILE_INTERVAL = 15 * 6e4;
+var WEBHOOK_RECEIPT_LIFETIME = 24 * 60 * 6e4;
+function referenceValues(ref2) {
+  return [ref2.accountId, ref2.inboxId, ref2.conversationId];
+}
+__name(referenceValues, "referenceValues");
+async function enqueueChatwootConversation(db, ref2, now = Date.now()) {
+  await db.prepare(
+    `
+    INSERT INTO support_chatwoot_inbound (
+      account_id, inbox_id, conversation_id, revision, available_at
+    ) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
+      revision = excluded.revision, available_at = excluded.available_at
+  `
+  ).bind(...referenceValues(ref2), crypto.randomUUID(), now).run();
+}
+__name(enqueueChatwootConversation, "enqueueChatwootConversation");
+async function queueWebhook(db, ref2, now) {
+  const revision = crypto.randomUUID();
+  const keys = ref2.deliveryReceipt ? [ref2.receipt, ref2.deliveryReceipt] : [ref2.receipt];
+  const receipt2 = db.prepare(`
+    INSERT INTO support_chatwoot_webhook_receipts (receipt, revision, expires_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT (receipt) DO UPDATE SET revision = excluded.revision, expires_at = excluded.expires_at
+    WHERE support_chatwoot_webhook_receipts.expires_at <= ?
+  `);
+  await db.batch([
+    ...keys.map(
+      (key2) => receipt2.bind(key2, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
+    ),
+    db.prepare(
+      `
+        INSERT INTO support_chatwoot_inbound (account_id, inbox_id, conversation_id, revision, available_at)
+        SELECT ?, ?, ?, revision, ? FROM support_chatwoot_webhook_receipts WHERE receipt = ? AND revision = ?
+          AND EXISTS (SELECT 1 FROM support_chatwoot_webhook_receipts WHERE receipt = ? AND revision = ?)
+        ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
+          revision = excluded.revision, available_at = excluded.available_at
+      `
+    ).bind(
+      ...referenceValues(ref2),
+      now,
+      ref2.receipt,
+      revision,
+      ref2.deliveryReceipt ?? ref2.receipt,
+      revision
+    )
+  ]);
+}
+__name(queueWebhook, "queueWebhook");
+async function pruneChatwootWebhookReceipts(db, now = Date.now()) {
+  await db.prepare(
+    `
+    DELETE FROM support_chatwoot_webhook_receipts
+     WHERE receipt IN (
+       SELECT receipt FROM support_chatwoot_webhook_receipts
+        WHERE expires_at <= ? ORDER BY expires_at LIMIT 500
+     ) AND expires_at <= ?
+  `
+  ).bind(now, now).run();
+}
+__name(pruneChatwootWebhookReceipts, "pruneChatwootWebhookReceipts");
+async function enqueueChatwootRecheck(db, scope4, now = Date.now()) {
+  const inboxes = [...scope4.inboxIds];
+  if (!inboxes.length) return false;
+  const result = await db.prepare(
+    `
+      INSERT INTO support_chatwoot_inbound (account_id, inbox_id, conversation_id, revision, available_at)
+      SELECT l.account_id, l.inbox_id, l.conversation_id, ?, ?
+        FROM support_chatwoot_links l
+       WHERE l.account_id = ? AND l.reconcile_after <= ? AND l.destination_blocked = 0
+         AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+         AND NOT EXISTS (
+           SELECT 1 FROM support_chatwoot_inbound q
+            WHERE q.account_id = l.account_id AND q.inbox_id = l.inbox_id
+              AND q.conversation_id = l.conversation_id
+         )
+       ORDER BY l.reconcile_after, l.inbox_id, l.conversation_id LIMIT 1
+      ON CONFLICT (account_id, inbox_id, conversation_id) DO NOTHING
+    `
+  ).bind(crypto.randomUUID(), now, scope4.accountId, now, ...inboxes).run();
+  return result.meta.changes === 1;
+}
+__name(enqueueChatwootRecheck, "enqueueChatwootRecheck");
+async function claimChatwootConversation(db, now = Date.now(), leaseMs = 12e4) {
+  const leaseToken = crypto.randomUUID();
+  const row = await db.prepare(
+    `
+    UPDATE support_chatwoot_inbound
+       SET lease_token = ?, lease_until = ?
+     WHERE (account_id, inbox_id, conversation_id) = (
+       SELECT account_id, inbox_id, conversation_id
+         FROM support_chatwoot_inbound
+        WHERE available_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
+        ORDER BY available_at, account_id, inbox_id, conversation_id
+        LIMIT 1
+     )
+       AND available_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
+    RETURNING account_id, inbox_id, conversation_id, revision
+  `
+  ).bind(leaseToken, now + leaseMs, now, now, now, now).first();
+  if (!row) return null;
+  return {
+    accountId: row.account_id,
+    inboxId: row.inbox_id,
+    conversationId: row.conversation_id,
+    revision: row.revision,
+    leaseToken
+  };
+}
+__name(claimChatwootConversation, "claimChatwootConversation");
+async function completeChatwootConversation(db, claim3) {
+  await db.batch([
+    db.prepare(
+      `
+      DELETE FROM support_chatwoot_inbound
+       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
+         AND lease_token = ? AND revision = ?
+    `
+    ).bind(...referenceValues(claim3), claim3.leaseToken, claim3.revision),
+    db.prepare(
+      `
+      UPDATE support_chatwoot_inbound SET lease_token = NULL, lease_until = NULL
+       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
+         AND lease_token = ?
+    `
+    ).bind(...referenceValues(claim3), claim3.leaseToken)
+  ]);
+}
+__name(completeChatwootConversation, "completeChatwootConversation");
+async function retryChatwootConversation(db, claim3, availableAt) {
+  await db.prepare(
+    `
+    UPDATE support_chatwoot_inbound
+       SET lease_token = NULL, lease_until = NULL,
+           available_at = CASE WHEN revision = ? THEN ? ELSE available_at END
+     WHERE account_id = ? AND inbox_id = ? AND conversation_id = ?
+       AND lease_token = ?
+  `
+  ).bind(
+    claim3.revision,
+    availableAt,
+    ...referenceValues(claim3),
+    claim3.leaseToken
+  ).run();
+}
+__name(retryChatwootConversation, "retryChatwootConversation");
+function chatwootId(value) {
+  const id4 = Number(value);
+  return /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(id4) ? id4 : void 0;
+}
+__name(chatwootId, "chatwootId");
+function chatwootBridgeScope(env) {
+  const accountId = chatwootId(env.CHATWOOT_BRIDGE_ACCOUNT_ID ?? "");
+  const inboxIds = (env.CHATWOOT_BRIDGE_INBOX_IDS ?? "").split(",").map((id4) => chatwootId(id4.trim()));
+  return accountId && inboxIds.every((id4) => id4 !== void 0) ? { accountId, inboxIds: new Set(inboxIds) } : void 0;
+}
+__name(chatwootBridgeScope, "chatwootBridgeScope");
+async function handleChatwootInbound(request, env, db, now = Date.now()) {
+  const secret = env.CHATWOOT_WEBHOOK_SECRET;
+  const scope4 = chatwootBridgeScope(env);
+  if (!secret || !scope4) return json({ error: "not found" }, 404);
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
   try {
-    rates = JSON.parse(env.GST_TAX_RATES);
-  } catch {
-    return reject2(503, "Checkout is not configured");
+    const reference2 = await receiveChatwootWebhook(
+      request,
+      { secret, ...scope4 },
+      Math.floor(now / 1e3)
+    );
+    if (reference2) {
+      const queue = db();
+      if (!queue) return json({ error: "webhook temporarily unavailable" }, 503);
+      await queueWebhook(queue, reference2, now);
+    }
+    return new Response(null, { status: 204 });
+  } catch (error) {
+    if (error instanceof ChatwootWebhookError)
+      return json({ error: error.message }, error.status);
+    throw error;
   }
-  const r = rates;
-  if (!r || typeof r !== "object" || Object.keys(r).length !== 2 || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || "") || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || ""))
-    reject2(503, "Checkout is not configured");
-  return r;
 }
-__name(gstRates, "gstRates");
-function stripeTax(env) {
-  if (env.STRIPE_TAX === void 0) return false;
-  if (env.STRIPE_TAX !== "automatic") reject2(503, "Checkout is not configured");
+__name(handleChatwootInbound, "handleChatwootInbound");
+
+// worker/chatwoot-links.ts
+function referenceValues2(ref2) {
+  return [ref2.accountId, ref2.inboxId, ref2.conversationId];
+}
+__name(referenceValues2, "referenceValues");
+async function holdChatwootLink(db, ref2) {
+  await db.prepare(
+    `
+      UPDATE support_chatwoot_links SET destination_blocked = ?
+       WHERE account_id = ? AND inbox_id = ? AND conversation_id = ? AND destination_blocked = 0
+    `
+  ).bind(Date.now(), ...referenceValues2(ref2)).run();
+}
+__name(holdChatwootLink, "holdChatwootLink");
+async function linkChatwootTicket(db, ref2, ticket, verifiedContactId) {
+  if (!Number.isSafeInteger(verifiedContactId) || verifiedContactId < 1)
+    throw new Error("Verified Chatwoot contact required");
+  const [, signal] = await db.batch([
+    db.prepare(
+      `
+    INSERT INTO support_chatwoot_links
+      (ticket_id, account_id, inbox_id, conversation_id, contact_id)
+    SELECT id, ?, ?, ?, ? FROM support_tickets
+      WHERE id = ? AND account_id = ?
+    ON CONFLICT DO NOTHING
+  `
+    ).bind(
+      ...referenceValues2(ref2),
+      verifiedContactId,
+      ticket.id,
+      ticket.account
+    ),
+    db.prepare(
+      `
+    INSERT INTO support_chatwoot_inbound
+      (account_id, inbox_id, conversation_id, revision, available_at)
+    SELECT l.account_id, l.inbox_id, l.conversation_id, ?, ?
+      FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
+     WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
+       AND l.contact_id = ? AND t.id = ? AND t.account_id = ?
+    ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
+      revision = excluded.revision, available_at = excluded.available_at
+  `
+    ).bind(
+      crypto.randomUUID(),
+      Date.now(),
+      ...referenceValues2(ref2),
+      verifiedContactId,
+      ticket.id,
+      ticket.account
+    )
+  ]);
+  if (signal?.meta.changes !== 1)
+    throw new Error("Chatwoot conversation cannot be linked to this ticket");
+}
+__name(linkChatwootTicket, "linkChatwootTicket");
+
+// worker/chatwoot-provision.ts
+var CHECK_DELAY = 6e4;
+function chatwootProvisionConfig(env) {
+  const scope4 = chatwootBridgeScope(env);
+  const inboxId = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID);
+  const identityKey = env.CHATWOOT_BRIDGE_PLATFORM_IDENTITY_KEY;
+  return scope4?.inboxIds.has(inboxId) && env.CHATWOOT_BRIDGE_URL && env.CHATWOOT_BRIDGE_API_TOKEN && env.CHATWOOT_WEBHOOK_SECRET && identityKey ? { inboxId, identityKey } : void 0;
+}
+__name(chatwootProvisionConfig, "chatwootProvisionConfig");
+async function processChatwootProvision(db, reader, config2, now = Date.now(), review) {
+  const reviewTicketId = review?.id ?? "";
+  const ticket = await db.prepare(
+    `
+    SELECT p.ticket_id, p.ticket_ref, p.contact_id, p.attempted_at, t.account_id,
+           t.opened_by, t.opened_name, t.title, t.state
+      FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
+     WHERE ((? = '' AND p.check_at <= ?) OR
+            (p.ticket_id = ? AND p.attempted_at = ? AND p.attempted_at <= ?))
+       AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = p.ticket_id)
+     ORDER BY p.check_at, p.ticket_id LIMIT 1
+  `
+  ).bind(
+    reviewTicketId,
+    now,
+    reviewTicketId,
+    review?.attemptedAt ?? 0,
+    now - CHATWOOT_REVIEW_DELAY
+  ).first();
+  if (!ticket) return "idle";
+  const ticketId = ticket.ticket_id;
+  let attempted = false;
+  async function defer() {
+    await db.prepare(
+      `
+      UPDATE support_chatwoot_provision SET check_at = ?
+       WHERE ticket_id = ? AND check_at < ?
+    `
+    ).bind(now + CHECK_DELAY, ticketId, now + CHECK_DELAY).run();
+  }
+  __name(defer, "defer");
+  try {
+    await reader.requirePlatformInbox(config2.inboxId);
+    const identifier = await platformContactIdentifier(
+      ticket.account_id,
+      ticket.opened_by
+    );
+    const contactId = ticket.contact_id ?? await reader.getPlatformContact(identifier, ticket.opened_name);
+    const input2 = {
+      inboxId: config2.inboxId,
+      contactId,
+      identifier,
+      reference: ticket.ticket_ref
+    };
+    let conversation = ticket.contact_id ? await reader.findPlatformConversation(input2) : void 0;
+    if (!conversation && reviewTicketId && ticket.attempted_at !== null) {
+      const reset2 = await db.prepare(
+        `
+        UPDATE support_chatwoot_provision SET attempted_at = NULL, check_at = ?
+         WHERE ticket_id = ? AND attempted_at = ?
+           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ?)
+      `
+      ).bind(now, ticketId, ticket.attempted_at, ticketId).run();
+      return reset2.meta.changes === 1 ? "queued" : "idle";
+    }
+    if (!conversation && ticket.attempted_at === null) {
+      conversation = await reader.createPlatformConversation(
+        input2,
+        config2.identityKey,
+        ticket.title,
+        ticket.state,
+        async () => {
+          const result = await db.prepare(
+            `
+            UPDATE support_chatwoot_provision SET attempted_at = ?, contact_id = ?, check_at = ?
+             WHERE ticket_id = ? AND attempted_at IS NULL
+               AND check_at <= ?
+               AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links l WHERE l.ticket_id = ?)
+          `
+          ).bind(
+            now,
+            contactId,
+            now + CHECK_DELAY,
+            ticket.ticket_id,
+            now,
+            ticket.ticket_id
+          ).run();
+          attempted = result.meta.changes === 1;
+          return attempted;
+        }
+      );
+    }
+    if (!conversation) {
+      await defer();
+      return "awaiting-receipt";
+    }
+    await linkChatwootTicket(
+      db,
+      conversation,
+      { id: ticket.ticket_id, account: ticket.account_id },
+      contactId
+    );
+    await db.prepare("DELETE FROM support_chatwoot_provision WHERE ticket_id = ?").bind(ticket.ticket_id).run();
+    return "linked";
+  } catch (error) {
+    if (attempted && error instanceof ChatwootRateLimit) {
+      await db.prepare(
+        `
+        UPDATE support_chatwoot_provision SET attempted_at = NULL, check_at = ?
+         WHERE ticket_id = ? AND attempted_at = ?
+           AND NOT EXISTS (SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ?)
+      `
+      ).bind(
+        Math.max(now + CHECK_DELAY, error.retryAt ?? 0),
+        ticketId,
+        now,
+        ticketId
+      ).run();
+      return "rate-limited";
+    }
+    await defer();
+    throw error;
+  }
+}
+__name(processChatwootProvision, "processChatwootProvision");
+async function restoreProvisionedConversation(db, reader, ref2) {
+  const candidate = await reader.provisionedReference(ref2);
+  if (!candidate) return false;
+  const ticket = await db.prepare(
+    `
+    SELECT p.ticket_id, t.account_id, t.opened_by
+      FROM support_chatwoot_provision p JOIN support_tickets t ON t.id = p.ticket_id
+     WHERE p.ticket_ref = ? AND p.contact_id = ?
+  `
+  ).bind(candidate.reference, candidate.contactId).first();
+  if (!ticket || candidate.identifier !== await platformContactIdentifier(ticket.account_id, ticket.opened_by))
+    return false;
+  await linkChatwootTicket(
+    db,
+    candidate,
+    { id: ticket.ticket_id, account: ticket.account_id },
+    candidate.contactId
+  );
+  await db.prepare("DELETE FROM support_chatwoot_provision WHERE ticket_id = ?").bind(ticket.ticket_id).run();
   return true;
 }
-__name(stripeTax, "stripeTax");
-function checkoutTax(env, behaviour) {
-  if (stripeTax(env))
-    return {
-      line: {},
-      session: {
-        automatic_tax: { enabled: true },
-        billing_address_collection: "required",
-        tax_id_collection: { enabled: true }
-      }
-    };
-  const gst = gstRates(env);
-  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} };
-}
-__name(checkoutTax, "checkoutTax");
-async function australiaRegistered(stripe) {
-  try {
-    const list3 = await stripe.tax.registrations.list({
-      status: "active",
-      limit: 100
-    });
-    return list3.data.some((r) => r.country === "AU");
-  } catch {
-    return false;
-  }
-}
-__name(australiaRegistered, "australiaRegistered");
-async function admit(env, db, live, product, accountId) {
-  const grant3 = accountId ? await db.prepare(
-    "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
-  ).bind(accountId, product.sku).first() : null;
-  const known = grant3 ? coupons(env)[grant3.promotion] : void 0;
-  const coupon = known && known.products.includes(product.sku) ? known.coupon : null;
-  if (live && product.price_state !== "locked" && !coupon)
-    reject2(403, "This product is not on sale yet");
-  return coupon;
-}
-__name(admit, "admit");
-async function requireGst(env, stripe, live, coupon) {
-  if (!live) return;
-  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return;
-  if (coupon) {
-    const c = await stripe.coupons.retrieve(coupon);
-    if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
-      return;
-  }
-  reject2(503, "Checkout is not configured");
-}
-__name(requireGst, "requireGst");
-function configured2(env, webhookOnly = false) {
-  const live = keyMode(env.STRIPE_SECRET_KEY);
-  const data = consoleData(env);
-  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://") && !(webhookOnly && live === false && env.CHECKOUT_ORIGIN === "http://127.0.0.1:32886"))
-    reject2(503, "Checkout is not configured");
+__name(restoreProvisionedConversation, "restoreProvisionedConversation");
+
+// worker/chatwoot-claims.ts
+var CODE = /^[a-f0-9]{32}$/;
+var LIFETIME = 24 * 60 * 6e4;
+function chatwootClaimsConfig(env) {
+  const scope4 = chatwootBridgeScope(env);
+  const origin3 = env.CHATWOOT_BRIDGE_URL;
+  const token = env.CHATWOOT_BRIDGE_API_TOKEN;
+  if (!scope4 || !origin3 || !token || !env.CHATWOOT_WEBHOOK_SECRET) return;
   return {
-    live,
-    db: data.system(),
-    stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
-      httpClient: stripe_esm_worker_default.createFetchHttpClient(),
-      maxNetworkRetries: 0,
-      timeout: 1e4
+    ...scope4,
+    platformInboxId: Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID),
+    provision: chatwootProvisionConfig(env),
+    reader: createChatwootReader({
+      ...scope4,
+      origin: origin3,
+      token,
+      destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY
     })
   };
 }
-__name(configured2, "configured");
-async function bounded(request, max) {
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-  const chunks = [];
-  let size2 = 0;
-  for (; ; ) {
-    const { done: done2, value } = await reader.read();
-    if (done2) break;
-    size2 += value.byteLength;
-    if (size2 > max) {
-      await reader.cancel();
-      reject2(413, "Request too large");
-    }
-    chunks.push(value);
-  }
-  const bytes2 = new Uint8Array(size2);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-    bytes2
+__name(chatwootClaimsConfig, "chatwootClaimsConfig");
+function hex(bytes2) {
+  return Array.from(bytes2, (byte) => byte.toString(16).padStart(2, "0")).join(
+    ""
   );
 }
-__name(bounded, "bounded");
-async function input(request) {
+__name(hex, "hex");
+async function digest(code) {
+  return hex(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code))
+    )
+  );
+}
+__name(digest, "digest");
+function unavailable3() {
+  return new HttpError(
+    404,
+    "Support code is invalid, expired, or already used."
+  );
+}
+__name(unavailable3, "unavailable");
+async function issueChatwootClaim(db, reader, ref2, now = Date.now()) {
+  const current5 = await reader.conversation(ref2).catch((error) => {
+    if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
+      throw new HttpError(404, "Support conversation was not found.");
+    throw error;
+  });
+  const channel = chatwootExternalChannel(current5.channel);
+  if (!channel) throw new HttpError(400, "Pick an email or SMS conversation.");
+  if (!current5.externalAddress)
+    throw new HttpError(
+      400,
+      "This conversation has no contact address for the selected channel."
+    );
+  if (!await reader.destinationProof(ref2, current5))
+    throw new ChatwootApiError(
+      503,
+      "Support linking is temporarily unavailable."
+    );
+  const code = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const issued = await db.prepare(
+    `
+      INSERT INTO support_chatwoot_claims
+        (account_id, inbox_id, conversation_id, contact_id, channel, code_digest, address_proof, expires_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM support_chatwoot_links WHERE account_id = ? AND conversation_id = ?
+       )
+      ON CONFLICT (account_id, conversation_id) DO UPDATE SET
+        inbox_id = excluded.inbox_id, contact_id = excluded.contact_id,
+        channel = excluded.channel, code_digest = excluded.code_digest, address_proof = excluded.address_proof,
+        expires_at = excluded.expires_at
+      WHERE support_chatwoot_claims.claimed_ticket_id IS NULL
+    `
+  ).bind(
+    ref2.accountId,
+    current5.inboxId,
+    ref2.conversationId,
+    current5.contactId,
+    channel,
+    await digest(code),
+    await digest(JSON.stringify([code, current5.externalAddress])),
+    now + LIFETIME,
+    ref2.accountId,
+    ref2.conversationId
+  ).run();
+  if (issued.meta.changes !== 1)
+    throw new HttpError(400, "This conversation is already linked.");
+  return { code, channel, expiresAt: now + LIFETIME };
+}
+__name(issueChatwootClaim, "issueChatwootClaim");
+async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
+  const code = input2.code.trim().toLowerCase();
+  if (!CODE.test(code)) throw unavailable3();
+  const codeDigest = await digest(code);
+  const stored = await db.prepare(
+    `
+      SELECT account_id, inbox_id, conversation_id, contact_id, channel, address_proof
+        FROM support_chatwoot_claims
+       WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
+    `
+  ).bind(codeDigest, now).first();
+  if (!stored) throw unavailable3();
+  const ref2 = {
+    accountId: stored.account_id,
+    inboxId: stored.inbox_id,
+    conversationId: stored.conversation_id
+  };
+  const current5 = await reader.conversation(ref2).catch((error) => {
+    if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
+      throw unavailable3();
+    throw error;
+  });
+  if (current5.contactId !== stored.contact_id || chatwootExternalChannel(current5.channel) !== stored.channel || !current5.externalAddress || stored.address_proof !== await digest(JSON.stringify([code, current5.externalAddress])))
+    throw unavailable3();
+  const destinationProof = await reader.destinationProof(ref2, current5);
+  if (!destinationProof)
+    throw new ChatwootApiError(
+      503,
+      "Support linking is temporarily unavailable."
+    );
+  if (stored.channel === "email") {
+    const confirmed = await reader.hasEmailClaimReply(
+      { ...ref2, contactId: current5.contactId, destinationProof },
+      current5.externalAddress,
+      code
+    ).catch((error) => {
+      if (error instanceof ChatwootApiError && [400, 404, 409].includes(error.status))
+        throw unavailable3();
+      throw error;
+    });
+    if (!confirmed) throw unavailable3();
+  }
+  const ticket = newTicketId();
+  const claimedAt = Math.max(now, Date.now());
+  const title = stored.channel === "email" ? current5.emailSubject || "Email support request" : "SMS support request";
+  const [take] = await db.batch([
+    db.prepare(
+      `
+      UPDATE support_chatwoot_claims SET claimed_ticket_id = ?, address_proof = NULL
+       WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM support_chatwoot_links
+            WHERE account_id = ? AND conversation_id = ?
+         )
+    `
+    ).bind(ticket, codeDigest, claimedAt, ref2.accountId, ref2.conversationId),
+    db.prepare(
+      `
+      INSERT INTO support_tickets
+        (id, account_id, title, state, opened_by, opened_name, source, created_at, updated_at, request_channel)
+      SELECT ?, ?, ?, ?, ?, ?, 'console', ?, ?, channel
+        FROM support_chatwoot_claims WHERE code_digest = ? AND claimed_ticket_id = ?
+    `
+    ).bind(
+      ticket,
+      input2.account,
+      title,
+      current5.state,
+      input2.uid,
+      input2.name,
+      claimedAt,
+      claimedAt,
+      codeDigest,
+      ticket
+    ),
+    db.prepare(
+      `
+      INSERT INTO support_chatwoot_links
+        (ticket_id, account_id, inbox_id, conversation_id, contact_id, destination_proof)
+      SELECT claimed_ticket_id, account_id, inbox_id, conversation_id, contact_id, ?
+        FROM support_chatwoot_claims WHERE code_digest = ? AND claimed_ticket_id = ?
+    `
+    ).bind(destinationProof, codeDigest, ticket),
+    db.prepare(
+      `
+      INSERT INTO support_chatwoot_inbound
+        (account_id, inbox_id, conversation_id, revision, available_at)
+      SELECT account_id, inbox_id, conversation_id, ?, ? FROM support_chatwoot_claims
+       WHERE code_digest = ? AND claimed_ticket_id = ?
+      ON CONFLICT (account_id, inbox_id, conversation_id) DO UPDATE SET
+        revision = excluded.revision, available_at = excluded.available_at
+    `
+    ).bind(crypto.randomUUID(), claimedAt, codeDigest, ticket)
+  ]);
+  if (take?.meta.changes !== 1) throw unavailable3();
+  return { id: ticket };
+}
+__name(claimChatwootTicket, "claimChatwootTicket");
+
+// worker/chatwoot-status.ts
+var LEASE_DURATION = 12e4;
+var RETRY_DELAY = 6e4;
+function chatwootStatusConfigured(env) {
+  return Boolean(
+    env.CHATWOOT_BRIDGE_URL && env.CHATWOOT_BRIDGE_API_TOKEN && env.CHATWOOT_WEBHOOK_SECRET && chatwootBridgeScope(env)
+  );
+}
+__name(chatwootStatusConfigured, "chatwootStatusConfigured");
+async function processChatwootStatus(db, reader, scope4, platformInboxId, now = Date.now()) {
+  const lease2 = crypto.randomUUID();
+  const inboxes = [...scope4.inboxIds];
+  const unleased = "(chatwoot_status_lease_until IS NULL OR chatwoot_status_lease_until <= ?)";
+  const claimed = await db.prepare(
+    `
+      UPDATE support_tickets
+         SET chatwoot_status_lease = ?, chatwoot_status_lease_until = ?
+       WHERE id = (
+         SELECT t.id FROM support_tickets t JOIN support_chatwoot_links l ON l.ticket_id = t.id
+          WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+            AND l.destination_blocked = 0
+            AND chatwoot_status_revision IS NOT NULL AND chatwoot_status_check_at <= ?
+            AND ${unleased}
+            AND ((l.inbox_id <> ? AND NOT EXISTS (
+              SELECT 1 FROM support_chatwoot_claims c WHERE c.account_id = l.account_id
+                AND c.inbox_id = l.inbox_id AND c.conversation_id = l.conversation_id
+                AND c.contact_id = l.contact_id AND c.claimed_ticket_id = t.id
+            )) OR NOT EXISTS (
+              SELECT 1 FROM support_messages m
+                LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
+               WHERE m.ticket_id = t.id AND m.chatwoot_message_id IS NULL
+                 AND d.remote_message_id IS NULL
+                 AND (d.attempted_at IS NULL OR d.attempted_at > ?)
+            ))
+          ORDER BY chatwoot_status_check_at, t.id LIMIT 1
+       ) AND ${unleased}
+         AND chatwoot_status_revision IS NOT NULL AND chatwoot_status_check_at <= ?
+      RETURNING id, state, chatwoot_status_revision AS revision
+    `
+  ).bind(
+    lease2,
+    now + LEASE_DURATION,
+    scope4.accountId,
+    ...inboxes,
+    now,
+    now,
+    scope4.inboxIds.has(platformInboxId) ? platformInboxId : 0,
+    now - CHATWOOT_REVIEW_DELAY,
+    now,
+    now
+  ).first();
+  if (!claimed) return "idle";
+  const current5 = "id = ? AND chatwoot_status_lease = ? AND chatwoot_status_revision = ?";
+  const currentArgs = [claimed.id, lease2, claimed.revision];
+  const release = /* @__PURE__ */ __name((nextCheck) => db.prepare(
+    `
+      UPDATE support_tickets
+         SET chatwoot_status_revision =
+               CASE WHEN chatwoot_status_revision = ? AND ? = 1
+                    THEN NULL ELSE chatwoot_status_revision END,
+             chatwoot_status_check_at =
+               CASE WHEN chatwoot_status_revision = ? THEN ? ELSE chatwoot_status_check_at END,
+             chatwoot_status_lease = NULL, chatwoot_status_lease_until = NULL
+       WHERE id = ? AND chatwoot_status_lease = ?
+    `
+  ).bind(
+    claimed.revision,
+    nextCheck === null ? 1 : 0,
+    claimed.revision,
+    nextCheck,
+    claimed.id,
+    lease2
+  ), "release");
+  let link = null;
   try {
-    return JSON.parse(await bounded(request, 8192));
-  } catch (e) {
-    if (e instanceof Rejection) throw e;
-    return reject2(400, "Invalid JSON");
+    const identity3 = await db.prepare(
+      `
+        SELECT l.account_id AS "accountId", l.inbox_id AS "inboxId",
+               l.conversation_id AS "conversationId", l.contact_id AS "contactId",
+               l.destination_proof AS "destinationProof", t.account_id AS "platformAccount",
+               t.opened_by AS "openedBy"
+          FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
+         WHERE l.ticket_id = ? AND l.destination_blocked = 0
+      `
+    ).bind(claimed.id).first();
+    if (identity3) {
+      const { platformAccount, openedBy, ...ref2 } = identity3;
+      link = {
+        ...ref2,
+        expectedIdentifier: ref2.destinationProof ? void 0 : await platformContactIdentifier(platformAccount, openedBy)
+      };
+    }
+    const confirmed = link && await reader.setPlatformStatus(
+      link,
+      claimed.state,
+      async () => Boolean(
+        await db.prepare(
+          `
+          SELECT 1 FROM support_tickets WHERE ${current5} AND chatwoot_status_lease_until > ?
+           AND EXISTS (
+             SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
+           )
+        `
+        ).bind(...currentArgs, Math.max(now, Date.now())).first()
+      )
+    );
+    if (!link || !confirmed) {
+      await release(now + RETRY_DELAY).run();
+      return "superseded";
+    }
+    await db.batch([
+      db.prepare(
+        `
+        UPDATE support_tickets SET chatwoot_status_lease = chatwoot_status_lease
+         WHERE ${current5}
+      `
+      ).bind(...currentArgs),
+      db.prepare(
+        `
+        UPDATE support_chatwoot_links SET remote_status_updated_at = ?
+         WHERE ticket_id = ? AND destination_blocked = 0
+           AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
+           AND EXISTS (SELECT 1 FROM support_tickets WHERE ${current5})
+      `
+      ).bind(
+        confirmed.updatedAt,
+        claimed.id,
+        confirmed.updatedAt,
+        ...currentArgs
+      ),
+      release(null)
+    ]);
+    await enqueueChatwootConversation(db, link);
+    return "synced";
+  } catch (error) {
+    if (link && error instanceof ChatwootDestinationChanged) {
+      await holdChatwootLink(db, link);
+      await release(null).run();
+      return "held";
+    }
+    await release(now + RETRY_DELAY).run();
+    throw error;
   }
 }
-__name(input, "input");
-async function hash(value) {
+__name(processChatwootStatus, "processChatwootStatus");
+
+// worker/account/scope.ts
+function sameHost(a, b2) {
+  return a.computerId === b2.computerId && a.gatewayId === b2.gatewayId && a.generation === b2.generation;
+}
+__name(sameHost, "sameHost");
+function visible(scope4, account2, uid2, target, now) {
+  if (!scope4) return false;
+  const { access, inventory } = scope4;
+  if (access.version !== 1 || inventory.version !== 1 || access.accountId !== account2 || inventory.accountId !== account2 || access.actorId !== uid2 || !access.grantRevision || !Number.isSafeInteger(access.expiresAt) || access.expiresAt <= now || !access.capabilities.includes("discover") || !target.computerId || !target.gatewayId || !Number.isSafeInteger(target.generation) || target.generation < 1 || !sameHost(access, target) || !sameHost(inventory.computer, target))
+    return false;
+  switch (target.scope) {
+    case "gateway":
+      return true;
+    case "node":
+      return !!target.nodeId && inventory.pairedNodeIds.includes(target.nodeId);
+    case "agent": {
+      const matches2 = inventory.agents.filter(
+        (a) => a.agentId === target.agentId || a.upstreamAgentId === target.upstreamAgentId
+      );
+      return !!target.agentId && !!target.upstreamAgentId && matches2.length === 1 && sameHost(matches2[0], target) && matches2[0].agentId === target.agentId && matches2[0].upstreamAgentId === target.upstreamAgentId;
+    }
+    default:
+      return false;
+  }
+}
+__name(visible, "visible");
+
+// worker/account/delivery.ts
+function envelope(d) {
+  const t = d.target;
+  const target = t && {
+    computerId: t.computerId,
+    gatewayId: t.gatewayId,
+    generation: t.generation,
+    ...t.scope === "agent" ? {
+      scope: t.scope,
+      agentId: t.agentId,
+      upstreamAgentId: t.upstreamAgentId
+    } : t.scope === "node" ? { scope: t.scope, nodeId: t.nodeId } : { scope: t.scope }
+  };
+  const {
+    version,
+    accountId,
+    recipientId,
+    channel,
+    category,
+    enabled: enabled2,
+    preferenceRevision,
+    eventId,
+    incidentId
+  } = d;
+  return {
+    version,
+    accountId,
+    recipientId,
+    channel,
+    category,
+    enabled: enabled2,
+    preferenceRevision,
+    eventId,
+    incidentId,
+    target
+  };
+}
+__name(envelope, "envelope");
+async function keyFor(d) {
+  const key2 = JSON.stringify([d.accountId, d.eventId, d.recipientId, d.channel]);
+  const bytes2 = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(key2)
+  );
   return Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
-    ),
+    new Uint8Array(bytes2),
     (b2) => b2.toString(16).padStart(2, "0")
   ).join("");
 }
-__name(hash, "hash");
-async function limited(request, env) {
-  const ip = request.headers.get("CF-Connecting-IP");
-  if (!env.CHECKOUT_LIMITER || !ip)
-    reject2(503, "Checkout protection unavailable");
-  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash(ip) })).success)
-    reject2(429, "Too many requests. Try again later.");
-}
-__name(limited, "limited");
-async function owner(request, db) {
-  const raw = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-checkout=([a-f0-9-]{36})\.([a-f0-9]{64})(?:;|$)/);
-  if (!raw) reject2(404, "Order not found");
-  const order = await db.prepare(
-    "SELECT * FROM checkout_orders WHERE id = ? AND capability_hash = ?"
-  ).bind(raw[1], await hash(raw[2])).first();
-  if (!order) reject2(404, "Order not found");
-  return order;
-}
-__name(owner, "owner");
-async function verifyHuman(request, env, token) {
-  if (!env.TURNSTILE_SECRET_KEY || typeof token !== "string" || !token || token.length > 2048)
-    reject2(400, "Complete the security check");
-  const result = await fetch(
-    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-    {
-      method: "POST",
-      body: new URLSearchParams({
-        secret: env.TURNSTILE_SECRET_KEY,
-        response: token,
-        remoteip: request.headers.get("CF-Connecting-IP")
-      }),
-      signal: AbortSignal.timeout(1e4)
-    }
-  );
-  const body8 = await result.json();
-  if (!result.ok || body8.success !== true || body8.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body8.action !== "checkout")
-    reject2(400, "Security check failed. Try again.");
-}
-__name(verifyHuman, "verifyHuman");
-async function createSession(order, env, returnPath = "/buy/status") {
-  const { db, stripe, live } = configured2(env);
-  if (order.session_id) {
-    const session2 = await stripe.checkout.sessions.retrieve(order.session_id);
-    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
-      reject2(502, "Provider order mismatch");
-    return session2;
-  }
-  if (Date.now() - order.created_at >= 23 * 36e5)
-    reject2(409, "Order expired. Contact support before starting again.");
-  if ((order.request_version ?? 1) >= 2) {
-    if (order.request_livemode !== Number(live))
-      reject2(409, "Order mode changed. Contact support.");
-    if (!order.request_params) reject2(409, "Order needs support reconciliation");
-    const session2 = await stripe.checkout.sessions.create(
-      JSON.parse(order.request_params),
-      {
-        idempotencyKey: `checkout-v${order.request_version}-${order.id}`,
-        apiVersion: "2026-10-28.endive"
-      }
-    );
-    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
-      reject2(502, "Provider order mismatch");
-    await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session2.id, order.id).run();
-    return session2;
-  }
-  await requireGst(env, stripe, live, order.coupon);
-  const tax = checkoutTax(env, "exclusive");
-  const session = await stripe.checkout.sessions.create(
-    {
-      mode: "subscription",
-      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
-      ...tax.session,
-      client_reference_id: order.id,
-      metadata: { order_id: order.id },
-      subscription_data: { metadata: { order_id: order.id } },
-      // The cost lever (12 and 13 November 2026): a waived price or
-      // a deal is a Stripe coupon that the account's grant names. We put it
-      // on the session; no person types a code. The order, subscription and
-      // account are the same as any other. A fully waived order asks for
-      // no card.
-      ...order.coupon ? { discounts: [{ coupon: order.coupon }] } : {},
-      payment_method_collection: "if_required",
-      success_url: order.origin + returnPath,
-      cancel_url: order.origin + returnPath
-    },
-    { idempotencyKey: "checkout-v1-" + order.id }
-  );
-  if (session.livemode !== live) reject2(502, "Unexpected provider mode");
-  await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session.id, order.id).run();
-  return session;
-}
-__name(createSession, "createSession");
-async function status(order, stripe, live) {
-  if (!order.session_id) return { status: "pending" };
-  const session = await stripe.checkout.sessions.retrieve(order.session_id, {
-    expand: ["line_items"]
-  });
-  if (session.livemode !== live || session.metadata?.order_id !== order.id || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
-    reject2(502, "Provider order mismatch");
-  if (!session.subscription)
-    return { status: session.status === "expired" ? "failure" : "pending" };
-  const subscription = await stripe.subscriptions.retrieve(
-    typeof session.subscription === "string" ? session.subscription : session.subscription.id,
-    { expand: ["latest_invoice"] }
-  );
-  if (subscription.livemode !== live || subscription.metadata.order_id !== order.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== order.price_id)
-    reject2(502, "Provider subscription mismatch");
-  const invoice = subscription.latest_invoice;
-  let paymentFailed = false;
-  if (invoice && typeof invoice !== "string") {
-    if (invoice.livemode !== live) reject2(502, "Unexpected provider mode");
-    paymentFailed = ["void", "uncollectible"].includes(invoice.status || "");
-    if (invoice.status === "open") {
-      const payments = await stripe.invoicePayments.list({
-        invoice: invoice.id,
-        limit: 100,
-        expand: ["data.payment.payment_intent"]
-      });
-      const payment = payments.data.find((p) => p.is_default);
-      const intent = payment?.payment.payment_intent;
-      if (payment && payment.livemode !== live || intent && typeof intent !== "string" && intent.livemode !== live)
-        reject2(502, "Unexpected provider mode");
-      paymentFailed ||= payment?.status === "canceled" || Boolean(
-        intent && typeof intent !== "string" && (intent.status === "canceled" || intent.status === "requires_payment_method" && intent.last_payment_error)
-      );
-    }
-  }
-  const paid = invoice && typeof invoice !== "string" && invoice.livemode === live && invoice.status === "paid";
-  return {
-    status: paid && subscription.status === "active" ? "confirmed" : paymentFailed || ["past_due", "unpaid", "canceled", "incomplete_expired"].includes(
-      subscription.status
-    ) ? "failure" : "pending"
-  };
-}
-__name(status, "status");
-async function flushCheckoutOutbox(env) {
-  const db = consoleData(env)?.system();
-  if (!db) throw new Error("Checkout outbox unavailable");
-  if (!env.PROVISIONING_QUEUE) return;
-  const rows2 = await db.prepare(
-    "SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50"
-  ).all();
-  for (const row of rows2.results) {
-    await env.PROVISIONING_QUEUE.send({
-      schema_version: 1,
-      source: "stripe",
-      event_id: row.event_id,
-      order_id: row.order_id,
-      subscription_id: row.subscription_id
-    });
-    await db.prepare("UPDATE checkout_outbox SET sent_at = ? WHERE event_id = ?").bind(Date.now(), row.event_id).run();
-  }
-}
-__name(flushCheckoutOutbox, "flushCheckoutOutbox");
-async function openAccount(db, orderId, accounts) {
-  const row = await db.prepare(
-    "SELECT created_by, account_name FROM checkout_orders WHERE id = ? AND account_id IS NULL AND account_name IS NOT NULL"
-  ).bind(orderId).first();
-  if (!row) return;
-  if (!accounts) reject2(503, "Accounts unavailable");
-  let made;
-  try {
-    made = await accounts.createAccount(row.created_by, row.account_name, {
-      orderId
-    });
-  } catch {
-    return reject2(503, "Account not made yet");
-  }
-  await db.batch([
-    db.prepare(
-      "UPDATE checkout_orders SET account_id = ? WHERE id = ? AND account_id IS NULL"
-    ).bind(made.id, orderId),
-    db.prepare(
-      "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
-    ).bind(made.id, row.created_by, "account.create", orderId, Date.now())
-  ]);
-}
-__name(openAccount, "openAccount");
-var TEST_OFFER = "personal-sandbox";
-function grant(env) {
-  if (!env.SANDBOX_ORDER) return;
-  let g;
-  try {
-    g = JSON.parse(env.SANDBOX_ORDER);
-    if (!g || typeof g !== "object") return;
-  } catch {
-    return;
-  }
-  if (!/^c[0-9a-hjkmnp-tv-z]{5}$/.test(g.account) || !/^[a-f0-9]{64}$/.test(g.buyer) || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
-    g.order
-  ) || !/^price_[a-zA-Z0-9]+$/.test(g.price) || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(env.SANDBOX_CHECKOUT_KEY ?? "") || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(env.SANDBOX_WEBHOOK_SECRET ?? "") || env.SANDBOX_WEBHOOK_SECRET === env.STRIPE_WEBHOOK_SECRET || keyMode(env.STRIPE_SECRET_KEY) !== true)
-    return;
-  return g;
-}
-__name(grant, "grant");
-function isolated(env, g) {
-  return {
-    ...env,
-    STRIPE_SECRET_KEY: env.SANDBOX_CHECKOUT_KEY,
-    STRIPE_WEBHOOK_SECRET: env.SANDBOX_WEBHOOK_SECRET,
-    STRIPE_PUBLISHABLE_KEY: void 0,
-    CHECKOUT_CATALOGUE: JSON.stringify([
-      {
-        sku: "personal",
-        label: "Sandbox",
-        price_id: g.price,
-        price_aud_month: 865
-      }
-    ]),
-    CHECKOUT_COUPONS: void 0,
-    STRIPE_TAX: void 0,
-    GST_TAX_RATES: void 0,
-    PORTAL_CONFIGURATION: void 0
-  };
-}
-__name(isolated, "isolated");
-async function permittedTest(env, account2, email) {
-  const g = grant(env);
-  return g && account2 === g.account && email && await hash(email.trim().toLowerCase()) === g.buyer ? g : void 0;
-}
-__name(permittedTest, "permittedTest");
-async function orderEnv(env, account2, email, id3) {
-  if (grant(env)?.order !== id3) return env;
-  const g = await permittedTest(env, account2, email);
-  if (!g) return reject2(403, "Test purchase unavailable");
-  return isolated(env, g);
-}
-__name(orderEnv, "orderEnv");
-async function testInvoice(env, g, event2) {
-  if (event2.type !== "invoice.paid") return json2({ received: true });
-  const invoice = event2.data.object;
-  const details = invoice.parent?.subscription_details;
-  if (details?.metadata?.order_id !== g.order || invoice.billing_reason !== "subscription_create")
-    return json2({ received: true });
-  const sub = typeof details.subscription === "string" ? details.subscription : details.subscription?.id;
-  const { db, stripe } = configured2(env);
-  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(g.order, g.account).first();
-  if (!sub || !order?.session_id || order.request_livemode !== 0 || order.sku !== "personal" || order.price_id !== g.price || !order.created_by || invoice.status !== "paid" || invoice.livemode !== false)
-    return reject2(400, "Invalid test invoice");
-  const session = await stripe.checkout.sessions.retrieve(order.session_id);
-  if (session.livemode !== false || session.metadata?.order_id !== g.order || session.subscription !== sub || session.status !== "complete" || session.payment_status !== "paid" || session.mode !== "subscription")
-    return reject2(400, "Invalid test session");
-  const subscription = await stripe.subscriptions.retrieve(sub);
-  if (subscription.livemode !== false || subscription.metadata.order_id !== g.order || subscription.latest_invoice !== invoice.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== g.price || subscription.items.data[0].quantity !== 1)
-    return reject2(400, "Invalid test subscription");
-  await db.batch([
-    db.prepare(
-      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
-    ).bind(event2.id, g.order, sub, Date.now()),
-    db.prepare(
-      "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
-    ).bind(Date.now(), g.order)
-  ]);
-  return json2({ received: true });
-}
-__name(testInvoice, "testInvoice");
-async function webhook(request, env, accounts) {
-  const test = new URL(request.url).searchParams.get("sandbox") === "1";
-  const g = grant(env);
-  if (test) {
-    if (!g) return reject2(404, "Unavailable");
-    env = isolated(env, g);
-  }
-  const { db, stripe, live } = configured2(env, true);
-  if (!env.STRIPE_WEBHOOK_SECRET) reject2(503, "Webhook not configured");
-  const payload = await bounded(request, 262144);
-  let event2;
-  try {
-    event2 = await stripe.webhooks.constructEventAsync(
-      payload,
-      request.headers.get("stripe-signature") || "",
-      env.STRIPE_WEBHOOK_SECRET,
-      300,
-      stripe_esm_worker_default.createSubtleCryptoProvider()
-    );
-  } catch {
-    return reject2(400, "Invalid Stripe signature");
-  }
-  if (event2.livemode !== live || "livemode" in event2.data.object && event2.data.object.livemode !== live)
-    reject2(400, "Events from the other Stripe mode are not accepted");
-  if (test) return testInvoice(env, g, event2);
-  let orderId;
-  let subscriptionId;
-  switch (event2.type) {
-    case "checkout.session.completed":
-    case "checkout.session.async_payment_succeeded":
-    case "checkout.session.async_payment_failed": {
-      const session = event2.data.object;
-      if (session.mode === "payment" && session.metadata?.topup_id) {
-        await creditEvent(env, event2);
-        return json2({ received: true });
-      }
-      if (session.livemode !== live || session.mode !== "subscription")
-        reject2(400, "Invalid subscription");
-      orderId = session.metadata?.order_id;
-      subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
-      break;
-    }
-    case "invoice.paid":
-    case "invoice.payment_failed": {
-      const details = event2.data.object.parent?.subscription_details;
-      orderId = details?.metadata?.order_id;
-      subscriptionId = typeof details?.subscription === "string" ? details.subscription : details?.subscription?.id;
-      break;
-    }
-    case "customer.subscription.updated":
-    case "customer.subscription.deleted":
-      orderId = event2.data.object.metadata.order_id;
-      subscriptionId = event2.data.object.id;
-      break;
+__name(keyFor, "keyFor");
+function supported(d) {
+  if (d.version !== 1 || !d.accountId || !d.recipientId || !d.eventId || !d.preferenceRevision || d.enabled !== true || !["email", "inbox"].includes(d.channel))
+    return false;
+  switch (d.category) {
+    case "billing":
+      return d.target === null && d.incidentId === null;
+    case "support.reply":
+      return d.incidentId === null;
+    case "agent.ready":
+      return d.target?.scope === "agent" && d.incidentId === null;
+    case "backup.failed":
+      return !!d.target && d.incidentId === null;
+    case "incident":
+      return !!d.incidentId && !!d.target;
     default:
-      return json2({ received: true });
+      return false;
   }
-  if (!orderId || !subscriptionId) reject2(400, "Missing order reference");
-  const order = await db.prepare(
-    "SELECT id, sku, origin, request_livemode FROM checkout_orders WHERE id = ?"
-  ).bind(orderId).first();
-  if (order?.origin === "prepaid-sandbox")
-    reject2(400, "Invalid subscription order");
-  if (order?.request_livemode != null && order.request_livemode !== Number(live))
-    return reject2(400, "Wrong order mode");
-  if (!order) reject2(400, "Unknown order");
-  const writes = [
-    db.prepare(
-      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
-    ).bind(event2.id, orderId, subscriptionId, Date.now()),
-    db.prepare(
-      "INSERT INTO checkout_outbox(event_id) VALUES (?) ON CONFLICT(event_id) DO NOTHING"
-    ).bind(event2.id)
-  ];
-  const cancel = cancelWrite(db, event2, orderId);
-  if (cancel) writes.push(cancel);
-  const marksPaid = event2.type === "invoice.paid" ? writes.length : -1;
-  if (marksPaid >= 0)
-    writes.push(
-      db.prepare(
-        "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
-      ).bind(Date.now(), orderId)
-    );
-  const done2 = await db.batch(writes);
-  if (marksPaid >= 0 && done2[marksPaid]?.meta?.changes === 1)
-    await reportPurchase(
-      { id: orderId, sku: order.sku, live },
-      env
-    );
-  if (event2.type === "invoice.paid") await openAccount(db, orderId, accounts);
-  await flushCheckoutOutbox(env);
-  if (event2.type === "invoice.paid") {
-    const invoice = event2.data.object;
-    const period = invoice.lines?.data?.[0]?.period;
-    await meterOrder(
-      env,
-      orderId,
-      invoice.id && period ? {
-        invoice: invoice.id,
-        start: period.start * 1e3,
-        end: period.end * 1e3
-      } : void 0
-    );
+}
+__name(supported, "supported");
+async function resolve(services, d) {
+  if (!supported(d)) return null;
+  const role = await services.directory.roleOf(d.accountId, d.recipientId);
+  if (!role || !allowed(role, d.category === "billing" ? "billing.manage" : "account.read"))
+    return null;
+  const p = await services.preference(d);
+  if (!p || p.version !== 1 || p.accountId !== d.accountId || p.recipientId !== d.recipientId || p.category !== d.category || p.channel !== d.channel || p.enabled !== true || p.preferenceRevision !== d.preferenceRevision)
+    return null;
+  const destination = d.channel === "email" ? await services.destination(d.accountId, d.recipientId) : null;
+  if (d.channel === "email" && (destination?.verified !== true || destination.bounced !== false || !destination.email.trim()))
+    return null;
+  const audience = await services.audience(d);
+  if (!audience || d.target && !visible(
+    audience.scope,
+    d.accountId,
+    d.recipientId,
+    d.target,
+    Date.now()
+  ))
+    return null;
+  return { email: destination?.email };
+}
+__name(resolve, "resolve");
+function notifications(services) {
+  return {
+    async enqueue(d) {
+      if (!services.enabled || !await resolve(services, d)) return null;
+      const key2 = await keyFor(d);
+      await services.store.update(
+        key2,
+        (existing) => existing ?? { delivery: envelope(d), state: "queued", attempts: 0 }
+      );
+      return key2;
+    },
+    async dispatch(key2) {
+      if (!services.enabled) return;
+      const claim3 = crypto.randomUUID();
+      const entry = await services.store.update(key2, (existing) => {
+        return existing?.state === "queued" ? {
+          ...existing,
+          claim: claim3,
+          state: "sending",
+          attempts: existing.attempts + 1
+        } : existing;
+      });
+      if (entry?.claim !== claim3 || entry.state !== "sending") return;
+      const d = entry.delivery;
+      let state = "suppressed";
+      let attempted = false;
+      try {
+        const recipient = await keyFor(d) === key2 ? await resolve(services, d) : null;
+        if (recipient) {
+          attempted = true;
+          const result = await services.send(
+            recipient.email ? { key: key2, category: d.category, email: recipient.email } : {
+              key: key2,
+              category: d.category,
+              accountId: d.accountId,
+              recipientId: d.recipientId,
+              incidentId: d.incidentId
+            }
+          );
+          if (result === "sent") state = "sent";
+          else if (result === "rejected") state = "dead";
+          else if (result === "retry")
+            state = entry.attempts < 3 ? "queued" : "dead";
+          else state = "uncertain";
+        }
+      } catch {
+        state = attempted ? "uncertain" : entry.attempts < 3 ? "queued" : "dead";
+      }
+      await services.store.update(
+        key2,
+        (current5) => current5?.state === "sending" && current5.claim === claim3 ? { ...current5, state } : current5
+      );
+      return state;
+    }
+  };
+}
+__name(notifications, "notifications");
+
+// worker/account/notice-store.ts
+function noticeStore(db, account2) {
+  return {
+    async update(key2, change3) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const row = await db.prepare(selectDelivery).bind(account2, key2).first();
+        const current5 = row ? JSON.parse(row.entry_json) : null;
+        if (current5 && current5.delivery.accountId !== account2)
+          throw new Error("Invalid account");
+        const next = change3(current5);
+        if (next === current5) return current5;
+        if (!next || next.delivery.accountId !== account2)
+          throw new Error("Invalid delivery");
+        const revision = crypto.randomUUID();
+        const params = [
+          revision,
+          next.state,
+          JSON.stringify(next),
+          Date.now(),
+          account2,
+          key2
+        ];
+        const result = row ? await db.prepare(replaceDelivery).bind(...params, row.revision).run() : await db.prepare(insertDelivery).bind(...params, next.delivery.category).run();
+        if (result.meta.changes === 1) return next;
+      }
+      throw new Error("Concurrent delivery change");
+    }
+  };
+}
+__name(noticeStore, "noticeStore");
+function identity(p) {
+  return [p.accountId, p.recipientId, p.category, p.channel];
+}
+__name(identity, "identity");
+async function readPreference(db, p) {
+  const row = await db.prepare(selectPreference).bind(...identity(p)).first();
+  const { accountId, recipientId, category, channel } = p;
+  return {
+    version: 1,
+    accountId,
+    recipientId,
+    category,
+    channel,
+    enabled: row?.enabled === 1,
+    preferenceRevision: row?.revision ?? "new"
+  };
+}
+__name(readPreference, "readPreference");
+async function savePreference(db, p) {
+  const revision = crypto.randomUUID();
+  const result = p.preferenceRevision === "new" ? await db.prepare(insertPreference).bind(...identity(p), Number(p.enabled), revision).run() : await db.prepare(replacePreference).bind(
+    Number(p.enabled),
+    revision,
+    ...identity(p),
+    p.preferenceRevision
+  ).run();
+  return result.meta.changes === 1 ? { ...p, preferenceRevision: revision } : null;
+}
+__name(savePreference, "savePreference");
+var selectDelivery = "SELECT revision, entry_json FROM notice_delivery WHERE account_id = ? AND delivery_key = ?";
+var replaceDelivery = "UPDATE notice_delivery SET revision = ?, state = ?, entry_json = ?, updated_at = ? WHERE account_id = ? AND delivery_key = ? AND revision = ?";
+var insertDelivery = "INSERT INTO notice_delivery (revision,state,entry_json,updated_at,account_id,delivery_key,category) VALUES (?,?,?,?,?,?,?) ON CONFLICT (account_id,delivery_key) DO NOTHING";
+var selectPreference = "SELECT enabled,revision FROM notice_preferences WHERE account_id = ? AND recipient_id = ? AND category = ? AND channel = ?";
+var insertPreference = "INSERT INTO notice_preferences (account_id,recipient_id,category,channel,enabled,revision) VALUES (?,?,?,?,?,?) ON CONFLICT (account_id,recipient_id,category,channel) DO NOTHING";
+var replacePreference = "UPDATE notice_preferences SET enabled = ?, revision = ? WHERE account_id = ? AND recipient_id = ? AND category = ? AND channel = ? AND revision = ?";
+
+// worker/account/support-notices.ts
+function event(row) {
+  return "support.reply:" + row.ticket_id + ":" + (row.chatwoot_message_id === null ? "local:" + row.id : "desk:" + row.chatwoot_message_id);
+}
+__name(event, "event");
+var pending = `SELECT m.id,m.ticket_id,m.body,m.chatwoot_message_id,t.opened_by,t.box_id
+ FROM support_messages m JOIN support_tickets t ON t.id=m.ticket_id
+ WHERE t.account_id=? AND t.source='console' AND m.author_kind='staff'
+ AND m.at>=? AND m.notice_published_at IS NULL ORDER BY m.id LIMIT 10`;
+var current = `SELECT m.id,m.ticket_id,m.body,m.chatwoot_message_id,t.opened_by,t.box_id
+ FROM support_messages m JOIN support_tickets t ON t.id=m.ticket_id
+ WHERE t.account_id=? AND t.source='console' AND m.author_kind='staff'
+ AND m.at>=? AND m.ticket_id=? AND (m.chatwoot_message_id=? OR (m.chatwoot_message_id IS NULL AND m.id=?))`;
+var ready = "SELECT delivery_key FROM notice_delivery WHERE account_id=? AND category='support.reply' AND state='queued' ORDER BY updated_at,delivery_key LIMIT 10";
+var complete = "UPDATE support_messages SET notice_published_at=? WHERE id=? AND ticket_id=? AND notice_published_at IS NULL";
+function supportNotices(s) {
+  const { db, account: account2, directory: directory2, since } = s;
+  const enabled2 = s.enabled && Number.isSafeInteger(since) && since > 0;
+  async function audience(d) {
+    if (d.category !== "support.reply" || d.accountId !== account2 || d.target !== null)
+      return null;
+    const match = /^support\.reply:(s[a-z0-9]{9}):(desk|local):([1-9]\d*)$/.exec(d.eventId);
+    if (!match) return null;
+    const id4 = Number(match[3]);
+    if (!Number.isSafeInteger(id4)) return null;
+    const desk = match[2] === "desk";
+    const row = await db.prepare(current).bind(account2, since, match[1], desk ? id4 : null, desk ? null : id4).first();
+    if (!row || event(row) !== d.eventId || row.opened_by !== d.recipientId || invitation.test(row.body))
+      return null;
+    const role = await directory2.roleOf(account2, row.opened_by);
+    if (!role || !allowed(role, "support.tickets") || role !== "owner" && row.box_id && await blockedFrom(directory2, account2, row.box_id, row.opened_by))
+      return null;
+    return { scope: null };
   }
-  return json2({ received: true });
+  __name(audience, "audience");
+  const q = notifications({
+    ...s,
+    enabled: enabled2,
+    store: noticeStore(db, account2),
+    preference: /* @__PURE__ */ __name((d) => readPreference(db, d), "preference"),
+    audience
+  });
+  return {
+    async publish() {
+      if (!enabled2) return 0;
+      const { results } = await db.prepare(pending).bind(account2, since).all();
+      for (const row of results) {
+        if (!invitation.test(row.body)) {
+          for (const channel of ["inbox", "email"]) {
+            const p = await readPreference(db, {
+              accountId: account2,
+              recipientId: row.opened_by,
+              category: "support.reply",
+              channel
+            });
+            if (p.enabled)
+              await q.enqueue({
+                ...p,
+                eventId: event(row),
+                target: null,
+                incidentId: null
+              });
+          }
+        }
+        await db.prepare(complete).bind(Date.now(), row.id, row.ticket_id).run();
+      }
+      return results.length;
+    },
+    async drain() {
+      if (!enabled2) return 0;
+      const { results } = await db.prepare(ready).bind(account2).all();
+      for (const row of results) await q.dispatch(row.delivery_key);
+      return results.length;
+    }
+  };
 }
-__name(webhook, "webhook");
-function trialFrom(env) {
-  if (!env.PAYG_TEST_SETTINGS) return;
-  return bindTrial(env, consoleData(env)?.system(), trialData(env)?.system());
-}
-__name(trialFrom, "trialFrom");
-async function handleCheckout(request, env, accounts) {
+__name(supportNotices, "supportNotices");
+
+// worker/chatwoot-delivery.ts
+var RECOVERY_DELAY = 6e4;
+async function processChatwootDelivery(db, reader, scope4, platformInboxId, now = Date.now(), review) {
+  const reviewMessageId = review?.id ?? 0;
+  const inboxes = [...scope4.inboxIds];
+  const pending2 = await db.prepare(
+    `
+    SELECT m.id, m.ticket_id, l.account_id, l.inbox_id, l.conversation_id, l.contact_id,
+           l.destination_proof, t.account_id AS platform_account, t.opened_by,
+           m.author_kind, m.body, m.image_data, c.channel
+      FROM support_chatwoot_links l JOIN support_messages m ON m.ticket_id = l.ticket_id
+      JOIN support_tickets t ON t.id = l.ticket_id
+      LEFT JOIN support_chatwoot_delivery d ON d.message_id = m.id
+      LEFT JOIN support_chatwoot_claims c ON c.account_id = l.account_id
+        AND c.conversation_id = l.conversation_id AND c.inbox_id = l.inbox_id
+        AND c.contact_id = l.contact_id AND c.claimed_ticket_id = l.ticket_id
+     WHERE l.account_id = ? AND l.inbox_id IN (${inboxes.map(() => "?").join(", ")})
+       AND l.destination_blocked = 0
+       AND (l.inbox_id = ? OR c.channel IS NOT NULL) AND m.chatwoot_message_id IS NULL
+       AND d.remote_message_id IS NULL
+       AND ((? = 0 AND (d.check_at IS NULL OR d.check_at <= ?))
+         OR (m.id = ? AND d.attempted_at = ? AND d.attempted_at <= ?))
+     ORDER BY CASE WHEN d.attempted_at IS NULL THEN 0 ELSE 1 END, d.check_at, m.id
+     LIMIT 1
+  `
+  ).bind(
+    scope4.accountId,
+    ...inboxes,
+    scope4.inboxIds.has(platformInboxId) ? platformInboxId : 0,
+    reviewMessageId,
+    now,
+    reviewMessageId,
+    review?.attemptedAt ?? 0,
+    now - CHATWOOT_REVIEW_DELAY
+  ).first();
+  if (!pending2) return "idle";
+  await db.prepare(
+    `
+    INSERT INTO support_chatwoot_delivery (message_id, source_id)
+    VALUES (?, ?) ON CONFLICT (message_id) DO NOTHING
+  `
+  ).bind(pending2.id, `arcforge-message:${crypto.randomUUID()}`).run();
+  const delivery = await db.prepare(
+    `
+    SELECT source_id, attempted_at, check_at FROM support_chatwoot_delivery
+     WHERE message_id = ? AND remote_message_id IS NULL
+       AND ((? = 0 AND check_at <= ?) OR (? <> 0 AND attempted_at = ? AND attempted_at <= ?))
+  `
+  ).bind(
+    pending2.id,
+    reviewMessageId,
+    now,
+    reviewMessageId,
+    review?.attemptedAt ?? 0,
+    now - CHATWOOT_REVIEW_DELAY
+  ).first();
+  if (!delivery) return "idle";
+  const link = {
+    accountId: pending2.account_id,
+    inboxId: pending2.inbox_id,
+    conversationId: pending2.conversation_id,
+    contactId: pending2.contact_id,
+    destinationProof: pending2.destination_proof,
+    expectedIdentifier: pending2.destination_proof ? void 0 : await platformContactIdentifier(
+      pending2.platform_account,
+      pending2.opened_by
+    )
+  };
+  const message2 = {
+    sourceId: delivery.source_id,
+    ...platformMessage(pending2),
+    ...pending2.image_data ? { image: pending2.image_data } : {}
+  };
+  let remoteId;
+  let attempted = false;
   try {
-    const path2 = new URL(request.url).pathname;
-    if (path2 === "/webhooks/stripe/payg") {
-      if (request.method !== "POST") reject2(405, "Method not allowed");
-      const trial = trialFrom(env);
-      if (!trial) return new Response(null, { status: 404 });
-      return await trial.webhook(request);
+    if (delivery.attempted_at !== null || delivery.check_at > 0)
+      remoteId = await recoverPlatformMessage(reader, link, message2);
+    if (remoteId === void 0 && reviewMessageId && delivery.attempted_at !== null) {
+      const [reset2] = await db.batch([
+        db.prepare(
+          `
+          UPDATE support_chatwoot_delivery SET attempted_at = NULL, check_at = ?
+           WHERE message_id = ? AND attempted_at = ? AND remote_message_id IS NULL
+             AND EXISTS (
+               SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+             )
+        `
+        ).bind(now, pending2.id, delivery.attempted_at, pending2.ticket_id),
+        db.prepare(
+          `
+          UPDATE support_tickets SET chatwoot_status_revision = ?, chatwoot_status_check_at = ?
+           WHERE id = ? AND EXISTS (
+             SELECT 1 FROM support_chatwoot_delivery
+              WHERE message_id = ? AND attempted_at IS NULL AND check_at = ? AND remote_message_id IS NULL
+           )
+             AND EXISTS (
+               SELECT 1 FROM support_chatwoot_links WHERE ticket_id = support_tickets.id AND destination_blocked = 0
+             )
+        `
+        ).bind(crypto.randomUUID(), now, pending2.ticket_id, pending2.id, now)
+      ]);
+      return reset2?.meta.changes === 1 ? "queued" : "idle";
     }
-    if (path2 === "/webhooks/stripe") {
-      if (request.method !== "POST") reject2(405, "Method not allowed");
-      return await webhook(request, env, accounts);
-    }
-    if (path2 === "/checkout/catalogue" && request.method === "GET") {
-      return json2({
-        products: catalogue(env).map(({ sku: sku2, label }) => ({ sku: sku2, label })),
-        site_key: env.TURNSTILE_SITE_KEY || null
+    if (remoteId === void 0 && delivery.attempted_at === null) {
+      remoteId = await reader.sendPlatformMessage(link, message2, async () => {
+        const result = await db.prepare(
+          `
+            UPDATE support_chatwoot_delivery SET attempted_at = ?, check_at = ?
+             WHERE message_id = ? AND attempted_at IS NULL AND remote_message_id IS NULL
+               AND check_at <= ?
+               AND EXISTS (
+                 SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+               )
+          `
+        ).bind(now, now + RECOVERY_DELAY, pending2.id, now, pending2.ticket_id).run();
+        attempted = result.meta.changes === 1;
+        return attempted;
       });
     }
-    const { db, stripe, live } = configured2(env);
-    await limited(request, env);
-    if (request.method === "GET" && path2 === "/checkout/status")
-      return json2(await status(await owner(request, db), stripe, live));
-    if (request.method !== "POST") reject2(405, "Method not allowed");
-    if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
-      reject2(403, "Origin not allowed");
-    if (path2 === "/checkout/orders") {
-      if (live)
-        reject2(410, "Plans are in the console. Sign in and create an agent.");
-      const body8 = await input(request);
-      if (!body8 || Object.keys(body8).some((k) => !["sku", "turnstile_token"].includes(k)))
-        reject2(400, "Only a catalogue selection is accepted");
-      const product = catalogue(env).find((p) => p.sku === body8.sku);
-      if (!product) reject2(400, "Select an available product");
-      await verifyHuman(request, env, body8.turnstile_token);
-      const price = await stripe.prices.retrieve(product.price_id);
-      if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
-        reject2(503, "Subscription price unavailable");
-      const id3 = crypto.randomUUID();
-      const secret = Array.from(
-        crypto.getRandomValues(new Uint8Array(32)),
-        (b2) => b2.toString(16).padStart(2, "0")
-      ).join("");
-      await db.prepare(
-        "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin) VALUES (?, ?, ?, ?, ?, ?)"
-      ).bind(
-        id3,
-        await hash(secret),
-        product.sku,
-        product.price_id,
-        Date.now(),
-        env.CHECKOUT_ORIGIN
-      ).run();
-      const response = json2({ order_id: id3 }, 201);
-      response.headers.set(
-        "set-cookie",
-        "__Host-checkout=" + id3 + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
-      );
-      return response;
-    }
-    if (path2 === "/checkout/session") {
-      const session = await createSession(await owner(request, db), env);
-      if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-        reject2(409, "Checkout is closed. Check payment status.");
-      return json2({ url: session.url });
-    }
-    return json2({ error: "Not found" }, 404);
   } catch (error) {
-    if (error instanceof Rejection)
-      return json2({ error: error.message }, error.status);
-    return json2({ error: "Checkout unavailable. Retry this order later." }, 503);
+    if (error instanceof ChatwootDestinationChanged) {
+      await holdChatwootLink(db, link);
+      return "held";
+    }
+    if (attempted && error instanceof ChatwootRateLimit) {
+      await db.prepare(
+        `
+        UPDATE support_chatwoot_delivery SET attempted_at = NULL, check_at = ?
+         WHERE message_id = ? AND attempted_at = ? AND remote_message_id IS NULL
+      `
+      ).bind(
+        Math.max(now + RECOVERY_DELAY, error.retryAt ?? 0),
+        pending2.id,
+        now
+      ).run();
+      return "rate-limited";
+    }
+    await delayCheck(db, pending2.id, now);
+    throw error;
   }
-}
-__name(handleCheckout, "handleCheckout");
-async function readSubscription(env, id3) {
-  const { stripe, live } = configured2(env);
-  if (!/^sub_[A-Za-z0-9]{8,64}$/.test(id3)) reject2(400, "Give a subscription ID");
-  let sub;
-  try {
-    sub = await stripe.subscriptions.retrieve(id3, {
-      expand: ["latest_invoice"]
-    });
-  } catch {
-    return reject2(404, "Subscription not found");
+  if (remoteId === void 0) {
+    await delayCheck(db, pending2.id, now);
+    return "awaiting-receipt";
   }
-  if (sub.livemode !== live)
-    reject2(400, "The subscription is in the other Stripe mode");
-  const invoice = typeof sub.latest_invoice === "object" ? sub.latest_invoice : null;
-  const item = sub.items.data[0];
-  return {
-    id: sub.id,
-    livemode: sub.livemode,
-    active: sub.status === "active",
-    paid: invoice?.status === "paid",
-    priceId: item?.price.id ?? "",
-    quantity: item?.quantity ?? null,
-    items: sub.items.data.length,
-    orderId: sub.metadata?.order_id ?? null
-  };
+  const receipt2 = await db.prepare(
+    `
+    UPDATE support_chatwoot_delivery SET remote_message_id = ?
+     WHERE message_id = ? AND remote_message_id IS NULL
+       AND EXISTS (
+         SELECT 1 FROM support_chatwoot_links WHERE ticket_id = ? AND destination_blocked = 0
+       )
+  `
+  ).bind(remoteId, pending2.id, pending2.ticket_id).run();
+  return receipt2.meta.changes ? "delivered" : "idle";
 }
-__name(readSubscription, "readSubscription");
-function publishableKey(env) {
-  const live = keyMode(env.STRIPE_SECRET_KEY);
-  const key2 = env.STRIPE_PUBLISHABLE_KEY || "";
-  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key2))
-    reject2(503, "Embedded checkout is not configured");
-  return key2;
-}
-__name(publishableKey, "publishableKey");
-async function buyerLimit(env, uid2) {
-  if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
-  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + uid2) })).success)
-    reject2(429, "Too many requests. Try again later.");
-}
-__name(buyerLimit, "buyerLimit");
-async function createAccountOrder(env, input2, email = "") {
-  const test = input2.sku === TEST_OFFER;
-  const g = test ? await permittedTest(env, input2.accountId, email) : void 0;
-  if (test && !g) return reject2(403, "Test purchase unavailable");
-  if (g) env = isolated(env, g);
-  const { db, stripe, live } = configured2(env);
-  if (!test) publishableKey(env);
-  await buyerLimit(env, input2.uid);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
-    input2.requestId || ""
-  ))
-    reject2(400, "A purchase request ID is required");
-  const scope4 = input2.accountId || "first";
-  const selectionFor = /* @__PURE__ */ __name((name) => JSON.stringify([scope4, input2.sku, name, input2.accountName ?? null]), "selectionFor");
-  const selection = selectionFor(input2.agentName);
-  const matches2 = /* @__PURE__ */ __name((saved2) => saved2.selection === selection || input2.previousDefaultAgentName !== void 0 && saved2.selection === selectionFor(input2.previousDefaultAgentName), "matches");
-  const find = /* @__PURE__ */ __name(() => db.prepare(
-    "SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?"
-  ).bind(input2.uid, input2.requestId).first(), "find");
-  const existing = await find();
-  if (existing) {
-    if (g && existing.id !== g.order || !matches2(existing))
-      reject2(409, "Purchase request already used for another selection");
-    return { order_id: existing.id };
-  }
-  const product = catalogue(env).find(
-    (p) => p.sku === (test ? "personal" : input2.sku)
-  );
-  if (!product) reject2(400, "Select an available product");
-  const coupon = await admit(env, db, live, product, input2.accountId);
-  await requireGst(env, stripe, live, coupon);
-  const price = await stripe.prices.retrieve(product.price_id);
-  if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
-    reject2(503, "Subscription price unavailable");
-  const id3 = g?.order ?? crypto.randomUUID();
-  const tax = checkoutTax(env, "exclusive");
-  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id3 + (input2.accountId ? "?account=" + input2.accountId : "");
-  const params = {
-    mode: "subscription",
-    ui_mode: "hosted_page",
-    line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
-    ...tax.session,
-    client_reference_id: id3,
-    metadata: { order_id: id3 },
-    subscription_data: { metadata: { order_id: id3 } },
-    ...coupon ? { discounts: [{ coupon }] } : {},
-    payment_method_collection: "if_required",
-    adaptive_pricing: { enabled: false },
-    success_url: back2,
-    cancel_url: env.CHECKOUT_ORIGIN + (input2.accountId ? "/create-agent" : "/")
-  };
-  await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
-  ).bind(
-    id3,
-    await hash(crypto.randomUUID()),
-    product.sku,
-    product.price_id,
-    Date.now(),
-    test ? "sandbox-order" : env.CHECKOUT_ORIGIN,
-    input2.accountId,
-    input2.uid,
-    input2.agentName,
-    input2.accountId ? null : input2.accountName ?? null,
-    coupon,
-    JSON.stringify(params),
-    input2.requestId,
-    selection,
-    Number(live)
-  ).run();
-  const saved = await find();
-  if (!saved || g && saved.id !== g.order || !matches2(saved))
-    reject2(409, "Purchase request already used for another selection");
-  return { order_id: saved.id };
-}
-__name(createAccountOrder, "createAccountOrder");
-async function resumeAccountOrder(env, uid2, orderId, accountId) {
-  const { db, stripe, live } = configured2(env);
-  await buyerLimit(env, uid2);
-  const order = await db.prepare(
-    accountId ? "SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?" : "SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL"
-  ).bind(orderId, accountId || uid2).first();
-  if (!order) reject2(404, "Order not found");
-  const version = order.request_version ?? 1;
-  const embedded = version === 2;
-  if (version < 2 && !order.session_id)
-    reject2(
-      409,
-      "Legacy checkout needs support reconciliation. Do not start another order."
-    );
-  if (version >= 2) {
-    if (embedded) publishableKey(env);
-    if (order.request_livemode !== Number(live))
-      reject2(409, "Order mode changed. Contact support.");
-  }
-  const sessionId = order.session_id || (await createSession(order, env)).id;
-  const session = await stripe.checkout.sessions.retrieve(sessionId, {
-    expand: ["line_items"]
-  });
-  if (session.livemode !== live || session.mode !== "subscription" || session.metadata?.order_id !== orderId || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
-    reject2(502, "Provider order mismatch");
-  if (session.ui_mode !== (embedded ? "embedded_page" : "hosted_page"))
-    reject2(502, "Provider presentation mismatch");
-  if (session.status === "complete") return { state: "complete" };
-  if (session.status === "expired") return { state: "expired" };
-  if (session.status !== "open") reject2(502, "Unexpected provider state");
-  if (embedded) {
-    if (session.ui_mode !== "embedded_page" || !session.client_secret)
-      reject2(502, "Provider presentation mismatch");
+__name(processChatwootDelivery, "processChatwootDelivery");
+function platformMessage(pending2) {
+  if (!pending2.channel)
     return {
-      state: "embedded",
-      client_secret: session.client_secret,
-      publishable_key: publishableKey(env)
+      text: pending2.body,
+      direction: pending2.author_kind === "staff" ? "outgoing" : "incoming"
     };
-  }
-  if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-    reject2(502, "Provider presentation mismatch");
-  return { state: "hosted", url: session.url };
-}
-__name(resumeAccountOrder, "resumeAccountOrder");
-async function setupStatus(db, orderId) {
-  const row = await db.prepare("SELECT state FROM runner_orders WHERE order_id = ?").bind(orderId).first();
-  return row?.state === "built" ? "ready" : row?.state === "building" ? "in_progress" : row?.state === "halted" ? "stopped" : "pending";
-}
-__name(setupStatus, "setupStatus");
-async function accountOrderStatus(env, accountId, orderId) {
-  const { db, stripe, live } = configured2(env);
-  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(orderId, accountId).first();
-  if (!order) reject2(404, "Order not found");
+  const label = pending2.author_kind === "agent" ? "OpenClaw" : pending2.author_kind === "staff" ? "Arc Forge Support" : "Customer";
   return {
-    ...await status(order, stripe, live),
-    setup: await setupStatus(db, orderId)
+    text: `${label} replied in Platform Support:
+
+${pending2.body}`,
+    direction: "outgoing",
+    noteChannel: pending2.channel
   };
 }
-__name(accountOrderStatus, "accountOrderStatus");
-async function firstBoxStatus(env, uid2, orderId) {
-  const { db, stripe, live } = configured2(env);
-  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid2).first();
-  if (!order) reject2(404, "Order not found");
-  return {
-    ...await status(order, stripe, live),
-    account_id: order.account_id,
-    // A safe route hint for old /?order= returns, not payment authority.
-    purchase_account: order.account_name ? null : order.account_id,
-    setup: await setupStatus(db, orderId)
-  };
+__name(platformMessage, "platformMessage");
+async function delayCheck(db, messageId, now) {
+  await db.prepare(
+    `
+    UPDATE support_chatwoot_delivery SET check_at = ?
+     WHERE message_id = ? AND remote_message_id IS NULL AND check_at < ?
+  `
+  ).bind(now + RECOVERY_DELAY, messageId, now + RECOVERY_DELAY).run();
 }
-__name(firstBoxStatus, "firstBoxStatus");
-function shownPrice(product, price) {
-  return product.price_aud_month == null || price.currency === "aud" && price.unit_amount === Math.round(product.price_aud_month * 100);
+__name(delayCheck, "delayCheck");
+
+// worker/support-read.ts
+function beforeMigration(error) {
+  return error instanceof Error && /no such table: support_read_positions|relation "support_read_positions" does not exist/i.test(
+    error.message
+  );
 }
-__name(shownPrice, "shownPrice");
-async function accountProducts(env, accountId = null) {
-  const { db, live } = configured2(env);
-  const automatic = stripeTax(env);
-  const gst = automatic || gstRates(env) ? 10 : 0;
-  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
-  const granted = /* @__PURE__ */ new Set();
-  if (live && accountId) {
-    const known = coupons(env);
-    const { results } = await db.prepare("SELECT sku, promotion FROM account_grants WHERE account_id = ?").bind(accountId).all();
-    for (const g of results ?? [])
-      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku);
+__name(beforeMigration, "beforeMigration");
+async function withReceipts(db, viewer4, tickets) {
+  if (!tickets.length) return tickets;
+  try {
+    const { results } = await db.prepare(
+      `SELECT r.ticket_id,r.message_id,r.unread FROM support_read_positions r
+ JOIN support_tickets t ON t.id=r.ticket_id WHERE t.account_id=? AND r.viewer=?`
+    ).bind(tickets[0].account, viewer4).all();
+    const positions = new Map(
+      results.map((r) => [
+        r.ticket_id,
+        { messageId: r.message_id, unread: r.unread === 1 }
+      ])
+    );
+    for (const t of tickets) t.receipt = positions.get(t.id) ?? null;
+  } catch (error) {
+    if (!beforeMigration(error)) throw error;
   }
-  return catalogue(env).map((p) => ({
-    sku: p.sku,
-    label: p.label,
-    ...p.price_aud_month != null ? {
-      price_aud_month: p.price_aud_month,
-      gst_percent: gst,
-      ...gst && automatic ? { gst_australia_only: true } : {}
-    } : {},
-    ...p.summary ? { summary: p.summary } : {},
-    ...p.router_budget_aud_month != null ? { ai_allowance: true } : {},
-    cancel_anytime: cancel,
-    on_sale: !live || p.price_state === "locked" || granted.has(p.sku)
-  }));
+  return tickets;
 }
-__name(accountProducts, "accountProducts");
+__name(withReceipts, "withReceipts");
+async function importContactSeen(db, ticket, viewer4, seen) {
+  try {
+    await db.prepare(
+      `INSERT INTO support_read_positions(ticket_id,viewer,message_id,unread)
+ SELECT m.ticket_id,?,m.id,0 FROM support_messages m
+ WHERE m.ticket_id=? AND m.author_kind='staff' AND m.at<=?
+ AND (m.chatwoot_message_id IS NOT NULL OR EXISTS (SELECT 1 FROM support_chatwoot_delivery d WHERE d.message_id=m.id AND d.remote_message_id IS NOT NULL))
+ AND m.id=(SELECT id FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1)
+ ON CONFLICT(ticket_id,viewer) DO UPDATE SET message_id=excluded.message_id,unread=0
+ WHERE support_read_positions.message_id<>excluded.message_id`
+    ).bind(viewer4, ticket, Math.floor(seen) * 1e3, ticket).run();
+  } catch (error) {
+    if (!beforeMigration(error)) throw error;
+  }
+}
+__name(importContactSeen, "importContactSeen");
+async function setReceipt(db, ctx, t, messageId, unread) {
+  const viewer4 = ctx.identity.uid;
+  if (!viewer4) return json({ error: "Not found" }, 404);
+  const row = await db.prepare(
+    `SELECT m.id,m.author_kind,COALESCE(m.chatwoot_message_id,d.remote_message_id) AS chatwoot_message_id,l.account_id,l.inbox_id,l.conversation_id,l.contact_id,l.destination_blocked
+ FROM support_messages m LEFT JOIN support_chatwoot_delivery d ON d.message_id=m.id LEFT JOIN support_chatwoot_links l ON l.ticket_id=m.ticket_id
+ WHERE m.ticket_id=? ORDER BY m.at DESC,m.id DESC LIMIT 1`
+  ).bind(t.id).first();
+  if (!row || row.id !== messageId)
+    return json({ error: "Conversation changed. Refresh and try again." }, 409);
+  if (!unread && viewer4 === t.openedBy && row.author_kind === "staff" && row.chatwoot_message_id && row.account_id && !t.channel) {
+    const desk = ctx.chatwootClaims?.();
+    if (!desk?.provision || row.destination_blocked || desk.accountId !== row.account_id || desk.provision.inboxId !== row.inbox_id)
+      return json({ error: "Unable to update read status." }, 503);
+    try {
+      await desk.reader.markContactSeen(
+        {
+          accountId: row.account_id,
+          inboxId: row.inbox_id,
+          conversationId: row.conversation_id,
+          contactId: row.contact_id,
+          expectedIdentifier: await platformContactIdentifier(
+            t.account,
+            viewer4
+          )
+        },
+        desk.provision.identityKey,
+        row.chatwoot_message_id
+      );
+    } catch (e) {
+      return json(
+        { error: "Unable to update read status." },
+        e instanceof ChatwootApiError && e.status === 409 ? 409 : 502
+      );
+    }
+  }
+  const saved = await db.prepare(
+    `INSERT INTO support_read_positions(ticket_id,viewer,message_id,unread)
+ SELECT ?,?,?,? WHERE ?=(SELECT id FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1)
+ ON CONFLICT(ticket_id,viewer) DO UPDATE SET message_id=excluded.message_id,unread=excluded.unread`
+  ).bind(t.id, viewer4, messageId, unread ? 1 : 0, messageId, t.id).run();
+  if (saved.meta.changes !== 1)
+    return json({ error: "Conversation changed. Refresh and try again." }, 409);
+  return json({ messageId, unread });
+}
+__name(setReceipt, "setReceipt");
+
+// worker/chatwoot-sync.ts
+var CHATWOOT_INBOUND_CRON = "* * * * *";
+function referenceValues3(ref2) {
+  return [ref2.accountId, ref2.inboxId, ref2.conversationId];
+}
+__name(referenceValues3, "referenceValues");
+async function findLink(db, ref2) {
+  return db.prepare(
+    `
+    SELECT l.ticket_id, l.contact_id, l.destination_proof, l.destination_blocked,
+           t.title, t.updated_at AS ticket_updated_at, t.account_id AS platform_account, t.opened_by
+      FROM support_chatwoot_links l JOIN support_tickets t ON t.id = l.ticket_id
+     WHERE l.account_id = ? AND l.inbox_id = ? AND l.conversation_id = ?
+  `
+  ).bind(...referenceValues3(ref2)).first();
+}
+__name(findLink, "findLink");
+async function applySnapshot(db, claim3, link, snapshot2, now) {
+  const currentLease = `
+    account_id = ? AND inbox_id = ? AND conversation_id = ?
+    AND lease_token = ? AND revision = ? AND lease_until > ?
+  `;
+  const leaseArgs = [
+    ...referenceValues3(claim3),
+    claim3.leaseToken,
+    claim3.revision,
+    now
+  ];
+  const hasLease = `EXISTS (SELECT 1 FROM support_chatwoot_inbound WHERE ${currentLease})`;
+  const applied = `EXISTS (
+    SELECT 1 FROM support_chatwoot_links
+     WHERE ticket_id = ? AND applied_revision = ? AND remote_updated_at = ?
+       AND destination_blocked = 0
+  ) AND ${hasLease}`;
+  const writeArgs = [
+    link.ticket_id,
+    claim3.revision,
+    snapshot2.updatedAt,
+    ...leaseArgs
+  ];
+  const lastPublicMessageAt = snapshot2.messages.reduce(
+    (latest4, message2) => Math.max(latest4, Math.round(message2.createdAt * 1e3)),
+    0
+  );
+  const closing = snapshot2.state === "closed";
+  const keep = /* @__PURE__ */ __name((column, value) => `, ${column} = ${closing ? `CASE WHEN state = 'closed' THEN ${column} ELSE ${value} END` : "NULL"}`, "keep");
+  const closedBy = await acceptsClosedBy(db) ? keep("closed_by_uid", "'chatwoot'") + keep("closed_by_name", "'Arc Forge Support'") + keep("closed_by_kind", "'staff'") + keep("closed_at", "CAST(? AS BIGINT)") : "";
+  await db.batch([
+    // Hold the queue row through the batch so a new revision cannot interrupt
+    // the write or make stale data eligible after an expired lease is reclaimed.
+    db.prepare(
+      `
+      UPDATE support_chatwoot_inbound SET lease_until = lease_until WHERE ${currentLease}
+    `
+    ).bind(...leaseArgs),
+    db.prepare(
+      `
+        UPDATE support_tickets SET updated_at = updated_at
+         WHERE id = ? AND ${hasLease}
+      `
+    ).bind(link.ticket_id, ...leaseArgs),
+    // Keep the ticket-to-link lock order used by outbound status writes.
+    db.prepare(
+      `
+        UPDATE support_chatwoot_links SET destination_blocked = destination_blocked
+         WHERE ticket_id = ? AND destination_blocked = 0 AND ${hasLease}
+      `
+    ).bind(link.ticket_id, ...leaseArgs),
+    db.prepare(
+      `
+      UPDATE support_tickets SET state = ?, updated_at = ?${closedBy}
+       WHERE id = ? AND updated_at = ? AND (state <> ? OR updated_at < ?)
+         AND chatwoot_status_revision IS NULL
+         AND EXISTS (
+           SELECT 1 FROM support_chatwoot_links
+            WHERE ticket_id = ? AND destination_blocked = 0
+              AND (remote_status_updated_at IS NULL OR remote_status_updated_at <= ?)
+         )
+         AND ${hasLease}
+    `
+    ).bind(
+      snapshot2.state,
+      now,
+      ...closedBy && closing ? [now] : [],
+      link.ticket_id,
+      link.ticket_updated_at,
+      snapshot2.state,
+      lastPublicMessageAt,
+      link.ticket_id,
+      snapshot2.updatedAt,
+      ...leaseArgs
+    ),
+    db.prepare(
+      `
+        UPDATE support_chatwoot_links SET remote_status_updated_at = ?
+         WHERE ticket_id = ? AND destination_blocked = 0
+           AND (remote_status_updated_at IS NULL OR remote_status_updated_at < ?)
+           AND EXISTS (
+             SELECT 1 FROM support_tickets WHERE id = ? AND updated_at IN (?, ?)
+               AND chatwoot_status_revision IS NULL
+           ) AND ${hasLease}
+      `
+    ).bind(
+      snapshot2.updatedAt,
+      link.ticket_id,
+      snapshot2.updatedAt,
+      link.ticket_id,
+      link.ticket_updated_at,
+      now,
+      ...leaseArgs
+    ),
+    db.prepare(
+      `
+        UPDATE support_chatwoot_links SET reconcile_after = ?
+         WHERE ticket_id = ? AND contact_id = ? AND ${hasLease}
+      `
+    ).bind(
+      now + CHATWOOT_RECONCILE_INTERVAL,
+      link.ticket_id,
+      link.contact_id,
+      ...leaseArgs
+    ),
+    db.prepare(
+      `
+      UPDATE support_chatwoot_links SET remote_updated_at = ?, applied_revision = ?
+       WHERE ticket_id = ? AND contact_id = ? AND destination_blocked = 0
+         AND (remote_updated_at IS NULL OR remote_updated_at <= ?) AND ${hasLease}
+    `
+    ).bind(
+      snapshot2.updatedAt,
+      claim3.revision,
+      link.ticket_id,
+      link.contact_id,
+      snapshot2.updatedAt,
+      ...leaseArgs
+    ),
+    ...snapshot2.messages.map(
+      (message2) => db.prepare(
+        `
+        INSERT INTO support_messages
+          (ticket_id, author_uid, author_name, author_kind, body, at,
+           chatwoot_message_id, chatwoot_seen_revision)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${applied}
+          AND NOT EXISTS (
+            SELECT 1 FROM support_chatwoot_delivery d
+              JOIN support_messages native ON native.id = d.message_id
+             WHERE native.ticket_id = ?
+               AND (
+                 d.remote_message_id = ?
+                 OR (d.source_id = ? AND native.body = ?
+                     AND (CASE WHEN native.author_kind = 'staff'
+                               THEN 'outgoing' ELSE 'incoming' END) = ?)
+               )
+          )
+        ON CONFLICT (ticket_id, chatwoot_message_id) DO UPDATE SET
+          body = excluded.body, chatwoot_seen_revision = excluded.chatwoot_seen_revision
+      `
+      ).bind(
+        link.ticket_id,
+        `chatwoot:${claim3.accountId}:${claim3.inboxId}`,
+        message2.direction === "incoming" ? "Customer" : "Arc Forge Support",
+        message2.direction === "incoming" ? "customer" : "staff",
+        message2.text,
+        Math.round(message2.createdAt * 1e3),
+        message2.id,
+        claim3.revision,
+        ...writeArgs,
+        link.ticket_id,
+        message2.id,
+        message2.sourceId ?? null,
+        message2.text,
+        message2.direction
+      )
+    ),
+    db.prepare(
+      `
+      DELETE FROM support_messages
+       WHERE ticket_id = ? AND chatwoot_message_id IS NOT NULL
+         AND chatwoot_seen_revision <> ?
+         AND ${applied}
+    `
+    ).bind(link.ticket_id, claim3.revision, ...writeArgs)
+  ]);
+}
+__name(applySnapshot, "applySnapshot");
+async function processChatwootInbound(db, reader, platformInboxId, syncTitles = false) {
+  const claim3 = await claimChatwootConversation(db);
+  if (!claim3) return "idle";
+  try {
+    const link = await findLink(db, claim3);
+    if (!link) {
+      if (claim3.inboxId === platformInboxId && await restoreProvisionedConversation(db, reader, claim3)) {
+        await completeChatwootConversation(db, claim3);
+        return "linked";
+      }
+      await retryChatwootConversation(db, claim3, Date.now() + 15 * 6e4);
+      return "unmatched";
+    }
+    if (link.destination_blocked) {
+      await completeChatwootConversation(db, claim3);
+      return "held";
+    }
+    const destination = {
+      ...claim3,
+      contactId: link.contact_id,
+      destinationProof: link.destination_proof,
+      expectedIdentifier: link.destination_proof ? void 0 : await platformContactIdentifier(
+        link.platform_account,
+        link.opened_by
+      )
+    };
+    const snapshot2 = await readLinkedChatwootConversation(reader, destination);
+    await applySnapshot(db, claim3, link, snapshot2, Date.now());
+    if (claim3.inboxId === platformInboxId && snapshot2.channel === "Channel::Api" && snapshot2.contactLastSeen)
+      await importContactSeen(
+        db,
+        link.ticket_id,
+        link.opened_by,
+        snapshot2.contactLastSeen
+      );
+    if (syncTitles && claim3.inboxId === platformInboxId && destination.expectedIdentifier && snapshot2.channel === "Channel::Api" && snapshot2.platformTitle !== link.title) {
+      await reader.syncPlatformTitle(
+        destination,
+        link.title,
+        async () => Boolean(
+          await db.prepare(
+            `
+        SELECT 1 FROM support_chatwoot_inbound q
+        JOIN support_chatwoot_links l ON l.account_id=q.account_id AND l.inbox_id=q.inbox_id AND l.conversation_id=q.conversation_id
+        JOIN support_tickets t ON t.id=l.ticket_id
+        WHERE q.account_id=? AND q.inbox_id=? AND q.conversation_id=? AND q.revision=? AND q.lease_token=? AND q.lease_until>?
+        AND l.destination_blocked=0 AND l.contact_id=? AND l.destination_proof IS NULL
+        AND t.id=? AND t.account_id=? AND t.opened_by=? AND t.title=?
+      `
+          ).bind(
+            ...referenceValues3(claim3),
+            claim3.revision,
+            claim3.leaseToken,
+            Date.now(),
+            link.contact_id,
+            link.ticket_id,
+            link.platform_account,
+            link.opened_by,
+            link.title
+          ).first()
+        )
+      );
+    }
+    await completeChatwootConversation(db, claim3);
+    return "processed";
+  } catch (error) {
+    if (error instanceof ChatwootDestinationChanged) {
+      await holdChatwootLink(db, claim3);
+      await completeChatwootConversation(db, claim3);
+      return "held";
+    }
+    const delay = error instanceof ChatwootApiError && error.status === 409 ? 6e4 : 5 * 6e4;
+    await retryChatwootConversation(db, claim3, Date.now() + delay);
+    throw error;
+  }
+}
+__name(processChatwootInbound, "processChatwootInbound");
+async function flushChatwootInbound(env, db, notices) {
+  const outcomes = await Promise.allSettled([
+    flushBridge(env, db),
+    (async () => {
+      if (!notices?.enabled) return;
+      const lane = supportNotices({ ...notices, db });
+      await lane.drain();
+      await lane.publish();
+    })()
+  ]);
+  for (const outcome of outcomes)
+    if (outcome.status === "rejected") throw outcome.reason;
+}
+__name(flushChatwootInbound, "flushChatwootInbound");
+async function flushBridge(env, db) {
+  const scope4 = chatwootBridgeScope(env);
+  const origin3 = env.CHATWOOT_BRIDGE_URL;
+  const token = env.CHATWOOT_BRIDGE_API_TOKEN;
+  if (!scope4 || !origin3 || !token) return;
+  const reader = createChatwootReader({
+    ...scope4,
+    origin: origin3,
+    token,
+    destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY
+  });
+  const platformInbox = Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID);
+  const provision = chatwootProvisionConfig(env);
+  const syncTitles = env.CHATWOOT_BRIDGE_TITLE_MERGE === "true";
+  const syncToDesk = chatwootStatusConfigured(env);
+  const outcomes = await Promise.allSettled([
+    pruneChatwootWebhookReceipts(db),
+    (async () => {
+      const result = await processChatwootInbound(
+        db,
+        reader,
+        provision?.inboxId,
+        syncTitles
+      );
+      if (result === "idle" && syncToDesk && await enqueueChatwootRecheck(db, scope4))
+        await processChatwootInbound(db, reader, provision?.inboxId, syncTitles);
+    })(),
+    syncToDesk ? processChatwootDelivery(db, reader, scope4, platformInbox) : void 0,
+    provision ? processChatwootProvision(db, reader, provision) : void 0,
+    syncToDesk ? processChatwootStatus(db, reader, scope4, platformInbox) : void 0
+  ]);
+  for (const result of outcomes)
+    if (result.status === "rejected") throw result.reason;
+}
+__name(flushBridge, "flushBridge");
 
 // worker/audit.ts
 async function audit(ctx, accountId, action3, target) {
@@ -29687,12 +29867,12 @@ function sessionOrigin(value) {
   if (value === void 0) return void 0;
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new HttpError(400, "invalid session origin");
-  const { key: key2, id: id3, revision } = value;
+  const { key: key2, id: id4, revision } = value;
   if (Object.keys(value).length !== 3 || typeof key2 !== "string" || !key2.trim() || key2.length > 512 || Array.from(key2).some(
     (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127
-  ) || typeof id3 !== "string" || !TRANSCRIPT_ID.test(id3) || typeof revision !== "string" || !TRANSCRIPT_ID.test(revision))
+  ) || typeof id4 !== "string" || !TRANSCRIPT_ID.test(id4) || typeof revision !== "string" || !TRANSCRIPT_ID.test(revision))
     throw new HttpError(400, "invalid session origin");
-  return { key: key2, id: id3, revision };
+  return { key: key2, id: id4, revision };
 }
 __name(sessionOrigin, "sessionOrigin");
 async function availableOrigin(db, value) {
@@ -29775,8 +29955,8 @@ async function route(request, db, self, claws, provisionInChatwoot, syncStatusIn
       account: account2,
       box: target,
       originBox: self,
-      title: text(v2.title, TITLE_MAX, "a title"),
-      body: text(v2.body, BODY_MAX, "the details"),
+      title: text3(v2.title, TITLE_MAX, "a title"),
+      body: text3(v2.body, BODY_MAX, "the details"),
       by: `agent:${self}`,
       name,
       kind: "agent",
@@ -29802,7 +29982,7 @@ async function route(request, db, self, claws, provisionInChatwoot, syncStatusIn
       name,
       kind: "agent",
       originSession: await availableOrigin(db, v2.originSession),
-      body: text(v2.body, BODY_MAX, "a reply"),
+      body: text3(v2.body, BODY_MAX, "a reply"),
       state: "open",
       syncStatusInChatwoot
     });
@@ -30225,9 +30405,9 @@ async function handleConnector(request, env, deps = {}) {
 __name(handleConnector, "handleConnector");
 async function support(req, env, account2, box5, path2) {
   const runtime = env.SUPPORT_RUNTIME;
-  const id3 = env.SUPPORT_DRAFT_AGENT_ID;
+  const id4 = env.SUPPORT_DRAFT_AGENT_ID;
   const claim3 = path2 === "/api/connector/support/claim";
-  if (!runtime?.claim || !runtime.complete || !id3 || !env.SUPPORT_DRAFT_BOX || !claim3 && path2 !== "/api/connector/support/complete")
+  if (!runtime?.claim || !runtime.complete || !id4 || !env.SUPPORT_DRAFT_BOX || !claim3 && path2 !== "/api/connector/support/complete")
     return json({ error: "not found" }, 404);
   if (account2 !== env.STAFF_ACCOUNT_ID || box5 !== env.SUPPORT_DRAFT_BOX)
     return json({ error: "forbidden" }, 403);
@@ -30242,8 +30422,8 @@ async function support(req, env, account2, box5, path2) {
   if (!body8 || body8.agent !== box5) return invalid2();
   const empty = /* @__PURE__ */ __name(() => new Response(null, { status: 204 }), "empty");
   if (claim3) {
-    if (body8.agentId !== id3 || Object.keys(body8).length !== 2) return invalid2();
-    const item = await runtime.claim(account2, box5, id3);
+    if (body8.agentId !== id4 || Object.keys(body8).length !== 2) return invalid2();
+    const item = await runtime.claim(account2, box5, id4);
     if (!item) return empty();
     const { agent: agent2, job: job2, revision: revision2, question, guide } = item;
     if (agent2 !== box5) return json({ error: "stale job" }, 409);
@@ -30440,12 +30620,12 @@ function sessionActivity(source) {
 __name(sessionActivity, "sessionActivity");
 
 // worker/gateways/inventory.ts
-function id2(value) {
+function id3(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
-__name(id2, "id");
+__name(id3, "id");
 function validHost(host) {
-  return id2(host.computerId) && id2(host.gatewayId) && Number.isSafeInteger(host.generation) && host.generation > 0;
+  return id3(host.computerId) && id3(host.gatewayId) && Number.isSafeInteger(host.generation) && host.generation > 0;
 }
 __name(validHost, "validHost");
 function sameHost2(a, b2) {
@@ -30453,7 +30633,7 @@ function sameHost2(a, b2) {
 }
 __name(sameHost2, "sameHost");
 function validAgent(agent2) {
-  return validHost(agent2) && id2(agent2.agentId) && id2(agent2.upstreamAgentId);
+  return validHost(agent2) && id3(agent2.agentId) && id3(agent2.upstreamAgentId);
 }
 __name(validAgent, "validAgent");
 function uniqueBy(rows2, key2) {
@@ -30486,7 +30666,7 @@ function resolvedAgents(row) {
 __name(resolvedAgents, "resolvedAgents");
 function visibleHosts(read2) {
   const hosts = /* @__PURE__ */ new Map();
-  if (read2.enabled !== true || !id2(read2.accountId) || !id2(read2.actorId) || !Number.isSafeInteger(read2.now))
+  if (read2.enabled !== true || !id3(read2.accountId) || !id3(read2.actorId) || !Number.isSafeInteger(read2.now))
     return hosts;
   const grants = uniqueBy(
     read2.grants.filter(
@@ -30500,16 +30680,16 @@ function visibleHosts(read2) {
     return grant3 && sameHost2(grant3, row.computer);
   });
   for (const row of uniqueBy(current5, (r) => r.computer.computerId).values()) {
-    if (!row || !id2(row.inventoryRevision)) continue;
+    if (!row || !id3(row.inventoryRevision)) continue;
     const grant3 = grants.get(row.computer.computerId);
-    if (!grant3 || !validHost(grant3) || !id2(grant3.grantRevision) || !Number.isSafeInteger(grant3.expiresAt) || read2.now >= grant3.expiresAt || !Array.isArray(grant3.capabilities) || !grant3.capabilities.includes("discover"))
+    if (!grant3 || !validHost(grant3) || !id3(grant3.grantRevision) || !Number.isSafeInteger(grant3.expiresAt) || read2.now >= grant3.expiresAt || !Array.isArray(grant3.capabilities) || !grant3.capabilities.includes("discover"))
       continue;
     hosts.set(grant3.computerId, {
       grant: grant3,
       agents: resolvedAgents(row),
       nodes: Array.from(
         uniqueBy(row.pairedNodeIds ?? [], (n) => n).values()
-      ).filter(id2)
+      ).filter(id3)
     });
   }
   return hosts;
@@ -30547,8 +30727,8 @@ var ceiling = {
   operator,
   admin: [...operator, "agent.edit", "gateway.edit"]
 };
-function levelFor2(assignment, id3) {
-  const level3 = assignment.mode === "all" ? assignment.defaultLevel : assignment.mode === "restricted" && Object.hasOwn(assignment.byComputer, id3) ? assignment.byComputer[id3] : "none";
+function levelFor2(assignment, id4) {
+  const level3 = assignment.mode === "all" ? assignment.defaultLevel : assignment.mode === "restricted" && Object.hasOwn(assignment.byComputer, id4) ? assignment.byComputer[id4] : "none";
   return typeof level3 === "string" && Object.hasOwn(ceiling, level3) ? level3 : "none";
 }
 __name(levelFor2, "levelFor");
@@ -30815,8 +30995,8 @@ function readCustomize(ctx, selected) {
       ctx,
       gateway,
       reports.plugins,
-      (items) => items.map(({ id: id3, bundled, enabled: enabled2, status: status2, restartRequired }) => ({
-        id: id3,
+      (items) => items.map(({ id: id4, bundled, enabled: enabled2, status: status2, restartRequired }) => ({
+        id: id4,
         bundled,
         enabled: enabled2,
         status: status2,
@@ -30827,8 +31007,8 @@ function readCustomize(ctx, selected) {
       ctx,
       agent2,
       reports.skills,
-      (items) => items.map(({ id: id3, origin: origin3, eligible, missingRequirements }) => ({
-        id: id3,
+      (items) => items.map(({ id: id4, origin: origin3, eligible, missingRequirements }) => ({
+        id: id4,
         origin: origin3,
         eligible,
         missingRequirements
@@ -31049,7 +31229,7 @@ function exportTemplate(profile2, publicIds) {
   for (const k of fields) {
     const v = profile2.overrides?.[k];
     if (k === "skills" || k === "tools") {
-      if (Array.isArray(v) && validList(v) && v.every((id3) => publicIds.has(id3)))
+      if (Array.isArray(v) && validList(v) && v.every((id4) => publicIds.has(id4)))
         out[k] = [...v].sort();
     } else if (typeof v === "string" && ref.test(v) && publicIds.has(v))
       out[k] = v;
@@ -31082,13 +31262,13 @@ async function previewTemplate(ctx, target, expectedRevision, mediaType, bytes2)
       changes.push({ field, before, after });
   }
   const requiredPlugins = (manifest.plugins ?? []).filter(
-    (id3) => !view4.plugins || view4.plugins.stale || !view4.plugins.data.some(
-      (p) => p.id === id3 && p.enabled && p.status === "loaded" && p.restartRequired === false
+    (id4) => !view4.plugins || view4.plugins.stale || !view4.plugins.data.some(
+      (p) => p.id === id4 && p.enabled && p.status === "loaded" && p.restartRequired === false
     )
   );
   const unavailableSkills = (manifest.skills ?? []).filter(
-    (id3) => !view4.skills || view4.skills.stale || !view4.skills.data.some(
-      (s) => s.id === id3 && s.eligible && s.missingRequirements === 0
+    (id4) => !view4.skills || view4.skills.stale || !view4.skills.data.some(
+      (s) => s.id === id4 && s.eligible && s.missingRequirements === 0
     )
   );
   const content = JSON.stringify({ version: 1, ...manifest });
@@ -31416,7 +31596,7 @@ function customizeRoute(services) {
       selected.gatewayId,
       selected.agentId,
       selected.upstreamAgentId
-    ].every((id3) => id3.length > 0 && id3.length <= 256 && id3.trim() === id3))
+    ].every((id4) => id4.length > 0 && id4.length <= 256 && id4.trim() === id4))
       return json({ code: "invalid" }, 400);
     try {
       let bytes2 = null;
@@ -31444,9 +31624,9 @@ function customizeRoute(services) {
             409
           );
         const kind = get("kind");
-        const id3 = get("documentId");
+        const id4 = get("documentId");
         const version = get("version");
-        if (kind !== "template" && kind !== "workshop" || !/^\d{1,10}$/.test(version) || !id3)
+        if (kind !== "template" && kind !== "workshop" || !/^\d{1,10}$/.test(version) || !id4)
           return json({ code: "invalid" }, 400);
         const store = services.versions(context2.access, view4.target);
         if (!store) return json({ code: "unavailable" }, 503);
@@ -31457,7 +31637,7 @@ function customizeRoute(services) {
               context2,
               view4.target,
               kind,
-              id3,
+              id4,
               Number(version)
             )
           );
@@ -31469,7 +31649,7 @@ function customizeRoute(services) {
               context2,
               view4.target,
               view4.profile.revision,
-              id3,
+              id4,
               Number(version),
               { kind, mediaType: "application/json", bytes: bytes2 }
             )
@@ -31491,7 +31671,7 @@ function customizeRoute(services) {
             context2,
             view4.target,
             view4.profile.revision,
-            id3,
+            id4,
             Number(version),
             { kind, notes }
           )
@@ -31671,7 +31851,7 @@ function discover(snapshot2, runtime) {
   if (runtime.accountId !== snapshot2.accountId || !matches(runtime, snapshot2.computer))
     return null;
   const counts = /* @__PURE__ */ new Map();
-  for (const id3 of runtime.ids) counts.set(id3, (counts.get(id3) ?? 0) + 1);
+  for (const id4 of runtime.ids) counts.set(id4, (counts.get(id4) ?? 0) + 1);
   const agents = resolvedAgents(snapshot2).filter(
     (a) => matches(a, runtime) && counts.get(a.upstreamAgentId) === 1
   );
@@ -32282,10 +32462,10 @@ var KeycloakDirectory = class _KeycloakDirectory {
       )
     );
     for (let tries = 0; tries < 5; tries++) {
-      const id3 = newAccountId((n) => bytes2.slice(tries * n, (tries + 1) * n));
+      const id4 = newAccountId((n) => bytes2.slice(tries * n, (tries + 1) * n));
       const res = await this.call("POST", "", {
-        name: `${clean} (${id3})`,
-        alias: id3,
+        name: `${clean} (${id4})`,
+        alias: id4,
         enabled: true,
         redirectUrl: this.env.CONSOLE_ORIGIN || void 0,
         attributes: {
@@ -32295,7 +32475,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
         }
       });
       if (res.status === 409) {
-        const existing = await this.mustOrg(id3);
+        const existing = await this.mustOrg(id4);
         if (matches2(existing)) {
           if (order || !await populated(existing))
             throw new ConflictError(
@@ -32305,7 +32485,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
         continue;
       }
       await this.ok(res, "make account");
-      return finish(await this.mustOrg(id3));
+      return finish(await this.mustOrg(id4));
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -32316,10 +32496,10 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const clean = name.trim().replace(/\s+/g, " ").slice(0, 80);
     if (!clean) throw new ConflictError("name is empty");
     for (let tries = 0; tries < 5; tries++) {
-      const id3 = newAccountId();
+      const id4 = newAccountId();
       const res = await this.call("POST", "", {
-        name: `${clean} (${id3})`,
-        alias: id3,
+        name: `${clean} (${id4})`,
+        alias: id4,
         enabled: true,
         redirectUrl: this.env.CONSOLE_ORIGIN || void 0,
         attributes: {
@@ -32329,11 +32509,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
       });
       if (res.status === 409) continue;
       await this.ok(res, "make account");
-      const org = await this.mustOrg(id3);
+      const org = await this.mustOrg(id4);
       await this.ensureGroup(org, "owners");
       await this.ensureGroup(org, "admins");
-      await this.invite(id3, address);
-      return { id: id3, name: accountName(org) };
+      await this.invite(id4, address);
+      return { id: id4, name: accountName(org) };
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -32705,11 +32885,11 @@ function validate(value, allowed2, computers) {
   if (a.mode !== "restricted" || !a.byComputer || typeof a.byComputer !== "object" || Array.isArray(a.byComputer))
     return invalid2();
   const byComputer = /* @__PURE__ */ Object.create(null);
-  for (const [id3, v] of Object.entries(a.byComputer)) {
-    if (!computers.has(id3)) return invalid2();
+  for (const [id4, v] of Object.entries(a.byComputer)) {
+    if (!computers.has(id4)) return invalid2();
     if (v === "none") continue;
     if (!level3(v)) return invalid2();
-    byComputer[id3] = v;
+    byComputer[id4] = v;
   }
   return { mode: "restricted", byComputer };
 }
@@ -32754,7 +32934,7 @@ function memberGrants(data, dir, policy) {
     const assignment = effective(row, inv);
     if (assignment.mode === "restricted") {
       assignment.byComputer = Object.fromEntries(
-        Object.entries(assignment.byComputer).filter(([id3]) => ids2.has(id3))
+        Object.entries(assignment.byComputer).filter(([id4]) => ids2.has(id4))
       );
     }
     if (inv.expiresAt <= Date.now()) hidden2();
@@ -32948,7 +33128,7 @@ AND NOT EXISTS (
     AND parent.resource='gateway' AND parent.source='probe' AND parent.state='offline'
     AND (s.resource<>'gateway' OR s.source<>'probe')
 ) ORDER BY s.opened_ms DESC,s.occurrence`;
-async function active2(db, grant3, now, includeDismissed) {
+async function active3(db, grant3, now, includeDismissed) {
   if (!(grant3.expiresAt > now) || !grant3.recipient) return [];
   const rows2 = await db.prepare(feed).bind(
     grant3.recipient,
@@ -32962,9 +33142,9 @@ async function active2(db, grant3, now, includeDismissed) {
     (r) => r.resource === "gateway" || visible2.has(r.resource)
   );
 }
-__name(active2, "active");
+__name(active3, "active");
 async function inbox(db, grant3, now) {
-  return (await active2(db, grant3, now, false)).map((r) => ({
+  return (await active3(db, grant3, now, false)).map((r) => ({
     occurrence: r.occurrence,
     title: titles[r.state],
     at: r.opened_ms,
@@ -33124,8 +33304,8 @@ async function consoleRoute(request, ctx, pilot) {
     enabled: true,
     load: load2,
     access: {
-      async visible(user, id3) {
-        const grants = await access.visible(user, id3);
+      async visible(user, id4) {
+        const grants = await access.visible(user, id4);
         if (!grants.length) return [];
         grantRevision ??= grants[0].grantRevision;
         if (!grantRevision || grants.some(
@@ -34922,12 +35102,12 @@ async function nightly(b2, now = Date.now()) {
   const dumped = await dump(b2.system, now);
   const name = objectKey(now);
   const sealed = await seal(dumped, b2.key, name);
-  const id3 = await keyId(b2.key);
+  const id4 = await keyId(b2.key);
   const rows2 = dumped.tables.reduce((n, t) => n + t.count, 0);
   await b2.bucket.put(name, sealed, {
     sha256: await crypto.subtle.digest("SHA-256", sealed),
     customMetadata: {
-      key_id: id3,
+      key_id: id4,
       migration: String(dumped.migration),
       tables: String(dumped.tables.length),
       rows: String(rows2)
@@ -34948,7 +35128,7 @@ async function nightly(b2, now = Date.now()) {
   return {
     object: name,
     bytes: sealed.length,
-    key_id: id3,
+    key_id: id4,
     tables: report2,
     match
   };
@@ -35523,26 +35703,26 @@ var BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/;
 var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = PATH3.exec(ctx.url.pathname);
   if (!m) return null;
-  const id3 = m[1];
-  if (!ACCOUNT_ID.test(id3) || !ctx.dir) return json({ error: "not found" }, 404);
-  const role = await authorize(ctx.dir, ctx.identity, id3, "members.invite");
+  const id4 = m[1];
+  if (!ACCOUNT_ID.test(id4) || !ctx.dir) return json({ error: "not found" }, 404);
+  const role = await authorize(ctx.dir, ctx.identity, id4, "members.invite");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
   if (!ctx.data) return json({ activity: [] });
-  const db = await ctx.data.forAccount(id3);
+  const db = await ctx.data.forAccount(id4);
   const rows2 = (await db.prepare(
     "SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50"
-  ).bind(id3).all()).results;
+  ).bind(id4).all()).results;
   const hidden4 = /* @__PURE__ */ new Set();
   if (role !== "owner") {
     for (const box5 of new Set(rows2.map((r) => r.target.match(BOX_TARGET)?.[1])))
-      if (box5 && await blockedFrom(ctx.dir, id3, box5, ctx.identity.uid))
+      if (box5 && await blockedFrom(ctx.dir, id4, box5, ctx.identity.uid))
         hidden4.add(box5);
   }
   const names2 = /* @__PURE__ */ new Map();
-  for (const p of await ctx.dir.members(id3)) names2.set(p.uid, p.name);
+  for (const p of await ctx.dir.members(id4)) names2.set(p.uid, p.name);
   const staff = /* @__PURE__ */ new Map();
-  if (ctx.staffAccount && ctx.staffAccount !== id3)
+  if (ctx.staffAccount && ctx.staffAccount !== id4)
     for (const p of await ctx.dir.members(ctx.staffAccount))
       staff.set(p.uid, p.name.split(" ")[0]);
   return json({
@@ -36482,15 +36662,15 @@ async function ask(ctx, db, record3, kind, point = null, start2) {
       },
       409
     );
-  const id3 = crypto.randomUUID();
+  const id4 = crypto.randomUUID();
   const now = Date.now();
-  const extra = start2 ? await start2(id3) : {};
+  const extra = start2 ? await start2(id4) : {};
   await db.prepare(
     `INSERT INTO backup_requests
          (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at, object)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
-    id3,
+    id4,
     record3.account,
     record3.name,
     kind,
@@ -36499,7 +36679,7 @@ async function ask(ctx, db, record3, kind, point = null, start2) {
     ctx.identity.uid ?? "",
     now,
     now,
-    start2 ? importObject(record3.name, id3) : null
+    start2 ? importObject(record3.name, id4) : null
   ).run();
   await audit(
     ctx,
@@ -36507,11 +36687,11 @@ async function ask(ctx, db, record3, kind, point = null, start2) {
     kind === "update" ? "box.update" : `backup.${kind}`,
     point ? `${record3.name}/${point}` : record3.name
   );
-  if (start2) return json({ request: id3, state: "uploading", ...extra }, 201);
-  return json({ request: id3, state: "queued" }, 202);
+  if (start2) return json({ request: id4, state: "uploading", ...extra }, 201);
+  return json({ request: id4, state: "queued" }, 202);
 }
 __name(ask, "ask");
-var importObject = /* @__PURE__ */ __name((box5, id3) => `imports/${box5}/${id3}.tar.gz`, "importObject");
+var importObject = /* @__PURE__ */ __name((box5, id4) => `imports/${box5}/${id4}.tar.gz`, "importObject");
 function startImport(ctx, db, record3, value) {
   only(value, ["bytes"]);
   const { bytes: bytes2 } = value;
@@ -36523,26 +36703,26 @@ function startImport(ctx, db, record3, value) {
     );
   const exports = ctx.exports;
   if (!exports) throw new HttpError(404, "not found");
-  return ask(ctx, db, record3, "import", null, async (id3) => {
+  return ask(ctx, db, record3, "import", null, async (id4) => {
     const upload = await exports.createMultipartUpload(
-      importObject(record3.name, id3),
+      importObject(record3.name, id4),
       { httpMetadata: { contentType: "application/gzip" } }
     );
     return { upload: upload.uploadId, part_bytes: IMPORT_PART_BYTES };
   });
 }
 __name(startImport, "startImport");
-async function uploading(db, box5, id3) {
+async function uploading(db, box5, id4) {
   const row = await db.prepare(
     `SELECT state, object FROM backup_requests
         WHERE id = ? AND box_id = ? AND kind = 'import'`
-  ).bind(id3, box5).first();
+  ).bind(id4, box5).first();
   if (!row) throw new HttpError(404, "not found");
   if (row.state !== "uploading") throw new BadRequest("this upload is finished");
   return row.object;
 }
 __name(uploading, "uploading");
-async function putImportPart(ctx, db, record3, id3, n, request) {
+async function putImportPart(ctx, db, record3, id4, n, request) {
   const exports = ctx.exports;
   if (!exports) throw new HttpError(404, "not found");
   const uploadId = ctx.url.searchParams.get("upload") ?? "";
@@ -36552,14 +36732,14 @@ async function putImportPart(ctx, db, record3, id3, n, request) {
     throw new BadRequest("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
     throw new BadRequest("a part is 1 byte to 32 MiB");
-  const key2 = await uploading(db, record3.name, id3);
+  const key2 = await uploading(db, record3.name, id4);
   const bytes2 = await request.arrayBuffer();
   if (bytes2.byteLength !== length) throw new BadRequest("send the whole part");
   const part = await exports.resumeMultipartUpload(key2, uploadId).uploadPart(n, bytes2);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putImportPart, "putImportPart");
-async function finishImport(ctx, db, record3, id3, value) {
+async function finishImport(ctx, db, record3, id4, value) {
   const exports = ctx.exports;
   if (!exports) throw new HttpError(404, "not found");
   only(value, ["upload", "parts"]);
@@ -36574,21 +36754,21 @@ async function finishImport(ctx, db, record3, id3, value) {
       throw new BadRequest("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
-  const key2 = await uploading(db, record3.name, id3);
+  const key2 = await uploading(db, record3.name, id4);
   const done2 = await exports.resumeMultipartUpload(key2, upload).complete(list3);
   if (done2.size > IMPORT_MAX_BYTES) {
     await exports.delete(key2);
     await db.prepare(
       `UPDATE backup_requests SET state = 'failed', updated_at = ? WHERE id = ?`
-    ).bind(Date.now(), id3).run();
+    ).bind(Date.now(), id4).run();
     return json({ error: "The archive is larger than 5 GB." }, 413);
   }
   await db.prepare(
     `UPDATE backup_requests SET state = 'queued', updated_at = ?
         WHERE id = ? AND state = 'uploading'`
-  ).bind(Date.now(), id3).run();
-  await audit(ctx, record3.account, "backup.import", `${record3.name}/${id3}`);
-  return json({ request: id3, state: "queued" }, 202);
+  ).bind(Date.now(), id4).run();
+  await audit(ctx, record3.account, "backup.import", `${record3.name}/${id4}`);
+  return json({ request: id4, state: "queued" }, 202);
 }
 __name(finishImport, "finishImport");
 function report(text6) {
@@ -36980,15 +37160,15 @@ async function statement(db, pilot, reader, url, action3) {
     ) && /^[a-z]{3}$/.test(invoice.currency) && Number.isSafeInteger(invoice.total) && Number.isSafeInteger(invoice.amount_paid) && Number.isSafeInteger(invoice.created * 1e3);
   }
   __name(owned, "owned");
-  const lookup = /* @__PURE__ */ __name(async (id3) => {
-    if (!reference.test(id3)) return null;
-    const item = await reader.invoice(id3).catch((error) => {
+  const lookup = /* @__PURE__ */ __name(async (id4) => {
+    if (!reference.test(id4)) return null;
+    const item = await reader.invoice(id4).catch((error) => {
       if (error instanceof Error && "code" in error && error.code === "resource_missing")
         return null;
       throw error;
     });
     if (!item) return null;
-    return item.id === id3 && owned(item) ? item : null;
+    return item.id === id4 && owned(item) ? item : null;
   }, "lookup");
   if (action3) {
     const item = await lookup(action3);
@@ -37142,9 +37322,9 @@ function legacyReader(env, live) {
   return {
     ...profileReader(stripe, env),
     invoices: /* @__PURE__ */ __name((customer, after) => stripe.invoices.list({ customer, starting_after: after, limit: 50 }), "invoices"),
-    invoice: /* @__PURE__ */ __name((id3) => stripe.invoices.retrieve(id3), "invoice"),
-    session: /* @__PURE__ */ __name((id3) => stripe.checkout.sessions.retrieve(id3), "session"),
-    subscription: /* @__PURE__ */ __name((id3) => stripe.subscriptions.retrieve(id3, { expand: ["latest_invoice"] }), "subscription")
+    invoice: /* @__PURE__ */ __name((id4) => stripe.invoices.retrieve(id4), "invoice"),
+    session: /* @__PURE__ */ __name((id4) => stripe.checkout.sessions.retrieve(id4), "session"),
+    subscription: /* @__PURE__ */ __name((id4) => stripe.subscriptions.retrieve(id4, { expand: ["latest_invoice"] }), "subscription")
   };
 }
 __name(legacyReader, "legacyReader");
@@ -37262,8 +37442,8 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
       400,
       "Send only the request ID, account, owner ID and agent name"
     );
-  const { id: id3, account: account2, recipient, agent_name } = input2;
-  if (typeof id3 !== "string" || !REQUEST_ID.test(id3) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID3.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name.trim()))
+  const { id: id4, account: account2, recipient, agent_name } = input2;
+  if (typeof id4 !== "string" || !REQUEST_ID.test(id4) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID3.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name.trim()))
     throw new HttpError(
       400,
       "Give a request UUID, an account ID, an owner UUID and an agent name (1 to 40 letters, digits, spaces or dashes; start and end with a letter or digit)"
@@ -37277,28 +37457,28 @@ var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
   const inserted = await db.prepare(
     `INSERT INTO staff_box_build_requests (${FIELDS3}) VALUES (?, ?, ?, ?, ?, ?)
               ON CONFLICT (id) DO NOTHING`
-  ).bind(id3, account2, recipient, name, actor, Date.now()).run();
-  const row = await db.prepare(`${REQUESTS} WHERE id = ?`).bind(id3).first();
+  ).bind(id4, account2, recipient, name, actor, Date.now()).run();
+  const row = await db.prepare(`${REQUESTS} WHERE id = ?`).bind(id4).first();
   if (!row || row.account !== account2 || row.recipient !== recipient || row.agent_name !== name || row.requested_by !== actor)
     return json({ error: "Request ID is already in use" }, 409);
   return json(display(row), inserted.meta.changes ? 201 : 200);
 }, "handleBoxBuildRequests");
 var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 var BOX5 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
-async function readStaffBoxBuild(db, id3, account2) {
-  if (!REQUEST_ID.test(id3) || !ACCOUNT2.test(account2))
+async function readStaffBoxBuild(db, id4, account2) {
+  if (!REQUEST_ID.test(id4) || !ACCOUNT2.test(account2))
     return json({ error: "not found" }, 404);
   const row = await db.prepare(
     `SELECT id, account, recipient, agent_name, box_id
        FROM staff_box_build_requests
        LEFT JOIN staff_box_build_results ON request_id = id
        WHERE id = ? AND account = ?`
-  ).bind(id3, account2).first();
+  ).bind(id4, account2).first();
   if (!row) return json({ error: "not found" }, 404);
   return json(row);
 }
 __name(readStaffBoxBuild, "readStaffBoxBuild");
-async function reportStaffBoxBuild(db, id3, input2) {
+async function reportStaffBoxBuild(db, id4, input2) {
   if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).length !== 5)
     return json({ error: "invalid build report" }, 400);
   const { account: account2, recipient, agent_name, box_id, status: status2 } = input2;
@@ -37310,16 +37490,16 @@ async function reportStaffBoxBuild(db, id3, input2) {
        SELECT id, ?, 'building' FROM staff_box_build_requests
         WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ?
        ON CONFLICT DO NOTHING`
-    ).bind(box_id, id3, account2, recipient, agent_name).run();
+    ).bind(box_id, id4, account2, recipient, agent_name).run();
   }
   const row = await db.prepare(
     `${REQUESTS} WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ? AND box_id = ?`
-  ).bind(id3, account2, recipient, agent_name, box_id).first();
+  ).bind(id4, account2, recipient, agent_name, box_id).first();
   if (!row) return json({ error: "request or slot does not match" }, 409);
   await db.prepare(
     `UPDATE staff_box_build_results SET status = ?
       WHERE request_id = ? AND box_id = ? AND status <> 'ready'`
-  ).bind(status2, id3, box_id).run();
+  ).bind(status2, id4, box_id).run();
   return json({ recorded: true });
 }
 __name(reportStaffBoxBuild, "reportStaffBoxBuild");
@@ -37762,10 +37942,10 @@ async function resolvePublic(platform) {
   }
 }
 __name(resolvePublic, "resolvePublic");
-async function assetLocation(id3) {
-  if (!id3 || !Number.isSafeInteger(id3) || id3 < 1) return;
+async function assetLocation(id4) {
+  if (!id4 || !Number.isSafeInteger(id4) || id4 < 1) return;
   const response = await fetch(
-    "https://api.github.com/repos/" + fork + "/releases/assets/" + id3,
+    "https://api.github.com/repos/" + fork + "/releases/assets/" + id4,
     {
       headers: {
         "User-Agent": "ArcForge-Console",
@@ -37947,14 +38127,14 @@ async function ask2(ctx, db, record3, kind, point) {
       409
     );
   }
-  const id3 = crypto.randomUUID();
+  const id4 = crypto.randomUUID();
   const now = Date.now();
   await db.prepare(
     `INSERT INTO backup_requests
          (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
   ).bind(
-    id3,
+    id4,
     record3.account,
     record3.name,
     kind,
@@ -37970,7 +38150,7 @@ async function ask2(ctx, db, record3, kind, point) {
       `box.${kind}`,
       kind === "device-auto" ? record3.name : `${record3.name}/${point}`
     );
-  return json({ request: id3, state: "queued" }, 202);
+  return json({ request: id4, state: "queued" }, 202);
 }
 __name(ask2, "ask");
 async function action(request) {
@@ -38024,18 +38204,18 @@ var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
-      const id3 = m.decide[3];
-      if (!REQUEST_ID2.test(id3)) throw new BadRequest4("invalid request id");
+      const id4 = m.decide[3];
+      if (!REQUEST_ID2.test(id4)) throw new BadRequest4("invalid request id");
       const verb = await action(request);
       const report3 = parse2((await lastRead(db, record3.name))?.report ?? null);
-      const asked = report3?.requests.find((r) => r.id === id3);
+      const asked = report3?.requests.find((r) => r.id === id4);
       if (!asked) throw new HttpError(404, "not found");
       const answer = await ask2(
         ctx,
         db,
         record3,
         verb === "approve" ? "device-approve" : "device-refuse",
-        id3
+        id4
       );
       if (verb === "approve" && answer.status === 202)
         await db.prepare(
@@ -38278,9 +38458,9 @@ function localRoutes(env) {
   const legacy = selfHostedPilot(env);
   const routes2 = legacy ? [legacy] : [];
   const bindings = env;
-  for (const id3 of env.SELF_HOSTED_IDS?.split(",") ?? []) {
-    if (!ENROLLMENT_ID.test(id3)) return [];
-    const suffix = "_" + id3.replaceAll("-", "");
+  for (const id4 of env.SELF_HOSTED_IDS?.split(",") ?? []) {
+    if (!ENROLLMENT_ID.test(id4)) return [];
+    const suffix = "_" + id4.replaceAll("-", "");
     const route3 = selfHostedPilot({
       ACCESS_TEAM_DOMAIN: env.ACCESS_TEAM_DOMAIN,
       SELF_HOSTED_PILOT: bindings["SELF_HOSTED_PILOT" + suffix],
@@ -38289,10 +38469,10 @@ function localRoutes(env) {
       SELF_HOSTED_REPORT_CLIENT_ID: bindings["SELF_HOSTED_REPORT_CLIENT_ID" + suffix],
       SELF_HOSTED_ORIGIN: bindings["SELF_HOSTED_ORIGIN" + suffix]
     });
-    if (!route3 || route3.id !== id3 || !route3.hostname.startsWith(id3 + "-local."))
+    if (!route3 || route3.id !== id4 || !route3.hostname.startsWith(id4 + "-local."))
       continue;
     if (routes2.some(
-      (other) => other.id === id3 || other.hostname === route3.hostname || other.audience === route3.audience || other.reportAudience === route3.reportAudience || other.reportClientId === route3.reportClientId || other.origin === route3.origin
+      (other) => other.id === id4 || other.hostname === route3.hostname || other.audience === route3.audience || other.reportAudience === route3.reportAudience || other.reportClientId === route3.reportClientId || other.origin === route3.origin
     ))
       return [];
     routes2.push(route3);
@@ -38305,12 +38485,12 @@ function selfHostedPilot(env) {
     return;
   try {
     const value = JSON.parse(env.SELF_HOSTED_PILOT);
-    const { account: account2, id: id3, hostname, audience, email } = value;
-    if (typeof account2 !== "string" || !ACCOUNT_ID.test(account2) || typeof id3 !== "string" || !ENROLLMENT_ID.test(id3) || typeof hostname !== "string" || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])$/.test(hostname) || hostname !== env.SELF_HOSTED_PUBLIC_HOST || typeof audience !== "string" || !audience || typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email))
+    const { account: account2, id: id4, hostname, audience, email } = value;
+    if (typeof account2 !== "string" || !ACCOUNT_ID.test(account2) || typeof id4 !== "string" || !ENROLLMENT_ID.test(id4) || typeof hostname !== "string" || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])$/.test(hostname) || hostname !== env.SELF_HOSTED_PUBLIC_HOST || typeof audience !== "string" || !audience || typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email))
       return;
     return {
       account: account2,
-      id: id3,
+      id: id4,
       hostname,
       audience,
       email: email.toLowerCase(),
@@ -38351,13 +38531,13 @@ async function changeRemote(db, pilot, owner2, revision) {
   return row.remote_owner === owner2 && (row.remote_revision === revision || row.remote_revision === revision + 1) ? "ok" : "conflict";
 }
 __name(changeRemote, "changeRemote");
-function denied(status2 = 404) {
+function denied2(status2 = 404) {
   return new Response(null, {
     status: status2,
     headers: { "cache-control": "no-store" }
   });
 }
-__name(denied, "denied");
+__name(denied2, "denied");
 async function readReport(request) {
   const reader = request.body?.getReader();
   if (!reader) return null;
@@ -38392,7 +38572,7 @@ async function reportSelfHosted(request, env, data, verify2 = verifyService) {
   const pilot = localRoutes(env).find(
     (route3) => path2 === (route3.id === legacy?.id ? SELF_HOSTED_REPORT : SELF_HOSTED_REPORT + "/" + route3.id)
   );
-  if (!pilot || !data || request.method !== "POST") return denied();
+  if (!pilot || !data || request.method !== "POST") return denied2();
   try {
     await verify2(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
@@ -38400,7 +38580,7 @@ async function reportSelfHosted(request, env, data, verify2 = verifyService) {
       clientId: pilot.reportClientId
     });
   } catch {
-    return denied(403);
+    return denied2(403);
   }
   const report2 = await readReport(request);
   const now = Date.now();
@@ -38409,14 +38589,14 @@ async function reportSelfHosted(request, env, data, verify2 = verifyService) {
   const db = await data.forAccount(pilot.account);
   const row = await pilotRow(db, pilot);
   if (!row?.remote_owner || row.remote_changed_at === null || report2.at <= row.remote_changed_at || row.rpc_seen_at !== null && report2.at <= row.rpc_seen_at)
-    return denied();
+    return denied2();
   if (!await verifyLocalProof(row.connector_key, report2.signature, [
     "arcforge-local-ready-v1",
     pilot.account,
     pilot.id,
     report2.at
   ]))
-    return denied(403);
+    return denied2(403);
   let tunnelSeen = null;
   try {
     const reachable = await pilot.origin.fetch("http://127.0.0.1/readyz", {
@@ -38443,7 +38623,7 @@ async function reportSelfHosted(request, env, data, verify2 = verifyService) {
     row.remote_revision,
     report2.at
   ).run();
-  return result.meta.changes ? denied(204) : denied();
+  return result.meta.changes ? denied2(204) : denied2();
 }
 __name(reportSelfHosted, "reportSelfHosted");
 function privateRequest(request, publicHostname, clientIp) {
@@ -38518,7 +38698,7 @@ async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = ver
     (route3) => route3.hostname === url.hostname
   );
   if (!pilot || !data || !dir || url.hostname !== pilot.hostname || url.protocol !== "https:")
-    return denied();
+    return denied2();
   const access = await verify2(request, {
     teamDomain: env.ACCESS_TEAM_DOMAIN,
     audience: pilot.audience
@@ -38526,25 +38706,25 @@ async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = ver
     if (error instanceof AccessError) return null;
     throw error;
   });
-  if (!access?.uid || access.email !== pilot.email) return denied(403);
+  if (!access?.uid || access.email !== pilot.email) return denied2(403);
   const row = await pilotRow(await data.forAccount(pilot.account), pilot);
   if (row?.remote_owner !== access.uid || !remoteReadyFor(row) || await dir.roleOf(pilot.account, access.uid) !== "owner")
-    return denied(403);
+    return denied2(403);
   const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
   const origin3 = request.headers.get("origin");
   const requiresOrigin = upgrade || !["GET", "HEAD"].includes(request.method);
   if ((origin3 !== null || requiresOrigin) && origin3 !== url.origin)
-    return denied(403);
-  if (upgrade && (!ctx || request.method !== "GET")) return denied(503);
+    return denied2(403);
+  if (upgrade && (!ctx || request.method !== "GET")) return denied2(503);
   const clientIp = request.headers.get("cf-connecting-ip");
-  if (!clientIp || !/^[a-f0-9:.]{3,45}$/i.test(clientIp)) return denied(403);
+  if (!clientIp || !/^[a-f0-9:.]{3,45}$/i.test(clientIp)) return denied2(403);
   let upstream2;
   try {
     upstream2 = await pilot.origin.fetch(
       privateRequest(request, pilot.hostname, clientIp)
     );
   } catch {
-    return denied(502);
+    return denied2(502);
   }
   const headers2 = new Headers(upstream2.headers);
   for (const name of [...headers2.keys()]) {
@@ -38564,7 +38744,7 @@ async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = ver
         upstream2.webSocket.close(1001, "Reconnect through Platform");
       }
       void upstream2.body?.cancel().catch(() => void 0);
-      return denied(502);
+      return denied2(502);
     }
     headers2.delete("sec-websocket-accept");
     const webSocket = leasedSocket(
@@ -38583,13 +38763,13 @@ var route2 = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{
 var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = route2.exec(ctx.url.pathname);
   if (!match) return null;
-  const [, account2, id3, action3] = match;
+  const [, account2, id4, action3] = match;
   const { data, dir, identity: identity3 } = ctx;
-  if (!data || !dir || !identity3.uid || !ACCOUNT_ID.test(account2) || id3 && !ENROLLMENT_ID.test(id3))
+  if (!data || !dir || !identity3.uid || !ACCOUNT_ID.test(account2) || id4 && !ENROLLMENT_ID.test(id4))
     return json({ error: "not found" }, 404);
   const routes2 = ctx.selfHosted?.filter((route3) => route3.account === account2) ?? [];
   if (action3) {
-    const pilot = routes2.find((route3) => route3.id === id3);
+    const pilot = routes2.find((route3) => route3.id === id4);
     if (!pilot) return json({ error: "not found" }, 404);
     const eligible = identity3.email.toLowerCase() === pilot.email;
     await authorize(dir, identity3, account2, "local-gateways.manage");
@@ -38631,7 +38811,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     return json({ error: "method not allowed" }, 405);
   }
-  if (request.method === "GET" && !id3) {
+  if (request.method === "GET" && !id4) {
     const role = await authorize(dir, identity3, account2, "boxes.read");
     const db = await data.forAccount(account2);
     const { results } = await db.prepare(
@@ -38639,9 +38819,9 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(account2).all();
     const byId = new Map(routes2.map((route3) => [route3.id, route3]));
     return json(
-      results.map(({ id: id4, name, paired_at, ...row }) => {
-        const gateway = { id: id4, name, paired_at };
-        const route3 = byId.get(id4);
+      results.map(({ id: id5, name, paired_at, ...row }) => {
+        const gateway = { id: id5, name, paired_at };
+        const route3 = byId.get(id5);
         if (!route3) return gateway;
         const eligible = identity3.email.toLowerCase() === route3.email;
         const readyForMs = remoteReadyFor(row);
@@ -38661,7 +38841,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
       })
     );
   }
-  if (request.method === "POST" && !id3) {
+  if (request.method === "POST" && !id4) {
     await authorize(dir, identity3, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     const now = Date.now();
@@ -38674,7 +38854,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(pairing, account2, identity3.uid, now + 5 * 6e4).run();
     return json({ pairing, account: account2 }, 201);
   }
-  if (request.method === "PUT" && id3) {
+  if (request.method === "PUT" && id4) {
     await authorize(dir, identity3, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     let key2;
@@ -38688,7 +38868,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
       if (!await verifyLocalProof(key2, proof.signature, [
         "arcforge-local-v1",
         account2,
-        id3,
+        id4,
         name
       ]))
         return json({ error: "Invalid pairing response." }, 400);
@@ -38702,7 +38882,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
        SELECT id, account_id, ?, ?, ? FROM local_gateway_pairings
        WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?
        ON CONFLICT DO NOTHING`
-    ).bind(name, key2, now, id3, account2, identity3.uid, now).run();
+    ).bind(name, key2, now, id4, account2, identity3.uid, now).run();
     if (!result.meta.changes)
       return json(
         {
@@ -38710,14 +38890,14 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
         },
         409
       );
-    return json({ id: id3, name, paired_at: now }, 201);
+    return json({ id: id4, name, paired_at: now }, 201);
   }
-  if (request.method === "DELETE" && id3) {
+  if (request.method === "DELETE" && id4) {
     await authorize(dir, identity3, account2, "local-gateways.manage");
     const db = await data.forAccount(account2);
     const result = await db.prepare(
       "UPDATE local_gateways SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL"
-    ).bind(Date.now(), id3, account2).run();
+    ).bind(Date.now(), id4, account2).run();
     if (!result.meta.changes) return json({ error: "not found" }, 404);
     return json({ disconnected: true });
   }
@@ -39068,13 +39248,13 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
     if (request.method === "GET" && path2 === "")
       return json(await overview(ctx, token));
     if (request.method === "POST" && path2 === "/sign-out") {
-      const { id: id3 } = await request.json().catch(() => ({}));
-      if (typeof id3 !== "string" || !ID.test(id3))
+      const { id: id4 } = await request.json().catch(() => ({}));
+      if (typeof id4 !== "string" || !ID.test(id4))
         throw new HttpError(400, "which device?");
       const { sessions } = await overview(ctx, token);
-      if (!sessions.some((s) => s.id === id3 && !s.current))
+      if (!sessions.some((s) => s.id === id4 && !s.current))
         return json({ error: "not found" }, 404);
-      await account(ctx, token, "DELETE", `/sessions/${id3}`);
+      await account(ctx, token, "DELETE", `/sessions/${id4}`);
       return json({ ok: true });
     }
     if (request.method === "POST" && path2 === "/unlink") {
@@ -39111,10 +39291,10 @@ function requireScope(scope4) {
     throw new Error("outside pilot");
 }
 __name(requireScope, "requireScope");
-function checked(id3) {
-  if (typeof id3 !== "string" || !uuid2.test(id3) || id3 === "00000000-0000-0000-0000-000000000000")
+function checked(id4) {
+  if (typeof id4 !== "string" || !uuid2.test(id4) || id4 === "00000000-0000-0000-0000-000000000000")
     throw new Error("missing identity");
-  return id3;
+  return id4;
 }
 __name(checked, "checked");
 async function changed(statement2) {
@@ -39129,19 +39309,19 @@ function diagnostics(db, auth, clock = Date.now) {
       const now = clock();
       if (!Number.isSafeInteger(until) || until <= now || until - now > 6048e5)
         throw new Error("invalid end");
-      const id3 = crypto.randomUUID();
+      const id4 = crypto.randomUUID();
       if (previous2 === null) {
         await changed(
           db.prepare(
             "INSERT INTO rpc_grants (account_id, box_id, id, action, approved_by, starts_ms, ends_ms) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
-          ).bind(scope4.account, box3, id3, action2, actor, now, until)
+          ).bind(scope4.account, box3, id4, action2, actor, now, until)
         );
       } else {
         await changed(
           db.prepare(
             "UPDATE rpc_grants SET id=?, approved_by=?, starts_ms=?, ends_ms=?, ended_ms=NULL WHERE account_id=? AND box_id=? AND action=? AND id=?"
           ).bind(
-            id3,
+            id4,
             actor,
             now,
             until,
@@ -39152,7 +39332,7 @@ function diagnostics(db, auth, clock = Date.now) {
           )
         );
       }
-      return id3;
+      return id4;
     },
     async end(scope4, grant3) {
       requireScope(scope4);
@@ -39172,12 +39352,12 @@ function diagnostics(db, auth, clock = Date.now) {
       if (!Number.isSafeInteger(until) || until <= now)
         throw new Error("invalid end");
       const expires = Math.min(now + 6e4, until);
-      const id3 = crypto.randomUUID();
+      const id4 = crypto.randomUUID();
       await changed(
         db.prepare(
           "INSERT INTO rpc_jobs (id,account_id,box_id,action,grant_id,staff_subject,issued_ms,expires_ms) SELECT ?,account_id,box_id,action,id,?,?,? FROM rpc_grants WHERE account_id=? AND box_id=? AND action=? AND id=? AND ended_ms IS NULL AND starts_ms<=? AND ends_ms=?"
         ).bind(
-          id3,
+          id4,
           staff,
           now,
           expires,
@@ -39190,7 +39370,7 @@ function diagnostics(db, auth, clock = Date.now) {
         )
       );
       return {
-        id: id3,
+        id: id4,
         account: scope4.account,
         box: box3,
         action: action2,
@@ -39413,7 +39593,7 @@ async function supportTitle(body8, model) {
 __name(supportTitle, "supportTitle");
 
 // worker/chatwoot-recovery.ts
-async function provisionStatus(db, account2, id3) {
+async function provisionStatus(db, account2, id4) {
   const row = await db.prepare(
     `
     SELECT t.state, p.ticket_id AS queued, p.attempted_at, l.ticket_id AS linked,
@@ -39423,7 +39603,7 @@ async function provisionStatus(db, account2, id3) {
       LEFT JOIN support_chatwoot_links l ON l.ticket_id=t.id
      WHERE t.account_id=? AND t.id=? AND t.source='console'
   `
-  ).bind(account2, id3).first();
+  ).bind(account2, id4).first();
   if (!row) throw new HttpError(404, "not found");
   const status2 = row.linked ? row.destination_blocked ? "blocked" : "linked" : !row.queued ? "no_record" : row.attempted_at === null ? "queued" : "check_receipt";
   return { status: status2, state: row.state };
@@ -39499,21 +39679,21 @@ async function listChatwootRecovery(db, desk, now = Date.now()) {
   }));
 }
 __name(listChatwootRecovery, "listChatwootRecovery");
-async function retryChatwootSend(db, desk, kind, id3, attemptedAt, now = Date.now()) {
-  if (typeof id3 !== "string" || typeof attemptedAt !== "number" || !Number.isSafeInteger(attemptedAt) || attemptedAt <= 0)
+async function retryChatwootSend(db, desk, kind, id4, attemptedAt, now = Date.now()) {
+  if (typeof id4 !== "string" || typeof attemptedAt !== "number" || !Number.isSafeInteger(attemptedAt) || attemptedAt <= 0)
     throw new HttpError(400, "Select a send to review.");
-  if (kind === "message" && /^[1-9]\d{0,15}$/.test(id3) && Number.isSafeInteger(Number(id3)))
+  if (kind === "message" && /^[1-9]\d{0,15}$/.test(id4) && Number.isSafeInteger(Number(id4)))
     return processChatwootDelivery(
       db,
       desk.reader,
       desk,
       desk.platformInboxId,
       now,
-      { id: Number(id3), attemptedAt }
+      { id: Number(id4), attemptedAt }
     );
-  if (kind === "conversation" && /^s[0-9a-hjkmnp-tv-z]{9}$/.test(id3) && desk.provision)
+  if (kind === "conversation" && /^s[0-9a-hjkmnp-tv-z]{9}$/.test(id4) && desk.provision)
     return processChatwootProvision(db, desk.reader, desk.provision, now, {
-      id: id3,
+      id: id4,
       attemptedAt
     });
   throw new HttpError(400, "Select a send to review.");
@@ -39831,7 +40011,7 @@ async function sendFile(db, desk, files, ticket, input2) {
   return saved.message_id;
 }
 __name(sendFile, "sendFile");
-async function readFile(db, desk, files, ticket, id3) {
+async function readFile(db, desk, files, ticket, id4) {
   const missing = /* @__PURE__ */ __name(() => new HttpError(404, "not found"), "missing");
   if (!await acceptsFiles(db)) throw missing();
   const row = await db.prepare(
@@ -39840,7 +40020,7 @@ async function readFile(db, desk, files, ticket, id3) {
          JOIN support_messages m ON m.id = f.message_id AND m.ticket_id = f.ticket_id
          JOIN support_chatwoot_delivery d ON d.message_id = f.message_id
         WHERE f.id = ? AND f.ticket_id = ? AND d.remote_message_id IS NOT NULL`
-  ).bind(id3, ticket.id).first();
+  ).bind(id4, ticket.id).first();
   const link = row && await platformLink(db, desk, ticket);
   if (!row || !link) throw missing();
   let body8;
@@ -39897,9 +40077,9 @@ async function provisioned(ctx, agent2) {
   return agent2;
 }
 __name(provisioned, "provisioned");
-async function context(ctx, id3) {
+async function context(ctx, id4) {
   if (!ctx.data || !ctx.dir) unavailable4();
-  const t = await getTicket(ctx.data.system(), id3);
+  const t = await getTicket(ctx.data.system(), id4);
   if (!t || t.state !== "open" || t.source !== "console" || t.channel || t.originBox || !await ctx.dir.roleOf(t.account, t.openedBy) || t.box && (ctx.usesVersionedGrants?.(t.account) || ctx.grantPolicy || await blockedFrom(ctx.dir, t.account, t.box, t.openedBy)))
     unavailable4();
   if (t.box) {
@@ -39911,7 +40091,7 @@ async function context(ctx, id3) {
   const db = await ctx.data.forAccount(t.account);
   const m = await db.prepare(
     "SELECT id,author_uid,author_kind,body FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1"
-  ).bind(id3).first();
+  ).bind(id4).first();
   if (!m || m.author_kind !== "customer" || m.author_uid !== t.openedBy || !m.body.trim() || m.body.length > BODY_MAX)
     unavailable4();
   return {
@@ -39919,7 +40099,7 @@ async function context(ctx, id3) {
       t.account,
       JSON.stringify([t.openedBy, t.box])
     ),
-    ticket: id3,
+    ticket: id4,
     message: m.id,
     question: m.body
   };
@@ -40019,7 +40199,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
       });
       if (typeof draft2 !== "string" || !draft2.trim() || draft2.length > BODY_MAX || JSON.stringify(await guide()) !== JSON.stringify(article))
         unavailable4();
-      const id3 = await desk.reader.privateDraft(
+      const id4 = await desk.reader.privateDraft(
         link,
         row.remote_message_id,
         input2.question,
@@ -40050,8 +40230,8 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
       );
       await db.prepare(
         "UPDATE support_chatwoot_delivery SET draft_note_id=? WHERE message_id=?"
-      ).bind(id3, input2.message).run();
-      return json({ privateNote: id3, message: input2.message });
+      ).bind(id4, input2.message).run();
+      return json({ privateNote: id4, message: input2.message });
     } catch (error) {
       if (error instanceof HttpError) throw error;
       return json(
@@ -40124,10 +40304,10 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!m) return null;
   return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4], receipt2);
 }, "handleTickets");
-async function fileRoute(request, ctx, path2, id3) {
+async function fileRoute(request, ctx, path2, id4) {
   const staff = STAFF.exec(path2);
   const m = ACCOUNT6.exec(path2);
-  const file = { id: id3 };
+  const file = { id: id4 };
   if (staff?.[1] && !staff[2])
     return staffRoute(request, ctx, staff[1], false, void 0, file);
   if (m?.[2] && !m[3])
@@ -40159,12 +40339,12 @@ async function threadFiles(ctx, ticket, page, mayUpload = false) {
   };
 }
 __name(threadFiles, "threadFiles");
-async function downloadFile(request, ctx, ticket, id3) {
+async function downloadFile(request, ctx, ticket, id4) {
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
   const on = filesOn(ctx);
   if (!on) throw new HttpError(404, "not found");
-  return readFile(on.db, on.desk, on.files, ticket, id3);
+  return readFile(on.db, on.desk, on.files, ticket, id4);
 }
 __name(downloadFile, "downloadFile");
 async function uploadFile(request, ctx, ticket, uid2) {
@@ -40188,7 +40368,7 @@ async function uploadFile(request, ctx, ticket, uid2) {
     by: uid2,
     name: ctx.identity.name || "Customer",
     // A form sends each line break as two characters.
-    body: text(body8.replace(/\r\n/g, "\n"), BODY_MAX, "a reply"),
+    body: text3(body8.replace(/\r\n/g, "\n"), BODY_MAX, "a reply"),
     file: await checkFile(file),
     requestId,
     syncStatusInChatwoot: ctx.syncStatusInChatwoot
@@ -40411,8 +40591,8 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     );
     const box5 = await accountBox(ctx, account2, v2.box);
     if (await hidden4(box5)) throw new HttpError(400, PICK_BOX);
-    const body8 = text(v2.body, BODY_MAX, "the details");
-    const supplied = "title" in v2 ? text(v2.title, TITLE_MAX, "a title") : null;
+    const body8 = text3(v2.body, BODY_MAX, "the details");
+    const supplied = "title" in v2 ? text3(v2.title, TITLE_MAX, "a title") : null;
     let attempt;
     if ("requestId" in v2) {
       if (typeof v2.requestId !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(v2.requestId))
@@ -40510,7 +40690,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       const messageId = await customerReply(db, ticket, {
         by: uid2,
         name: ctx.identity.name || "Customer",
-        body: text(v2.body, BODY_MAX, "a reply"),
+        body: text3(v2.body, BODY_MAX, "a reply"),
         ...typeof v2.image === "string" ? { image: v2.image } : {},
         requestId: v2.requestId,
         syncStatusInChatwoot: ctx.syncStatusInChatwoot
@@ -40521,7 +40701,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       by: uid2,
       name: ctx.identity.name || "Customer",
       kind: "customer",
-      body: text(v2.body, BODY_MAX, "a reply"),
+      body: text3(v2.body, BODY_MAX, "a reply"),
       // A customer's reply hands the ticket back to Arc Forge.
       state: "open",
       syncStatusInChatwoot: ctx.syncStatusInChatwoot
@@ -40557,7 +40737,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   if ("title" in v || "expectedTitle" in v) {
     if (Object.keys(v).length !== 2 || typeof v.expectedTitle !== "string" || !("title" in v))
       throw new HttpError(400, "Send the current and new titles.");
-    const title = text(v.title, TITLE_MAX, "a title");
+    const title = text3(v.title, TITLE_MAX, "a title");
     if (v.expectedTitle !== ticket.title || !await renameTicket(db, ticket, title))
       return json({ error: "The title changed. Refresh and try again." }, 409);
     await audit(ctx, account2, "support.rename", ticket.id);
@@ -40638,7 +40818,7 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId, f
       by: ctx.identity.uid,
       name: ctx.identity.name || "Arc Forge support",
       kind: "staff",
-      body: text(v2.body, BODY_MAX, "a reply"),
+      body: text3(v2.body, BODY_MAX, "a reply"),
       state: state2,
       syncStatusInChatwoot: ctx.syncStatusInChatwoot
     });
@@ -40692,9 +40872,9 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId, f
   return json({ ok: true });
 }
 __name(staffRoute, "staffRoute");
-async function checkChatRequest(db, ctx, id3, previousEnd) {
+async function checkChatRequest(db, ctx, id4, previousEnd) {
   const desk = ctx.chatwootClaims?.();
-  if (!desk?.provision || typeof id3 !== "number" || !Number.isSafeInteger(id3) || id3 < 1)
+  if (!desk?.provision || typeof id4 !== "number" || !Number.isSafeInteger(id4) || id4 < 1)
     return false;
   const readRequest = /* @__PURE__ */ __name(() => db.prepare(
     `SELECT m.ticket_id,m.chatwoot_message_id,m.body,m.at,m.author_uid
@@ -40703,7 +40883,7 @@ async function checkChatRequest(db, ctx, id3, previousEnd) {
  AND t.account_id='cw42km' AND t.box_id='cw42km' AND t.source='console' AND t.origin_box IS NULL
  AND t.state<>'closed' AND t.opened_by=?
  AND NOT EXISTS (SELECT 1 FROM support_messages n WHERE n.ticket_id=m.ticket_id AND (n.at,n.id)>(m.at,m.id))`
-  ).bind(id3, ctx.identity.uid).first(), "readRequest");
+  ).bind(id4, ctx.identity.uid).first(), "readRequest");
   const row = await readRequest();
   if (!row || row.author_uid !== `chatwoot:${desk.accountId}:${desk.provision.inboxId}` || row.at <= previousEnd)
     return false;
@@ -41045,13 +41225,13 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
       409
     );
   const now = Date.now();
-  const id3 = crypto.randomUUID();
+  const id4 = crypto.randomUUID();
   try {
     await db.prepare(
       `INSERT INTO box_removals
           (id, account_id, box_id, order_id, requested_by, requested_at, updated_at)
           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`
-    ).bind(id3, record3.account, record3.name, order.id, ctx.identity.uid, now).run();
+    ).bind(id4, record3.account, record3.name, order.id, ctx.identity.uid, now).run();
   } catch (e) {
     if (String(e).includes("box lifecycle conflict"))
       return json({ error: "Unarchive this agent before deleting it." }, 409);
@@ -41066,7 +41246,7 @@ var handleRemovals = /* @__PURE__ */ __name(async (request, ctx) => {
     kind: "box.destroy",
     account_id: record3.account,
     box_id: record3.name,
-    request_id: id3
+    request_id: id4
   });
   return json(
     {
@@ -41195,14 +41375,14 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
       409
     );
   const at2 = Date.now();
-  const id3 = crypto.randomUUID();
+  const id4 = crypto.randomUUID();
   try {
     await db.prepare(
       `INSERT INTO box_resizes
           (id, account_id, box_id, order_id, from_sku, to_sku, requested_by, requested_at, updated_at)
           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`
     ).bind(
-      id3,
+      id4,
       account2,
       record3.name,
       now.order,
@@ -41225,7 +41405,7 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
     kind: "box.resize",
     account_id: account2,
     box_id: record3.name,
-    request_id: id3
+    request_id: id4
   });
   return json(
     {
@@ -41472,22 +41652,22 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
     const q = (ctx.url.searchParams.get("q") ?? "").trim();
     if (q.length < 2 || q.length > 254)
       throw new HttpError(400, "Give 2 to 254 letters to look for");
-    const id3 = q.toLowerCase();
+    const id4 = q.toLowerCase();
     const found = /* @__PURE__ */ new Map();
     let complete2 = true;
-    if (ACCOUNT_ID8.test(id3) || BOX_ID4.test(id3)) {
+    if (ACCOUNT_ID8.test(id4) || BOX_ID4.test(id4)) {
       const box5 = parseClaws(await ctx.claws.get("claws")).find(
-        (r) => r.name === id3 && r.account
+        (r) => r.name === id4 && r.account
       );
-      for (const accountId2 of [id3, box5?.account]) {
+      for (const accountId2 of [id4, box5?.account]) {
         if (!accountId2 || found.has(accountId2)) continue;
         const account3 = await dir.account(accountId2);
         if (account3) found.set(account3.id, account3);
       }
-    } else if (UID5.test(id3)) {
-      for (const a of await dir.membershipsOf(id3)) found.set(a.id, a);
+    } else if (UID5.test(id4)) {
+      for (const a of await dir.membershipsOf(id4)) found.set(a.id, a);
     } else if (EMAIL3.test(q)) {
-      const result = await dir.accountsWithEmail(id3);
+      const result = await dir.accountsWithEmail(id4);
       for (const a of result.accounts) found.set(a.id, a);
       complete2 = result.complete;
     } else {
@@ -41559,36 +41739,36 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
   const [name, m] = match;
   const key2 = `${request.method} ${name}`;
   const staff = /* @__PURE__ */ __name((action3) => authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, action3), "staff");
-  const customer = /* @__PURE__ */ __name((id3) => {
-    if (id3 === ctx.staffAccount)
+  const customer = /* @__PURE__ */ __name((id4) => {
+    if (id4 === ctx.staffAccount)
       throw new ConflictError("Change the Arc Forge team on its own page");
-    return id3;
+    return id4;
   }, "customer");
   switch (key2) {
     case "POST invites": {
       await staff("staff.invite");
-      const id3 = customer(m[1]);
+      const id4 = customer(m[1]);
       const email = String((await body4(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL4.test(email)) throw new HttpError(400, "enter a valid email");
-      await ctx.dir.invite(id3, email);
-      await audit(ctx, id3, "staff.member.invite", email);
+      await ctx.dir.invite(id4, email);
+      await audit(ctx, id4, "staff.member.invite", email);
       return json({ ok: true }, 202);
     }
     case "POST resend": {
       await staff("staff.invite");
-      const id3 = customer(m[1]);
-      await ctx.dir.resendInvite(id3, m[2]);
-      await audit(ctx, id3, "staff.member.invite.resend", m[2]);
+      const id4 = customer(m[1]);
+      await ctx.dir.resendInvite(id4, m[2]);
+      await audit(ctx, id4, "staff.member.invite.resend", m[2]);
       return json({ ok: true }, 202);
     }
     case "PUT role": {
       await staff("staff.roles");
-      const id3 = customer(m[1]);
+      const id4 = customer(m[1]);
       const role = (await body4(request)).role;
       if (!ROLES.includes(role))
         throw new HttpError(400, "unknown role");
-      await ctx.dir.setRole(id3, m[2], role);
-      await audit(ctx, id3, "staff.role.set", `${m[2]} ${role}`);
+      await ctx.dir.setRole(id4, m[2], role);
+      await audit(ctx, id4, "staff.role.set", `${m[2]} ${role}`);
       return json({ ok: true });
     }
     case "GET support": {
@@ -41720,11 +41900,11 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     at: new Date(now).toISOString()
   };
   await ctx.dir.setSupportGrant(record3.account, record3.name, grant3);
-  const id3 = crypto.randomUUID();
+  const id4 = crypto.randomUUID();
   await db.batch([
     db.prepare(
       "INSERT INTO backup_requests (id, account_id, box_id, kind, state, requested_by, requested_at, updated_at) VALUES (?, ?, ?, 'support', 'queued', ?, ?, ?)"
-    ).bind(id3, record3.account, record3.name, ctx.identity.uid, now, now),
+    ).bind(id4, record3.account, record3.name, ctx.identity.uid, now, now),
     db.prepare(
       "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
     ).bind(
@@ -41736,7 +41916,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     )
   ]);
   return json(
-    { grant: grant3, request: id3, state: "queued", host_status: "unverified" },
+    { grant: grant3, request: id4, state: "queued", host_status: "unverified" },
     202
   );
 }, "handleSupport");
@@ -42205,36 +42385,36 @@ async function boxesOf(ctx, accountId) {
   return all.filter((b2) => b2.account === accountId).map((b2) => ({ id: b2.name, label: b2.label }));
 }
 __name(boxesOf, "boxesOf");
-async function syncMembers(ctx, id3) {
+async function syncMembers(ctx, id4) {
   if (!ctx.queue) return;
   await Promise.all(
-    (await boxesOf(ctx, id3)).map((box5) => queueUsers(ctx, id3, box5.id))
+    (await boxesOf(ctx, id4)).map((box5) => queueUsers(ctx, id4, box5.id))
   );
 }
 __name(syncMembers, "syncMembers");
-async function retire(ctx, id3, uid2, next) {
-  if (!ctx.grantPolicy || id3 === ctx.staffAccount) return;
+async function retire(ctx, id4, uid2, next) {
+  if (!ctx.grantPolicy || id4 === ctx.staffAccount) return;
   if (!ctx.data || !ctx.dir) throw new HttpError(404, "not found");
   const grants = memberGrants(ctx.data, ctx.dir, ctx.grantPolicy);
-  await grants.reconcileRole(ctx.identity, id3, uid2);
-  const current5 = await ctx.dir.roleOf(id3, uid2);
+  await grants.reconcileRole(ctx.identity, id4, uid2);
+  const current5 = await ctx.dir.roleOf(id4, uid2);
   if (!current5) throw new HttpError(404, "not found");
   if (current5 === "owner" || current5 === next) return;
-  return grants.beginRoleChange(ctx.identity, id3, uid2);
+  return grants.beginRoleChange(ctx.identity, id4, uid2);
 }
 __name(retire, "retire");
-async function changed2(ctx, id3, uid2, role) {
+async function changed2(ctx, id4, uid2, role) {
   const action3 = role ? "role.set" : "member.remove";
   const target = role ? uid2 + " " + role : uid2;
   if (!ctx.grantPolicy) {
-    await audit(ctx, id3, action3, target);
-    await syncMembers(ctx, id3);
+    await audit(ctx, id4, action3, target);
+    await syncMembers(ctx, id4);
     return json({ ok: true });
   }
   const results = await Promise.allSettled([
-    audit(ctx, id3, action3, target),
-    syncMembers(ctx, id3),
-    Promise.resolve().then(() => ctx.grantPolicy?.revoke(id3, uid2))
+    audit(ctx, id4, action3, target),
+    syncMembers(ctx, id4),
+    Promise.resolve().then(() => ctx.grantPolicy?.revoke(id4, uid2))
   ]);
   if (results.some((r) => r.status === "rejected")) {
     return json({ ok: true, reconciliationPending: true }, 202);
@@ -42242,11 +42422,11 @@ async function changed2(ctx, id3, uid2, role) {
   return json({ ok: true });
 }
 __name(changed2, "changed");
-async function team(ctx, id3) {
+async function team(ctx, id4) {
   const dir = ctx.dir;
-  const role = await authorize(dir, ctx.identity, id3, "members.read");
-  const members = await dir.members(id3);
-  const signinRule = await dir.signinRule(id3);
+  const role = await authorize(dir, ctx.identity, id4, "members.read");
+  const members = await dir.members(id4);
+  const signinRule = await dir.signinRule(id4);
   if (role === "member") {
     return json({
       role,
@@ -42256,25 +42436,25 @@ async function team(ctx, id3) {
       seatsIncluded: null
     });
   }
-  const all = await boxesOf(ctx, id3);
+  const all = await boxesOf(ctx, id4);
   const blockedOf = /* @__PURE__ */ new Map();
   for (const b2 of all)
-    blockedOf.set(b2.id, await dir.groupMemberIds(id3, blockedPath(b2.id)));
+    blockedOf.set(b2.id, await dir.groupMemberIds(id4, blockedPath(b2.id)));
   const boxes = all.filter(
     (b2) => role === "owner" || !blockedOf.get(b2.id).includes(ctx.identity.uid)
   );
   const onBox = /* @__PURE__ */ new Map();
   const noAccess = /* @__PURE__ */ new Map();
   for (const b2 of boxes) {
-    for (const u of await dir.boxUsers(id3, b2.id))
+    for (const u of await dir.boxUsers(id4, b2.id))
       onBox.set(u.uid, [...onBox.get(u.uid) ?? [], b2.id]);
     for (const uid2 of blockedOf.get(b2.id))
       noAccess.set(uid2, [...noAccess.get(uid2) ?? [], b2.id]);
   }
-  const invites = await dir.invitations(id3);
+  const invites = await dir.invitations(id4);
   return json({
-    versionedGrants: ctx.grantPolicy && ctx.data && id3 !== ctx.staffAccount ? true : void 0,
-    staffRoster: ctx.staffAccount === id3 || void 0,
+    versionedGrants: ctx.grantPolicy && ctx.data && id4 !== ctx.staffAccount ? true : void 0,
+    staffRoster: ctx.staffAccount === id4 || void 0,
     role,
     signinRule,
     members: [
@@ -42299,8 +42479,8 @@ async function team(ctx, id3) {
   });
 }
 __name(team, "team");
-function staffRoster(ctx, id3) {
-  if (ctx.staffAccount && id3 === ctx.staffAccount)
+function staffRoster(ctx, id4) {
+  if (ctx.staffAccount && id4 === ctx.staffAccount)
     throw new ConflictError("Staff join and leave by the staff roster");
 }
 __name(staffRoster, "staffRoster");
@@ -42310,28 +42490,28 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = Object.entries(PATHS2).map(([name2, re]) => [name2, path2.match(re)]).find(([, m2]) => m2);
   if (!match) return null;
   const [name, m] = match;
-  const id3 = m[1];
-  if (!ACCOUNT_ID.test(id3) || !ctx.dir) return json({ error: "not found" }, 404);
+  const id4 = m[1];
+  if (!ACCOUNT_ID.test(id4) || !ctx.dir) return json({ error: "not found" }, 404);
   const dir = ctx.dir;
   const me = ctx.identity;
   const key2 = `${request.method} ${name}`;
   switch (key2) {
     case "GET team":
-      return team(ctx, id3);
+      return team(ctx, id4);
     case "GET access":
     case "PUT access": {
-      if (!ctx.grantPolicy || !ctx.data || id3 === ctx.staffAccount)
+      if (!ctx.grantPolicy || !ctx.data || id4 === ctx.staffAccount)
         throw new HttpError(404, "not found");
       const grants = memberGrants(ctx.data, dir, ctx.grantPolicy);
       const uid2 = m[2];
-      if (request.method === "GET") return json(await grants.get(me, id3, uid2));
+      if (request.method === "GET") return json(await grants.get(me, id4, uid2));
       const input2 = await body6(request);
       if (typeof input2.expectedRevision !== "string" || !input2.assignment || Object.keys(input2).length !== 2)
         throw new HttpError(400, "send an assignment and revision");
       try {
         const result = await grants.save(
           me,
-          id3,
+          id4,
           uid2,
           input2.expectedRevision,
           input2.assignment
@@ -42340,61 +42520,61 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       } catch (error) {
         if (error instanceof ConflictError)
           return json(
-            { error: "conflict", latest: await grants.get(me, id3, uid2) },
+            { error: "conflict", latest: await grants.get(me, id4, uid2) },
             409
           );
         throw error;
       }
     }
     case "POST invites": {
-      await authorize(dir, me, id3, "members.invite");
-      staffRoster(ctx, id3);
+      await authorize(dir, me, id4, "members.invite");
+      staffRoster(ctx, id4);
       const email = String((await body6(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL5.test(email)) throw new HttpError(400, "enter a valid email");
-      await dir.invite(id3, email);
-      await audit(ctx, id3, "member.invite", email);
+      await dir.invite(id4, email);
+      await audit(ctx, id4, "member.invite", email);
       return json({ ok: true }, 202);
     }
     case "DELETE invite": {
-      await authorize(dir, me, id3, "members.invite");
-      await dir.cancelInvite(id3, m[2]);
-      await audit(ctx, id3, "member.invite.cancel", m[2]);
+      await authorize(dir, me, id4, "members.invite");
+      await dir.cancelInvite(id4, m[2]);
+      await audit(ctx, id4, "member.invite.cancel", m[2]);
       return json({ ok: true });
     }
     case "POST resend": {
-      await authorize(dir, me, id3, "members.invite");
-      await dir.resendInvite(id3, m[2]);
-      await audit(ctx, id3, "member.invite.resend", m[2]);
+      await authorize(dir, me, id4, "members.invite");
+      await dir.resendInvite(id4, m[2]);
+      await audit(ctx, id4, "member.invite.resend", m[2]);
       return json({ ok: true }, 202);
     }
     case "PUT role": {
-      await authorize(dir, me, id3, "owners.manage");
+      await authorize(dir, me, id4, "owners.manage");
       const role = (await body6(request)).role;
       if (!ROLES3.includes(role))
         throw new HttpError(400, "unknown role");
       let finish;
       if (ctx.grantPolicy) {
         if (me.uid === m[2]) throw new HttpError(403, "forbidden");
-        finish = await retire(ctx, id3, m[2], role);
+        finish = await retire(ctx, id4, m[2], role);
       }
       const uid2 = m[2];
       try {
-        if (ctx.grantPolicy) await authorize(dir, me, id3, "owners.manage");
-        await dir.setRole(id3, uid2, role);
+        if (ctx.grantPolicy) await authorize(dir, me, id4, "owners.manage");
+        await dir.setRole(id4, uid2, role);
       } catch (error) {
         if (!finish) throw error;
-        const observed = await dir.roleOf(id3, uid2);
+        const observed = await dir.roleOf(id4, uid2);
         if (observed !== role) {
           await Promise.allSettled([
-            ctx.grantPolicy.revoke(id3, uid2),
-            syncMembers(ctx, id3),
-            audit(ctx, id3, "role.unconfirmed", uid2)
+            ctx.grantPolicy.revoke(id4, uid2),
+            syncMembers(ctx, id4),
+            audit(ctx, id4, "role.unconfirmed", uid2)
           ]);
           await finish();
           throw error;
         }
       }
-      const response = await changed2(ctx, id3, uid2, role);
+      const response = await changed2(ctx, id4, uid2, role);
       try {
         await finish?.();
       } catch {
@@ -42403,22 +42583,22 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       return response;
     }
     case "DELETE member": {
-      const caller = await authorize(dir, me, id3, "members.remove");
-      staffRoster(ctx, id3);
-      const target = await dir.roleOf(id3, m[2]);
+      const caller = await authorize(dir, me, id4, "members.remove");
+      staffRoster(ctx, id4);
+      const target = await dir.roleOf(id4, m[2]);
       if (!target) throw new HttpError(404, "not found");
       if (!mayRemove(caller, target)) throw new HttpError(403, "forbidden");
       if (ctx.grantPolicy) return json({ error: "unavailable" }, 501);
-      await dir.removeMember(id3, m[2]);
-      return changed2(ctx, id3, m[2]);
+      await dir.removeMember(id4, m[2]);
+      return changed2(ctx, id4, m[2]);
     }
     case "PUT signin": {
-      await authorize(dir, me, id3, "signin.manage");
+      await authorize(dir, me, id4, "signin.manage");
       const rule = (await body6(request)).rule;
       if (!SIGNIN_RULES.includes(rule))
         throw new HttpError(400, "unknown rule");
-      await dir.setSigninRule(id3, rule);
-      await audit(ctx, id3, "signin.rule.set", String(rule));
+      await dir.setSigninRule(id4, rule);
+      await audit(ctx, id4, "signin.rule.set", String(rule));
       return json({ ok: true });
     }
     default:
@@ -42641,8 +42821,8 @@ async function handleRunner(request, env, deps = {}) {
       const pin = JSON.parse(env.PAYG_TEST_SETTINGS);
       const { box: box6, removal: removal2, candidate, expires } = await body7(request);
       const now = Date.now();
-      const id3 = new RegExp("^" + UUID4 + "$");
-      if (pin.order !== expiry[1] || pin.account !== "cmanat" || typeof pin.uid !== "string" || !id3.test(pin.uid) || pin.uid === pin.order || typeof candidate !== "string" || !/^[a-f0-9]{40}$/.test(candidate) || candidate !== pin.candidate || typeof box6 !== "string" || !BOX_ID5.test(box6) || typeof removal2 !== "string" || !id3.test(removal2) || removal2 === pin.uid || removal2 === pin.order || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || expires !== pin.expires || pin.expires > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5)
+      const id4 = new RegExp("^" + UUID4 + "$");
+      if (pin.order !== expiry[1] || pin.account !== "cmanat" || typeof pin.uid !== "string" || !id4.test(pin.uid) || pin.uid === pin.order || typeof candidate !== "string" || !/^[a-f0-9]{40}$/.test(candidate) || candidate !== pin.candidate || typeof box6 !== "string" || !BOX_ID5.test(box6) || typeof removal2 !== "string" || !id4.test(removal2) || removal2 === pin.uid || removal2 === pin.order || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || expires !== pin.expires || pin.expires > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5)
         return json({ error: "not due" }, 409);
       await db.prepare(
         `INSERT INTO box_removals
@@ -42905,12 +43085,12 @@ async function queuedArchives(db) {
   return results;
 }
 __name(queuedArchives, "queuedArchives");
-async function reportArchive(db, id3, value) {
+async function reportArchive(db, id4, value) {
   const row = await db.prepare(
     `
     SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by FROM box_archives WHERE id = ?
   `
-  ).bind(id3).first();
+  ).bind(id4).first();
   if (!row) return json({ error: "not found" }, 404);
   if (value.from !== row.state || row.state === "restored" || row.state === "cancelled")
     return json({ error: "This archive has already advanced." }, 409);
@@ -42923,11 +43103,11 @@ async function reportArchive(db, id3, value) {
     write2 = db.prepare(
       `UPDATE box_archives SET blocked_at = ?1 WHERE id = ?2 AND state = ?3
           AND (retry_at = ?4 OR (retry_at IS NULL AND ?4 IS NULL))`
-    ).bind(now, id3, row.state, revision);
+    ).bind(now, id4, row.state, revision);
   } else if (value.effect === "cancelled" && row.cancel_by && (row.state === "requested" || row.state === "verified") && (value.point ?? null) === row.backup_key) {
     write2 = db.prepare(
       "UPDATE box_archives SET state = 'cancelled', blocked_at = NULL WHERE id = ?1 AND state = ?2 AND cancel_by IS NOT NULL"
-    ).bind(id3, row.state);
+    ).bind(id4, row.state);
   } else if (value.effect === "verified" && row.state === "requested" && !row.cancel_by) {
     if (typeof value.point !== "string" || !POINT_KEY.test(value.point) || typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256) || typeof value.source_server_id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(
       value.source_server_id
@@ -42938,7 +43118,7 @@ async function reportArchive(db, id3, value) {
     write2 = db.prepare(
       `UPDATE box_archives SET state = 'verified', backup_key = ?1, backup_sha256 = ?2,
                           source_server_id = ?3, blocked_at = NULL WHERE id = ?4 AND state = 'requested'`
-    ).bind(value.point, value.sha256, value.source_server_id, id3);
+    ).bind(value.point, value.sha256, value.source_server_id, id4);
   } else {
     const next = row.state === "verified" ? "archived" : row.state === "archived" && row.restore_requested_at != null ? "restoring" : row.state === "restoring" ? "restored" : null;
     if (!next || next !== value.effect || !row.backup_key || value.point !== row.backup_key)
@@ -42949,7 +43129,7 @@ async function reportArchive(db, id3, value) {
     write2 = db.prepare(
       `UPDATE box_archives SET state = ?1, blocked_at = NULL
                           WHERE id = ?2 AND state = ?3 AND backup_key = ?4`
-    ).bind(next, id3, row.state, row.backup_key);
+    ).bind(next, id4, row.state, row.backup_key);
   }
   const result = await write2.run();
   return result.meta.changes ? json({ ok: true }) : json({ error: "This archive has already advanced." }, 409);
@@ -42995,28 +43175,28 @@ async function dueReviews(db) {
   return rows2.results;
 }
 __name(dueReviews, "dueReviews");
-async function reportRemoval(db, id3, value) {
+async function reportRemoval(db, id4, value) {
   only2(value, ["state", "stage"]);
   const { state, stage } = value;
   if (typeof state !== "string" || !["removing", "removed", "halted"].includes(state))
     throw new BadRequest5("state is removing, removed or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest5("stage is a whole number from 0 to 9");
-  const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id3).first();
+  const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id4).first();
   if (!row) return json({ error: "not found" }, 404);
   if (row.state === "removed" && state === "removed" && stage === 9) {
     const result = await db.prepare(
       `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
  AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
  AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))`
-    ).bind(id3, Date.now() - retentionMs).run();
+    ).bind(id4, Date.now() - retentionMs).run();
     return result.meta.changes === 1 ? json({ ok: true }) : json({ error: "No due review" }, 409);
   }
   if (!REMOVAL_MOVES[row.state]?.includes(state))
     return json({ error: `a ${row.state} removal cannot be ${state}` }, 409);
   await db.prepare(
     "UPDATE box_removals SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
-  ).bind(state, stage, Date.now(), id3, row.state).run();
+  ).bind(state, stage, Date.now(), id4, row.state).run();
   return json({ ok: true });
 }
 __name(reportRemoval, "reportRemoval");
@@ -43046,20 +43226,20 @@ async function openResizes(db) {
   }));
 }
 __name(openResizes, "openResizes");
-async function reportResize(db, id3, value) {
+async function reportResize(db, id4, value) {
   only2(value, ["state", "stage"]);
   const { state, stage } = value;
   if (typeof state !== "string" || !["resizing", "resized", "halted"].includes(state))
     throw new BadRequest5("state is resizing, resized or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest5("stage is a whole number from 0 to 9");
-  const row = await db.prepare("SELECT state FROM box_resizes WHERE id = ?").bind(id3).first();
+  const row = await db.prepare("SELECT state FROM box_resizes WHERE id = ?").bind(id4).first();
   if (!row) return json({ error: "not found" }, 404);
   if (!RESIZE_MOVES[row.state]?.includes(state))
     return json({ error: `a ${row.state} resize cannot be ${state}` }, 409);
   await db.prepare(
     "UPDATE box_resizes SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
-  ).bind(state, stage, Date.now(), id3, row.state).run();
+  ).bind(state, stage, Date.now(), id4, row.state).run();
   return json({ ok: true });
 }
 __name(reportResize, "reportResize");
@@ -43092,7 +43272,7 @@ async function oneOrder(db, orderId) {
   });
 }
 __name(oneOrder, "oneOrder");
-async function claimPartial(db, id3, pin, value) {
+async function claimPartial(db, id4, pin, value) {
   only2(value, ["previous", "next"]);
   const { previous: previous2, next } = value;
   if (typeof previous2 !== "string" || typeof next !== "string" || previous2.length > MAX_PROGRESS || next.length + TRIAL_PREFIX.length > MAX_PROGRESS)
@@ -43109,7 +43289,7 @@ async function claimPartial(db, id3, pin, value) {
   const now = Date.now();
   const uuid3 = new RegExp("^" + UUID4 + "$");
   const sha = /^[a-f0-9]{40}$/;
-  if (pin.account !== "cmanat" || pin.order !== id3 || typeof pin.uid !== "string" || !uuid3.test(pin.uid) || typeof pin.candidate !== "string" || !sha.test(pin.candidate) || typeof pin.start !== "number" || typeof pin.expires !== "number" || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || pin.start > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5 || data?.order?.order_id !== id3 || data.order.buyer_uid !== pin.uid || data.order.account_id !== pin.account || data.order.livemode !== false || data.order.sku !== "personal" || data.box !== "cmanat" || data.build !== "standard" || data.cut !== pin.candidate || data.test_candidate !== pin.candidate || typeof data.trial_hold !== "string" || !uuid3.test(data.trial_hold) || [id3, pin.uid].includes(data.trial_hold) || "test_subscription" in data || "trial_dispatch" in data || !Number.isInteger(data.stage) || data.stage < 4 || data.stage >= 9 || (data.done === void 0 ? data.stage !== 4 : !Array.isArray(data.done) || data.done.includes(9)) || now < pin.expires && data.halted !== true || !dispatch || typeof dispatch.provider_id !== "string" || !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) || typeof dispatch.retired_commit !== "string" || !sha.test(dispatch.retired_commit) || dispatch.removal_id !== data.trial_hold || !/^[a-f0-9]{64}$/.test(after.mac) || after.v !== before.v || JSON.stringify({ ...after.data, trial_dispatch: void 0 }) !== JSON.stringify(data))
+  if (pin.account !== "cmanat" || pin.order !== id4 || typeof pin.uid !== "string" || !uuid3.test(pin.uid) || typeof pin.candidate !== "string" || !sha.test(pin.candidate) || typeof pin.start !== "number" || typeof pin.expires !== "number" || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || pin.start > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5 || data?.order?.order_id !== id4 || data.order.buyer_uid !== pin.uid || data.order.account_id !== pin.account || data.order.livemode !== false || data.order.sku !== "personal" || data.box !== "cmanat" || data.build !== "standard" || data.cut !== pin.candidate || data.test_candidate !== pin.candidate || typeof data.trial_hold !== "string" || !uuid3.test(data.trial_hold) || [id4, pin.uid].includes(data.trial_hold) || "test_subscription" in data || "trial_dispatch" in data || !Number.isInteger(data.stage) || data.stage < 4 || data.stage >= 9 || (data.done === void 0 ? data.stage !== 4 : !Array.isArray(data.done) || data.done.includes(9)) || now < pin.expires && data.halted !== true || !dispatch || typeof dispatch.provider_id !== "string" || !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) || typeof dispatch.retired_commit !== "string" || !sha.test(dispatch.retired_commit) || dispatch.removal_id !== data.trial_hold || !/^[a-f0-9]{64}$/.test(after.mac) || after.v !== before.v || JSON.stringify({ ...after.data, trial_dispatch: void 0 }) !== JSON.stringify(data))
     return json({ error: "claim mismatch" }, 409);
   const result = await db.prepare(
     `UPDATE runner_orders SET state='halted',progress=?1,updated_at=?2
@@ -43124,7 +43304,7 @@ async function claimPartial(db, id3, pin, value) {
   ).bind(
     TRIAL_PREFIX + next,
     now,
-    id3,
+    id4,
     previous2,
     pin.uid,
     pin.start,
@@ -43223,7 +43403,7 @@ async function openBackups(db) {
   }));
 }
 __name(openBackups, "openBackups");
-async function reportBackup(db, exports, id3, value) {
+async function reportBackup(db, exports, id4, value) {
   only2(value, ["state", "object", "report"]);
   const { state } = value;
   const object3 = value.object ?? null;
@@ -43232,7 +43412,7 @@ async function reportBackup(db, exports, id3, value) {
     throw new BadRequest5("state is running, done or failed");
   const row = await db.prepare(
     "SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?"
-  ).bind(id3).first();
+  ).bind(id4).first();
   if (!row) return json({ error: "not found" }, 404);
   let reportText = null;
   const listing = DEVICE_KINDS.includes(row.kind);
@@ -43253,31 +43433,31 @@ async function reportBackup(db, exports, id3, value) {
       throw new BadRequest5("a done devices read gives its list");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
-      if (row.state === state) return json({ id: id3, state });
+      if (row.state === state) return json({ id: id4, state });
       return json({ error: "the ask is finished" }, 409);
     }
     await db.prepare(
       "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
-    ).bind(state, reportText, Date.now(), id3).run();
-    return json({ id: id3, state });
+    ).bind(state, reportText, Date.now(), id4).run();
+    return json({ id: id4, state });
   }
   if (row.kind === "import") {
     if (object3 !== null) throw new BadRequest5("an import names no object");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
-      if (row.state === state) return json({ id: id3, state });
+      if (row.state === state) return json({ id: id4, state });
       return json({ error: "the ask is finished" }, 409);
     }
     if (row.state !== "queued" && row.state !== "running")
       return json({ error: "the upload is not finished" }, 409);
     await db.prepare(
       "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
-    ).bind(state, reportText, Date.now(), id3).run();
+    ).bind(state, reportText, Date.now(), id4).run();
     if (state !== "running" && row.object) await exports?.delete(row.object);
-    return json({ id: id3, state });
+    return json({ id: id4, state });
   }
   if (object3 !== null) {
-    if (row.kind !== "export" || state !== "done" || typeof object3 !== "string" || !EXPORT_OBJECT.test(object3) || !object3.startsWith(`exports/${row.box_id}/${id3}`))
+    if (row.kind !== "export" || state !== "done" || typeof object3 !== "string" || !EXPORT_OBJECT.test(object3) || !object3.startsWith(`exports/${row.box_id}/${id4}`))
       throw new BadRequest5(
         "object is the export archive of this ask, when done"
       );
@@ -43287,24 +43467,24 @@ async function reportBackup(db, exports, id3, value) {
   if (!finished && typeof object3 === "string" && !await exports?.head(object3))
     throw new BadRequest5("the archive is not in the export bucket");
   if (finished) {
-    if (row.state === state && row.object === object3) return json({ id: id3, state });
+    if (row.state === state && row.object === object3) return json({ id: id4, state });
     return json({ error: "the ask is finished" }, 409);
   }
   await db.prepare(
     "UPDATE backup_requests SET state = ?, object = ?, updated_at = ? WHERE id = ?"
-  ).bind(state, object3, Date.now(), id3).run();
-  return json({ id: id3, state });
+  ).bind(state, object3, Date.now(), id4).run();
+  return json({ id: id4, state });
 }
 __name(reportBackup, "reportBackup");
-async function importArchive(db, exports, id3) {
+async function importArchive(db, exports, id4) {
   if (!exports) return json({ error: "not found" }, 404);
   const row = await db.prepare(
     "SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?"
-  ).bind(id3).first();
+  ).bind(id4).first();
   if (!row || row.kind !== "import") return json({ error: "not found" }, 404);
   if (row.state !== "running")
     return json({ error: "report the import running first" }, 409);
-  if (row.object !== `imports/${row.box_id}/${id3}.tar.gz`)
+  if (row.object !== `imports/${row.box_id}/${id4}.tar.gz`)
     return json({ error: "not found" }, 404);
   const file = await exports.get(row.object);
   if (!file) return json({ error: "not found" }, 404);
@@ -43327,10 +43507,10 @@ async function reportBox(db, boxId, value) {
   const points2 = list3.map((p) => {
     if (typeof p !== "object" || p === null || Array.isArray(p))
       throw new BadRequest5("a point is {id, at, kind}");
-    const { id: id3, at: at2, kind } = p;
-    if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id3 !== "string" || !POINT_KEY.test(id3) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
+    const { id: id4, at: at2, kind } = p;
+    if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id4 !== "string" || !POINT_KEY.test(id4) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
       throw new BadRequest5("a point is {id, at, kind}");
-    return { id: id3, at: at2, kind };
+    return { id: id4, at: at2, kind };
   });
   await db.prepare(
     `INSERT INTO box_backups (box_id, state, points, reported_at) VALUES (?1, ?2, ?3, ?4)
@@ -43339,24 +43519,24 @@ async function reportBox(db, boxId, value) {
   return json({ box_id: boxId, state: value.state, points: points2.length });
 }
 __name(reportBox, "reportBox");
-async function exportAsk(db, id3) {
-  const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id3).first();
+async function exportAsk(db, id4) {
+  const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id4).first();
   if (!row || row.kind !== "export") throw new BadRequest5("not an export ask");
   if (row.state !== "running")
     throw new BadRequest5("report the export running first");
-  return `exports/${row.box_id}/${id3}.tar.gz`;
+  return `exports/${row.box_id}/${id4}.tar.gz`;
 }
 __name(exportAsk, "exportAsk");
-async function startUpload(db, exports, id3) {
+async function startUpload(db, exports, id4) {
   if (!exports) return json({ error: "not found" }, 404);
-  const key2 = await exportAsk(db, id3);
+  const key2 = await exportAsk(db, id4);
   const upload = await exports.createMultipartUpload(key2, {
     httpMetadata: { contentType: "application/gzip" }
   });
   return json({ upload: upload.uploadId, part_bytes: PART_BYTES });
 }
 __name(startUpload, "startUpload");
-async function putPart(db, exports, id3, n, request) {
+async function putPart(db, exports, id4, n, request) {
   if (!exports) return json({ error: "not found" }, 404);
   const uploadId = new URL(request.url).searchParams.get("upload") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
@@ -43365,14 +43545,14 @@ async function putPart(db, exports, id3, n, request) {
     throw new BadRequest5("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
     throw new BadRequest5("a part is 1 byte to 32 MiB");
-  const key2 = await exportAsk(db, id3);
+  const key2 = await exportAsk(db, id4);
   const bytes2 = await request.arrayBuffer();
   if (bytes2.byteLength !== length) throw new BadRequest5("send the whole part");
   const part = await exports.resumeMultipartUpload(key2, uploadId).uploadPart(n, bytes2);
   return json({ part: part.partNumber, etag: part.etag });
 }
 __name(putPart, "putPart");
-async function finishUpload(db, exports, id3, value) {
+async function finishUpload(db, exports, id4, value) {
   if (!exports) return json({ error: "not found" }, 404);
   only2(value, ["upload", "parts"]);
   const { upload, parts } = value;
@@ -43386,7 +43566,7 @@ async function finishUpload(db, exports, id3, value) {
       throw new BadRequest5("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
-  const key2 = await exportAsk(db, id3);
+  const key2 = await exportAsk(db, id4);
   await exports.resumeMultipartUpload(key2, upload).complete(list3);
   return json({ object: key2 });
 }
@@ -43974,6 +44154,8 @@ var index_default = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     let res;
+    if (url.pathname === gatewayPath || url.pathname === boxPath)
+      return connectTrial(request, env);
     try {
       if (url.hostname === env.SELF_HOSTED_PUBLIC_HOST || /^[0-9a-f-]{36}-local\./.test(url.hostname))
         return await openSelfHostedBrowser(
@@ -44065,6 +44247,7 @@ var index_default = {
   }
 };
 export {
+  Target2Pair,
   index_default as default,
   handleApi
 };
