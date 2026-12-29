@@ -233,6 +233,7 @@ MODES = {
     REEF_START: ("Start isolated Reef 02 from verified online backup, keep 01 serving", REEF_START),
     REEF_COMPARE: ("Compare Reef 01 with stopped backup in scratch, keep service online", REEF_COMPARE),
     REEF_FINAL: ("Pause Reef 01, verify final backup and restore privately to 02", REEF_FINAL),
+    "openbao-ui": ("#2059 Enable UI and restart only prod-forge-openbao as standby", "openbao-ui"),
     REEF_PRESERVE: ("Preserve Reef 02 app folder and test 01 offsite backup online", REEF_PRESERVE),
     REEF_INSPECT: ("Check Reef 01 writer and 02 staging without stopping either host", REEF_INSPECT),
     REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
@@ -257,6 +258,8 @@ def parse_request(argv):
         raise ValueError("wrong Reef comparison journal")
     if argv and argv[0] == REEF_FINAL and (len(argv) != 3 or argv[-1] != REEF_FINAL_JOB):
         raise ValueError("wrong Reef final journal")
+    if argv and argv[0] == "openbao-ui" and (len(argv) != 3 or argv[-1] != "openbao-2059-ui-once"):
+        raise ValueError("wrong OpenBao UI journal")
     if argv and argv[0] == REEF_PRESERVE and (len(argv) != 3 or argv[-1] != REEF_PRESERVE_JOB):
         raise ValueError("wrong Reef preservation journal")
     if argv and argv[0] == REEF_INSPECT and (len(argv) != 3 or argv[-1] != REEF_INSPECT_JOB):
@@ -644,6 +647,8 @@ class Approval(JournalOwner):
             self.account = REEF_COMPARE_ACCOUNT
         if self.mode == REEF_FINAL or argv == ["status", REEF_FINAL_JOB]:
             self.account = REEF_INSPECT_ACCOUNT
+        if self.mode == "openbao-ui" or argv == ["status", "openbao-2059-ui-once"]:
+            self.account = "samuel-direct-bao-ui"
         if self.mode == REEF_PRESERVE or argv == ["status", REEF_PRESERVE_JOB]:
             self.account = REEF_INSPECT_ACCOUNT
         if self.mode == REEF_INSPECT or argv in (["status", REEF_INSPECT_JOB], ["status", "reef-2779-inspect"]):
@@ -2372,6 +2377,42 @@ def copy_reef(approval, customer, binding, namespace=REEF_NAMESPACE):
     return 0
 
 
+def openbao_ui(approval, launcher):
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
+    repo = "arcforgelabs/platform"
+    if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
+        raise ValueError("wrong OpenBao source")
+    locks = []
+    try:
+        locks.append(role.host_lock("openbao", wait=0))
+        locks.append(role.host_lock(role.ROLE_LOCK, shared=True, wait=0))
+        github = approval.load("ui_github", shelf / "libexec/platform-runner/platform-github-token")
+        token = github.installation_token({"contents": "read"})
+        role.resolve(github.github, repo, token, sha, trains=False)
+        role.ci_gate_passed(repo, sha)
+        selected = role.installed_source()
+        state = role.installed_status(sha)
+        if (state["activation"] != "verified" or selected.selected() != sha
+                or state["full_role_success"] != sha or state["installed_floor"] != sha):
+            raise ValueError("require exact full gateway installation")
+        source = Path(selected.snapshot(sha))
+        selected.verify_install(source, sha)
+        for live in (Path(launcher), shelf / "sbin/platform-ordinary-provider"):
+            original = source / "ansible/roles/gateway-runner/files" / live.name
+            if approval.trusted(live).read_bytes() != approval.trusted(original).read_bytes():
+                raise ValueError("OpenBao launcher mismatch")
+        approval.qualify(github.github, repo, token)
+        with tempfile.TemporaryDirectory(dir="/var/lib") as job:
+            selected.checkout(sha, job)
+            ui = approval.load("ui2059", Path(job) / "scripts/openbao/main-ui2059.py")
+            ui.run(Path(job), role.PATH, lambda: approval.authorize(TARGET, sha))
+        approval.finish(0)
+        return 0
+    finally:
+        for fd in reversed(locks):
+            os.close(fd)
+
+
 def prepare_reef(approval, launcher):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     customer = shelf / "sbin/platform-customer-gateway"
@@ -2653,6 +2694,8 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status"):
         return approval.status()
     approval.prepare()
+    if approval.mode == "openbao-ui":
+        return openbao_ui(approval, launcher)
     if argv[0] == STAGE_RESTORE:
         module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")
         return module.execute(approval, launcher)
