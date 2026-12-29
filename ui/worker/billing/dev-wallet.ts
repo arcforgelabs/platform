@@ -9,6 +9,9 @@ type Scope = {
   order_id: string
   box_id: string
 }
+const services = ['ai', 'compute', 'storage', 'access'] as const
+type Service = (typeof services)[number]
+const DAY = 86400000
 type Snapshot = Scope & {
   currency: string
   asOf: number
@@ -17,7 +20,7 @@ type Snapshot = Scope & {
   heldE8: number
   settledNotPostedE8: number
   postedE8: number
-  endedAt: number | null
+  usage: [number, Service, number, number][]
 }
 const unsigned = (n: number) => Number.isSafeInteger(n) && n >= 0
 const unavailable = () => json({ error: 'Wallet unavailable' }, 503)
@@ -43,14 +46,63 @@ function valid(s: Snapshot, p: Scope, now: number) {
     now < s.expiresAt &&
     s.expiresAt - s.asOf <= 30000 &&
     s.heldE8 + s.settledNotPostedE8 <= s.prepaidE8 &&
-    (s.endedAt === null
-      ? !s.postedE8 && !s.settledNotPostedE8
-      : unsigned(s.endedAt) &&
-        s.endedAt > 0 &&
-        s.endedAt <= s.asOf &&
-        !s.heldE8 &&
-        !(s.postedE8 && s.settledNotPostedE8))
+    validUsage(s)
   )
+}
+
+// One compact row per UTC day and service, with pending and posted AUD E8.
+// D1 only caches the private writer's view. It cannot authorize spending.
+function validUsage(s: Snapshot) {
+  if (!Array.isArray(s.usage) || s.usage.length > 512) return false
+  let pending = 0,
+    posted = 0
+  const seen = new Set<string>()
+  for (const row of s.usage) {
+    if (!Array.isArray(row) || row.length !== 4) return false
+    const [day, service, unposted, billed] = row
+    if (
+      !unsigned(day) ||
+      day > Math.floor(s.asOf / DAY) ||
+      !services.includes(service) ||
+      !unsigned(unposted) ||
+      !unsigned(billed) ||
+      !unsigned(unposted + billed) ||
+      !(unposted + billed)
+    )
+      return false
+    const key = day + '-' + service
+    if (seen.has(key)) return false
+    seen.add(key)
+    pending += unposted
+    posted += billed
+  }
+  return pending === s.settledNotPostedE8 && posted === s.postedE8
+}
+
+function dailyUsage(s: Snapshot, range: string, end: number) {
+  const last = Math.floor(end / DAY)
+  const first = range === 'all' ? 0 : last - Number(range) + 1
+  type Day = { pending: boolean } & Partial<Record<Service, number>>
+  const totals = new Map<number, Day>()
+  for (const [day, service, pending, posted] of s.usage) {
+    if (day < first || day > last) continue
+    const row: Day = totals.get(day) ?? { pending: false }
+    row.pending ||= pending > 0
+    row[service] = (pending + posted) / 1000000
+    totals.set(day, row)
+  }
+  return [...totals]
+    .sort(([a], [b]) => a - b)
+    .map(([day, row]) => ({
+      date: new Date(day * DAY).toISOString().slice(0, 10),
+      computersMinor: row.compute ?? null,
+      tokensMinor: row.ai ?? null,
+      backupsMinor: row.storage ?? null,
+      accessMinor: row.access ?? null,
+      tokenUnits: null,
+      meters: [],
+      pending: row.pending,
+    }))
 }
 
 export function wallet(db: ConsoleDb, p: Scope) {
@@ -93,8 +145,6 @@ export function wallet(db: ConsoleDb, p: Scope) {
           prepaidE8,
           heldE8,
           settledNotPostedE8,
-          postedE8,
-          endedAt,
         } = s
         if (kind === 'funding')
           return json({
@@ -109,35 +159,16 @@ export function wallet(db: ConsoleDb, p: Scope) {
             settledNotPostedE8,
             availableE8: prepaidE8 - heldE8 - settledNotPostedE8,
           })
-        const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
-        const date = endedAt && day(endedAt)
         const end = Math.min(through, asOf)
-        const start =
-          range === 'all'
-            ? '0001-01-01'
-            : day(end - (Number(range) - 1) * 86400000)
+        const days = dailyUsage(s, range, end)
         return json({
           version: 1,
           accountId,
           currency,
           timeZone: 'UTC',
           through: end,
-          nextCursor: null,
-          days:
-            date && date >= start && date <= day(end)
-              ? [
-                  {
-                    date,
-                    computersMinor: (postedE8 + settledNotPostedE8) / 1000000,
-                    tokensMinor: null,
-                    backupsMinor: null,
-                    accessMinor: null,
-                    tokenUnits: null,
-                    meters: [],
-                    pending: settledNotPostedE8 > 0,
-                  },
-                ]
-              : [],
+          nextCursor: days.length > 365 ? days[days.length - 365].date : null,
+          days: days.slice(-365),
         })
       } catch {
         return unavailable()
