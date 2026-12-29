@@ -6,9 +6,10 @@ A lost provider response permits observation only, never a second mutation.
 """
 from dataclasses import asdict
 import json
-from uuid import UUID
+import re
 
 from dev_credit import ACCOUNT
+from dev_resources import Resources, check_plan
 from prepaid_wallet import amount
 from router_runtime import canonical, require
 
@@ -25,6 +26,16 @@ class Lifetime:
             deadline INTEGER NOT NULL, creation INTEGER, instance TEXT UNIQUE,
             removal INTEGER, absent INTEGER, CHECK(removal IS NULL OR instance IS NOT NULL),
             CHECK(absent IS NULL OR removal IS NOT NULL)) STRICT""")
+
+        self.db.execute("""CREATE TABLE IF NOT EXISTS dev_resources(
+            reservation TEXT PRIMARY KEY, instance TEXT UNIQUE NOT NULL,
+            disk TEXT UNIQUE NOT NULL, firewall TEXT UNIQUE NOT NULL) STRICT""")
+
+    def _resources(self):
+        row = self.db.execute("SELECT instance,disk,firewall FROM dev_resources WHERE reservation=?",
+                              (self.key,)).fetchone()
+        require(row and row["instance"] == self._row()["instance"])
+        return Resources(*row)
 
     def _row(self):
         row = self.db.execute("SELECT * FROM dev_lifetime WHERE reservation=?", (self.key,)).fetchone()
@@ -65,10 +76,22 @@ class Lifetime:
         require(pin == self.p and reservation == self.key and self._row()["deadline"] == deadline)
         return self.ops.timer_verified(pin, reservation, deadline) is True
 
+    def _plan(self, resources=None):
+        # The trusted gateway owns the immutable plan file and verifies its
+        # private approval, build and supplier cap independently of the ticket.
+        phase = "create" if resources is None else "delete"
+        plan, file_sha = self.ops.saved_plan(self.p, self.key, phase)
+        sku, digest, approved_file = self.ops.approved_terms(self.p, self.key, phase)
+        require(type(file_sha) is str and re.fullmatch("[0-9a-f]{64}", file_sha) and file_sha == approved_file)
+        stack = check_plan(self.ops.runner, self.p, plan, sku=sku,
+                           expected_digest=digest, resources=resources)
+        return stack, file_sha
+
     def launch_once(self, pin, ticket):
         require(pin == self.p)
         deadline = ticket["deadline"]
         require(self.ops.fresh_plan_verified(pin, dict(ticket)) is True)
+        stack, file_sha = self._plan()
         with self.w.runtime._write():
             require(self.armed(pin, self.key, deadline))
             require(canonical(ticket) == canonical(self._ticket(deadline, 1)))
@@ -76,16 +99,23 @@ class Lifetime:
             require(now < deadline and self.db.execute("""UPDATE dev_lifetime SET creation=?
                 WHERE reservation=? AND creation IS NULL""", (now, self.key)).rowcount == 1)
         # The saved-plan executor rechecks expiry and the supplier cap at dispatch.
-        self.ops.apply_once(pin, dict(ticket))
+        self.ops.apply_once(pin, dict(ticket), stack, file_sha)
         return self.observe()
 
     def observe(self):
         row = self._row()
         require(row["creation"] is not None and row["removal"] is None)
         # Must prove sole instance from saved state AND provider inventory, never a display name.
-        instance = self.ops.owned_instance(self.p, self.key)
-        require(str(UUID(instance)) == instance and UUID(instance).int)
+        resources = self.ops.applied_resources(self.p, self.key)
+        require(type(resources) is Resources)
+        resources.verify(self.p.box_id, self.ops.read_vultr, gone=False)
+        instance = resources.instance
         with self.w.runtime._write():
+            if row["instance"] is None:
+                self.db.execute("INSERT INTO dev_resources VALUES(?,?,?,?)",
+                                (self.key, instance, resources.disk, resources.firewall))
+            else:
+                require(self._resources() == resources)
             require(self.db.execute("""UPDATE dev_lifetime SET instance=? WHERE reservation=?
                 AND (instance IS NULL OR instance=?) AND removal IS NULL""",
                 (instance, self.key, instance)).rowcount == 1)
@@ -101,6 +131,8 @@ class Lifetime:
         row = self._row()
         if row["removal"] is None:
             instance = self.observe()
+            resources = self._resources()
+            stack, file_sha = self._plan(resources)
             with self.w.runtime._write():
                 now = self._now()
                 require(now >= row["creation"])
@@ -108,8 +140,9 @@ class Lifetime:
                 require(self.db.execute("""UPDATE dev_lifetime SET removal=? WHERE reservation=?
                     AND instance=? AND removal IS NULL""", (now, self.key, instance)).rowcount == 1)
             # Enforce exact single-instance scope again at the destructive boundary.
-            self.ops.destroy_once(self.p, self.key, instance)
+            self.ops.destroy_once(self.p, self.key, resources, stack, file_sha)
         row = self._row()
+        self._resources().verify(self.p.box_id, self.ops.read_vultr, gone=True)
         require(self.ops.absence_verified(self.p, self.key, row["instance"]) is True)
         with self.w.runtime._write():
             now = self._now()
@@ -120,6 +153,6 @@ class Lifetime:
     def settle(self, envelope):
         row = self._row()
         require(row["absent"] is not None)
-        require(self.ops.billing_stopped(self.p, self.key, row["instance"], row["absent"], envelope) is True)
+        require(self.ops.billing_stopped(self.p, self.key, self._resources(), row["absent"], envelope) is True)
         # Wallet independently authenticates exact cost, reservation and usage evidence.
         return self.w.settle(envelope, expected_reservation=self.key)
