@@ -216,6 +216,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         journal = r"[a-z0-9][a-z0-9-]{2,63}"
         expected_forms = ((digest + "|status|archive-migrate-status|console-d1-004[123]-status", journal),
                           ("first-reply-handoff", digest, "first-reply-2819-delivery"),
+                          ("harbor-handoff", digest, "harbor-1580-delivery"),
                           ("console-plan-2766(?:-status)?", digest, "console-2766-release"),
                           ("access-plan-2377(?:-status)?", digest, "clawrouter-2377-groups-plan-01"),
                           ("console-d1-0055(?:-reconcile)?", digest, "console-2766-d1"),

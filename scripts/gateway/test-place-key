@@ -1112,6 +1112,26 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(stream.read().splitlines(),
                              ["AWS_ACCESS_KEY_ID=preserved", f"{field}=[]"])
 
+    def test_harbor_owner_is_an_independent_private_console_slot(self):
+        field = "TF_VAR_harbor_owner"
+        for target in ("plan/console.env", "apply/console.env"):
+            self.assertTrue(pk.infrastructure_slot(target, field))
+            pk.check_name(target, field)
+            pk.check_value(target, field, "target@example.test")
+            with unittest.mock.patch.object(pk, "require_local_owner_slot", side_effect=PermissionError):
+                for args in ([target, field], ["--remove", target, field]):
+                    with self.assertRaises(PermissionError):
+                        pk.main(args, stdin="target@example.test", secrets=self.dir)
+            with self.assertRaises(SystemExit):
+                pk.place_env(self.dir, target, field, "target@example.test", True)
+            with self.assertRaises(SystemExit):
+                pk.check_openbao_name(target, field)
+            for bad in ("", "a@b", "target@example.test\nX=1", '{"account":"cother"}'):
+                with self.assertRaises(SystemExit):
+                    pk.check_value(target, field, bad)
+        with self.assertRaises(SystemExit):
+            pk.check_name("apply/other.env", field)
+
     def test_first_reply_requires_exact_enrollment_and_staff_slot(self):
         field = "TF_VAR_local_gateways"
         pairing = "45150245-bc56-4729-8cc9-e25e0173f701"
