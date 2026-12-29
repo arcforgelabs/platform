@@ -1,10 +1,41 @@
 // This wrapper has no general proxy path, admin credential, or inference secret.
-export function stagingGate(router, page) {
+export function stagingGate(router, page, workspace = null) {
   const host = 'https://clawrouter-staging.arcforge.au'
   const issuer = 'https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff'
   const client = 'clawrouter-staging'
   const decode = s => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c=>c.charCodeAt(0))
   const json = s => JSON.parse(new TextDecoder().decode(decode(s)))
+  // Only the dedicated status application may supply this assertion.
+  // The reviewed build pins the audience and owner. Never learn either from a request.
+  async function workspaceOwner(header) {
+    const authority = 'https://arcforgelabs.cloudflareaccess.com'
+    try {
+      if (!workspace?.aud || !workspace.subjectHash || !header || header.length > 16384 ||
+          !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(header)) return false
+      const [h,p,s] = header.split('.')
+      const alg = json(h)
+      if (alg.alg !== 'RS256' || alg.crit || typeof alg.kid !== 'string' || !alg.kid) return false
+      const response = await fetch(authority+'/cdn-cgi/access/certs', {
+        redirect:'error', signal:AbortSignal.timeout(4000), cf:{cacheTtl:300,cacheEverything:true}
+      })
+      if (!response.ok) return false
+      const keys = (await response.json()).keys.filter(k=>k.kid === alg.kid && k.kty === 'RSA')
+      if (keys.length !== 1) return false
+      const algorithm = {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'}
+      const key = await crypto.subtle.importKey('jwk',keys[0],algorithm,false,['verify'])
+      if (!await crypto.subtle.verify(algorithm,key,decode(s),new TextEncoder().encode(h+'.'+p))) return false
+      const t = json(p), now = Math.floor(Date.now()/1000)
+      if (typeof t.sub !== 'string' || !t.sub) return false
+      const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t.sub))
+      const subjectHash = Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+      return t.iss === authority && t.type === 'app' &&
+        Array.isArray(t.aud) && t.aud.length === 1 && t.aud[0] === workspace.aud &&
+        subjectHash === workspace.subjectHash && t.email === ['samuel','arcforge.au'].join('@') &&
+        Number.isInteger(t.iat) && t.iat <= now && now-t.iat < 300 &&
+        Number.isInteger(t.exp) && t.exp > now && t.exp-t.iat <= 900 &&
+        (t.nbf === undefined || (Number.isInteger(t.nbf) && t.nbf <= now))
+    } catch { return false }
+  }
   async function admitted(header, env) {
     try {
       if (!header || header.length > 8192 || !/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(header)) return false
@@ -33,10 +64,16 @@ export function stagingGate(router, page) {
         const nonce = crypto.randomUUID()
         headers['content-type']='text/html; charset=utf-8'
         headers['content-security-policy']="default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self' "+new URL(issuer).origin
-        return new Response(page.replaceAll('NONCE_VALUE',nonce),{headers})
+        const shell = !workspace ? page : page.replace('<!-- workspace-link -->','<p><a href="/workspace">View status with Google Workspace</a></p>')
+        return new Response(shell.replaceAll('NONCE_VALUE',nonce),{headers})
       }
-      if (url.pathname !== '/status' || url.search) return fail(404)
-      if (!await admitted(request.headers.get('authorization'),env)) return fail(403)
+      const viaWorkspace = url.pathname === '/workspace' && workspace !== null
+      if ((!viaWorkspace && url.pathname !== '/status') || url.search) return fail(404)
+      if (viaWorkspace) {
+        if (!await workspaceOwner(request.headers.get('Cf-Access-Jwt-Assertion'))) {
+          return new Response('Status requires a fresh sign-in. Open /dashboard in a new private browsing session and sign in again.',{status:403,headers})
+        }
+      } else if (!await admitted(request.headers.get('authorization'),env)) return fail(403)
       const health = await router.fetch(new Request(host+'/v1/health'),env,ctx)
       if (!health.ok) return fail(503)
       const check = await health.json()

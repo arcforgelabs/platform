@@ -154,3 +154,13 @@ by removing the activation input under a reviewed plan. Verify denial of
 browser access and a successful gateway read. Disable the new provider
 and client in reverse order after checking for dependents. For certificate
 rotation, disable browser admission until the replacement is verified.
+
+## Workspace migration for the Console and staging status
+
+Leave the current Staff provider, gateway token and all five Console destinations in place. The two new switches default to false. Use separate reviewed cuts and verify the live plan before each approval.
+
+1. Check the managed Google SAML mapping for staff_username, the exact owner, the pinned provider and the existing organisation Gateway posture rule. Confirm the user cannot edit the mapped value. Check the shared Linode login before and after any approved provider edit. Stop on changes to other users, apps or policies.
+2. Set prepare_workspace_console only. Expect one owner policy, a staging Access app limited to /workspace, and its public audience output. Refuse any Console, gateway or unrelated change. Verify the signed identity, Gateway restriction, key-only MFA, denied cases and token lifetime at the new app. Do not copy sessions or assertions into records.
+3. Follow scripts/clawrouter/staging/README.md to bind the reviewed staging audience and owner. Keep the staging and Console audiences distinct. Verify the staging login before adding the Console route.
+4. Set attach_workspace_console with preparation still enabled. Expect only the extra allowed provider and third policy on the original app. Verify the original audience, destinations, gateway read, Staff login, Workspace admin role and denials. Verify key behaviour on repeat login. Do not use paid inference.
+5. To withdraw, clear attachment first, revoke affected Workspace sessions, and verify the original two policies, provider, Staff login and gateway read. Withdraw staging status before clearing preparation. Leave the shared provider and original clients in place.

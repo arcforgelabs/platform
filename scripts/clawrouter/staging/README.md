@@ -14,3 +14,9 @@ Run **Claw Router staging** manually on main. This secretless build pins upstrea
 ## Local proof
 
 Use Node 24 and run node --test scripts/clawrouter/staging/test.mjs. Set TEST_WRAPPED to a file URL for the wrapped bundle to exercise the router health handler. The tests use ephemeral signing keys. They do not establish a live login.
+
+## Additional Workspace status path
+
+The existing dashboard and Staff /status route stay available. The additional /workspace path remains closed while workspace.json contains null. Create the dedicated Access app through tofu/clawrouter-access first. Verify the user through an independent Cloudflare identity readback. Commit only the staging app aud and subjectHash (SHA-256 lower hex of the exact UTF-8 Access subject) as a reviewed JSON object. Never auto-enrol a visitor. Never reuse the Console audience.
+
+Build from merged source and follow the artifact controls above. An existing Worker needs a separately admitted update and rollback before deployment. Do not replace the Worker or its state to work around a refused update. Review the exact domain change separately. Verify the owner sees only status, the old Staff route still works, the assertion is at most five minutes old and denied requests never reach the router. After five minutes start a fresh private session. To roll back, restore the prior approved bundle with the same storage schema and confirm Workspace status is unavailable before removing its Access app. Keep the old Staff route.
