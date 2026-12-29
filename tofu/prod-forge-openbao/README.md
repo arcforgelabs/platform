@@ -196,7 +196,8 @@ scripts/openbao/staff-ceremony.sh --admin-account FULL_REVIEWED_MAIN_SHA
 ```
 
 The ceremony reads the password twice without echo, opens the existing main
-recovery kit with the YubiKey, and sends the recovery share and password on one
+recovery kit with the YubiKey, and uses the Windows gateway launcher with
+purpose `#2059 OpenBao admin` to send the recovery share and password on one
 private input pipe. Its fixed gateway step creates the `samuel-admin` policy,
 the dedicated `samuel-admin/` userpass mount, and the `samuel-admin` account.
 It signs in with that password, checks its administrative capability, revokes

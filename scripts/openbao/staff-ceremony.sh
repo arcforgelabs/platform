@@ -64,15 +64,22 @@ key=$(sops --decrypt --extract '["recovery_keys_b64"][0]' "${kits[0]}")
 [ -n "$key" ] || { echo "error: the recovery kit gave no key" >&2; exit 1; }
 echo "Step 2 of 2: sign in to the gateway. Type the FIDO PIN (prompt 'Enter PIN for ED25519-SK key'), then touch the key." >&2
 connection=(-T)
-if [[ "$step" = gateway-role || "$step" = runner-github || "$step" = admin-account ]]; then
+if [[ "$step" = gateway-role || "$step" = runner-github ]]; then
   connection+=(-o StrictHostKeyChecking=yes --)
   gateway=gateway-samuel
 else
   gateway="${OPENBAO_GATEWAY:-prod-forge-gateway}"
 fi
 if [ "$step" = admin-account ]; then
+  command -v powershell.exe >/dev/null && command -v cygpath >/dev/null ||
+    { echo 'named admin ceremony needs the enrolled Windows gateway launcher' >&2; exit 1; }
+  [ -f "$HOME/.ssh/gateway-ssh.ps1" ] ||
+    { echo 'named admin ceremony needs the enrolled Windows gateway launcher' >&2; exit 1; }
+  launcher="$(cygpath -w "$HOME/.ssh/gateway-ssh.ps1")"
   printf '%s\n%s\n' "$key" "$password" |
-    ssh "${connection[@]}" "$gateway" sudo -n platform-openbao "$step" "$1"
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$launcher" \
+      -Purpose '#2059 OpenBao admin' -Data 'Recovery kit to main OpenBao' -NoTty \
+      -RemoteCommand "sudo -n platform-openbao admin-account $1"
   unset password key
 else
   printf '%s\n' "$key" |
