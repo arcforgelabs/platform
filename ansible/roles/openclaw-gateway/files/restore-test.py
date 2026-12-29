@@ -628,6 +628,43 @@ MOVE_FILE = REEF_MOVE + ".state.tar"
 REEF_HANDOVER = "archive-0ca4333b-a0a5-4a0c-949c-12f4dd7b7691"
 
 
+# A separate job and fence for an explicit historical restore. It must
+# never claim that the historical point matches the current live files.
+REEF_SNAPSHOT = "archive-33b05f20-8e73-4d46-a0b6-20178775c1dd"
+
+
+def reef_point(key):
+    return (isinstance(key, str) and POINT.fullmatch(key)
+            and "20261229T044330Z" <= key[:16] <= "20261229T044833Z")
+
+
+def reef_saved_snapshot(cli):
+    raw = json.loads(run(["backup", "list", "--from", "offsite", "--namespace", REEF_HANDOVER, "--json"], cli=cli))
+    if raw.get("namespace") != REEF_HANDOVER or len(raw.get("backups", [])) != 1:
+        raise Failed("ambiguous Reef recovery point")
+    item = raw["backups"][0]
+    key, size = item.get("key"), item.get("storedBytes")
+    if not reef_point(key) or type(size) is not int or not 0 < size < shutil.disk_usage(HOME).free:
+        raise Failed("invalid Reef recovery point")
+    with tempfile.TemporaryDirectory(prefix=".reef-verify-", dir=HOME) as target:
+        fetch_point(REEF_HANDOVER, key, cli, target)
+        state, evidence = inspect_archive(target, portable=True, transfer=REEF_HANDOVER)
+        payload = worktree_payload_path(state, REEF_HANDOVER)
+        count = 0
+        if has_worktree_payload(payload):
+            with payload.open("rb") as stream:
+                saved = worktree_members(stream)
+            with tempfile.TemporaryDirectory(dir=HOME, prefix=".reef-work-") as scratch:
+                extract_archive_worktrees(payload, Path(scratch), saved)
+            count = saved[1]
+        elif worktree_names(WORKTREES):
+            raise Failed("the offsite copy is missing the worktree payload")
+        if evidence["knowledge_stores"] < 1 or not evidence["lossless"]:
+            raise Failed("incomplete Reef history")
+        return dict(evidence, result="ok", inspection="storage", point=key, stored_bytes=size,
+                    worktree_entries=count, recovery_namespace=REEF_HANDOVER)
+
+
 def portable_link(root, path, target):
     if not os.path.isabs(target):
         return target
@@ -1103,10 +1140,21 @@ def stage_archive(namespace: str, point: str, digest: str, cli: list, storage_co
         target = os.path.join(scratch, "restored")
         isolated_cli = {**os.environ, "OPENCLAW_CONFIG_PATH": storage_config,
                         "OPENCLAW_STATE_DIR": os.path.join(scratch, "cli-state")}
-        fetch_point(namespace, point, cli, target, env=isolated_cli)
-        state, evidence = inspect_archive(target, portable=True, transfer=namespace)
+        origin = namespace
+        if namespace == REEF_SNAPSHOT:
+            if not reef_point(point):
+                raise Failed("invalid Reef recovery point")
+            origin = REEF_HANDOVER
+        fetch_point(origin, point, cli, target, env=isolated_cli)
+        state, evidence = inspect_archive(target, portable=True, transfer=origin)
         if evidence["sha256"] != digest:
             raise Failed("the replacement recovery payload differs from the verified archive")
+        if namespace == REEF_SNAPSHOT:
+            payload = worktree_payload_path(state, origin)
+            if has_worktree_payload(payload):
+                # Keep the custody marker bound to the new job.
+                os.link(payload, worktree_payload_path(state, namespace))
+                payload.unlink()
         restore_archive_worktrees(state, identity)
         receipt = state / marker
         if receipt.is_symlink():
@@ -1519,13 +1567,20 @@ def write_archive_record(path: Path, record: dict, *, pending_path: Path | None 
             pending_path.unlink(missing_ok=True)
 
 
-def prepare_archive(namespace: str) -> dict:
+def prepare_archive(namespace: str, cli=None) -> dict:
     custody = Path(HOME) / ".arcforge"
     receipt = custody / f"{namespace}.json"
     intent = custody / f"{namespace}.pending.json"
     check_archive_worktree_mount()
     check_worktree_root()
     worktree_names(WORKTREES)
+    recovery = {}
+    if namespace == REEF_SNAPSHOT:
+        if (os.path.lexists(intent) or os.path.lexists(receipt)
+                or gateway_service("is-active").stdout.strip() != "active"):
+            raise Failed("handover needs running original")
+        check_archive_worktree_mount(writable=True)
+        recovery = reef_saved_snapshot(cli)
     if receipt.is_file():
         saved = json.loads(receipt.read_text(encoding="utf-8"))
         if saved.get("namespace") != namespace:
@@ -1548,7 +1603,9 @@ def prepare_archive(namespace: str) -> dict:
         if enabled not in ("enabled", "disabled"):
             raise Failed("the Gateway service is not in a known state")
         active = gateway_service("is-active").stdout.strip() == "active"
-        original = {"namespace": namespace, "was_enabled": enabled == "enabled", "was_active": active}
+        if namespace == REEF_SNAPSHOT and not active:
+            raise Failed("handover needs running original")
+        original = {**recovery, "namespace": namespace, "was_enabled": enabled == "enabled", "was_active": active}
         write_archive_record(intent, original)
         sync_filesystem(custody)
     try:
@@ -1612,6 +1669,14 @@ def capture_archive(namespace: str, cli: list) -> dict:
     epoch = archive_gateway_epoch()
     if not valid_archive_intent(original, namespace) or original.get("service_epoch") != epoch:
         raise Failed("the Gateway stop for this archive needs reconciliation")
+    if namespace == REEF_SNAPSHOT:
+        if (original.get("recovery_namespace") != REEF_HANDOVER or not reef_point(original.get("point"))
+                or not SHA256.fullmatch(original.get("sha256", "")) or original.get("was_active") is not True):
+            raise Failed("invalid Reef recovery point")
+        check_archive_worktree_mount(writable=False)
+        write_archive_record(receipt, original)
+        sync_filesystem(custody)
+        return original
     with capture_worktree_payload(namespace), stopped_state(namespace):
         backup = json.loads(run(["backup", "create", "--to", "offsite", "--namespace", namespace,
                                  "--verify", "--json"], cli=cli, timeout=3600))
@@ -1855,7 +1920,7 @@ def main(argv: list) -> int:
             if a.stage_archive:
                 result = stage_archive(a.namespace, a.point, a.sha256, cli, a.stage_archive)
             elif a.prepare_archive:
-                result = prepare_archive(a.namespace)
+                result = prepare_archive(a.namespace, cli)
             elif a.freeze_archive_worktrees or a.thaw_archive_worktrees:
                 result = set_worktree_freeze(a.namespace, freeze=a.freeze_archive_worktrees)
             elif a.capture_archive:

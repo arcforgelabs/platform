@@ -793,6 +793,43 @@ class ArchiveCaptureAndStageTests(Fixture):
         with self.assertRaisesRegex(rt.Failed, "missing the worktree payload"):
             self.capture()
 
+    def test_reef_snapshot_restores_handover_without_upload_or_later_writes(self):
+        self.NAMESPACE = rt.REEF_SNAPSHOT
+        key = "20261229T044450Z-01234567.tar.gz"
+        (self.source / "note").write_text("saved")
+        (self.worktrees / "repo").mkdir()
+        (self.worktrees / "repo/head").write_text("saved work")
+        with rt.capture_worktree_payload(rt.REEF_HANDOVER), rt.stopped_state(rt.REEF_HANDOVER):
+            for path in (self.source / (rt.REEF_HANDOVER + ".state.tar"),
+                         rt.worktree_payload_path(self.source, rt.REEF_HANDOVER)):
+                shutil.copyfile(path, rt.Path(self.seen) / path.name)
+        (self.source / "note").write_text("after cutoff")
+        listing = dict(namespace=rt.REEF_HANDOVER, backups=[dict(key=key, storedBytes=500)])
+        real = rt.run
+        def existing(args, **kwargs):
+            self.assertNotEqual(args[1], "create")
+            self.assertIn(rt.REEF_HANDOVER, args)
+            if args[1] == "list":
+                return json.dumps(listing)
+            self.assertIn(key, args)
+            return real(args, **kwargs)
+        with mock.patch.object(rt, "run", side_effect=existing):
+            archive = self.capture()
+            self.assertEqual(archive["recovery_namespace"], rt.REEF_HANDOVER)
+            self.assertEqual(archive["point"], key)
+            self.source.rename(self.source.with_name("retained"))
+            (self.worktrees / "repo").rename(self.source.with_name("retained-work"))
+            self.assertTrue(self.stage(archive["sha256"], "storage.json", key)["staged"])
+        self.assertEqual((self.source / "note").read_text(), "saved")
+        self.assertEqual((self.worktrees / "repo/head").read_text(), "saved work")
+
+    def test_reef_snapshot_refuses_wrong_or_ambiguous_point_before_stop(self):
+        for items in ([], [dict(key=self.POINT, storedBytes=1)], [{}, {}]):
+            response = dict(namespace=rt.REEF_HANDOVER, backups=items)
+            with mock.patch.object(rt, "run", return_value=json.dumps(response)), self.assertRaises(rt.Failed):
+                rt.prepare_archive(rt.REEF_SNAPSHOT)
+            self.assertNotIn(("disable", "--now"), self.service_calls)
+
     def test_reef_move_round_trip_with_latest_files_on_both_disks(self):
         self.NAMESPACE = rt.REEF_HANDOVER
         (self.source / "pointer").symlink_to(self.source / ".latest")

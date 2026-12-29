@@ -1365,7 +1365,18 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                 direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
         with self.assertRaises(ValueError):
             direct.reef_move_stopped(rows + [move, move])
-        self.assertEqual(direct.parse_request(["reef-handover", SHA, "reef-2779-handover"])[0], SHA)
+        self.assertEqual(direct.parse_request(["reef-snapshot", SHA, "reef-2779-snapshot"])[0], SHA)
+        handover = dict(move, operation=direct.REEF_HANDOVER, journal=direct.REEF_HANDOVER_JOB,
+                        source="e15117157e44d5a2dc6e3344027ab0b53b38f9be", job="handover", at="2026-12-29T04:43:30Z")
+        approval.mode = direct.REEF_SNAPSHOT
+        approval.journal = direct.REEF_SNAPSHOT_JOB
+        approval.journal_owner.return_value.journal_entries.return_value = rows + [move, handover]
+        with mock.patch.object(direct, "reef_copy_files", return_value={"hold": "absent", "receipt": "absent"}) as files:
+            direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
+            self.assertEqual(files.call_args.args[1], direct.REEF_HANDOVER_NAMESPACE)
+            files.return_value["receipt"] = "present"
+            with self.assertRaises(ValueError):
+                direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
         for invalid in ([], rows[:1], rows + [start], [start, dict(rows[1], exit=1)]):
             with self.assertRaises(ValueError):
                 direct.reef_private_ready(invalid)
