@@ -96,9 +96,13 @@ class ManualFunding:
                     environment="prod", eligible=True, grantConfirmed=True)
 
     def metronome(self, customer, contract, grant_id, at, *, service):
+        need(service == "ai")
+        return self._projection(customer, contract, grant_id, at, service)
+
+    def _projection(self, customer, contract, grant_id, at, service):
         award, credit, row, reflected = self._check()
         need((customer, contract, grant_id) == (award.customer, award.contract, credit.grant_id))
-        need(service == "ai" and row["observedAt"] <= at < row["expires"])
+        need(row["observedAt"] <= at < row["expires"])
         need(self.auth.shared_product_verified(self.pin, at) is True)
         need(self._check()[2] == row)
         return dict(row, type="CREDIT", accessType="SPEND", active=True, voided=False, archived=False,

@@ -1,0 +1,78 @@
+"""Private dev-only bridge for the existing Metronome reader and RunnerAPI.
+
+Host supplies trusted adapters, never an HTTP request. Use the existing wallet
+writer and the independently pinned order build. No provider credentials here.
+The launch adapter must enforce the absolute deadline and unique order ID at
+the provider boundary, including on process restart. Uncertain outcomes require
+reconciliation. Never release a hold based on elapsed time or a Console flag.
+"""
+from uuid import UUID
+
+from dev_credit import ACCOUNT, DevCredit
+from manual_funding import ManualFunding
+from prepaid_wallet import Wallet
+from router_runtime import require
+
+
+class ComputeFunding(ManualFunding):
+    def __init__(self, authority, credit, order):
+        order.validate()
+        s = credit.scope
+        require(order.build and (s.account, s.customer, s.contract, s.grant_id) ==
+                (ACCOUNT, order.customer, order.contract, order.grant_id))
+        require(order.purchase == "award_" + UUID(s.grant_id).hex)
+        super().__init__(authority, credit)
+        self.order = order
+        self.now_ms = authority.now_ms
+        self.authoritative_time = authority.authoritative_time
+        self.inventory = authority.inventory
+        self.rate_and_unit_verified = authority.rate_and_unit_verified
+
+    def metronome(self, customer, contract, grant_id, at, *, service):
+        require(service == "compute" and self.auth.compute_product_verified(self.pin, self.order, at) is True)
+        return self._projection(customer, contract, grant_id, at, service)
+
+    def snapshot_verified(self, grant, binding, at):
+        p = self.order
+        return binding == dict(account=ACCOUNT, customer=p.customer, contract=p.contract,
+                               grantId=p.grant_id, purchase=p.purchase, revision=p.revision) and grant == (
+            self.metronome(p.customer, p.contract, p.grant_id, at, service="compute"))
+
+
+class DevHost:
+    """No timer or command installed. The trusted host calls offer then poll."""
+
+    def __init__(self, shared_wallet, api, authority, credit, order):
+        self.source = ComputeFunding(authority, credit, order)
+        self.authority = authority
+        self.api = api
+        self.base, self.headers = api.base, api.headers
+        self.order = order
+        require(authority.writer_verified(shared_wallet.runtime, credit, order) is True)
+        self.runner = DevCredit(Wallet(shared_wallet.runtime, self.source), self, authority, order)
+
+    def _refresh(self):
+        require(self.authority.writer_verified(self.runner.wallet.runtime, self.source.pin, self.order) is True)
+        self.source.refresh()
+
+    def call(self, method, url, headers, *payload):
+        reply = self.api.call(method, url, headers, *payload)
+        # Provider reads stay outside the SQLite lock, including the last
+        # balance recheck after Console has acknowledged the durable claim.
+        if method == "POST" and url.endswith("/claim") and reply.get("state") == "claimed":
+            self._refresh()
+        return reply
+
+    def offer(self):
+        self._refresh()
+        return self.runner.offer()
+
+    def poll(self):
+        row = self.runner._row()
+        if row is None or row["intent"] is not None:
+            return None
+        self._refresh()
+        ticket = self.runner.claim()
+        if ticket is None:
+            return None
+        return self.authority.launch_once(self.order, ticket)
