@@ -116,6 +116,72 @@ class Executor(unittest.TestCase):
         return runner.execute(self.owner, self.observer, self.approval,
                               self.authority, "b"*64, self.request)
 
+    def remote(self, local):
+        import console_compute as compute
+        ticket, env, job = runpy.run_path(str(HERE / "test-console-compute.py"))["assignment"](local)
+        runtime = Mock()
+        session = Mock(ticket=ticket, job=job, owner=self.owner, observer=self.observer,
+                       approval=self.approval, authority=self.authority, pin="b"*64, request=self.request)
+        runtime.admit.return_value = nullcontext(session)
+        session.verify_dispatch.return_value = session.verify_isolation.return_value = True
+        session.current.return_value = session.claim_once.return_value = True
+        session.durable_external_fence.return_value = True
+        session.request_digest.return_value = ticket.request
+        endpoint = session.journal.return_value
+        endpoint.prepare_once.return_value = endpoint.started.return_value = True
+        endpoint.observe.return_value = endpoint.record_exit.return_value = True
+        endpoint.approval_binding.return_value = "c"*64
+        endpoint.approval_receipt.return_value = "f"*64
+
+        def verifier(pub, action, consume):
+            def verify(order, attempt):
+                consume(action, "d"*64)
+                return journal.Admission(order.scope, attempt.identity, order.state,
+                    "f"*64, int(time.time()), action.delivery.expires, action.delivery)
+            return verify
+
+        self.approval.console.Console.side_effect = lambda o, a, d, i, n: SimpleNamespace(
+            order=o, fence=a, delivery=d)
+        self.approval.console.verify_start.side_effect = verifier
+        return session, endpoint, lambda: compute.execute(runtime, env)
+
+    def test_hosted_one_commit(self):
+        session, endpoint, execute = self.remote(False)
+        self.assertEqual(execute(), "verified")
+        endpoint.consume_and_commit.assert_called_once()
+        self.approval.client.consume.assert_not_called()
+        self.assertEqual(self.events[-3:], ["apply", "retire", "observe"])
+
+    def test_local_one_commit(self):
+        session, endpoint, execute = self.remote(True)
+        self.assertEqual(execute(), "verified")
+        endpoint.consume_and_commit.assert_called_once()
+        self.assertEqual(self.events.count("apply"), 1)
+
+    def test_ordinary_ci_is_not_admitted(self):
+        session, endpoint, execute = self.remote(True)
+        session.verify_isolation.return_value = False
+        with self.assertRaises(ValueError):
+            execute()
+        session.claim_once.assert_not_called()
+        self.owner.session.assert_not_called()
+
+    def test_mismatched_committed_receipt(self):
+        session, endpoint, execute = self.remote(False)
+        endpoint.approval_receipt.return_value = "0"*64
+        with self.assertRaises(route.Refused):
+            execute()
+        endpoint.consume_and_commit.assert_called_once()
+        self.assertNotIn("apply", self.events)
+
+    def test_lost_commit_reply(self):
+        session, endpoint, execute = self.remote(True)
+        endpoint.consume_and_commit.side_effect = TimeoutError
+        with self.assertRaises(route.Refused):
+            execute()
+        endpoint.consume_and_commit.assert_called_once()
+        self.assertNotIn("apply", self.events)
+
     def test_one_plan_one_apply_retire_before_observe(self):
         self.assertEqual(self.execute(), "verified")
         self.assertEqual(self.events.count("plan"), 1)

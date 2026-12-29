@@ -257,3 +257,45 @@ the previous healthy version. Never restore an old database over a spend.
 Run python3 -I -B scripts/release/test-console-executor.py with the journal
 test dependencies. The fixtures simulate OpenTofu and approval inputs.
 They do not qualify a production installation.
+
+## Compute for one Console order
+
+The disabled Console private executor workflow takes a reviewed main commit
+for the runner, a provider and a ticket digest. The separate release confirmation
+still pins the payload. The proof-only workflow cannot authorize this runner.
+The executor job itself needs production-release approval, authenticated job
+provenance, Staff approval and a fresh explicit decision for the exact order. Preserve
+all currently required hardware prompts. A repeated sign-in never counts as
+a second decision.
+
+Before dispatch the scheduling owner calls console_compute.dispatch under the
+shared budget and order controls. The source is the runner commit. The request
+digest covers the complete immutable release request. Use one durable lock
+across providers, count all outstanding reservations and recheck the current
+allowance at reservation. Only an explicit capacity refusal can switch a
+hosted reservation to local. A missing, stale or insufficient billing estimate
+selects local before requesting hosted minutes. No paid selector job runs.
+The estimate command is informational. It cannot reserve or dispatch.
+
+The owner must reserve either 35 minutes of standard GitHub Linux or a clean
+single-job Linux x64 guest in platform-console-production, restricted to this
+reviewed workflow. Verify guest isolation, image, identity, registration,
+destruction and denial after use independently. Never use a CI group, shared
+workspace, cache or the old gateway. No suitable slot means hold. Pin the
+ticket and provider before sending exactly once. Keep the workflow disabled
+until reviewed enrollment. The CONSOLE_EXECUTOR_ENABLED, CONSOLE_EXECUTOR_TICKET
+and CONSOLE_EXECUTOR_PROVIDER variables are scheduling filters only.
+
+The separately installed approval.transport must authenticate the caller,
+verify the exact protected run, job, environment decision and slot independently,
+and bind the ticket and request to that session before releasing private input.
+The digest alone grants nothing. Keep the common fence, journal, approval
+signing keys, owner and independent reader outside both runners. The service
+must commit the start before replying to the fresh spend query. Independently
+read the committed start and matching receipt before apply. Require independent
+readback and removal of temporary access even after runner loss.
+
+Neither scheduler nor authenticated transport is provisioned here. A timeout,
+lost response, expired ticket or interrupted job holds the original reservation
+for reconciliation. Never retry on another machine. A later attempt needs a new
+reservation, new protected run and fresh approvals. Status cannot restart work.

@@ -320,6 +320,8 @@ def load_tests(loader, tests, pattern):
     tests.addTests(loader.loadTestsFromTestCase(route["ConsoleTests"]))
     proof = runpy.run_path(str(Path(__file__).with_name("test-console-proof.py")))
     tests.addTests(loader.loadTestsFromTestCase(proof["ProofTests"]))
+    compute = runpy.run_path(str(Path(__file__).with_name("test-console-compute.py")))
+    tests.addTests(loader.loadTestsFromTestCase(compute["Compute"]))
     return tests
 
 

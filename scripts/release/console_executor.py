@@ -229,7 +229,7 @@ def lookup(store, key, approval):
     return approval.service.read_lookup(approval.public, ref, query, reply)
 
 
-def _run(owner, observer, approval, authority, pin, request):
+def _run(owner, observer, approval, authority, pin, request, runner):
     # The outer owner must also exclude the legacy writer before any plan.
     with owner.session(request):
         receipt = _read(request.run, request.workflow, TARGET, "dev", request.source)
@@ -246,7 +246,8 @@ def _run(owner, observer, approval, authority, pin, request):
                                 1, request.recovery_of)
             with authority.exclusive(pin, journal.reservation(draft), target=TARGET) as lease:
                 order = replace(draft, generation=lease.generation, pause_id=lease.pause_id)
-                store = journal.Journal(authority, lease.attempt, None, observer.audit, lease=lease)
+                store = (journal.Journal(authority, lease.attempt, None, observer.audit, lease=lease)
+                         if runner is None else runner.store(order, lease))
                 engine = _Engine(owner, observer, store, plan, lease, order, request.workflow, approval)
                 route.prepare(engine, order)
                 require(observer.review(order, plan.show(plan.read())) is True, "review missing")
@@ -254,14 +255,18 @@ def _run(owner, observer, approval, authority, pin, request):
                 require(type(delivery) is journal.Delivery and
                         delivery.matches(order, time.time(), lease.attempt.deadline),
                         "delivery proof missing")
+                if runner is not None:
+                    runner.verify_delivery(delivery)
                 job = approval.console.Console(order, lease.attempt, delivery, 2059, 1)
                 store.bind_approval(route.attempt(order), approval.service.binding(job))
                 # The attended service obtains the signature. No portable grant.
                 approval.review(job)
-                check = approval.console.verify_start(approval.public, job, approval.client.consume)
+                consume = approval.client.consume if runner is None else store.consume
+                check = approval.console.verify_start(approval.public, job, consume)
 
                 def verify(current, attempt):
-                    require(current == order and attempt == lease.attempt and
+                    require((runner is None or runner.current()) and
+                            current == order and attempt == lease.attempt and
                             owner.verify("native-staff", current) is True and
                             owner.verify("current-delivery", current) is True,
                             "fresh authority missing")
@@ -271,7 +276,8 @@ def _run(owner, observer, approval, authority, pin, request):
                     until = time.monotonic() + (expires - time.time())
 
                     def final_check():
-                        return (lease.check() and store.started(route.attempt(order))
+                        return ((runner is None or runner.current()) and lease.check()
+                                and store.started(route.attempt(order))
                                 and store.approval_receipt(route.attempt(order)) == grant.receipt
                                 and time.time() < expires and time.monotonic() < until)
 
@@ -280,16 +286,16 @@ def _run(owner, observer, approval, authority, pin, request):
 
                 store.verify_start = verify
                 route.start(engine, order)
-                require(store.started(route.attempt(order)), "missing local start")
+                require(store.started(route.attempt(order)), "missing committed start")
     # The writer session has retired its temporary access and closed the plan.
     # The durable reservation still prevents competing starts.
     return route.reconcile(Reader(observer, store, approval), order)
 
 
-def execute(owner, observer, approval, authority, pin, request):
+def execute(owner, observer, approval, authority, pin, request, *, runner=None):
     """Only categorical errors may cross the private service boundary."""
     try:
-        return _run(owner, observer, approval, authority, pin, request)
+        return _run(owner, observer, approval, authority, pin, request, runner)
     except Exception:
         pass
     raise Refused("Console execution incomplete. Reconcile the original order.")
