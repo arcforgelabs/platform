@@ -116,6 +116,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertIn(b"&lt;exact&gt;", page.data)
         self.assertEqual(page.headers["Cache-Control"], "no-store")
+        self.assertEqual(page.headers["Referrer-Policy"], "same-origin")
         self.csrf = re.search(b'name="csrf" value="([a-f0-9]{64})"', page.data)[1].decode()
 
     def decide(self, choice="approve", origin=ORIGIN):
