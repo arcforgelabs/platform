@@ -270,7 +270,6 @@
   loop:
     - /var/lib/platform-operator-journal
     - /var/lib/platform-operator-journal/samuel-direct
-    - /var/lib/platform-operator-journal/samuel-direct-bao-ui
     - /var/lib/platform-operator-journal/samuel-direct-console
     - /var/lib/platform-operator-journal/samuel-direct-recovery-links
     - /var/lib/platform-operator-journal/samuel-direct-console-release
