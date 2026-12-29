@@ -1,6 +1,6 @@
 # How work and deploys are tracked
 
-Every piece of build-out work and every deploy is a GitHub issue in this repo. Pull requests carry the change and its evidence. Nothing about the state of the build lives only in a chat or a transcript.
+Track build work in GitHub issues. Pull requests carry changes to software and policy. Deployments and individual operations use the gateway journal and receipts below. Invoking an installed [server retirement](operations/server-retirement.md) operation will require no new issue, PR or deployment. Nothing about the state of the build lives only in a chat or a transcript.
 
 ## Work cards
 

@@ -54,6 +54,8 @@ to it. `platform-customer-gateway` reads the build token from the shared
 state and, for a box that the shared state does not list, the box's
 `gateways` and `host_secrets` entries from its own state.
 
+The following instructions remove an entire logical box. To retire a superseded server, keep the box in its customer file. Follow the [ownership handoff](../../docs/operations/server-retirement.md) before enabling the new writer. Never manage the same compute from both systems.
+
 To remove a box, remove it from its customer file and apply its own state
 (the same delete rules as before). The empty state object stays in the
 bucket. An Owner's box delete from the console does this through the order
@@ -70,9 +72,10 @@ host's plan, up only (Vultr restarts the box once).
 
 For `box-cw42km`, the root `reef_move` resources own the active server and
 disk. The original Team Cloud module owns shared Access, DNS, backup storage
-and the detached 01 disk. Its 01 instance and firewall are disabled by default.
-Only the attended [retirement steps](../../docs/gateway-access.md#retire-reef-01-only-2779)
-can keep them for the first plan. The saved-plan checks refuse any creation.
+and the 01 disk definition. The operator manually terminated 01. Its instance
+and firewall are disabled by default in code. Verify the disk, firewall and
+published outputs independently. The [old procedure](../../docs/gateway-access.md#historical-reef-01-retirement-2779-never-replay)
+is historical. Never replay either plan.
 Do not remove the customer file, use a box-wide delete, repurpose the old
 volume, or apply the shared SSH pilot to reconcile this workspace.
 

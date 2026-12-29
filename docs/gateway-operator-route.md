@@ -610,6 +610,8 @@ lose data (a resize, a rule removed, a price made inactive), and any SHA on
 main is accepted, so an older SHA is a rollback: the journal must name
 each update and the SHA. After the apply, a second plan must show no changes. Values are never printed; errors print their type.
 
+[Server retirement](operations/server-retirement.md) will use a dedicated reviewed handler with one hardware approval. This grants no additional generic apply, destroy or agent permission. Existing routes remain unchanged.
+
 To add a stack: one pull request changes the four lists together
 (`platform-reviewed-apply`, platform-tofu `reviewed_apply_args`, the sudoers
 template and both operator command checks), then a role run. A stack that

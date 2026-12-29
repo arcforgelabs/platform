@@ -91,7 +91,11 @@ Require a successful end, fresh empty plan and close in the same journal.
 Preserve both journals and status lookups. Retire the one-use guard by
 reviewed full role update before another cut with the same policy file.
 
-### Retire Reef 01 only (#2779)
+### Historical Reef 01 retirement (#2779, never replay)
+
+The operator terminated the old server manually after the preview stopped.
+The following is historical evidence only. Preserve the journal and reconcile
+remaining resources separately. New work follows the [server retirement design](operations/server-retirement.md).
 
 Samuel ordered removal of the old 16 GB Sydney server. Do not wait for a
 Home repair. The previous migration used an accepted older restore point.
@@ -673,6 +677,8 @@ surprise leaves the record open and stops that order; other orders go on. The
 third stopped order, bad data from the console or `platform-order-runner halt`
 sets the halt latch, and then no order runs. A reviewed pull request
 (`platform_order_runner_resume`) and a role run resume one order or the latch.
+
+Removing a paid box ends the service. [Retiring a server](operations/server-retirement.md) keeps that service and its subscription. Never submit a box removal to retire an old machine.
 
 **An Owner's box delete** (platform#819; Samuel's card, 26 November 2026:
 the Owner's confirmed delete is the order for that one box, with no go from
