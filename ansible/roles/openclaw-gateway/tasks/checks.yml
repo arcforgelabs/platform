@@ -33,6 +33,11 @@
   check_mode: false
   tags: [checks]
 
+- name: Verify the activated Maintenance release
+  ansible.builtin.import_tasks: maintenance-check.yml
+  when: maintenance_changed | default(false) | bool and not ansible_check_mode
+  tags: [checks]
+
 - name: Check for unfinished plugin activation after maintenance
   when: openclaw_gateway_upgrade_plugins | default(false) | bool
   tags: [checks]

@@ -126,7 +126,33 @@
       openclaw_gateway_first_setup | bool or
       '/opt/arcforge-agent-maintenance' in (openclaw_gateway_config_want.plugins.load.paths | default([]))
   block:
-    - name: Install the reviewed maintenance tool outside the agent workspace
+    - name: Select Maintenance for the installed OpenClaw without upgrading core
+      ansible.builtin.set_fact:
+        maintenance_public: >-
+          {{ 'agent-maintenance' in (catalog | managed_plugin_targets(openclaw_gateway_running_version.stdout)) }}
+      vars:
+        catalog:
+          agent-maintenance:
+            releases:
+              '1.1.0': '2026.12.22'
+
+    - name: Install the verified ClawHub release with the managed repair policy
+      ansible.builtin.include_tasks:
+        file: maintenance-release.yml
+        apply:
+          tags: [config]
+      when: maintenance_public | bool
+
+    - name: Record whether this run needs to activate the new Maintenance package
+      ansible.builtin.set_fact:
+        maintenance_changed: >-
+          {{ maintenance_adapter is changed or maintenance_policy is changed
+             or maintenance_payload is changed }}
+      when: maintenance_public | bool and not ansible_check_mode
+
+    - name: Keep the original maintenance tool on older gateways
+      register: maintenance_legacy
+      when: not (maintenance_public | bool)
       ansible.builtin.copy:
         src: agent-maintenance/
         dest: /opt/arcforge-agent-maintenance/
@@ -493,8 +519,11 @@
   environment: "{{ openclaw_gateway_env }}"
   when:
     - not ansible_check_mode
-    - managed_install is defined and managed_install is changed
-    - openclaw_gateway_upgrade_plugins | default(false) | bool
+    - >-
+      (managed_install is defined and managed_install is changed and
+       openclaw_gateway_upgrade_plugins | default(false) | bool)
+      or (maintenance_changed | default(false) | bool)
+      or (maintenance_legacy is defined and maintenance_legacy is changed)
     - not (openclaw_gateway_config_write is changed)
     - not (openclaw_gateway_workshop_repair | default(false) | bool)
     - openclaw_gateway_archive_action | default('') != 'archive-restore'
