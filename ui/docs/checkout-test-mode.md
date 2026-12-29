@@ -199,3 +199,36 @@ This opt-in test costs real infrastructure money. Leave the shared order cut and
 3. Set Console `sandbox_order` with the same `account` and `order`, the SHA-256 hex digest of the trimmed lowercase owner email as `buyer` and the sandbox monthly AUD 865 Personal price ID as `price`. Verify the separate bindings and normal live checkout before choosing **Personal sandbox test** as that owner. Stop if Stripe shows live mode. Save the returned order ID, session, subscription and new box ID privately.
 4. Follow the normal runner to stage 9. Check the stage 8 restore receipt, the running sandbox image, available tools, isolation and OpenClaw update settings. Delete only that new box through the platform. Verify the last backup, canceled test subscription, empty box resource plan, removal from the Console and retained backups per policy.
 5. Remove both opt-ins by reviewed deployment, retire the destination and dedicated keys, verify the offer is gone and record the receipts. On failure retain the binding for recovery and reconcile the original order before retrying.
+
+### Target 2 prepaid credit store (#814)
+
+For the single approved cmanat payment-mode sandbox trial, use the dedicated
+gateway owner before enabling the checkout offer. No subscription, production
+credit pack, alternate account or agent backup is part of this database job.
+
+1. Reserve the buyer and unused order UUIDs privately. Verify the full role
+   receipt, active source, green main checks, clean Console plan, single active
+   Worker version and absence of all other trial bindings. Coordinate the
+   attended window with Gateway Deploy. Use the native workstation and fresh
+   Staff approval for each action. Only the approved operator runs these jobs.
+2. Use the installed `platform-role-direct payg-store-prepare SHA
+   payg-store-prepare-814 ORDER BUYER`. Check the account and identifiers on
+   the approval prompt. The private journal pins this pair before the first
+   provider write. Use only the returned database ID as PAYG_TEST_DB for that
+   order. Verify the actual deployment and matching runner separately before
+   checkout. CHECKOUT_DB remains the normal order store.
+3. After the trial, reconcile payment, usage, server removal and grant. Keep
+   the ledger and receipts. Disconnect all test bindings and verify the
+   deployed Worker. Use `platform-role-direct payg-store-retire SHA
+   payg-store-retire-814 ORDER BUYER` only with the same pair. An empty store
+   can be retired after disconnection. A nonempty store requires a matching
+   settled trial. A failed or incomplete payment requires separate review.
+4. For an interrupted job, inspect the fixed journal with `platform-role-direct
+   status JOURNAL`. Reconcile only the same operation with fresh approval.
+   A missing creation receipt blocks automatic adoption and another create.
+   After a deletion claim, retries only verify absence. Incomplete inventory
+   or more than 100 databases requires separate confirmation. Preserve the
+   private journal even after closure. Never rerun the order to repair cleanup.
+
+Neither operation launches an agent. Keep checkout off until the separate
+wallet, automatic cleanup, provider and deployment checks pass.

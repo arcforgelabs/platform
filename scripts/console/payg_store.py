@@ -20,6 +20,10 @@ FOREIGN = """SELECT
  (SELECT count(*) FROM credit_topups WHERE id IS NOT ? OR account_id IS NOT 'cmanat' OR created_by IS NOT ?)
  + (SELECT count(*) FROM credit_accounts WHERE account_id IS NOT 'cmanat')
  + (SELECT count(*) FROM credit_events WHERE topup_id IS NOT ?) AS other"""
+PAYMENT = """SELECT t.id AS topup, t.created_by AS buyer, t.session_id AS session, t.commit_cents AS amount,
+ a.metronome_customer_id AS customer, a.metronome_contract_id AS contract, t.commit_id AS grant_id
+ FROM credit_topups t JOIN credit_accounts a ON t.account_id=a.account_id
+ WHERE t.account_id='cmanat' AND t.paid_at IS NOT NULL AND t.failed_at IS NULL"""
 EMPTY = """SELECT (SELECT count(*) FROM credit_topups) + (SELECT count(*) FROM credit_accounts)
  + (SELECT count(*) FROM credit_events) AS used"""
 
@@ -81,7 +85,7 @@ class TrialStore:
             body["params"] = params
         results = self.call("POST", "/" + db + "/query", body)
         require(bool(results) and all(row["success"] is True for row in results))
-        if params or sql in (CATALOG, EMPTY):
+        if params or sql in (CATALOG, EMPTY, PAYMENT):
             require(len(results) == 1)
             return results[0]["results"]
 
@@ -220,7 +224,7 @@ class StoreOwner:
                     require(method == "POST" and path == target + "/query")
                     if body == {"sql": schema()[0]}:
                         require(self.approval("migrate", self.key, db))
-                    require(body in ({"sql": CATALOG}, {"sql": EMPTY}, {"sql": schema()[0]},
+                    require(body in ({"sql": CATALOG}, {"sql": EMPTY}, {"sql": PAYMENT}, {"sql": schema()[0]},
                                      {"sql": FOREIGN, "params": [self.store.order, self.store.buyer, self.store.order]}))
         return self._send(method, path, body)
 
@@ -241,3 +245,68 @@ class StoreOwner:
             return payload
         finally:
             client.close()
+
+
+def unbound(console, orders, trial):
+    """Read the active deployment twice while the gateway holds the stack lock."""
+    account = "fdc03af65091401927c0557d895df743"
+    token = console.console_plan_token()
+
+    def deployments():
+        return console.deployment_rows(console.worker_get(account, token, "deployments"))
+
+    current = deployments()[0]
+    version, = current["percentages"]
+    require(current["percentages"][version] == 100)
+    info = console.worker_get(account, token, "versions/" + version)
+    summary = console.binding_summary(version, info)
+    bindings = summary["bindings"]
+    require(summary["billing_pilot_absent"])
+    require(not any(name.startswith(("SANDBOX_", "PAYG_TEST_")) for name in bindings))
+    require(bindings["CHECKOUT_DB"] == dict(type="d1", target_sha256=hashlib.sha256(orders.encode()).hexdigest()))
+    if trial is not None:
+        require(all(b.get("target_sha256") != hashlib.sha256(trial.encode()).hexdigest()
+                    for b in bindings.values()))
+    require(deployments()[0] == current)
+
+
+def settled(db, order, buyer):
+    import json
+    pin, grant, box, stop, done = db.execute(
+        "SELECT pin, grant_key, box, stop, settled FROM trial WHERE slot=1").fetchone()
+    p = json.loads(pin)
+    require((p["account_id"], p["order_id"], p["buyer_uid"]) == ("cmanat", order, buyer))
+    require(done == 1 and bool(box) and bool(stop) and bool(grant))
+    return json.loads(grant)
+
+
+def execute(db, console, orders, order, buyer, retiring, approval, token):
+    key = ("cmanat", order, buyer, orders)
+    store = TrialStore(None, order, buyer, orders)
+
+    def authorize(action, identity, target):
+        require(identity == key and (action == "retire" if retiring else action in ("create", "migrate")))
+        unbound(console, orders, target)
+        return approval()
+
+    owner = StoreOwner(db, authorize, token)
+    require(owner.key == key)
+    target = owner.created(key)
+    unbound(console, orders, target)
+    if retiring:
+        require(target is not None)
+        if not owner.retirement_claimed(key, target):
+            store.owner = owner
+            store.check(target)
+            require(store.query(target, CATALOG) == schema()[1])
+            if store.query(target, EMPTY) != [{"used": 0}]:
+                # Never discard an incomplete payment or a different grant.
+                session, _, _, cents, customer, contract, grant = settled(db, order, buyer)
+                rows = store.query(target, PAYMENT)
+                require(rows == [{"topup": order, "buyer": buyer, "session": session, "amount": cents,
+                                  "customer": customer, "contract": contract, "grant_id": grant}])
+        owner.store.retire()
+        return "absent"
+    target = owner.store.prepare()
+    unbound(console, orders, target)
+    return target

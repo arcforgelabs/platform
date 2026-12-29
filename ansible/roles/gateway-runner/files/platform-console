@@ -781,14 +781,23 @@ def history_manifest(dest):
 
 
 def console_plan_token():
-    with os.fdopen(os.open(D1_PLAN, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+    return _console_token(D1_PLAN)
+
+
+def target2_apply_token():
+    # Only called inside the installed, attended Target 2 operation.
+    return _console_token("/etc/arcforge/secrets/platform/apply/console.env")
+
+
+def _console_token(slot):
+    with os.fdopen(os.open(slot, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
-            raise Refused("Worker and D1 reads require the root-only Console plan slot")
+            raise Refused("Console requires a root-only token slot")
         tokens = [line.rstrip("\n").partition("=")[2] for line in stream
                   if line.startswith("CLOUDFLARE_API_TOKEN=")]
     if len(tokens) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{20,256}", tokens[0]):
-        raise Refused("Worker and D1 reads require one valid Console plan token")
+        raise Refused("Console requires one valid token")
     return tokens[0]
 
 

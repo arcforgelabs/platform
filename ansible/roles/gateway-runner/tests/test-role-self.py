@@ -1956,6 +1956,40 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         minter.request.assert_called_with("DELETE", "user/tokens/" + parent["id"])
         self.assertEqual(minter.tokens.call_count, 2)
 
+    def test_target2_fixed_store_and_recovery(self):
+        import hashlib
+        d = rs.load("payg_direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        order = "11111111-2222-4333-8444-555555555555"
+        buyer = "22222222-2222-4333-8444-555555555555"
+        for mode in d.PAYG_STORE:
+            args = [mode, SHA, mode + "-814", order, buyer]
+            for invalid in (args[:3], args[:-1] + [order], args[:2] + ["other", order, buyer],
+                            args + ["extra"], [mode, "main", *args[2:]]):
+                with self.assertRaises(ValueError):
+                    d.parse_request(invalid)
+            job = d.Approval(None, None, None, args)
+            self.assertEqual(job.account, "samuel-direct-target2")
+            entries = [dict(event="start", job="id", operation=mode, journal=args[2], source=SHA,
+                            target=d.TARGET, command=mode + " " + SHA + " " +
+                            hashlib.sha256((order + " " + buyer).encode()).hexdigest())]
+            journal = mock.Mock()
+            journal.journal_entries.return_value = entries
+            job.journal_owner = lambda: journal
+            if mode == d.PAYG_STORE[1]:
+                with self.assertRaises(ValueError):
+                    job.qualify(None, None, None)
+                entries.insert(0, dict(event="end", job="prior", journal=d.PAYG_STORE[0] + "-814",
+                                       operation=d.PAYG_STORE[0], result="done", exit=0))
+            job.qualify(None, None, None)
+            self.assertEqual(job.retry_of, args[2])
+            other = d.Approval(None, None, None, args[:3] + [buyer, order])
+            other.journal_owner = lambda: journal
+            with self.assertRaises(ValueError):
+                other.qualify(None, None, None)
+            entries.append(dict(event="end", job="id", journal=args[2], result="done"))
+            with self.assertRaises(ValueError):
+                job.qualify(None, None, None)
+
     def test_arc_recovery_selects_only_latest_and_pins_recipient(self):
         d = rs.load("arc_direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         args = [d.ARC_RECOVERY, SHA, d.ARC_JOURNAL, d.ARC_RECIPIENT]
