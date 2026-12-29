@@ -2316,7 +2316,7 @@ After an explicit release, run
 `python scripts/gateway/stage-file.py FULL_SHA stage-2835-part1` in the
 private Windows job terminal with the approved Ubuntu workspace present.
 Check that the selected journal has no previous start. The sender checks the
-archive before launching the installed gateway client. Only Samuel can run
+archive before launching the installed gateway client. Only the named operator can run
 `sudo -n /usr/local/sbin/platform-role-direct stage-restore FULL_SHA JOURNAL`.
 The workstation touch and Staff approval are separate for each attempt.
 The gateway checks the pinned instance and earlier locked account. It
