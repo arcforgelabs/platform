@@ -410,7 +410,7 @@ def transfer(peer, recipient):
     print("Offline only. Counts for comparison, not permission to switch:", *numbers, flush=True)
 
 
-BOOT = "stage-2835-resume"
+BOOT = "stage-2835-launch"
 READY = "Private gateway active. Inventory verified, six links resolved, RPC ready, network isolated."
 
 
@@ -437,10 +437,9 @@ def private_start(customer, meta, env, files):
         try:
             peer.stdin.write(entry)
             peer.stdin.flush()
-            previous = receive(peer,180,120)
-            if not re.fullmatch(rb"Previous service (inactive|failed) PID 0[.] Copy/config/pending skills: [01] [01] [01]",previous):
+            if receive(peer,180,120) != b"Both prior services stopped with PID zero.":
                 raise ValueError("previous state unconfirmed")
-            print(previous.decode(),flush=True)
+            print("Both prior services stopped with PID zero.",flush=True)
             for expected in ("Preparing pinned runtime and project dependencies.",
                              "Copying the preserved offline state.",
                              "Validating copied inventory and SQLite databases.",
@@ -467,7 +466,7 @@ def private_start(customer, meta, env, files):
 
 def execute(approval, launcher):
     role, sha = approval.role, approval.sha
-    allowed = [["stage-restore", sha, order] for order in ORDERS] + [["stage-resume", sha, BOOT]]
+    allowed = [["stage-restore", sha, order] for order in ORDERS] + [["stage-launch", sha, BOOT]]
     if (approval.argv not in allowed or approval.account != "samuel-direct-stage-2835"
             or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
@@ -503,7 +502,7 @@ def run_pinned(approval, launcher, setup):
         if approval.trusted(live).read_bytes() != approval.trusted(snapshot/relative).read_bytes():
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
-    boot = approval.argv == ["stage-resume", sha, BOOT]
+    boot = approval.argv == ["stage-launch", sha, BOOT]
     if boot:
         print("Check stopped service, repair six links on fresh copy and start privately on",HOST,flush=True)
     else:

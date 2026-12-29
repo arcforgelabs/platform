@@ -2434,24 +2434,30 @@ the previous spent permission or discard the evidence.
 
 ### Checked private recovery after the interrupted start (#2835)
 
-The old `stage-boot` command is retired. Preserve the Linode, verified
-transfer, all staged pieces and the first working copy. Require an isolated
+Both `stage-boot` and `stage-resume` are retired. Preserve the Linode, verified
+transfer, all staged pieces and both earlier working copies. Require an isolated
 start order, all 14 verified counts, the completed `stage-2835-part1` on
-`4c141828`, and only one interrupted `stage-2835-boot` at `15f38fbe`.
-Check both records with the installed direct status command and require an
-empty `stage-2835-resume` record. After verified installation of a reviewed
+`4c141828`, one interrupted `stage-2835-boot` at `15f38fbe` and one interrupted
+`stage-2835-resume` at `4cdaa4b0`, in order.
+Check all three records with the installed direct status command and require an
+empty `stage-2835-launch` record. After verified installation of a reviewed
 descendant and separate release, the named operator runs through the launcher
-`sudo -n /usr/local/sbin/platform-role-direct stage-resume FULL_SHA stage-2835-resume`.
+`sudo -n /usr/local/sbin/platform-role-direct stage-launch FULL_SHA stage-2835-launch`.
 Require a fresh hardware and Staff sign-in. Never replay a started job.
 
-The host checks that the old unit is inactive or failed, its main PID is
-zero and no process is running as the original private user. It reports
-only whether the copy and configuration exist and whether dependencies
-remain unplaced. A second check immediately precedes private startup.
+The host checks that both previous units are inactive or failed, both main
+PIDs are zero and neither account has any processes. A second check immediately precedes private startup.
 Unknown or active state stops recovery. The new service uses a fresh
 locked account. A separate private-network preparation step verifies the
 inventory, repairs the six links and creates the private configuration.
-On failure use only the reported stage or fixed error category for triage.
+The copied machine database requests a client credential migration. Keep
+its entire directory, including sidecars, under `retained-machine` in the
+new account. Hide it from the service and let OpenClaw initialize a new
+machine database. Old device pairings, jobs, session routing records and
+machine settings stay offline. The agent stores, memories and conversations
+remain in place. After RPC readiness, require nonempty conversation,
+transcript, archive and memory tables. Do not run a general repair on the
+original. On failure use only the reported stage or fixed error category.
 
 The target creates a dedicated locked account and installs pinned Node and
 OpenClaw packages without npm lifecycle scripts. It fetches just the six
@@ -2468,5 +2474,5 @@ separate journal check. The transient service runs until stopped or rebooted.
 A missing startup acknowledgement triggers a stop and state check. On lost
 contact or any ambiguous result, do not replay. Reconcile the journal and
 the unit with the host owner. For rollback the admitted host owner stops
-`stage-2835-resume.service` and verifies it is inactive. Preserve both copies.
+`stage-2835-launch.service` and verifies it is inactive. Preserve both copies.
 A role revert alone does not stop an already running service.

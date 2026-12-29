@@ -17,15 +17,15 @@ import sys
 import tempfile
 import time
 
-USER = "resume2835"
-HOME = Path("/var/lib/resume-2835")
+USER = "launch2835"
+HOME = Path("/var/lib/launch-2835")
 COPY = HOME / "verified"
 STATE = COPY / "snapshot/state"
 TOOLS = HOME / "dependencies"
 NODE = HOME / "node-v24.24.0-linux-x64/bin"
 CLI = [str(NODE/"node"), str(HOME/"app/node_modules/openclaw/openclaw.mjs")]
-UNIT = "stage-2835-resume.service"
-SCRIPT = Path("/run/stage-2835-resume.py")
+UNIT = "stage-2835-launch.service"
+SCRIPT = Path("/run/stage-2835-launch.py")
 PORT = "19379"
 home = HOME  # disposable SQLite checks in the shared inventory verifier
 
@@ -80,33 +80,44 @@ def configure(state):
 
 
 def preflight():
-    # Only the documented stopped states qualify. Fail on unavailable status.
-    unit = "stage-2835-private.service"
-    state = checked("systemctl","show",unit,"-p","ActiveState","--value").strip()
-    require(state in (b"inactive",b"failed"))
-    require(checked("systemctl","show",unit,"-p","MainPID","--value").strip() == b"0")
-    account = pwd.getpwnam("private2835")
-    require(account.pw_uid != 0 and account.pw_dir == "/var/lib/private-2835"
-            and account.pw_shell == "/usr/sbin/nologin")
-    require(subprocess.run(["/usr/bin/pgrep","-u","private2835"],stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL,timeout=10).returncode == 1)
-    return state.decode()
+    for label in ("private", "resume"):
+        unit = f"stage-2835-{label}.service"
+        user = label+"2835"
+        state = checked("systemctl","show",unit,"-p","ActiveState","--value").strip()
+        require(state in (b"inactive", b"failed"))
+        require(checked("systemctl","show",unit,"-p","MainPID","--value").strip() == b"0")
+        account = pwd.getpwnam(user)
+        require(account.pw_uid != 0 and account.pw_dir == f"/var/lib/{label}-2835"
+                and account.pw_shell == "/usr/sbin/nologin")
+        require(subprocess.run(["/usr/bin/pgrep","-u",user],stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL,timeout=10).returncode == 1)
 
 
-def previous():
-    state = preflight()
-    # Read only structural evidence as the original private UID.
-    probe = """
-from pathlib import Path
-import os
-home = Path('/var/lib/private-2835')
-root = home/'verified/snapshot/state'
-print(int(root.is_dir()), int((root/'openclaw.json').is_file()),
-      int((home/'dependencies/.agents').is_dir()))
-"""
-    markers = checked("/usr/sbin/runuser","-u","private2835","--","/usr/bin/python3","-I","-B","-c",probe)
-    require(re.fullmatch(rb"[01] [01] [01]\n",markers))
-    print("Previous service",state,"PID 0. Copy/config/pending skills:",markers.decode().strip(),flush=True)
+def separate_machine(state, retained):
+    # Keep the complete machine store, including its WAL, outside the live tree.
+    machine = state/"state"
+    require(machine.resolve(strict=True) == machine and machine.is_dir())
+    db = machine/"openclaw.sqlite"
+    require(db.resolve(strict=True) == db and db.is_file() and not os.path.lexists(retained))
+    machine.rename(retained)
+    machine.mkdir(mode=0o700)
+
+
+def verify_history(state, primary):
+    # Open the working databases read-only after RPC. Never emit customer rows.
+    for db, tables in (
+        (state/"lcm.db", ("conversations", "messages", "summaries")),
+        (state/"agents"/primary/"agent/openclaw-agent.sqlite",
+         ("transcript_events", "session_transcript_archives", "session_transcript_cold_archives", "memory_index_chunks")),
+    ):
+        require(db.resolve(strict=True) == db and db.is_file())
+        conn = sqlite3.connect(db.as_uri()+"?mode=ro", uri=True)
+        try:
+            conn.execute("PRAGMA trusted_schema=OFF")
+            for table in tables:
+                require(conn.execute("SELECT 1 FROM "+table+" LIMIT 1").fetchone() == (1,))
+        finally:
+            conn.close()
 
 
 def stage_copy():
@@ -116,6 +127,7 @@ def stage_copy():
     print("links",flush=True)
     require(repair(STATE, TOOLS) == 6)
     print("config",flush=True)
+    separate_machine(STATE, HOME/"retained-machine")
     configure(STATE)
     print("staged",flush=True)
 
@@ -178,7 +190,7 @@ def serve():
     require(gateway.poll() is None)
     progress(notify,b"verify")
     require(json.loads((STATE/"openclaw.json").read_text())["cron"]["enabled"] is False)
-    require((STATE/"agents"/primary/"agent/openclaw-agent.sqlite").is_file())
+    verify_history(STATE, primary)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
         channel.sendto(b"READY=1", "\0"+notify[1:] if notify.startswith("@") else notify)
     gateway.wait()
@@ -203,7 +215,8 @@ def copy_state():
 
 def start(source):
     require(os.getuid() == 0 and socket.gethostname() == "prod-gw-brtnrg-01")
-    previous()
+    preflight()
+    print("Both prior services stopped with PID zero.",flush=True)
     require(not any(os.path.lexists(p) for p in (HOME, SCRIPT, "/home/deploy", "/home/openclaw")))
     require(shutil.disk_usage("/var/lib").free > 30*1024**3)
     require(checked("systemctl","show",UNIT,"-p","LoadState","--value").strip() == b"not-found")
@@ -225,12 +238,12 @@ def start(source):
     launch = ["/usr/bin/systemd-run","--setenv=HOME="+str(HOME), *("--property="+x for x in props)]
     python = ["/usr/bin/python3","-I","-B",str(SCRIPT)]
     print("Preparing pinned runtime and project dependencies.",flush=True)
-    checked(*launch,"--property=StandardOutput=null","--wait","--collect","--unit=stage-2835-resume-install.service",
+    checked(*launch,"--property=StandardOutput=null","--wait","--collect","--unit=stage-2835-launch-install.service",
             "--property=RuntimeMaxSec=1800",*python,"install",timeout=1850)
     print("Copying the preserved offline state.",flush=True)
     copy_state()
     print("Validating copied inventory and SQLite databases.",flush=True)
-    phase = subprocess.run([*launch,"--unit=stage-2835-resume-prepare.service","--wait","--pipe",
+    phase = subprocess.run([*launch,"--unit=stage-2835-launch-prepare.service","--wait","--pipe",
                             "--collect","--property=PrivateNetwork=yes","--property=RuntimeMaxSec=2100",
                             *python,"stage"],
                            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
@@ -254,7 +267,8 @@ def confirm_start(launch, python):
         raise ConnectionError("lost gateway")
     signal.signal(signal.SIGHUP, disconnected)
     try:
-        checked(*launch,"--property=StandardOutput=null","--unit="+UNIT,"--property=Type=notify","--property=NotifyAccess=main",
+        checked(*launch,"--property=InaccessiblePaths="+str(HOME/"retained-machine"),
+                "--property=StandardOutput=null","--unit="+UNIT,"--property=Type=notify","--property=NotifyAccess=main",
                 "--property=TimeoutStartSec=2400","--property=PrivateNetwork=yes",
                 *python,"serve",timeout=2460)
         status = checked("systemctl","show",UNIT,"-p","ActiveState","-p","SubState","-p","PrivateNetwork")
