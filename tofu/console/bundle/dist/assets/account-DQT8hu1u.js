@@ -1,0 +1,1 @@
+import{t as _}from"./general-PY_s8FUg.js";var $=_;export{$ as component};

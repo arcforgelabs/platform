@@ -1,0 +1,1 @@
+import{_}from"./index-CCGERvTn.js";var $=_;export{$ as component};

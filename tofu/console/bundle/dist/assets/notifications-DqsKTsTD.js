@@ -1,1 +1,0 @@
-import{n as _}from"./general-DbKJwEL7.js";var $=_;export{$ as component};
