@@ -17,6 +17,7 @@ package with its own lockfile, tests and `openclaw.plugin.json`.
 | [`field`](field/README.md) | `@arcforgelabs/openclaw-field` | `arcforgelabs-field` | Field MCP connector, OAuth |
 | [`hubspot`](hubspot/README.md) | `@arcforgelabs/openclaw-hubspot` | `arcforgelabs-hubspot` | HubSpot tools (`hs_*`) |
 | [`local-browser`](local-browser/README.md) | `@arcforgelabs/openclaw-robo-local-browser` | `arcforgelabs-robo-local-browser` | Inspect, click, and type in a visible Linux desktop browser tab |
+| [`maintenance`](maintenance/README.md) | `@arcforgelabs/agent-maintenance` | `agent-maintenance` | Check for plugin updates and approve them in chat |
 | [`model-instructions`](model-instructions/README.md) | `@arcforgelabs/model-notes` | `model-instructions` | Local Ollama provider and model guidance |
 | [`xero`](xero/README.md) | `@arcforgelabs/openclaw-xero` | `arcforgelabs-xero` | Xero MCP and CLI; each customer uses their own Xero app |
 

@@ -1795,7 +1795,7 @@ jobs:
     - name: npm ci, test and build each plugin
       run: |
         failed=
-        for plugin in artifact-review bitwarden chatwoot connector coordinator deputy fergus field flow hubspot local-browser model-instructions xero; do
+        for plugin in artifact-review bitwarden chatwoot connector coordinator deputy fergus field flow hubspot local-browser maintenance model-instructions xero; do
           echo "::group::$plugin"
           (cd "extensions/$plugin" && npm ci --no-audit --no-fund && npm test && npm run build --if-present) || failed="$failed $plugin"
           echo "::endgroup::"

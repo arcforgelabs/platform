@@ -95,7 +95,15 @@ class Artifact(unittest.TestCase):
         self.run_mode('verify', plugin=plugin)
         workflow = (ROOT / '.github/workflows/plugin-clawhub-release.yml').read_text()
         self.assertIn('hubspot) source_path=extensions/hubspot ;;', workflow)
-        self.assertIn('["fergus","hubspot","local-browser","model-instructions","xero"]', workflow)
+        self.assertIn('["fergus","hubspot","local-browser","maintenance","model-instructions","xero"]', workflow)
+
+    def test_maintenance_release(self):
+        self.pack(name='@arcforgelabs/agent-maintenance', version='1.1.0')
+        self.run_mode('prepare', plugin='maintenance')
+        receipt = json.loads((self.root / 'approval.json').read_text())
+        self.assertEqual(receipt['source_path'], 'extensions/maintenance')
+        self.assertEqual(receipt['artifact'], 'clawpack-maintenance')
+        self.run_mode('verify', plugin='maintenance')
 
     def test_xero_release(self):
         self.pack(name='@arcforgelabs/openclaw-xero', version='2026.12.1')
@@ -391,7 +399,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(
             ' '.join(condition.split()),
             "${{ !cancelled() && needs.release-preflight.result == 'success'"
-            " && ((inputs.resume == '' && !inputs.dry_run) || (inputs.resume != '' && inputs.dry_run)) && contains(fromJSON('[\"fergus\",\"artifact-review\",\"hubspot\",\"local-browser\",\"model-instructions\",\"xero\"]'), inputs.plugin)"
+            " && ((inputs.resume == '' && !inputs.dry_run) || (inputs.resume != '' && inputs.dry_run)) && contains(fromJSON('[\"fergus\",\"artifact-review\",\"hubspot\",\"local-browser\",\"maintenance\",\"model-instructions\",\"xero\"]'), inputs.plugin)"
             " && github.ref == 'refs/heads/main' }}",
         )
         self.assertNotIn('--wait', publish)
