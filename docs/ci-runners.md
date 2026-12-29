@@ -11,8 +11,7 @@ seconds up to ten minutes ahead. Renew only after checking included credit.
 Preflight stays on Blacksmith to check expiry before choosing a provider.
 Missing, invalid or expired timestamps keep new jobs on Blacksmith.
 The firewall test and native package verification keep their GitHub requirements.
-Connected hybrid slots keep their existing reservations. Retries and forks keep
-their existing hosted route. Delete
+Connected hybrid slots keep their existing reservations. Forks and ordinary retries stay on GitHub. See the scoped retry below. Delete
 the timestamp to stop this preference. Already assigned jobs stay put.
 The separate read-only security policy proof uses Blacksmith directly when
 selected, as do workflow lint, the native acceleration request, Cato checks,
@@ -157,8 +156,47 @@ Run the empty-group check after all jobs finish.
   checks, native packaging, the final gate and reporting on hosted runners.
 
 An offline runner can leave work queued.
-There is no automatic provider switch. Run `native`, cancel only the affected run and choose **Re-run all
-jobs** to repeat preflight. Re-running failed jobs alone can reuse old outputs.
+There is no automatic provider switch. Investigate the assigned provider first.
+Do not cancel a whole run or replay successful checks to change providers.
+
+### Recover a refused job
+
+Run `python3 scripts/ci-runner.py plan --run-id RUN_ID` from reviewed source.
+This reads one attempt and its check annotations. It never writes settings,
+retries jobs or certifies a check. An assigned runner or executed step needs
+inspection. A queue delay alone proves no spending refusal.
+
+- For services-paused, confirm the provider and wait for service or use the
+  normal failed-only GitHub retry if GitHub capacity is confirmed available.
+  Leave the Blacksmith pin unset. Never loop or raise a limit.
+- For GitHub payment or spending refusals, confirm the account state. Native
+  builds, native verification and the workstation firewall still need GitHub.
+  Leak guard and Security Review remain on trusted hosting. Once available,
+  retry only missing failed jobs. For a stale published status, check the PR
+  head and the latest Security Review first. If reconciliation is still
+  missing, use Security Review on main with `completed_ci_run_id` set to the
+  successful CI run. Do not dispatch twice or post a replacement status.
+- For mixed failures, check each one. A failed gate may reflect a real test
+  failure. Preserve every required check and its existing dependencies.
+
+For a billing refusal in eligible CI jobs, Samuel can select one Blacksmith
+retry only when spend is already approved and Blacksmith is available and
+selected. Use the original run's workflow revision. Older revisions cannot
+use this route. Only non-draft same-repository PRs and protected main pushes
+in private Platform qualify. Manual runs, forks and the box are excluded.
+Check the current head, failed jobs and dependents, and ensure no other
+operator, pending retry or existing pin owns the run. A pin selects the runner
+for eligible jobs on the whole next attempt. It cannot limit GitHub's choice
+of jobs, so use **Re-run failed jobs** only.
+
+1. Set the repository variable `PLATFORM_CI_RETRY` to the plan's exact
+   `RUN_ID:NEXT_ATTEMPT` for that run. Verify it before retrying.
+2. As IAMSamuelRodda, use `gh run rerun RUN_ID --failed -R arcforgelabs/platform`
+   once. Keep the pin in place until the attempt finishes. Check assigned
+   runner names, results, final gate and published status on the same head.
+3. Remove only your own pin and verify removal. To abandon before retrying,
+   remove it first. Already assigned jobs stay put. Later attempts do not
+   match. If admission fails, stop and inspect the new evidence.
 
 ### One-job registration from the workstation
 
