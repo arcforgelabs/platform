@@ -66,6 +66,16 @@ A `team-cloud` box on a bigger size has a `plan` line in its customer file
 console changes it through the order runner: one in-place update of the
 host's plan, up only (Vultr restarts the box once).
 
+## Reef after the move
+
+For `box-cw42km`, the root `reef_move` resources own the active server and
+disk. The original Team Cloud module owns shared Access, DNS, backup storage
+and the detached 01 disk. Its 01 instance and firewall are disabled by default.
+Only the attended [retirement steps](../../docs/gateway-access.md#retire-reef-01-only-2779)
+can keep them for the first plan. The saved-plan checks refuse any creation.
+Do not remove the customer file, use a box-wide delete, repurpose the old
+volume, or apply the shared SSH pilot to reconcile this workspace.
+
 ## State and class
 
 Its state holds secrets: each customer's tunnel secret (the token is built from it, so a read-only plan never reads one from Cloudflare) and the build service token (customer hosts have no tailnet join key). So
