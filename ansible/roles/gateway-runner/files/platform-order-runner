@@ -2594,7 +2594,7 @@ def task_times(text: str, limit: int = 12) -> list:
     return TASK_TIME.findall(text)[:limit]
 
 
-def gateway_run(argv: list, env: dict, mode: str, keep: list | None = None) -> int:
+def gateway_run(argv: list, env: dict, mode: str, keep: list | None = None, *, handoff=None) -> int:
     """One platform-customer-gateway run: 0, or Refused with its failed tasks.
 
     Both streams go on to the journal in full. On a failure the stop carries
@@ -2602,7 +2602,14 @@ def gateway_run(argv: list, env: dict, mode: str, keep: list | None = None) -> i
     keep, when given, gets the slowest-task lines (task_times).
     """
     import subprocess
-    result = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+    options = {"stdin": subprocess.DEVNULL}
+    if handoff is not None:
+        trial_require(mode == "restore-test" and argv[:3] == [GATEWAY_JOB, mode, "cmanat"]
+                      and handoff["pin"]["candidate"] == argv[3])
+        wire = json.dumps(dict(scope=env["PLATFORM_TARGET2_SCOPE"], lease=handoff)).encode("ascii")
+        trial_require(len(wire) <= 4096)
+        options = {"input": wire}
+    result = subprocess.run(argv, env=env, capture_output=True, **options)
     said = (result.stdout or b"").decode("utf-8", "replace")
     err = (result.stderr or b"").decode("utf-8", "replace")
     sys.stdout.write(said)
@@ -4248,6 +4255,34 @@ def installed_trial(stack, deps, root, order_id):
         deps["prepaid_trial"] = runtime.wallet
     trial_require(deps["prepaid_trial"].pin["order_id"] == order_id)
     return deps["prepaid_trial"]
+
+
+def trial_box_lease(scope, candidate, fetch):
+    """Reopen only the installed trial. No caller supplies a token, path, buyer or endpoint."""
+    import hmac
+    db, pin = trial_database()
+    try:
+        runtime = InstalledTrial({"api": None}, None, db, pin)
+        trial_require(scope == runtime.digest and candidate == pin["candidate"])
+        runtime.approved()
+        runtime.wallet.check_active(pin["hold"], "cmanat")
+        raw = fetch()
+        trial_require(set(raw) == {"order", "candidate", "hold", "client_id", "client_secret"}
+                      and raw["order"] == pin["order_id"] and raw["candidate"] == candidate
+                      and raw["hold"] == pin["hold"])
+        access = {k: raw[k] for k in ("client_id", "client_secret")}
+        trial_require(all(re.fullmatch(r"[a-zA-Z0-9._-]{12,256}", v) for v in access.values())
+                      and access["client_id"].endswith(".access") and len(access["client_secret"]) >= 32)
+        # Stable per lease for interrupted setup. OpenClaw gets only this
+        # domain-separated local bearer. The service token stays with systemd.
+        bearer = hmac.digest(access["client_secret"].encode("ascii"),
+                             b"arc-target2-loopback-v1:" + scope.encode("ascii"), "sha256").hex()
+        runtime.wallet.check_active(pin["hold"], "cmanat")
+        runtime.approved()
+        return dict(access=access, bearer=bearer, pin={k: pin[k] for k in
+                    ("account_id", "sku", "order_id", "hold", "candidate", "start", "expires")})
+    finally:
+        db.close()
 
 
 def trial_clock_tick(db, pin):
@@ -6115,8 +6150,29 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
 
         def gateway(mode, box, sha, data=None):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            handoff = None
+            if mode == "restore-test" and box == "cmanat":
+                wallet = deps["prepaid_trial"]
+                trial_require(sha == wallet.pin["candidate"])
+                wallet.private_route(wallet.pin["hold"], box, "prepared")
+                env["PLATFORM_TARGET2_SCOPE"] = wallet.auth.digest
+                dest, = jobs
+                def fetch():
+                    out = jobs[dest].run([pcg.PLATFORM_TOFU, "output", "tofu/console"], cwd=dest,
+                                         env=dict(env), stdin=subprocess.DEVNULL, capture_output=True)
+                    trial_require(out.returncode == 0)
+                    item = json.loads(out.stdout)["target2_box_access"]
+                    trial_require(item["sensitive"] is True)
+                    return item["value"]
+                try:
+                    handoff = trial_box_lease(wallet.auth.digest, sha, fetch)
+                except Exception:
+                    handoff = None
+                if handoff is None:
+                    raise Refused("Target 2 lease unavailable")
+                wallet.private_route(wallet.pin["hold"], box, "prepared")
             more = ["--data", data] if data and data != sha else []
-            return gateway_run([GATEWAY_JOB, mode, box, sha, *more], env, mode, slowest)
+            return gateway_run([GATEWAY_JOB, mode, box, sha, *more], env, mode, slowest, handoff=handoff)
 
         def archive_gateway(mode, box, code, data, point):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
