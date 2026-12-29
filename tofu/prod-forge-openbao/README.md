@@ -184,6 +184,33 @@ The terminal shows the target and full commit before the two hardware prompts. T
 
 The command reads the dedicated mount and refuses a different plugin type or a second role on that mount. It writes only the JWT config, the `gateway-role` rule, and the `gateway-role-auth` self-revoke policy. Check the rule readback and token revocation in the terminal. Verify the dedicated device sign-in before starting a separately approved gateway role run.
 
+### Create Samuel's named administrator for #2059
+
+Use the reviewed and installed main commit through the attended direct gateway
+route. Save a new 32 to 128 character password in Bitwarden before starting.
+From the enrolled workstation with the recovery kit and `gateway-samuel` SSH
+profile, run:
+
+```bash
+scripts/openbao/staff-ceremony.sh --admin-account FULL_REVIEWED_MAIN_SHA
+```
+
+The ceremony reads the password twice without echo, opens the existing main
+recovery kit with the YubiKey, and sends the recovery share and password on one
+private input pipe. Its fixed gateway step creates the `samuel-admin` policy,
+the dedicated `samuel-admin/` userpass mount, and the `samuel-admin` account.
+It signs in with that password, checks its administrative capability, revokes
+the test token, then revokes and checks the temporary root token. No password
+or token belongs in a journal, issue, PR, chat or command argument.
+
+Open the [private main UI](https://prod-forge-openbao.tail652898.ts.net:8200/ui/),
+choose Username/Password, use mount path `samuel-admin`, username
+`samuel-admin` and the saved password. Confirm the named session can perform
+the required administration. Keep the account until the replacement identity
+route has been verified and its retirement is separately reviewed. If the
+ceremony reports uncertainty, inspect the original job and account state
+before trying again. A source merge or gateway install does not create the
+account.
 
 ## Gate
 

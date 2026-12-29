@@ -16,6 +16,7 @@
 #  3. Runs configure-staff.sh with that token.
 #     (--revoke-stray-root: revoke every OTHER root token instead, such as
 #     one a stopped run left behind, #1216.)
+#     (--admin-account: create and verify Samuel's dedicated userpass admin.)
 #  4. Revokes the token and checks it no longer works. On a failure it
 #     revokes the token, or cancels the unfinished generation.
 #
@@ -38,7 +39,8 @@ case "$#:$*" in
   1:--drill-token-mint) mode=mint ;;
   1:--drill-token-revoke) mode=revoke ;;
   1:--revoke-stray-root) mode=strayroot ;;
-  *) die "use staff-setup.sh with no arguments, or a fixed gateway-role, runner-github, runner-first, drill-token or revoke-stray-root operation" ;;
+  1:--admin-account) mode=admin ;;
+  *) die "use staff-setup.sh with no arguments, or a fixed admin-account, gateway-role, runner-github, runner-first, drill-token or revoke-stray-root operation" ;;
 esac
 [ ! -t 0 ] || die "pipe the recovery key on stdin (scripts/openbao/staff-ceremony.sh); never type it"
 workspace_step() {
@@ -91,14 +93,14 @@ elif [ "$mode" = runner_github ]; then
 elif [ "$mode" = runner_first ]; then
   bash "$REPO/scripts/openbao/configure-staff.sh" --check
   bash "$REPO/scripts/openbao/configure-runner-github.sh" --check
-elif [[ "$mode" = strayroot || "$mode" = workspace ]]; then
+elif [[ "$mode" = strayroot || "$mode" = workspace || "$mode" = admin ]]; then
   :
 else
   . "$REPO/scripts/openbao/drill-token.sh"
   drill_token_preflight
 fi
 
-if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github ]] && [ -z "${BAO_ADDR:-}" ]; then
+if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github || "$mode" = admin ]] && [ -z "${BAO_ADDR:-}" ]; then
   need_root
   BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
 fi
@@ -108,7 +110,7 @@ if [ "$mode" = strayroot ] && [ -z "${BAO_ADDR:-}" ]; then
 fi
 export BAO_ADDR
 unset BAO_TOKEN
-if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github || "$mode" = runner_first || "$mode" = workspace || "$mode" = strayroot ]]; then
+if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github || "$mode" = runner_first || "$mode" = workspace || "$mode" = strayroot || "$mode" = admin ]]; then
   RECOVERY_ADDR="${OPENBAO_RECOVERY_ADDR:-http://127.0.0.1:8210}"
   RECOVERY_SSH="${OPENBAO_RECOVERY_SSH-root@$OPENBAO_HOST}"
   recovery_ssh_args=(-o BatchMode=yes)
@@ -250,6 +252,8 @@ elif [ "$mode" = gateway_role ]; then
   "$REPO/scripts/openbao/configure-staff.sh" --gateway-role-only
 elif [ "$mode" = runner_github ]; then
   bash "$REPO/scripts/openbao/configure-runner-github.sh"
+elif [ "$mode" = admin ]; then
+  bash "$REPO/scripts/openbao/named-admin.sh"
 elif [ "$mode" = workspace ]; then
   workspace_step apply || die "Workspace uncertain. Reconcile, never replay."
   unset workspace_envelope
@@ -271,6 +275,8 @@ elif [ "$mode" = gateway_role ]; then
   say "root token revoked; dedicated gateway approval rule set up"
 elif [ "$mode" = runner_github ]; then
   say "root token revoked; GitHub runner JWT mount verified"
+elif [ "$mode" = admin ]; then
+  say "root token revoked; named administrator login verified"
 elif [ "$mode" = workspace ]; then
   say "Workspace owner session revoked. Verify independently."
 elif [ "$mode" = runner_first ]; then

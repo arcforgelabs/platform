@@ -59,6 +59,9 @@ Defaults!RUNNER_FIRST_PRIVATE !use_pty, !log_input, !log_output
 # Match the existing attended private-input transport. No new sudo grant.
 Cmnd_Alias WORKSPACE_PRIVATE = /usr/local/sbin/platform-openbao ^workspace-(install|withdraw)(-approval)? [0-9a-f]{40} [0-9a-f]{64}$
 Defaults!WORKSPACE_PRIVATE !use_pty, !log_input, !log_output
+Cmnd_Alias OPENBAO_ADMIN_PRIVATE = /usr/local/sbin/platform-openbao ^admin-account [0-9a-f]{40}$
+Defaults!OPENBAO_ADMIN_PRIVATE !use_pty, !log_input, !log_output
+samuel ALL=(root) NOPASSWD: OPENBAO_ADMIN_PRIVATE
 Cmnd_Alias SURE_ACTIVATION = /usr/local/sbin/platform-keycloak ^sure-activate [0-9a-f]{40}$
 Defaults!SURE_ACTIVATION !use_pty, !log_input, !log_output
 Cmnd_Alias SURE_PERSONAL = /usr/local/sbin/platform-keycloak ^sure-personal [0-9a-f]{40}$
