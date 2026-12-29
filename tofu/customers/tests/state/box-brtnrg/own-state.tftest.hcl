@@ -92,3 +92,55 @@ run "isolated_first_host" {
     error_message = "Only the private build connection may be routed."
   }
 }
+
+run "browser_only" {
+  command = plan
+  variables {
+    stage_browser = {
+      hostname = "example.arcforge.au"
+      app_id   = "11111111-1111-1111-1111-111111111111"
+      oidc_id  = "22222222-2222-2222-2222-222222222222"
+      audience = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+  override_data {
+    target = data.cloudflare_zero_trust_access_application.stage_browser
+    values = {
+      type         = "self_hosted"
+      domain       = "example.arcforge.au"
+      aud          = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      allowed_idps = ["22222222-2222-2222-2222-222222222222"]
+    }
+  }
+  assert {
+    condition = (
+      [for r in cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage["brtnrg"].config.ingress : r.service] == ["ssh://localhost:2222", "http://127.0.0.1:19379", "http_status:404"] &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage["brtnrg"].config.ingress[1].hostname == var.stage_browser.hostname &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage["brtnrg"].config.ingress[1].origin_request.access.required &&
+      one(cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage["brtnrg"].config.ingress[1].origin_request.access.aud_tag) == var.stage_browser.audience
+    )
+    error_message = "Only the approved browser route may be added."
+  }
+}
+
+run "wrong_audience" {
+  command = plan
+  variables {
+    stage_browser = {
+      hostname = "example.arcforge.au"
+      app_id   = "11111111-1111-1111-1111-111111111111"
+      oidc_id  = "22222222-2222-2222-2222-222222222222"
+      audience = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+  override_data {
+    target = data.cloudflare_zero_trust_access_application.stage_browser
+    values = {
+      type         = "self_hosted"
+      domain       = "example.arcforge.au"
+      aud          = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      allowed_idps = ["22222222-2222-2222-2222-222222222222"]
+    }
+  }
+  expect_failures = [data.cloudflare_zero_trust_access_application.stage_browser]
+}
