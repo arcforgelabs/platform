@@ -3742,6 +3742,81 @@ class SandboxWallet(unittest.TestCase):
         self.assertEqual(self.auth.ensure_removal.call_count, 1)
 
 
+    def partial(self):
+        self.admit(self.w, self.box)
+        self.now.return_value = 1200
+        a = self.auth
+        a.ensure_removal.return_value = a.claim_once.return_value = a.claim_matches.return_value = True
+        a.finish_partial.return_value = a.reconciled.return_value = True
+        self.ask_delete = dict(account="cmanat", order_id=ORDER_A, removal_id=ORDER_B, build=r.STANDARD, box=self.box)
+        self.approval = dict(target=self.ask_delete, provider_id="123", retired_commit=MERGE, authorized=True,
+                             retired=True, writer_fenced=True, create_reconciled=True, backup_preserved=True,
+                             no_assignment=True, no_hold=True, halt_clear=True, provider_bound=True, exclusive=True)
+        a.partial.return_value = self.approval
+        prefix = 'module.gateway["b4x9tz"].'
+        target = {**change(prefix + "module.host.linode_instance.gateway", ["delete"], "linode_instance",
+                           {"id": "123", "label": "prod-gw-b4x9tz-01"}), "mode": "managed"}
+        bucket = change(r.bucket_address(self.box, r.STANDARD), ["delete"], r.BUCKET, {"name": "b4x9tz-gw-backups"})
+        self.stack = r.box_state(self.box)
+        self.tofu = FakeTofu({self.stack: [{"resource_changes": [target, bucket]}, {"resource_changes": [target]}]})
+        self.progress = mock.Mock()
+        self.progress.load.return_value = dict(order=order(livemode=False, account_id="cmanat"), build=r.STANDARD,
+            box=self.box, cut=LATER_CUT, test_candidate=LATER_CUT, trial_hold=ORDER_B, stage=6, done=[4, 5])
+        self.deps = dict(state=self.dir.name, progress=self.progress, lease=lambda name: name,
+                         release=mock.Mock(), provider_witness=mock.Mock(return_value="verified"),
+                         checkout=lambda sha, data: contextlib.nullcontext(self.dir.name), tofu=self.tofu)
+
+    def test_partial_expiry_retains_bucket_and_confirms_absence_before_settlement(self):
+        self.partial()
+        r.sweep_prepaid_trial(self.restart(), self.deps)
+        r.sweep_prepaid_trial(self.restart(), self.deps)
+        self.assertEqual(self.tofu.calls.count((self.stack, "state")), 1)
+        self.assertEqual(self.tofu.calls.count((self.stack, "apply")), 1)
+        self.auth.claim_once.assert_called_once_with(self.ask_delete, "123", MERGE)
+        self.deps["provider_witness"].assert_called_with(dict(self.ask_delete, trial_retirement=MERGE), "123", gone=True)
+        self.assertEqual(self.w._row()[3], 1)
+
+    def test_expiry_fences_before_waiting_for_build_and_excludes_completed_orders(self):
+        self.partial()
+        self.assertRaises(r.Wait, r.sweep_prepaid_trial, self.w, dict(self.deps, lease=lambda key: None))
+        self.assertEqual(self.w._row()[2], ORDER_B)
+        self.progress.load.return_value["done"].append(9)
+        r.sweep_prepaid_trial(self.w, self.deps)
+        self.assertFalse(self.tofu.calls)
+
+    def test_expiry_rejects_changed_host_and_unverified_partial_state(self):
+        self.partial()
+        for k in ("authorized", "retired", "writer_fenced", "create_reconciled", "backup_preserved",
+                  "no_assignment", "no_hold", "halt_clear", "provider_bound", "exclusive"):
+            with mock.patch.dict(self.approval, {k: False}):
+                self.assertRaises(Refused, r.sweep_prepaid_trial, self.w, self.deps)
+        self.approval["provider_id"] = "456"
+        self.assertRaises(Refused, r.sweep_prepaid_trial, self.w, self.deps)
+        self.assertNotIn((self.stack, "state"), self.tofu.calls)
+        self.assertNotIn((self.stack, "apply"), self.tofu.calls)
+
+    def test_uncertain_partial_apply_requires_absence_without_reapply(self):
+        self.partial()
+        def lost(*args, **kw):
+            result = self.tofu(*args, **kw)
+            if args[2] == "apply":
+                raise TimeoutError
+            return result
+        self.assertRaises(TimeoutError, r.sweep_prepaid_trial, self.w, dict(self.deps, tofu=lost))
+        self.auth.reconciled.assert_not_called()
+        for field, changed in (("provider_id", "456"), ("retired_commit", LATER_CUT)):
+            with mock.patch.dict(self.approval, {field: changed}):
+                self.assertRaises(Refused, r.sweep_prepaid_trial, self.restart(), self.deps)
+                self.auth.finish_partial.assert_not_called()
+        self.deps["provider_witness"].side_effect = Refused()
+        self.assertRaises(Refused, r.sweep_prepaid_trial, self.restart(), self.deps)
+        self.auth.reconciled.assert_not_called()
+        self.deps["provider_witness"].side_effect = None
+        r.sweep_prepaid_trial(self.restart(), self.deps)
+        self.assertEqual(self.tofu.calls.count((self.stack, "apply")), 1)
+        self.assertEqual(self.w._row()[3], 1)
+
+
 class RetentionReview(unittest.TestCase):
     def test_gateway_replacement_and_failed_journal_do_not_lose_review(self):
         self.assertEqual(r.PREPAID_RETENTION_MS, 2592000000)
