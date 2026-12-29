@@ -4106,6 +4106,49 @@ class SandboxWallet(unittest.TestCase):
         self.assertRaises(Refused, a.reflected, *scope, ORDER_A, ["vm", "ai"], 60301)
         self.assertRaises(Refused, a.reflected, *scope, ORDER_A, ["vm"], 60300)
 
+    def test_watch_matches_console_and_never_resets_a_started_trial(self):
+        import sqlite3
+        folder = Path(self.dir.name)
+        ledger = folder / "trial.sqlite"
+        candidate = folder / "candidate"
+        candidate.write_text(ORDER_A + " cmanat " + LATER_CUT + "\n")
+        candidate.chmod(0o600)
+        p = self.w.pin
+        offer = dict(account="cmanat", uid=BUYER, order=ORDER_A, candidate=LATER_CUT,
+                     start=1000000, expires=4600000, stripeAccount=p["stripe_account"], price=p["price"],
+                     usageProduct="eb4743f0-04e1-4d47-ad7b-97faa1aa9281", hourlyE8=3600000,
+                     holdE8=p["hold_e8"], database=REMOVAL)
+        config = dict(offer=offer, source=MAIN, hold=ORDER_B, key_id="key_fixture")
+        pin = r.trial_configuration(**config)
+        self.assertEqual((pin["start"], pin["expires"]), (1000, 4600))
+        import hashlib
+        import sys
+        result = subprocess.run([sys.executable, "-I", r.__file__, "target2-digest"],
+                                input=json.dumps(config), text=True, capture_output=True, check=True)
+        expected = hashlib.sha256(json.dumps(pin, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(result.stdout, expected + "\n")
+        for invalid in (dict(start=1000001), dict(expires=4601000), dict(extra=True)):
+            self.assertRaises(Refused, r.trial_configuration, **dict(config, offer={**offer, **invalid}))
+        def prepare(c=config):
+            return r.prepare_trial_watch(c, folder=folder, trusted_uid=os.getuid(), candidate=candidate)
+        with contextlib.closing(sqlite3.connect(ledger)) as db:
+            ledger.chmod(0o600)
+            db.execute("CREATE TABLE target2_store(slot,order_id,buyer,phase,store_id,orders_db)")
+            db.execute("INSERT INTO target2_store VALUES(1,?,?,?,?,?)", (ORDER_A, BUYER, "ready", REMOVAL, ORDER_A))
+            db.commit()
+            with mock.patch.object(r, "trial_cleanup_entries", return_value=[]):
+                self.assertRaises(Refused, prepare)
+                self.assertFalse((folder / "watch.json").exists())
+            with mock.patch.object(r.InstalledTrial, "approved"):
+                self.assertTrue(prepare())
+                db.execute("UPDATE trial SET watched=1100")
+                db.commit()
+                self.assertFalse(prepare())
+                self.assertRaises(Refused, prepare, dict(config, key_id="key_changed"))
+                self.assertEqual(db.execute("SELECT watched FROM trial").fetchone(), (1100,))
+                (folder / "watch.json").unlink()
+                self.assertRaises(Refused, prepare)
+
     def test_clock_opens_exact_existing_private_store_only(self):
         folder = Path(self.dir.name)
         path = folder / "trial.sqlite"

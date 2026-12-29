@@ -188,6 +188,7 @@ platform_order_runner_resume: ""
 platform_order_cut: ""
 # One reviewed non-live order only. See docs/releasing.md.
 platform_order_candidate: {}
+platform_target2_watch: {}
 platform_fixed_grant_slots: []
 
 # ClawRouter for paid boxes (tasks/clawrouter.yml). Off: only its activation

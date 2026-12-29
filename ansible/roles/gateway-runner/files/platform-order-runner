@@ -2146,11 +2146,14 @@ class TrialWallet:
         """Called only during reviewed preparation. Never recreate state on admission."""
         trial_require(self.auth.cleanup_ready(dict(self.pin)) is True and time.time() < self.pin["expires"])
         with self.db:
-            self.db.execute("""CREATE TABLE IF NOT EXISTS trial(
+            self.prepare_slot()
+
+    def prepare_slot(self):
+        self.db.execute("""CREATE TABLE IF NOT EXISTS trial(
                 slot INTEGER PRIMARY KEY CHECK(slot=1), pin TEXT NOT NULL,
                 grant_key TEXT, box TEXT, stop TEXT, settled INTEGER, watched INTEGER, failed INTEGER)""")
-            self.db.execute("INSERT INTO trial(slot,pin) VALUES(1,?) ON CONFLICT DO NOTHING", (self.key,))
-            self._row()
+        self.db.execute("INSERT INTO trial(slot,pin) VALUES(1,?) ON CONFLICT DO NOTHING", (self.key,))
+        self._row()
 
     def _row(self):
         row = self.db.execute("SELECT grant_key,box,stop,settled FROM trial WHERE slot=1 AND pin=?",
@@ -3879,6 +3882,81 @@ def removal_fence(folder, ask, provider_id, *, dispatch=False, resume=False, wit
 
 TRIAL_DIR = "/var/lib/platform-operator-journal/samuel-direct-target2"
 TRIAL_ARM = TRIAL_DIR + "/watch.json"
+
+
+def trial_configuration(offer, source, hold, key_id):
+    """Derive the single runner pin from exactly the reviewed Console object."""
+    trial_require(type(offer) is dict and set(offer) == {
+        "account", "uid", "order", "candidate", "start", "expires", "stripeAccount",
+        "price", "usageProduct", "hourlyE8", "holdE8", "database"})
+    trial_require(all(type(offer[k]) is int and offer[k] > 0 and offer[k] % 1000 == 0
+                      for k in ("start", "expires"))
+                  and 2760000 <= offer["expires"] - offer["start"] <= 3600000
+                  and UUID.fullmatch(offer["database"]))
+    return dict(account_id=offer["account"], buyer_uid=offer["uid"], order_id=offer["order"],
+                candidate=offer["candidate"], start=offer["start"] // 1000, expires=offer["expires"] // 1000,
+                stripe_account=offer["stripeAccount"], price=offer["price"], database=offer["database"],
+                usage_product=offer["usageProduct"], hourly_e8=offer["hourlyE8"], hold_e8=offer["holdE8"],
+                metric="78f6a7d5-1f23-4650-a768-9d2ed8c506e4", sku="personal", hold=hold,
+                ai_project="proj_1b1wJsNyXWbtiw1oTSPvnDE8", ai_key_id=key_id, approval_source=source)
+
+
+def prepare_trial_watch(config, *, folder=TRIAL_DIR, trusted_uid=0, candidate=ORDER_CANDIDATE):
+    """Only the full role can request this. No order, API request or payment."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+    trial_require(set(config) == {"offer", "source", "hold", "key_id"})
+    pin = trial_configuration(**config)
+    directory = Path(folder)
+    ledger = directory / "trial.sqlite"
+    watch = directory / "watch.json"
+    info = directory.lstat()
+    trial_require(stat.S_ISDIR(info.st_mode) and info.st_uid == trusted_uid and stat.S_IMODE(info.st_mode) == 0o700)
+    for path in (ledger, Path(candidate)):
+        info = path.lstat()
+        trial_require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == trusted_uid
+                      and stat.S_IMODE(info.st_mode) == 0o600)
+    trial_require(Path(candidate).read_bytes() == (
+        pin["order_id"] + " cmanat " + pin["candidate"] + "\n").encode("ascii"))
+    with contextlib.closing(sqlite3.connect(ledger.as_uri() + "?mode=rw", uri=True, timeout=3)) as db:
+        db.execute("PRAGMA synchronous=FULL")
+        row, = db.execute("SELECT order_id,buyer,phase,store_id,orders_db FROM target2_store WHERE slot=1")
+        trial_require(row[:4] == (pin["order_id"], pin["buyer_uid"], "ready", pin["database"])
+                      and UUID.fullmatch(row[4]) and row[4] != row[3])
+        runtime = InstalledTrial({"api": None}, None, db, pin)
+        runtime.approved()
+        if os.path.lexists(watch):
+            existing, saved = trial_database(folder, trusted_uid=trusted_uid)
+            with contextlib.closing(existing):
+                trial_require(saved == pin)
+            return False
+        trial_require(time.time() < pin["expires"])
+        runtime.prepare(db)
+        # Preparing a clock never admits a payment. The runner separately
+        # requires a fresh heartbeat and every live readiness observation.
+        with db:
+            runtime.wallet.prepare_slot()
+            trial_require(runtime.wallet._row() == (None, None, None, None))
+            trial_require(db.execute("SELECT watched,failed FROM trial WHERE slot=1").fetchone() == (None, None))
+        # Publish one name atomically. A crash cannot leave the active
+        # watch with two hard links or overwrite a competing decision.
+        import ctypes
+        with tempfile.TemporaryDirectory(dir=directory) as staging:
+            staged = Path(staging) / "pin"
+            with staged.open("xb") as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(runtime.wallet.key.encode("ascii"))
+                stream.flush()
+                os.fsync(stream.fileno())
+            rename = ctypes.CDLL(None, use_errno=True).renameat2
+            trial_require(rename(-100, os.fsencode(staged), -100, os.fsencode(watch), 1) == 0)
+        fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return True
 
 
 def trial_database(folder=TRIAL_DIR, *, trusted_uid=0):
@@ -6216,6 +6294,17 @@ def preflight(root: str = "/", *, grant=False) -> list:
 
 
 def main(argv: list) -> int:
+    if argv[1:] == ["target2-digest"]:
+        # Offline review only. No ledger access and no credential inputs.
+        try:
+            raw = sys.stdin.buffer.read(4097)
+            trial_require(len(raw) <= 4096)
+            pin = trial_configuration(**json.loads(raw))
+            print(InstalledTrial({"api": None}, None, None, pin).digest)
+            return 0
+        except Exception:
+            print("Invalid Target 2 configuration", file=sys.stderr)
+            return 1
     if (len(argv) == 7 and argv[1] == "archive-plan" and os.geteuid() == 0
             and argv[2] in ("pending", "approve", "preview", "check", "reject")):
         try:
@@ -6231,13 +6320,22 @@ def main(argv: list) -> int:
     grant = len(argv) == 4 and argv[1] in ("grant", "staff-cloud") and UUID.fullmatch(argv[2]) and BOX_ID.fullmatch(argv[3])
     claimed_grant = len(argv) == 2 and argv[1] == "claim-grant"
     resuming = len(argv) == 3 and argv[1] == "resume" and (argv[2] in HALT_TAGS or UUID.fullmatch(argv[2]))
-    if not grant and not claimed_grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "archive", "status", "halt", "target2-clock")):
+    if not grant and not claimed_grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "archive", "status", "halt", "target2-clock", "target2-prepare")):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     if os.geteuid() != 0:
         print("platform-order-runner: root only", file=sys.stderr)
         return 2
     mode = argv[1]
+    if mode == "target2-prepare":
+        try:
+            raw = sys.stdin.buffer.read(4097)
+            trial_require(len(raw) <= 4096)
+            print("prepared" if prepare_trial_watch(json.loads(raw)) else "unchanged")
+            return 0
+        except Exception as error:
+            print("Target 2 preparation refused:", type(error).__name__, file=sys.stderr)
+            return 1
     if mode == "target2-clock":
         return run_trial_clock()
     if mode in ("halt", "status", "resume"):
