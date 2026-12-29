@@ -1110,6 +1110,12 @@ def meter_locked(router: Router, ingest, state_dir: str, now: float | None, acco
             seen.add(policy_id)
             if not legacy_account(accounts, policy.get("tenantId")):
                 continue
+        # Target 2 is a fresh test account. Its first box is reserved
+        # for the sandbox by the runner, independent of local meter state.
+        if policy_id == POLICY_PREFIX + "cmanat":
+            if policy.get("tenantId") != "cmanat":
+                raise Refused("Target 2 policy owner changed")
+            continue
         legacy.append(policy)
     count = 0
     for policy in legacy:

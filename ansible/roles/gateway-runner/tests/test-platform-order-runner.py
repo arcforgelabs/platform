@@ -1032,6 +1032,7 @@ class RunnerAPIClient(unittest.TestCase):
             self.assertRaises(Refused, readers.metronome, "/v2/contracts/edit", {})
             call.assert_not_called()
             query = dict(customer_id=ORDER_A, contract_id=ORDER_B, include_balance=True)
+            self.assertRaises(Refused, readers.metronome, "/v2/contracts/get", query, reader_fingerprint="wrong")
             call.return_value = dict(data=dict(id="other"))
             self.assertRaises(Refused, readers.metronome, "/v2/contracts/get", query)
             self.assertEqual(call.call_count, 1)
@@ -3683,7 +3684,7 @@ class SandboxWallet(unittest.TestCase):
         self.auth = a = mock.Mock()
         a.pin = dict(account_id="cmanat", order_id=ORDER_A, buyer_uid=BUYER, sku="personal", candidate=LATER_CUT,
                      price="price_20", stripe_account="acct_test", start=1000, expires=1200,
-                     hold=ORDER_B, hold_e8=90000000)
+                     hold=ORDER_B, hold_e8=90000000, metric=REMOVAL, usage_product=BUYER)
         def restart():
             a.db = sqlite3.connect(Path(self.dir.name, "trial.db"))
             self.addCleanup(a.db.close)
@@ -3720,6 +3721,90 @@ class SandboxWallet(unittest.TestCase):
         self.assertRaises(Refused, self.admit, self.w)
         with self.assertRaises(InterruptedError):
             r.watch_prepaid_trial(self.restart(), {}, sleep=mock.Mock(side_effect=InterruptedError))
+
+    def usage(self):
+        self.admit(self.w, self.box)
+        self.w.verify_stop(self.w.binding, ORDER_B, self.box, REMOVAL)
+        self.auth._key.side_effect = lambda slot: slot
+        self.events = {}
+        self.attempts = []
+        self.lost = False
+        def post(method, url, headers, payload):
+            if url.endswith("/search"):
+                self.assertEqual(headers["Authorization"], "Bearer meter")
+                return self.events.get(payload["transactionIds"][0], [])
+            self.assertEqual(url, "https://api.metronome.com/v1/ingest")
+            self.assertEqual(headers["Authorization"], "Bearer ingest")
+            event, = payload
+            tx = event["transaction_id"]
+            self.attempts.append(tx)
+            self.events[tx] = [dict(event, is_duplicate=False, id=tx, matched_customer={"id": ORDER_B},
+                                    processed_at=event["timestamp"], matched_billable_metrics=[{"id": REMOVAL}])]
+            if self.lost:
+                self.lost = False
+                raise TimeoutError
+            return {}
+        self.auth.call.side_effect = post
+        self.evidence = mock.Mock()
+        self.evidence.final.side_effect = lambda p, box, rid, service: dict(
+            amount_e8=1000000, at=1080, source=("a" if service == "ai" else "b") * 64)
+        self.evidence.authorized.return_value = self.evidence.reflected.return_value = True
+        r.TrialUsage.prepare(self.w.db)
+        return r.TrialUsage(self.w, self.evidence)
+
+    def test_lost_ingest_verified_without_reissue_and_debit_must_match(self):
+        meter = self.usage()
+        self.lost = True
+        self.assertRaises(TimeoutError, meter.settle, self.box, REMOVAL)
+        self.assertEqual(len(self.attempts), 1)
+        meter = r.TrialUsage(self.restart(), self.evidence)
+        self.assertRaises(r.Wait, meter.settle, self.box, REMOVAL)
+        self.assertEqual(len(self.attempts), 2)
+        self.commit["balance"] = "18.16"
+        self.assertTrue(meter.settle(self.box, REMOVAL))
+        self.evidence.reflected.return_value = False
+        self.assertFalse(meter.settle(self.box, REMOVAL))
+        self.assertEqual(len(self.attempts), 2)
+
+    def test_no_send_without_final_evidence_or_when_sender_reuses_reader(self):
+        meter = self.usage()
+        self.evidence.authorized.return_value = False
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        self.evidence.authorized.return_value = True
+        self.auth._key.side_effect = lambda slot: "meter"
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        self.assertFalse(self.attempts)
+
+    def test_attested_zero_has_no_ingestion_and_cannot_be_changed(self):
+        meter = self.usage()
+        before = self.evidence.final.side_effect
+        self.evidence.final.side_effect = lambda *args: dict(before(*args), amount_e8=0)
+        self.assertTrue(meter.settle(self.box, REMOVAL))
+        self.assertEqual(self.evidence.reflected.call_args.args[-2:], ([], 0))
+        self.assertFalse(self.attempts)
+        self.evidence.final.side_effect = before
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        self.assertFalse(self.attempts)
+
+    def test_unverified_metric_and_sender_fail_before_ingest(self):
+        meter = self.usage()
+        self.evidence.authorized.side_effect = lambda *args: args[-1] == ("other", "workspace")
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        meter.pin["metric"] = "invalid"
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        self.auth.call.assert_not_called()
+
+    def test_missing_or_foreign_receipt_never_reposts(self):
+        meter = self.usage()
+        self.lost = True
+        self.assertRaises(TimeoutError, meter.settle, self.box, REMOVAL)
+        tx, = self.attempts
+        receipt = self.events.pop(tx)
+        self.assertRaises(r.Wait, meter.settle, self.box, REMOVAL)
+        receipt[0]["matched_customer"]["id"] = BUYER
+        self.events[tx] = receipt
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        self.assertEqual(self.attempts, [tx])
 
     def test_dead_watcher_blocks_before_provider_and_after_slow_read(self):
         self.now.return_value = 1130
@@ -3864,6 +3949,13 @@ class SandboxWallet(unittest.TestCase):
         path.chmod(0o644)
         self.assertRaises(Refused, r.trial_database, folder, trusted_uid=os.getuid())
         self.assertEqual(r.main(["runner", "target2-clock", "other"]), 2)
+
+    def test_meter_reservation_is_exact(self):
+        r.verify_trial_box("cmanat", "cmanat", True)
+        r.verify_trial_box("cmanat", "b12345", False)
+        self.assertRaises(Refused, r.verify_trial_box, "cmanat", "b12345", True)
+        self.assertRaises(Refused, r.verify_trial_box, "cmanat", "cmanat", False)
+        self.assertRaises(Refused, r.verify_trial_box, "c235hc", "cmanat", True)
 
     def test_same_hold_after_restart_and_no_rebinding(self):
         self.assertEqual(self.admit(self.w)[2], ORDER_B)
