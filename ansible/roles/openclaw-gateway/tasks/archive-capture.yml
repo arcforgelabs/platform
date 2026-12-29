@@ -13,6 +13,7 @@
 - name: Save the original service state and stop the Gateway
   ansible.builtin.command:
     argv: [/usr/local/bin/openclaw-restore-test, --prepare-archive,
+           --cli-json, "{{ openclaw_gateway_cli | to_json }}",
            --namespace, "{{ openclaw_gateway_archive_namespace }}"]
   become: true
   become_user: "{{ openclaw_gateway_user }}"
