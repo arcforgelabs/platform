@@ -269,7 +269,7 @@ class NativePolicy(unittest.TestCase):
                                        platform_mint_scripts=[], inventory_hostname=host,
                                        platform_direct_role_enabled=enabled)
                 self.assertEqual(route in sudo, offered)
-                self.assertEqual(route + " ^vultr-trial [0-9a-f]{40} trial-[a-f0-9]{12}-(setup|a|b|close|abort|check)$" in sudo, offered)
+                self.assertEqual(route + " ^vultr-retire [0-9a-f]{40} trial-[a-f0-9]{12}-(setup|[a-f0-9]{32}|close|abort|check)$" in sudo, offered)
                 self.assertEqual(route + " ^first-reply-handoff [0-9a-f]{40} first-reply-2819-delivery$" in sudo, offered)
                 self.assertEqual(route + " ^harbor-handoff [0-9a-f]{40} harbor-1580-delivery$" in sudo, offered)
                 self.assertEqual(route + " ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$" in sudo, offered)

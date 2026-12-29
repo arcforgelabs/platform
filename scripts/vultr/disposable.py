@@ -4,13 +4,6 @@ No CLI or caller-supplied URL, resource ID, body, price, region or credential.
 Never log provider bodies (even a list response can contain credentials).
 """
 import concurrent.futures
-from contextlib import closing
-from dataclasses import dataclass
-import http.client
-import json
-import os
-from pathlib import Path
-import re
 import time
 from uuid import UUID, uuid4
 
@@ -18,10 +11,8 @@ from uuid import UUID, uuid4
 PLAN = "vc2-1c-1gb"
 REGION = "syd"
 OS = 2760
-ROOT = Path("/var/lib/platform-operator-journal/samuel-direct-retirement")
 RELEASE = "vultr-3013"
 RULE = dict(protocol="icmp", ip_type="v4", subnet="192.0.2.1", subnet_size=32)
-LIMIT = 8 << 20
 
 
 class Hold(ValueError):
@@ -37,33 +28,6 @@ def identifier(value):
     result = UUID(value)
     require(str(result) == value and result.int, "invalid provider identity")
     return result
-
-
-def unique(items):
-    require(len(items) == len(dict(items)), "ambiguous provider response")
-    return dict(items)
-
-
-def request(key, method, path, body=None):
-    conn = http.client.HTTPSConnection("api.vultr.com", timeout=5)
-    try:
-        conn.request(method, "/v2/" + path, json.dumps(body) if body else None,
-                     {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
-        response = conn.getresponse()
-        data = response.read(LIMIT + 1)
-        require(len(data) <= LIMIT, "provider response too large")
-        if response.status == 404 and method == "GET" and re.fullmatch(
-                r"(instances|firewalls)/[a-f0-9-]{36}", path):
-            require("not found" in json.loads(data)["error"].lower(), "absence unconfirmed")
-            return None
-        if method == "DELETE":
-            require(response.status == 204, "delete response uncertain")
-            return None
-        allowed = (200, 201, 202) if method == "POST" else (200,)
-        require(response.status in allowed, f"{method} {path.split('/')[0]} HTTP {response.status}")
-        return json.loads(data, object_pairs_hook=unique)
-    finally:
-        conn.close()
 
 
 def collection(get, name):
@@ -84,13 +48,11 @@ def registry(db):
     db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_open ON trial(closed) WHERE closed=0""")
     db.execute("""CREATE TABLE IF NOT EXISTS resources (
         batch TEXT NOT NULL, slot TEXT NOT NULL, id TEXT UNIQUE, created_ns INTEGER,
+        lifecycle TEXT NOT NULL,
         PRIMARY KEY(batch,slot))""")
-    db.execute("""CREATE TABLE IF NOT EXISTS measurements (
-        operation TEXT PRIMARY KEY, elapsed_ms INTEGER, approval_ms INTEGER,
-        status TEXT NOT NULL, source TEXT NOT NULL)""")
 
 
-def setup(db, batch, version, slots, get, post, approve):
+def setup(core, db, batch, version, slots, get, post, approve):
     require(slots == "abp", "unsupported trial size")
     require(not db.execute("SELECT 1 FROM trial WHERE batch=? OR closed=0", (batch,)).fetchone(),
             "existing trial, inspect before creating")
@@ -108,26 +70,51 @@ def setup(db, batch, version, slots, get, post, approve):
     capacity()
     db.execute("INSERT INTO trial VALUES (?,?,?,?,?,0)", (batch, name, receipt, version, slots))
 
-    def create(slot, endpoint, field, body):
-        db.execute("INSERT INTO resources(batch,slot) VALUES (?,?)", (batch, slot))
+    def create(slot, endpoint, field, body, lifecycle):
+        db.execute("INSERT INTO resources(batch,slot,lifecycle) VALUES (?,?,?)", (batch, slot, lifecycle))
         obj = post(endpoint, body)[field]
         identity = str(identifier(obj["id"]))
         db.execute("UPDATE resources SET id=?,created_ns=? WHERE batch=? AND slot=?",
                    (identity, time.time_ns(), batch, slot))
         return identity
 
-    fw = create("fw", "firewalls", "firewall_group", {"description": name})
+    fw = create("fw", "firewalls", "firewall_group", {"description": name}, "firewall")
     post("firewalls/" + fw + "/rules", RULE.copy())
     check_firewall(get, fw, name, 0)
     for slot in slots:
         label = name + "-" + slot
         create(slot, "instances", "instance", dict(region=REGION, plan=PLAN, os_id=OS,
                label=label, hostname=label, tags=[name], activation_email=False,
-               backups="disabled", enable_ipv6=False, firewall_group_id=fw))
+               backups="disabled", enable_ipv6=False, firewall_group_id=fw),
+               "active" if slot == "p" else "retired")
+    # Publish only the fixed allocation receipts. No adoption or caller IDs.
+    _, _, ids = bindings(db, batch)
+    members = {uid: dict(label=name + "-" + slot, hostname=name + "-" + slot,
+                         tags=[name], region=REGION, plan=PLAN, firewall_group_id=fw, os_id=OS)
+               for slot, uid in ids.items() if slot != "fw"}
+    evidence = dict(members=members, description=name, rule=RULE, version=version)
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        for slot in ("a", "b"):
+            target = core.Target(RELEASE, batch, "customers", identifier(ids[slot]), identifier(ids["p"]), 1)
+            # These isolated machines have no service, persistent storage or cutover dependencies.
+            snapshot = core.Snapshot(
+                target, members[ids[slot]]["label"], REGION, PLAN, (), lifecycle="retired",
+                inventory_complete=True, registry_exclusive=True, source_fenced=True,
+                replacement_active=True, replacement_healthy=True, routes_switched=True,
+                monitoring_switched=True, backups_switched=True, storage_verified=True,
+                disks_detached=True, active_instance=target.replacement, source_present=True,
+                replacement_label=name + "-p", firewall=fw,
+                ongoing_cost="Remaining VMs up to USD 5/month each.")
+            core.register(db, snapshot, evidence)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return "created"
 
 
-def check_firewall(get, fw, name, count, allow_empty=False):
+def check_firewall(get, fw, name, count, allow_empty=False, *, rule=RULE):
     result = get("firewalls/" + fw)
     require(result is not None, "missing trial firewall")
     group = result["firewall_group"]
@@ -139,7 +126,7 @@ def check_firewall(get, fw, name, count, allow_empty=False):
     rows = rules["firewall_rules"]
     require(group["rule_count"] == rules["meta"]["total"] == len(rows) == 1
             and not rules["meta"]["links"]["next"]
-            and all(rows[0].get(k) == v for k, v in RULE.items())
+            and all(rows[0].get(k) == v for k, v in rule.items())
             and not rows[0].get("source"), "unexpected firewall rules")
 
 
@@ -186,92 +173,7 @@ def ready(row):
             and row["server_status"] == "ok")
 
 
-def run_trial(core, ledger, batch, slot, get, delete, approve, version, started):
-    """Use the same intent and readback path for every generated test identity."""
-    db = ledger.db
-    name, slots, ids = bindings(db, batch)
-    require(slot in ("a", "b") and slot in ids and set(ids) == set(slots) | {"fw"},
-            "missing registered target")
-    require(db.execute("SELECT version FROM trial WHERE batch=?", (batch,)).fetchone() == (version,),
-            "installed version changed")
-    require(not db.execute("SELECT 1 FROM cleanup_intent JOIN resources USING(id) WHERE batch=?",
-                           (batch,)).fetchone(), "trial cleanup started")
-    peer = identifier(ids["p"])
-    target = core.Target(RELEASE, batch, "customers", identifier(ids[slot]), peer, 1)
-    label = name + "-" + slot
-
-    def read(expected):
-        require(expected == target, "wrong target")
-        live = observe(get, name, ids)
-        if slot not in live:
-            require(get("instances/" + ids[slot]) is None, "absence not yet confirmed")
-        else:
-            require(ready(live[slot]), "source not ready")
-        require("p" in live and ready(live["p"]), "peer not healthy")
-        return TrialState(target, label, REGION, PLAN, (), slot in live, ids["fw"])
-
-    plan = core.preview(target, "samuel", version, read, check=trial_check)
-    require(not db.execute("SELECT 1 FROM retirements WHERE instance=?", (ids[slot],)).fetchone(),
-            "existing intent, check only")
-    binding = core.encoding(plan)
-    action = "Permanently delete root" if plan.snapshot.source_present else "Record prior absence only"
-    scope = (f"{action} {label} {REGION} {PLAN}. No attached disks. Keep firewall. "
-             f"Keep {name}-p running and all other VMs at up to USD 5/month each.")
-    before = time.monotonic()
-    receipt = approve(scope, binding)
-    approval_ms = int((time.monotonic() - before) * 1000)
-
-    def consume(candidate):
-        require(core.encoding(candidate) == binding, "preview changed")
-        return receipt
-
-    def dispatch(account, identity):
-        require(account == target.provider_account and identity == target.instance, "wrong dispatch")
-        delete("instances/" + str(identity))
-
-    result = "pending"
-    try:
-        result = ledger.execute(plan, read, consume, dispatch)
-    except (Hold, OSError, http.client.HTTPException):
-        if not db.execute("SELECT 1 FROM retirements WHERE operation=?", (str(plan.operation),)).fetchone():
-            raise
-    while result == "pending" and time.monotonic() - started < 27:
-        time.sleep(0.5)
-        try:
-            result = ledger.reconcile(plan, read)
-        except (Hold, OSError, http.client.HTTPException):
-            continue  # Only re-read. Never dispatch again.
-    elapsed = int((time.monotonic() - started) * 1000)
-    db.execute("INSERT INTO measurements VALUES (?,?,?,?,?)",
-               (str(plan.operation), elapsed, approval_ms, result, version))
-    print(f"{slot} {plan.action} {result} elapsed_ms={elapsed} approval_ms={approval_ms} "
-          f"peer={'running' if result == 'verified' else 'unconfirmed'} operation={plan.operation}", flush=True)
-    return result
-
-
-@dataclass(frozen=True)
-class TrialState:
-    """A disposable VM has no service routes, backups or subscriber."""
-    target: object
-    label: str
-    region: str
-    plan: str
-    retained_disks: tuple
-    source_present: bool
-    firewall: str
-
-
-def trial_check(target, current):
-    require(type(current) is TrialState and current.target == target
-            and target.account == RELEASE and target.provider_account == "customers"
-            and target.revision == 1 and type(target.instance) is UUID
-            and target.instance != target.replacement and not current.retained_disks
-            and type(current.source_present) is bool and current.plan == PLAN
-            and current.region == REGION and re.fullmatch("retire-[a-f0-9]{16}-[ab]", current.label)
-            and identifier(current.firewall) != target.instance, "trial identity mismatch")
-
-
-def inspect(db, batch, get):
+def inspect(db, batch, get, reconcile):
     name, slots, ids = bindings(db, batch, partial=True)
     unknown = {r[0] for r in db.execute("SELECT slot FROM resources WHERE batch=? AND id IS NULL", (batch,))}
     if unknown:
@@ -292,12 +194,10 @@ def inspect(db, batch, get):
         else:
             require(get("instances/" + ids[slot]) is None, "inventory inconsistent")
             print(slot, "absent")
-    if "p" in live and ready(live["p"]):
-        for slot in ("a", "b"):
-            if slot in ids and slot not in live:
-                # No provider writes. A late observation never changes the recorded timed outcome.
-                db.execute("""UPDATE retirements SET phase='verified',verified_ns=?
-                              WHERE instance=? AND phase='pending'""", (time.time_ns(), ids[slot]))
+    for slot, selector in db.execute("""
+        SELECT slot,selector FROM resources JOIN eligible ON instance=id WHERE batch=?""", (batch,)):
+        print(slot, "selection", selector)
+        reconcile(selector)
     for slot, phase, elapsed, wait, timed in db.execute("""
         SELECT r.slot,t.phase,m.elapsed_ms,m.approval_ms,m.status FROM resources r
         JOIN retirements t ON t.instance=r.id LEFT JOIN measurements m ON m.operation=t.operation
@@ -305,20 +205,22 @@ def inspect(db, batch, get):
         print(slot, phase, "timed", timed, "elapsed_ms", elapsed, "approval_ms", wait)
 
 
-def cleanup(db, batch, get, delete, approve, *, abort=False, interrupted=False):
+def cleanup(core, db, batch, get, delete, approve, *, abort=False, interrupted=False):
     """Never adopt a resource whose creation receipt was lost."""
     name, slots, ids = bindings(db, batch, partial=abort)
     require("fw" in ids, "no registered firewall")
     incomplete = set(ids) != set(slots) | {"fw"}
-    if abort:
-        require(incomplete or interrupted, "abort only an incomplete or interrupted trial")
-    else:
+    if abort and not incomplete and not interrupted:
+        observed = observe(get, name, ids)
+        require("p" not in observed or any(not ready(row) for row in observed.values()),
+                "abort only an incomplete, unhealthy or interrupted trial")
+    if not abort:
         require(not incomplete, "incomplete setup")
 
     def check():
         live = observe(get, name, ids, partial=abort)
         for slot in live:
-            require(not db.execute("SELECT 1 FROM retirements WHERE instance=? UNION ALL "
+            require(not db.execute("SELECT 1 FROM retirements WHERE instance=? AND phase!='not-sent' UNION ALL "
                                    "SELECT 1 FROM cleanup_intent WHERE id=?",
                                    (ids[slot], ids[slot])).fetchone(), "unresolved prior delete")
         require(abort or set(live) <= {"p"}, "retire both test targets first")
@@ -330,7 +232,11 @@ def cleanup(db, batch, get, delete, approve, *, abort=False, interrupted=False):
     def remove(kind, slot):
         path = kind + "/" + ids[slot]
         db.execute("INSERT INTO cleanup_intent VALUES (?,?)", (ids[slot], receipt))
-        delete(path)
+        try:
+            delete(path)
+        except core.NotSent:
+            db.execute("DELETE FROM cleanup_intent WHERE id=? AND receipt=?", (ids[slot], receipt))
+            raise
         for _ in range(15):
             if get(path) is None:
                 return
@@ -352,67 +258,24 @@ def cleanup(db, batch, get, delete, approve, *, abort=False, interrupted=False):
     return "closed"
 
 
-def provider_key(approval):
-    """Use the installed team-cloud stack owner. A refused switched read stops."""
-    helper = approval.load("trial_keys", approval.shelf / "libexec/platform-runner/platform-stack-keys")
-    field = "TF_VAR_vultr_api_key"
-    values = None
-    if os.path.lexists(helper.CONFIG):
-        script = approval.trusted(approval.shelf / "sbin/platform-tofu").read_text()
-        allowed, = [line[9:-1] for line in script.splitlines() if line.startswith("ALLOWED='")]
-        values = helper.keys("apply", "customers", allowed)
-    if values is None:
-        text = helper.trusted_file("/etc/arcforge/secrets/platform/apply/customers.env", 0, 0o600)
-        key, = [line.partition("=")[2] for line in text.splitlines() if line.startswith(field + "=")]
-    else:
-        key = values[field]
-    require(key and key.isascii() and key.isprintable() and not any(c.isspace() for c in key),
-            "provider unavailable")
-    return key
-
-
-def execute(core, approval, started):
-    import hashlib
-
-    _, batch, step = approval.journal.split("-")
-    require(approval.account == ROOT.name, "wrong journal")
-    os.umask(0o077)
-    key = provider_key(approval)
-    native = approval.load("trial_native", approval.shelf / "sbin/platform-ordinary-provider")
-
-    def get(path):
-        return request(key, "GET", path)
-
-    def write(method, path, body=None):
-        require(approval.approved is not None and approval.admitted_session(native) == approval.session
-                and time.monotonic() < approval.trial_deadline, "approval or session changed")
-        return request(key, method, path, body)
-
-    def post(path, body):
-        return write("POST", path, body)
-
-    def delete(path):
-        return write("DELETE", path)
-
-    def approve(scope, binding=""):
-        approval.trial_scope = scope
-        approval.trial_digest = hashlib.sha256((scope + "\n" + binding).encode()).hexdigest()
-        approval.authorize("prod-forge-gateway", approval.sha)
-        return approval.approved[1]["job"]
-
-    ledger = core.Ledger(ROOT / "trials.sqlite", check=trial_check)
-    with closing(ledger.db) as db:
-        registry(db)
-        if step == "check":
-            inspect(db, batch, get)
-            return 0
-        if step == "setup":
-            result = setup(db, batch, approval.sha, "abp", get, post, approve)
-        elif step in ("close", "abort"):
-            changed = db.execute("SELECT version FROM trial WHERE batch=?", (batch,)).fetchone() != (approval.sha,)
-            result = cleanup(db, batch, get, delete, approve, abort=step == "abort",
-                             interrupted=changed or approval.retry_of is not None or approval.trial_failed)
-        else:
-            result = run_trial(core, ledger, batch, step, get, delete, approve, approval.sha, started)
-        print("Disposable trial", step, result, flush=True)
-        return 0 if result != "pending" else 1
+def admit(db, state, evidence, version):
+    """Until transfer is implemented, only our isolated allocations have an owner."""
+    target = state.target
+    name, slots, ids = bindings(db, target.box)
+    roles = dict(db.execute("SELECT id,lifecycle FROM resources WHERE batch=? AND created_ns IS NOT NULL",
+                            (target.box,)))
+    require(target.account == RELEASE and target.provider_account == "customers"
+            and target.revision == 1 and set(ids) == set(slots) | {"fw"}
+            and set(roles) == set(ids.values()) and roles[ids["fw"]] == "firewall"
+            and roles.get(str(target.instance)) == "retired"
+            and [k for k, v in roles.items() if v == "active"] == [str(target.replacement)]
+            and state.firewall == ids["fw"] and not state.retained_disks
+            and evidence["description"] == name and evidence["rule"] == RULE
+            and evidence["members"] == {
+                ids[k]: dict(label=name + "-" + k, hostname=name + "-" + k, tags=[name],
+                             region=REGION, plan=PLAN, firewall_group_id=ids["fw"], os_id=OS)
+                for k in slots}, "missing exclusive allocation evidence")
+    require(db.execute("SELECT version FROM trial WHERE batch=?", (target.box,)).fetchone()
+            == (version,) and evidence["version"] == version, "installed version changed")
+    require(not db.execute("SELECT 1 FROM cleanup_intent JOIN resources USING(id) WHERE batch=?",
+                           (target.box,)).fetchone(), "trial cleanup started")

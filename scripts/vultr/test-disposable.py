@@ -12,6 +12,7 @@ from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
 FILES = HERE.parents[1] / "ansible/roles/gateway-runner/files"
+gateway = SimpleNamespace(**runpy.run_path(str(HERE / "gateway.py")))
 trial = SimpleNamespace(**runpy.run_path(str(HERE / "disposable.py")))
 core = SimpleNamespace(**runpy.run_path(str(HERE / "retirement.py")))
 direct = SimpleNamespace(**runpy.run_path(str(FILES / "platform-role-direct")))
@@ -79,7 +80,7 @@ class Disposable(unittest.TestCase):
         self.client = Provider()
         self.receipts = []
         self.change = lambda: None
-        self.account = trial.ROOT.name
+        self.account = gateway.ROOT.name
         self.session = "fixture"
         self.retry_of = None
         self.trial_failed = False
@@ -88,10 +89,13 @@ class Disposable(unittest.TestCase):
         self.sha = SHA
         self.capture = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.capture))
-        self.enterContext(patch.dict(trial.execute.__globals__, ROOT=self.shelf,
+        self.enterContext(patch.dict(gateway.execute.__globals__, ROOT=self.shelf,
                                      provider_key=lambda _: "fixture", request=self.client.request))
         self.invoke("setup")
         self.a, self.b, self.peer = self.client.instances
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(self.shelf / "trials.sqlite")) as db:
+            self.keys = dict(db.execute("SELECT slot,selector FROM resources JOIN eligible ON instance=id"))
 
     def load(self, *_):
         return None
@@ -104,15 +108,15 @@ class Disposable(unittest.TestCase):
         self.assertIsNone(self.approved)
         self.receipts.append(self.trial_digest)
         self.change()
-        self.approved = None, {"job": str(uuid4())}
+        self.approved = None, {"job": str(uuid4()), "preview_sha256": self.trial_digest}
         self.trial_deadline = time.monotonic() + 60
 
     def invoke(self, step):
         self.approved = None
-        self.journal = "trial-" + BATCH + "-" + step
-        self.assertEqual(direct.parse_request(["vultr-trial", SHA, self.journal]),
+        self.journal = "trial-" + BATCH + "-" + getattr(self, "keys", {}).get(step, step)
+        self.assertEqual(direct.parse_request(["vultr-retire", SHA, self.journal]),
                          (SHA, self.journal, None))
-        return trial.execute(core, self, time.monotonic())
+        return gateway.execute(core, trial, self, time.monotonic())
 
     def test_same_install_two_deletes_and_cleanup(self):
         for slot, uid in (("a", self.a), ("b", self.b)):
@@ -122,7 +126,7 @@ class Disposable(unittest.TestCase):
             self.assertEqual(len(self.receipts), before + 1)
             self.assertEqual(self.client.writes[-1], ("DELETE", "instances/" + uid))
             self.assertIn(self.peer, self.client.instances)
-            with self.assertRaises(trial.Hold):
+            with self.assertRaises(core.Refused):
                 self.invoke(slot)
         self.assertEqual(self.invoke("close"), 0)
         self.assertEqual(len(self.receipts), 4)
@@ -141,14 +145,14 @@ class Disposable(unittest.TestCase):
 
     def test_after_approval_changes_block_dispatch(self):
         self.change = lambda: self.client.blocks.append(dict(id=str(uuid4()), attached_to_instance=self.a))
-        with self.assertRaisesRegex(trial.Hold, "attached"):
+        with self.assertRaisesRegex(core.Refused, "attached"):
             self.invoke("a")
         self.assertEqual(len(self.client.writes), 5)
 
     def test_refuse_drift_and_unhealthy_peer(self):
         for uid, field in ((self.a, "plan"), (self.peer, "power_status"),
                            (self.a, "hostname"), (self.b, "firewall_group_id")):
-            with patch.dict(self.client.instances[uid], {field: "other"}), self.assertRaises(trial.Hold):
+            with patch.dict(self.client.instances[uid], {field: "other"}), self.assertRaises(core.Refused):
                 self.invoke("a")
         with patch.dict(self.client.group, rule_count=2), self.assertRaises(trial.Hold):
             self.invoke("b")
@@ -185,17 +189,17 @@ class Disposable(unittest.TestCase):
             if method == "DELETE":
                 raise TimeoutError()
             return real(key, method, path, body)
-        with patch.dict(trial.execute.__globals__, request=uncertain):
-            self.journal = "trial-" + BATCH + "-a"
+        with patch.dict(gateway.execute.__globals__, request=uncertain):
+            self.journal = "trial-" + BATCH + "-" + self.keys["a"]
             self.approved = None
-            self.assertEqual(trial.execute(core, self, time.monotonic() - 32), 1)
+            self.assertEqual(gateway.execute(core, trial, self, time.monotonic() - 32), 1)
         self.assertIn("peer=unconfirmed", self.capture.getvalue())
         del self.client.instances[self.a]
         self.invoke("check")
         self.assertIn("verified timed pending", self.capture.getvalue())
 
     def qualify_cleanup(self, entries):
-        argv = ["vultr-trial", self.sha, "trial-" + BATCH + "-abort"]
+        argv = ["vultr-retire", self.sha, "trial-" + BATCH + "-abort"]
         gate = direct.Approval(None, None, self.shelf, argv)
         gate.journal_owner = lambda: SimpleNamespace(journal_entries=lambda *a, **kw: entries)
         gate.qualify(None, None, None)
@@ -221,15 +225,78 @@ class Disposable(unittest.TestCase):
         self.assertEqual(self.client.writes.count(("DELETE", "instances/" + self.a)), 1)
 
     def test_interrupted_start_cannot_repeat_uncertain_delete(self):
-        self.journal = "trial-" + BATCH + "-a"
+        self.journal = "trial-" + BATCH + "-" + self.keys["a"]
         self.approved = None
-        with patch.dict(trial.execute.__globals__, request=lambda k,m,p,b=None:
+        with patch.dict(gateway.execute.__globals__, request=lambda k,m,p,b=None:
                         self.client.request(k,m,p,b) if m == "GET" else None):
-            self.assertEqual(trial.execute(core, self, time.monotonic() - 32), 1)
+            self.assertEqual(gateway.execute(core, trial, self, time.monotonic() - 32), 1)
         self.qualify_cleanup([dict(event="start", journal=self.journal, operation=direct.TRIAL,
                                    target=direct.TARGET, job="first", source=SHA)])
         with self.assertRaisesRegex(trial.Hold, "unresolved"):
             self.invoke("abort")
+        self.assertEqual(len(self.client.writes), 5)
+
+    def test_unknown_selection_or_changed_owner_never_dispatches(self):
+        import sqlite3
+        with self.assertRaisesRegex(core.Refused, "unknown selection"):
+            self.invoke(uuid4().hex)
+        with contextlib.closing(sqlite3.connect(self.shelf / "trials.sqlite")) as db:
+            db.execute("UPDATE resources SET id=? WHERE slot='a'", (str(uuid4()),))
+            db.commit()
+        with self.assertRaisesRegex(trial.Hold, "exclusive"):
+            self.invoke("a")
+        self.assertEqual(len(self.receipts), 1)
+        self.assertEqual(len(self.client.writes), 5)
+
+    def test_changed_selection_after_approval(self):
+        import sqlite3
+        def revoke():
+            with contextlib.closing(sqlite3.connect(self.shelf / "trials.sqlite")) as db:
+                db.execute("DELETE FROM eligible WHERE selector=?", (self.keys["a"],))
+                db.commit()
+        self.change = revoke
+        with self.assertRaisesRegex(core.Refused, "stale"):
+            self.invoke("a")
+        self.assertEqual(len(self.client.writes), 5)
+
+    def test_expired_session_does_not_delete(self):
+        sessions = iter([self.session, "expired"])
+        self.admitted_session = lambda *_: next(sessions)
+        self.journal = "trial-" + BATCH + "-" + self.keys["a"]
+        self.approved = None
+        with self.assertRaises(core.NotSent):
+            gateway.execute(core, trial, self, time.monotonic())
+        self.assertEqual(len(self.client.writes), 5)
+        del self.admitted_session
+        self.trial_failed = True
+        self.assertEqual(self.invoke("abort"), 0)
+        self.assertFalse(self.client.instances)
+
+    def test_unhealthy_peer_allows_separate_cleanup(self):
+        self.client.instances[self.peer]["power_status"] = "stopped"
+        self.assertEqual(self.invoke("abort"), 0)
+        self.assertFalse(self.client.instances)
+
+    def test_absent_peer_allows_separate_cleanup(self):
+        del self.client.instances[self.peer]
+        self.assertEqual(self.invoke("abort"), 0)
+        self.assertFalse(self.client.instances)
+
+    def test_unsent_close_can_be_cleaned_up(self):
+        self.invoke("a")
+        self.invoke("b")
+        self.admitted_session = lambda *_: "expired"
+        with self.assertRaises(core.NotSent):
+            self.invoke("close")
+        del self.admitted_session
+        self.trial_failed = True
+        self.assertEqual(self.invoke("abort"), 0)
+        self.assertEqual(self.client.writes.count(("DELETE", "instances/" + self.peer)), 1)
+
+    def test_shared_firewall_blocks_delete(self):
+        self.client.instances[str(uuid4())] = dict(self.client.instances[self.peer], id=str(uuid4()))
+        with self.assertRaisesRegex(core.Refused, "shared firewall"):
+            self.invoke("a")
         self.assertEqual(len(self.client.writes), 5)
 
     def test_missing_instance_never_dispatches(self):

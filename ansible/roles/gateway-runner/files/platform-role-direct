@@ -259,9 +259,9 @@ LOCAL_DELIVERIES = {
     LOCAL_HANDOFF: (LOCAL_JOURNAL, LOCAL_PAIRING, LOCAL_ACCOUNT),
     HARBOR_HANDOFF: (HARBOR_JOURNAL, HARBOR_PAIRING, HARBOR_ACCOUNT),
 }
-TRIAL = "vultr-trial"
+TRIAL = "vultr-retire"
 TRIAL_ACCOUNT = "samuel-direct-retirement"
-TRIAL_NAME = re.compile(r"trial-[a-f0-9]{12}-(?:setup|a|b|close|abort|check)")
+TRIAL_NAME = re.compile(r"trial-[a-f0-9]{12}-(?:setup|[a-f0-9]{32}|close|abort|check)")
 MODES = {
     HARBOR_HANDOFF: ("Seal Harbor connector to the keychain YubiKey", HARBOR_HANDOFF),
     TRIAL: ("Approve the displayed Vultr test operation only", TRIAL),
@@ -1009,7 +1009,7 @@ class Approval(JournalOwner):
             self.trial_failed = any(
                 entry.get("event") == "end" and entry.get("operation") == TRIAL
                 and entry.get("result") == "reconcile" and entry.get("target") == TARGET
-                and entry.get("journal") in {batch + suffix for suffix in ("setup", "a", "b", "close")}
+                and entry.get("journal", "").startswith(batch) and TRIAL_NAME.fullmatch(entry["journal"])
                 for entry in entries)
         if used and not retryable:
             raise ValueError("direct journal already used")
@@ -1076,8 +1076,8 @@ class Approval(JournalOwner):
             self.retry_of = pending["journal"]
         elif (pending is not None and self.mode == TRIAL and self.journal.endswith(("-abort", "-close"))
               and pending["operation"] == TRIAL and pending["target"] == TARGET
-              and pending["journal"] in [self.journal.rsplit("-", 1)[0] + "-" + step
-                                         for step in ("setup", "a", "b", "close")]):
+              and pending["journal"].startswith(self.journal.rsplit("-", 1)[0] + "-")
+              and TRIAL_NAME.fullmatch(pending["journal"])):
             # A separate cleanup approval can never replay the interrupted action.
             self.retry_of = pending["journal"]
         elif pending is not None:
@@ -3723,14 +3723,14 @@ def roboforge_recovery(approval, launcher):
     return 0
 
 
-def vultr_trial(approval, started):
+def vultr_retire(approval, started):
     role, sha, shelf = approval.role, approval.sha, approval.shelf
-    role.host_lock("vultr-trial", wait=2)
+    role.host_lock("vultr-retire", wait=2)
     role.host_lock(role.TOOLS_LOCK, shared=True, wait=2)
     role.host_lock(role.ROLE_LOCK, shared=True, wait=2)
     owner = role.installed_source()
     repo = "arcforgelabs/platform"
-    if ((SHELVES.parent / "current").resolve(strict=True) != shelf or owner.selected() != sha
+    if ((SHELVES.parent / "current").resolve(strict=True) != shelf
             or json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo):
         raise ValueError("inactive trial version")
     source = owner.snapshot(sha)
@@ -3747,10 +3747,11 @@ def vultr_trial(approval, started):
     sys.dont_write_bytecode = True
     root = Path(source) / "scripts/vultr"
     core = approval.load("trial_core", root / "retirement.py")
+    gateway = approval.load("retirement_gateway", root / "gateway.py")
     trial = approval.load("trial_owner", root / "disposable.py")
     try:
-        result = trial.execute(core, approval, started)
-    except (trial.Hold, core.Refused) as error:
+        result = gateway.execute(core, trial, approval, started)
+    except (gateway.Hold, trial.Hold, core.Refused) as error:
         print("Trial held:", error, file=sys.stderr)
         result = 1
     except Exception as error:
@@ -3784,7 +3785,7 @@ def main(argv):
         return approval.status()
     approval.prepare()
     if argv[0] == TRIAL:
-        return vultr_trial(approval, started)
+        return vultr_retire(approval, started)
     if argv[0] in PAYG_STORE or argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
         return target2_store(approval, launcher)
     if argv[0] in (STAGE_RESTORE, STAGE_SERVICE):

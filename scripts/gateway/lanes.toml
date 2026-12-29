@@ -1046,11 +1046,11 @@ why = "One fixed c235hc Git repair under the existing private Samuel identity"
 owner = "Samuel"
 control = "Single exact source and plan sitting, verified private subject equals maintained holder; official pinned git/git-man only; durable no-replay intent and journal"
 
-[job."role-direct.vultr-trial"]
+[job."role-direct.vultr-retire"]
 lane = "yubikey"
 why = "Trial setup, one registered disposable server deletion, or peer cleanup with separate exact Staff approval"
 
-[job."role-direct.vultr-trial-check"]
+[job."role-direct.vultr-retire-check"]
 lane = "no-stop"
 owner = "Samuel"
 control = "Hardware session, installed trial inventory readback only, no provider writes"

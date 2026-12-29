@@ -7,9 +7,14 @@ keeps their box, subscription, backups and replacement.
 
 ## Status
 
-The gateway has a [disposable adapter](../../scripts/vultr/disposable.py)
-for provider trials after a reviewed full role install. It cannot select
-existing servers. Customer retirement remains disabled. Never replay the
+The [gateway](../../scripts/vultr/gateway.py) runs the
+[retirement operation](../../scripts/vultr/retirement.py) against private
+inventory after a reviewed full role install. The only admitted inventory
+writer is the [disposable fixture](../../scripts/vultr/disposable.py).
+It records the two retired identities and their active peer together.
+The operator selects a record, never a raw provider ID. The gateway checks
+the original allocation receipts and live ownership again after approval.
+An existing intent allows readback only. Customer retirement remains disabled. Never replay the
 Reef migration or retirement. Its old instance was manually terminated.
 Check storage, routing, monitoring and state separately.
 
@@ -19,7 +24,7 @@ Use the [attended gateway](../gateway-access.md) as Samuel. Check release
 eligibility and the queue first. Keep one installed full main SHA throughout
 both timed runs. Choose a fresh batch of 12 lowercase hexadecimal characters.
 The only command form is
-`sudo -n /usr/local/sbin/platform-role-direct vultr-trial SHA trial-BATCH-STEP`.
+`sudo -n /usr/local/sbin/platform-role-direct vultr-retire SHA trial-BATCH-STEP`.
 Check each write with
 `sudo -n /usr/local/sbin/platform-role-direct status trial-BATCH-STEP`.
 Keep approval links and private inventory out of issues.
@@ -28,12 +33,12 @@ Keep approval links and private inventory out of issues.
 | --- | --- |
 | `setup` | One Staff approval to rent three Sydney vc2-1c-1gb servers at most USD 5/month each. Install and verify one ICMP rule from a documentation address before boot. No volumes, backups, customer data or service routes. |
 | `check` | Read complete provider inventory, report readiness and reconcile late absence locally. Wait for all three running before the first delete. |
-| `a`, then `b` | Submit one command per target. Approve the named permanent root loss once for each. Keep the peer and firewall. Record the visible terminal interval, gateway milliseconds including Staff wait, version, operation reference and status. |
+| Selection from `check` for a, then b | Submit one command per target. Approve the named permanent root loss once for each. Keep the peer and firewall. Record the visible terminal interval, gateway milliseconds including Staff wait, version, operation reference and status. |
 | `close` | After both targets are confirmed absent, approve removal of the remaining peer and the exclusive firewall with its rule. Verify a closed result and the journal. |
-| `abort` | Only for incomplete setup, an interrupted or failed trial or a version change. Separately approve removal of known, unchanged test resources. Unrecognized members or unresolved deletes block removal. Never count cleanup as a timed run. |
+| `abort` | Only for incomplete setup, failed readiness, an interrupted or failed trial or a version change. Separately approve removal of known, unchanged test resources. Unrecognized members or unresolved deletes block removal. Never count cleanup as a timed run. |
 
 The gateway records provider IDs from creation responses in a private
-SQLite registry. No operator-supplied IDs or name-based adoption. An
+SQLite registry. Use the 32-character selection from `check` as STEP. No operator-supplied provider IDs or name-based adoption. An
 interrupted start spends that journal. Inspect status and run `check`
 before recovery. A lost creation reply requires provider reconciliation
 of the reported batch, even after known resources were removed. Never
@@ -106,7 +111,8 @@ adapters. The caller must hold the lifecycle lock through observation, dispatch
 and readback. It must use the registered provider account, fresh complete
 inventory and current access checks. The approval verifier must validate and
 consume a fresh hardware proof for the complete preview and return a nonsecret
-receipt reference. The local operation ledger guards against duplicate writes.
-It does not replace the inventory registry or the gateway audit journal.
-Those production adapters, Console integration, background reconciliation and
+receipt reference. The private SQLite registry keeps the original inventory records, intent
+and timing. A verified intent is a tombstone. The gateway audit journal
+keeps the Staff receipt and preview digest. Customer cutover evidence,
+Console integration, background reconciliation and
 timed provider trials remain required before activation.

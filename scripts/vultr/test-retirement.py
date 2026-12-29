@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 import runpy
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock
 from uuid import uuid4
@@ -126,6 +127,49 @@ class Retirement(unittest.TestCase):
             with self.assertRaises(Refused):
                 self.ledger.reconcile(plan, self.observe)
         self.assertEqual(self.destroy.call_count, 1)
+
+    def test_registered_retirement_with_detached_volume(self):
+        db = self.ledger.db
+        module["inventory"](db)
+        self.current = replace(self.current, replacement_label="live", firewall=str(uuid4()),
+                               ongoing_cost="Keep replacement and disk charges")
+        state = self.current
+        old, peer = str(state.target.instance), str(state.target.replacement)
+        members = {uid: dict(label=label, plan=state.plan, region=state.region,
+                             firewall_group_id=state.firewall) for uid, label in [(old, "old"), (peer, "live")]}
+        module["register"](db, state, dict(members=members, description="group", rule={}))
+        selector, = db.execute("SELECT selector FROM eligible").fetchone()
+        machines = [dict(values, id=uid, status="active", power_status="running",
+                         server_status="ok", features=[]) for uid, values in members.items()]
+        machines.append(dict(id=str(uuid4()), firewall_group_id="unrelated"))
+        blocks = [dict(id=str(state.retained_disks[0]), attached_to_instance="")]
+
+        def read(snapshot, evidence):
+            return module["vultr_snapshot"](snapshot, evidence, lambda path: None,
+                                            lambda _, kind: machines if kind == "instances" else blocks,
+                                            lambda *args, **kwargs: None)
+
+        def delete(path):
+            self.assertEqual(path, "instances/" + old)
+            machines.pop(0)
+
+        approve = Mock(return_value="receipt")
+        def run():
+            return module["retire"](self.ledger, selector, read, delete, approve,
+                                    "operator", "installed", time.monotonic(), lambda: None)
+
+        disk = blocks.pop()
+        with self.assertRaisesRegex(Refused, "missing disk"):
+            run()
+        approve.assert_not_called()
+        blocks.append(disk)
+        self.assertEqual(run(), "verified")
+        self.assertIn(disk["id"], approve.call_args.args[0])
+        self.assertEqual(machines[0]["id"], peer)
+        self.assertEqual(blocks, [disk])
+        with self.assertRaisesRegex(Refused, "existing intent"):
+            run()
+        approve.assert_called_once()
 
     def test_duplicate_approval_reference(self):
         self.approve.side_effect = lambda _: "same-receipt"
