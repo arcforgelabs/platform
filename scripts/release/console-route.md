@@ -272,16 +272,28 @@ Before dispatch the scheduling owner calls console_compute.dispatch under the
 shared budget and order controls. The source is the runner commit. The request
 digest covers the complete immutable release request. Use one durable lock
 across providers, count all outstanding reservations and recheck the current
-allowance at reservation. Only an explicit capacity refusal can switch a
-hosted reservation to local. A missing, stale or insufficient billing estimate
-selects local before requesting hosted minutes. No paid selector job runs.
-The estimate command is informational. It cannot reserve or dispatch.
+allowance at reservation. An explicit capacity refusal or an insufficient
+or unknown GitHub estimate selects Blacksmith before dispatch. No selector job
+or workstation is required. The estimate is informational only. A separate
+reservation must cover the full 35 minutes at the current provider rate under
+the same approved allowance, including outstanding jobs. No allowance means
+hold. Neither a CI setting nor a qualification run authorizes spending.
 
-The owner must reserve either 35 minutes of standard GitHub Linux or a clean
-single-job Linux x64 guest in platform-console-production, restricted to this
-reviewed workflow. Verify guest isolation, image, identity, registration,
-destruction and denial after use independently. Never use a CI group, shared
-workspace, cache or the old gateway. No suitable slot means hold. Pin the
+Run Runner canary compute on reviewed main with compute set to blacksmith.
+Check the exact first attempt from the trusted owner with
+`python3 -I -B scripts/release/console_blacksmith.py RUN_ID MAIN_SHA`.
+This reads GitHub and Blacksmith independently. It verifies the synthetic
+tests, pinned scale set, installation, machine record and price. It does not
+enable execution. CONSOLE_BLACKSMITH_QUALIFIED must match the reviewed runner
+commit. The owner must independently verify that record before scheduling.
+
+At assignment, before private access and again before approval spend and apply,
+the owner must authenticate the protected job, verify isolation, and compare
+the live machine digest with the original assignment. Missing live proof holds
+the order. A completed job record cannot substitute for live evidence. Keep
+all provider inspection credentials outside the runner. Require independent
+teardown and denial checks. No shared workspace, persistent cache or gateway.
+The previous isolated local route is never selected automatically. Pin the
 ticket and provider before sending exactly once. Keep the workflow disabled
 until reviewed enrollment. The CONSOLE_EXECUTOR_ENABLED, CONSOLE_EXECUTOR_TICKET
 and CONSOLE_EXECUTOR_PROVIDER variables are scheduling filters only.

@@ -1036,3 +1036,8 @@ server payload. They confer no approval, network access or account rights.
 * worker_registration uses authenticated unused Google job records, separately
   reviewed image digests and fixed public host data. Check the signed list
   against fresh records before spending the one Windows registration.
+
+The Blacksmith qualification job also runs synthetic Console executor tests.
+The separate Console owner checks the exact completed main run against
+Blacksmith records with [the Console procedure](../release/console-route.md#compute-for-one-console-order).
+This does not widen any canary operation or grant production access.

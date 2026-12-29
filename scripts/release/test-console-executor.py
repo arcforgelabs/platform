@@ -152,6 +152,29 @@ class Executor(unittest.TestCase):
         self.approval.client.consume.assert_not_called()
         self.assertEqual(self.events[-3:], ["apply", "retire", "observe"])
 
+    def test_blacksmith_fresh_identity(self):
+        session, endpoint, execute = self.remote("blacksmith")
+        session.verify_blacksmith.return_value = True
+        self.assertEqual(execute(), "verified")
+        self.assertGreaterEqual(session.verify_blacksmith.call_count, 4)
+        endpoint.consume_and_commit.assert_called_once()
+
+    def test_blacksmith_identity_lost(self):
+        session, endpoint, execute = self.remote("blacksmith")
+        session.verify_blacksmith.side_effect = [True, True, True, False]
+        with self.assertRaises(route.Refused):
+            execute()
+        endpoint.consume_and_commit.assert_not_called()
+        self.assertNotIn("apply", self.events)
+
+    def test_blacksmith_ci_alone_insufficient(self):
+        session, endpoint, execute = self.remote("blacksmith")
+        session.verify_blacksmith.return_value = False
+        with self.assertRaises(ValueError):
+            execute()
+        session.claim_once.assert_not_called()
+        self.owner.session.assert_not_called()
+
     def test_local_one_commit(self):
         session, endpoint, execute = self.remote(True)
         self.assertEqual(execute(), "verified")
