@@ -449,6 +449,10 @@ run "public_checkout_with_every_value" {
     condition     = alltrue([for b in cloudflare_workers_script.console["console"].bindings : !startswith(b.name, "SANDBOX_")])
     error_message = "No sandbox bindings by default."
   }
+  assert {
+    condition     = alltrue([for b in cloudflare_workers_script.console["console"].bindings : !startswith(b.name, "PAYG_TEST_")])
+    error_message = "No prepaid bindings by default."
+  }
 
   assert {
     condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "GST_TAX_RATES"])) == { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
@@ -1390,4 +1394,97 @@ run "box_removals_need_customer_signin" {
     console_signin     = false
   }
   expect_failures = [var.box_removals]
+}
+
+run "target_two_prepaid" {
+  command = plan
+  variables {
+    order_runner_api    = true
+    console_bundle_dir  = "tests/fixtures/bundle"
+    order_db            = true
+    order_db_bound      = true
+    checkout_open       = true
+    checkout_price_ids  = { personal = "price_live" }
+    payg_test_stripe    = "rk_test_${format("%024d", 1)}"
+    payg_test_signature = "whsec_${format("%024d", 2)}"
+    payg_test_meter     = format("%032d", 3)
+    payg_test = {
+      account       = "cmanat"
+      uid           = "33333333-3333-4333-8333-333333333333"
+      order         = "11111111-1111-4111-8111-111111111111"
+      candidate     = format("%040d", 4)
+      database      = "66666666-6666-4666-8666-666666666666"
+      usageProduct  = "77777777-7777-4777-8777-777777777777"
+      price         = "price_trial"
+      stripeAccount = "acct_trial"
+      start         = 1800000000000
+      expires       = 1800003600000
+      hourlyE8      = 10000000
+      holdE8        = 20000000
+    }
+  }
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b.name if startswith(b.name, "PAYG_TEST_")]) == 5 && jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "PAYG_TEST_SETTINGS"])).holdE8 == 20000000
+    error_message = "The Worker needs exactly five dedicated trial bindings and integer credit values."
+  }
+}
+
+run "target_two_without_runner" {
+  command = plan
+  variables {
+    console_bundle_dir  = "tests/fixtures/bundle"
+    order_db            = true
+    order_db_bound      = true
+    checkout_open       = true
+    checkout_price_ids  = { personal = "price_live" }
+    payg_test_stripe    = "rk_test_${format("%024d", 1)}"
+    payg_test_signature = "whsec_${format("%024d", 2)}"
+    payg_test_meter     = format("%032d", 3)
+    payg_test = {
+      account       = "cmanat"
+      uid           = "33333333-3333-4333-8333-333333333333"
+      order         = "11111111-1111-4111-8111-111111111111"
+      candidate     = format("%040d", 4)
+      database      = "66666666-6666-4666-8666-666666666666"
+      usageProduct  = "77777777-7777-4777-8777-777777777777"
+      price         = "price_trial"
+      stripeAccount = "acct_trial"
+      start         = 1800000000000
+      expires       = 1800003600000
+      hourlyE8      = 10000000
+      holdE8        = 20000000
+    }
+  }
+  expect_failures = [cloudflare_workers_script.console["console"]]
+}
+
+run "target_two_reused_signing_secret" {
+  command = plan
+  variables {
+    order_runner_api      = true
+    stripe_webhook_secret = "whsec_${format("%024d", 2)}"
+    console_bundle_dir    = "tests/fixtures/bundle"
+    order_db              = true
+    order_db_bound        = true
+    checkout_open         = true
+    checkout_price_ids    = { personal = "price_live" }
+    payg_test_stripe      = "rk_test_${format("%024d", 1)}"
+    payg_test_signature   = "whsec_${format("%024d", 2)}"
+    payg_test_meter       = format("%032d", 3)
+    payg_test = {
+      account       = "cmanat"
+      uid           = "33333333-3333-4333-8333-333333333333"
+      order         = "11111111-1111-4111-8111-111111111111"
+      candidate     = format("%040d", 4)
+      database      = "66666666-6666-4666-8666-666666666666"
+      usageProduct  = "77777777-7777-4777-8777-777777777777"
+      price         = "price_trial"
+      stripeAccount = "acct_trial"
+      start         = 1800000000000
+      expires       = 1800003600000
+      hourlyE8      = 10000000
+      holdE8        = 20000000
+    }
+  }
+  expect_failures = [cloudflare_workers_script.console["console"]]
 }
