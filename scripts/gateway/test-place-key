@@ -120,7 +120,9 @@ class PlaceKeyTests(unittest.TestCase):
               patch.dict(os.environ, SUDO_USER="samuel")):
             for slot, dest in pk.SANDBOX_SLOTS.items():
                 args = [slot, "--private-terminal"]
-                secret = ("whsec_" if slot == "sandbox-webhook" else "rk_test_") + "a" * 32
+                secret = ("whsec_" if slot.endswith("-webhook") else "rk_test_") + "a" * 32
+                if slot == "payg-meter":
+                    secret = "m" * 42
                 for bad in (list(dest), [*dest, "--replace"], args + ["--replace"], args):
                     with self.assertRaises(SystemExit):
                         pk.main(bad, stdin=secret, secrets=self.dir)
@@ -134,8 +136,15 @@ class PlaceKeyTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     pk.main(args, secrets=self.dir)
                 self.assertNotIn(secret, out.getvalue())
-            self.assertEqual(approval.call_count, 12)
-            self.assertEqual(prompt.call_count, 8)
+            self.assertEqual(approval.call_count, 3 * len(pk.SANDBOX_SLOTS))
+            self.assertEqual(prompt.call_count, 2 * len(pk.SANDBOX_SLOTS))
+            for slot in ("payg-checkout", "payg-webhook", "payg-meter"):
+                args = ["--remove", *pk.SANDBOX_SLOTS[slot]]
+                with patch.dict(os.environ, SUDO_USER="other"), self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                pk.main(args, secrets=self.dir)
+            with open(env_path) as stream:
+                self.assertNotIn("TF_VAR_payg_test_", stream.read())
         with open(env_path) as stream:
             self.assertIn("TF_VAR_stripe_secret_key=preserved", stream.read())
 

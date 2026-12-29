@@ -196,9 +196,20 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ], local.account_bindings, local.runner_bindings, local.preview_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.resize_bindings, local.support_desk_bindings, local.chatwoot_bridge_bindings, local.chatwoot_bridge_destination_bindings, local.support_runtime_bindings, local.box_status_bindings, local.pg_bindings, local.backup_bindings, local.signin_bindings, local.self_hosted_bindings)
+  ], local.account_bindings, local.runner_bindings, local.preview_bindings, local.order_db_bindings, local.checkout_bindings, local.payg_test_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.resize_bindings, local.support_desk_bindings, local.chatwoot_bridge_bindings, local.chatwoot_bridge_destination_bindings, local.support_runtime_bindings, local.box_status_bindings, local.pg_bindings, local.backup_bindings, local.signin_bindings, local.self_hosted_bindings)
 
   lifecycle {
+    precondition {
+      condition = var.payg_test == null ? true : try(
+        var.checkout_open && var.order_db_bound && var.order_runner_api && !var.credits && var.sandbox_order == null &&
+        var.payg_test.database != cloudflare_d1_database.orders[0].id &&
+        var.sandbox_checkout_key == "" && var.sandbox_webhook_secret == "" &&
+        can(regex("^rk_test_[A-Za-z0-9]{20,200}$", var.payg_test_stripe)) && var.payg_test_stripe != var.stripe_secret_key &&
+        can(regex("^whsec_[A-Za-z0-9]{20,200}$", var.payg_test_signature)) && var.payg_test_signature != var.stripe_webhook_secret &&
+        can(regex("^[!-~]{16,512}$", var.payg_test_meter)) && !can(regex("^(sk|rk|pk|whsec)[_-]", var.payg_test_meter)) &&
+      var.payg_test_meter != var.metronome_api_key, false)
+      error_message = "The prepaid trial requires isolated test bindings, authenticated runner and no other sandbox offer."
+    }
     precondition {
       condition = var.support_runtime == null ? true : try(one([
         for box in jsondecode(cloudflare_workers_kv.claws.value) : box.account

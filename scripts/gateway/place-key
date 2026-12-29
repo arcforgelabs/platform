@@ -9,6 +9,7 @@
     <pem>   | sudo place-key github-app.pem [--replace]
     <json>  | sudo place-key github-app.json [--replace]
               sudo place-key billing/payg-test-stripe|billing/payg-test-meter --private-terminal
+              sudo place-key payg-checkout|payg-webhook|payg-meter --private-terminal
               sudo place-key sandbox-checkout|sandbox-webhook|sandbox-read|sandbox-cancel --private-terminal
     <value> | sudo place-key order-runner/stripe-restricted-key [--replace]
     <value> | sudo place-key clawrouter/admin-token [--replace]
@@ -129,6 +130,7 @@ NAMES = (
     # (live, or a sandbox key) and the webhook secret only in
     # apply/console.env; the price list in both console files.
     "TF_VAR_sandbox_checkout_key", "TF_VAR_sandbox_webhook_secret",
+    "TF_VAR_payg_test_stripe", "TF_VAR_payg_test_signature", "TF_VAR_payg_test_meter",
     "TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret",
     "TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates",
     "TF_VAR_portal_configuration",
@@ -210,6 +212,9 @@ RETIRE_ENV_FILES = ("plan/retire.env", "apply/retire.env")
 # Restricted keys only: rk_live_ (live, Samuel 13 Nov 2026) or rk_test_.
 VALUE_RES["TF_VAR_sandbox_checkout_key"] = re.compile(r"^rk_test_[A-Za-z0-9]{20,200}$")
 VALUE_RES["TF_VAR_sandbox_webhook_secret"] = re.compile(r"^whsec_[A-Za-z0-9]{20,200}$")
+VALUE_RES["TF_VAR_payg_test_stripe"] = VALUE_RES["TF_VAR_sandbox_checkout_key"]
+VALUE_RES["TF_VAR_payg_test_signature"] = VALUE_RES["TF_VAR_sandbox_webhook_secret"]
+VALUE_RES["TF_VAR_payg_test_meter"] = re.compile(r"^(?!(?:[srp]k|whsec)[_-])[A-Za-z0-9._-]{16,512}$")
 VALUE_RES["TF_VAR_stripe_secret_key"] = re.compile(r"^rk_(live|test)_[A-Za-z0-9]{20,200}$")
 VALUE_RES["TF_VAR_stripe_webhook_secret"] = re.compile(r"^whsec_[A-Za-z0-9]{20,200}$")
 # One JSON object, catalogue product name -> Stripe price ID.
@@ -230,7 +235,7 @@ _UUID = r'"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"'
 VALUE_RES["TF_VAR_metronome_config"] = re.compile(
     r'^\{"rate_card_id":' + _UUID + r',"credit_product_id":' + _UUID + r',"credit_type_id":' + _UUID
     + r'(,"ai_product_id":' + _UUID + r',"allowance_product_id":' + _UUID + r')?\}$')
-CONSOLE_STRIPE_NAMES = ("TF_VAR_sandbox_checkout_key", "TF_VAR_sandbox_webhook_secret", "TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret", "TF_VAR_metronome_api_key")
+CONSOLE_STRIPE_NAMES = ("TF_VAR_payg_test_stripe", "TF_VAR_payg_test_signature", "TF_VAR_payg_test_meter", "TF_VAR_sandbox_checkout_key", "TF_VAR_sandbox_webhook_secret", "TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret", "TF_VAR_metronome_api_key")
 # https:// and one arcforge.au host name, with no path (tofu/keycloak-host output admin_api_origin).
 VALUE_RES["TF_VAR_keycloak_admin_origin"] = re.compile(r"^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.arcforge\.au$")
 # An Access service token, in the forms of RUNNER_TOKEN_RES below (the same kind of token).
@@ -978,6 +983,9 @@ INFRA_KEY_FILES = frozenset(("github-app.pem", "github-app.json", "boat-console/
 INFRA_ENV_NAMES = frozenset(("TF_VAR_local_gateways", SSH_SUPPORT_MEMBERS, "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_PERMISSIONS", "VULTR_API_KEY", "TF_VAR_vultr_api_key", "TF_VAR_linode_token", "TAILSCALE_OAUTH_CLIENT_SECRET", "TF_VAR_tailscale_oauth_client", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN", "TF_VAR_ci_runner_app_key", "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN", "GRAFANA_AUTH", "TF_VAR_google_access_token", "TF_VAR_operator_ssh_public_key", "TF_VAR_worker_secrets", "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_secret", "TF_VAR_google_client_secret", "TF_VAR_microsoft_client_secret", "TF_VAR_github_client_secret"))
 
 SANDBOX_SLOTS = {
+    "payg-checkout": ("apply/console.env", "TF_VAR_payg_test_stripe"),
+    "payg-webhook": ("apply/console.env", "TF_VAR_payg_test_signature"),
+    "payg-meter": ("apply/console.env", "TF_VAR_payg_test_meter"),
     "sandbox-checkout": ("apply/console.env", "TF_VAR_sandbox_checkout_key"),
     "sandbox-webhook": ("apply/console.env", "TF_VAR_sandbox_webhook_secret"),
     "sandbox-read": ("order-runner/stripe-sandbox-read",),
@@ -1005,7 +1013,8 @@ def private_sandbox_input(secrets, slot):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
-            value = getpass.getpass(f"Staff approved. Stripe {slot} (hidden): ")
+            provider = "Metronome sandbox" if slot == "payg-meter" else "Stripe sandbox"
+            value = getpass.getpass(f"Staff approved. {provider} {slot} (hidden): ")
     except (getpass.GetPassWarning, EOFError, OSError, KeyboardInterrupt):
         die("private input unavailable or cancelled")
     if not value or len(value) > MAX_INPUT or not value.isascii() or not value.isprintable():
@@ -1052,6 +1061,17 @@ def private_billing_input(secrets, target):
 def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> None:
     if len(argv) == 2 and argv[0] in SANDBOX_SLOTS and argv[1] == "--private-terminal" and stdin is None:
         return private_sandbox_input(secrets, argv[0])
+    if (len(argv) == 3 and argv[:2] == ["--remove", "apply/console.env"]
+            and argv[2] in {dest[-1] for slot, dest in SANDBOX_SLOTS.items() if slot.startswith("payg-")}):
+        if os.environ.get("SUDO_USER") != "samuel" or not sys.stdin.isatty() or not sys.stderr.isatty() or stdin is not None:
+            die("PAYG removal requires the attended operator terminal")
+        require_local_owner_slot()
+        check_folder(secrets)
+        if switched(argv[1]):
+            die("console env is not the active destination")
+        remove_env(secrets, argv[1], argv[2])
+        print("place-key: PAYG test field removed")
+        return
     if any(dest[-1] in argv for dest in SANDBOX_SLOTS.values()):
         die("use the private terminal for a sandbox slot")
     if "--private-terminal" in argv:
