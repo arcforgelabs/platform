@@ -1,5 +1,7 @@
 # Runbook: Linode (Akamai Cloud) sign-in through Keycloak with a YubiKey
 
+> For Linode SSO, consult the [Cloudflare Access change record and recovery steps](linode-sso-access.md) before using the historical Keycloak instructions below.
+
 Status: PLAN, not run. Every Linode API call below needs Samuel's go first.
 Tracking issue: #21. Where to pick up: [`handovers/linode-sso-keycloak.md`](../handovers/linode-sso-keycloak.md).
 Goal: no person reaches Cloud Manager (and so Weblish, root password reset, rescue mode) without a YubiKey touch.
