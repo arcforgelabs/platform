@@ -4201,6 +4201,9 @@ class SandboxWallet(unittest.TestCase):
                 db.execute("INSERT INTO target2_store VALUES(1,?,?,'ready',?)", (ORDER_A, BUYER, REMOVAL))
                 db.execute("UPDATE trial SET pin=?", (text,))
         path.chmod(0o600)
+        readonly, _ = r.trial_database(folder, trusted_uid=os.getuid(), readonly=True)
+        with contextlib.closing(readonly):
+            self.assertRaises(sqlite3.OperationalError, readonly.execute, "UPDATE trial SET watched=0")
         db, opened = r.trial_database(folder, trusted_uid=os.getuid())
         db.close()
         self.assertEqual(opened, pin)

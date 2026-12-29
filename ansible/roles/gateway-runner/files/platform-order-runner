@@ -3966,7 +3966,7 @@ def prepare_trial_watch(config, *, folder=TRIAL_DIR, trusted_uid=0, candidate=OR
         return True
 
 
-def trial_database(folder=TRIAL_DIR, *, trusted_uid=0):
+def trial_database(folder=TRIAL_DIR, *, trusted_uid=0, readonly=False):
     """Existing private journal only. A lost database never starts another trial."""
     import sqlite3
     from pathlib import Path
@@ -3980,7 +3980,10 @@ def trial_database(folder=TRIAL_DIR, *, trusted_uid=0):
     with open(directory / "watch.json", encoding="ascii") as stream:
         pin = json.loads(stream.read(4097))
         trial_require(stream.tell() <= 4096 and isinstance(pin, dict))
-    db = sqlite3.connect((directory / "trial.sqlite").as_uri() + "?mode=rw", uri=True, timeout=3)
+    access = "?mode=ro" if readonly else "?mode=rw"
+    db = sqlite3.connect((directory / "trial.sqlite").as_uri() + access, uri=True, timeout=3)
+    if readonly:
+        db.execute("PRAGMA query_only=ON")
     try:
         db.execute("PRAGMA synchronous=FULL")
         identity, = db.execute("SELECT order_id,buyer,phase,store_id FROM target2_store WHERE slot=1")
