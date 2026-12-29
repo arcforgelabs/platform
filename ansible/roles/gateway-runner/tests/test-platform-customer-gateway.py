@@ -2726,6 +2726,25 @@ class ReefBuild(unittest.TestCase):
         with self.assertRaises(ValueError):
             pcg.reef_build_options("archive-capture", hosts)
 
+    def test_reef_home_matches_managed_sandbox(self):
+        ns = {"__name__": "test"}
+        exec(pcg.REEF_HOME_PROBE, ns)
+        settings = load("reef_home_settings", os.path.join(FILES, "../../openclaw-gateway/filter_plugins/box_settings.py"))
+        cfg = settings.box_isolation({"agents": {"entries": {"reef": {}}},
+                                      "gateway": {"roles": {"definitions": {"operator": {}}}}})
+        ns["home_profile"](cfg)
+        reef = cfg["agents"]["entries"]["reef"]
+        for obj, change in ((cfg["agents"], {"list": [{"id": "reef"}]}),
+                            (cfg["agents"], {"entries": {}}),
+                            (reef, {"agentDir": "/different"}),
+                            (cfg, {"session": {"mainKey": "different"}}),
+                            (reef["sandbox"], {"workspaceAccess": "rw"}),
+                            (reef["sandbox"]["docker"], {"binds": ["/tmp:/tmp"]}),
+                            (reef["tools"]["elevated"], {"enabled": True}),
+                            (cfg["gateway"]["roles"]["definitions"]["operator"], {"sandbox": "inherit"})):
+            with mock.patch.dict(obj, change), self.assertRaises(SystemExit):
+                ns["home_profile"](cfg)
+
     def test_reef_home_only_promoted_output_and_fixed_result(self):
         ns = {"__name__": "test"}
         exec(pcg.REEF_HOME_PROBE, ns)

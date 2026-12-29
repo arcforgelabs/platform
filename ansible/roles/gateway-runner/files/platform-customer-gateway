@@ -2785,6 +2785,37 @@ try {
 
 REEF_HOME_PROBE = REEF_RUNTIME_CHECKS + "HOME_JS = " + repr(REEF_HOME_JS) + r"""
 
+def home_profile(config):
+    # Mirror box_isolation on the effective Reef entry as well as the defaults.
+    agents = config["agents"]
+    entries = agents.get("entries")
+    check(not agents.get("list") and isinstance(entries, dict) and "reef" in entries, "profile")
+    reef = entries["reef"]
+    check(config.get("session", {}).get("mainKey", "main") == "main"
+          and reef.get("agentDir", "/home/openclaw/.openclaw/agents/reef/agent")
+          in ("/home/openclaw/.openclaw/agents/reef/agent", "~/.openclaw/agents/reef/agent"), "profile")
+    roles = config["gateway"]["roles"]["definitions"]
+    check(roles and all(r.get("sandbox") == "required" for r in roles.values()), "profile")
+    for scope in (config, reef):
+        tools = scope["tools"]
+        check(tools["exec"].get("host") == "sandbox" and tools["elevated"].get("enabled") is False
+              and "local_browser" in tools["deny"], "profile")
+    for scope in (agents["defaults"], reef):
+        box = scope["sandbox"]
+        docker = box["docker"]
+        browser = box["browser"]
+        check(box.get("mode") == "all" and box.get("backend") == "docker" and box.get("scope") == "session"
+              and box.get("sessionToolsVisibility") == "spawned" and box.get("workspaceAccess") == "none"
+              and docker.get("user") == "1000:1000" and docker.get("binds") == []
+              and docker.get("readOnlyRoot") is True and docker.get("capDrop") == ["ALL"]
+              and docker.get("network") in (None, "none", "arc-sandbox-web")
+              and browser.get("allowHostControl") is False and browser.get("binds") == []
+              and browser.get("network") in (None, "openclaw-sandbox-browser"), "profile")
+    defaults = agents["defaults"]["sandbox"]["docker"]
+    for key in ("image", "network"):
+        check(reef["sandbox"]["docker"].get(key, defaults.get(key)) == defaults.get(key), "profile")
+
+
 def main(expected):
     import shutil
     home, env, proc, fields, _, pid, original = ready(expected)
@@ -2794,9 +2825,7 @@ def main(expected):
     check(db.resolve(strict=True) == db and db.is_file() and db.stat().st_uid == os.getuid(), "store")
     config = json.loads((state/"openclaw.json").read_bytes())
     check(not config.get("session", {}).get("store") and config.get("session", {}).get("scope") != "global", "profile")
-    agents = [x for x in config["agents"].get("list", []) if x.get("id") == "reef"]
-    check(len(agents) == 1 and not agents[0].get("sandbox") and
-          config["agents"]["defaults"]["sandbox"].get("workspaceAccess", "none") == "none", "profile")
+    home_profile(config)
     overrides = {k: v for line in (proc/"environ").read_bytes().split(b"\0")
                  for k, _, v in [line.partition(b"=")]
                  if k in (b"OPENCLAW_STATE_DIR", b"OPENCLAW_CONFIG_PATH", b"OPENCLAW_HOME", b"OPENCLAW_PROFILE")}
@@ -3204,10 +3233,11 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
     standby = (mode == "reef-start" and client == "cw42km" and not (maintenance or team or point or data)
                and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
-    home_repair = mode == "reef-home"
-    engine = (mode in ("reef-engine", "reef-home") and client == "cw42km" and not (maintenance or team or point or data)
+    engine = (mode == "reef-engine" and client == "cw42km" and not (maintenance or team or point or data)
               and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
-    if prepare or inspect_reef or preserve or compare or standby or engine:
+    home_repair = (mode == "reef-home" and client == "cw42km" and not (maintenance or team or point or data)
+                   and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
+    if prepare or inspect_reef or preserve or compare or standby or engine or home_repair:
         modes = (*modes, mode)
     archive_job = mode in ARCHIVE_MODES
     final = archive_job and point.partition(":")[0] == "archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac"
@@ -3288,7 +3318,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         target_work = os.path.join(WORK, client)
         os.makedirs(target_work, mode=0o700, exist_ok=True)
         archive_hold = os.path.join(target_work, "archive-hold")
-        if (replacement or engine) and not os.path.lexists(archive_hold):
+        if (replacement or engine or home_repair) and not os.path.lexists(archive_hold):
             raise ValueError("missing Reef transfer hold")
         if os.path.lexists(archive_hold):
             if diagnostics is not None:
@@ -3297,14 +3327,14 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError("the archive hold is unsafe")
             with open(archive_hold) as stream:
                 held_namespace = stream.read(64).strip()
-            if engine:
+            if engine or home_repair:
                 if held_namespace != "archive-33b05f20-8e73-4d46-a0b6-20178775c1dd":
                     raise ValueError("wrong Reef hold")
             elif (not re.fullmatch(ARCHIVE_NAMESPACE, held_namespace)
                     or mode not in READ_MODES and
                     (not archive_job or held_namespace != point.partition(":")[0])):
                 raise ValueError("the box is held for its confirmed archive operation")
-        if mode in READ_MODES or diagnostics is not None or inspect_reef or preserve or compare or engine:
+        if mode in READ_MODES or diagnostics is not None or inspect_reef or preserve or compare or engine or home_repair:
             # Read-only runs share the box lock, so each gets its own checkout, removed at the end.
             dest = tempfile.mkdtemp(prefix=f"{sha}.read-", dir=target_work)
             made.append((dest, False))
@@ -3547,7 +3577,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
                 monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
-            if prepare or transferring or inspect_reef or preserve or compare or standby or engine:
+            if prepare or transferring or inspect_reef or preserve or compare or standby or engine or home_repair:
                 if (repo != "arcforgelabs/platform" or approved.selected() != sha or args[2] != sha
                         or account != client or login != "arcforge" or job is None):
                     raise ValueError("unverified Reef source")
@@ -3559,7 +3589,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 launcher = f"{TOOLS}/sbin/platform-role-direct"
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
-                if engine:
+                if engine or home_repair:
                     operation, record = ("reef-home", "reef-2779-home") if home_repair else ("reef-engine", "reef-2779-runtime")
                 if inspect_reef:
                     operation, record = "reef-inspect", "reef-2779-state"
@@ -3589,7 +3619,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     ledger = direct.REEF_START_ACCOUNT
                 if compare:
                     ledger = direct.REEF_COMPARE_ACCOUNT
-                if engine:
+                if engine or home_repair:
                     ledger = direct.REEF_HOME_ACCOUNT if home_repair else direct.REEF_ENGINE_ACCOUNT
                 owner = direct.JournalOwner(rs, direct.trusted_file, ledger)
                 entries = owner.journal_owner().journal_entries(owner.account, strict=True)
@@ -3597,7 +3627,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 if (active["event"] != "start" or active["operation"] != operation or active["source"] != sha
                         or active["journal"] != record or active["target"] != direct.TARGET):
                     raise ValueError("missing Reef approval receipt")
-                if engine:
+                if engine or home_repair:
                     if entries:
                         raise ValueError("Reef engine already attempted")
                     if home_repair:
