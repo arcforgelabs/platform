@@ -233,7 +233,10 @@ function oauthPendingDir() {
     : path.join(os.homedir(), ".config", "arc-forge-tools", "xero", "oauth-pending");
 }
 
-function oauthCallbackHtml(nonce) {
+function oauthCallbackHtml(nonce, basePath) {
+  const parts = String(basePath ?? "").trim().split("/").filter(Boolean);
+  // Keep existing URL escapes while encoding attribute delimiters and raw spaces.
+  const prefix = parts.map(part => "/" + encodeURIComponent(part).replace(/%25(?=[0-9a-f]{2})/gi, "%")).join("");
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Xero · OpenClaw</title>
@@ -242,14 +245,14 @@ function oauthCallbackHtml(nonce) {
   main{max-width:30rem;padding:2rem}h1{font-size:1.35rem}a{color:inherit;font-weight:600}
 </style>
 <main><h1>Return to OpenClaw</h1><p>Check your Xero connection in the original tab or open the connection page below.</p>
-<a href="/plugin?plugin=arcforgelabs-xero&amp;id=connect">Open Xero in OpenClaw →</a></main>
+<a href="${prefix}/plugin?plugin=arcforgelabs-xero&amp;id=connect">Open Xero in OpenClaw →</a></main>
 <script nonce="${nonce}">
   history.replaceState(null, "", location.pathname);
   window.close();
 </script></html>`;
 }
 
-async function handleOAuthCallback(req, res) {
+async function handleOAuthCallback(req, res, basePath) {
   if (req.method !== "GET") {
     res.statusCode = 405;
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -287,7 +290,7 @@ async function handleOAuthCallback(req, res) {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader("Content-Security-Policy", `default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'`);
-  res.end(oauthCallbackHtml(nonce));
+  res.end(oauthCallbackHtml(nonce, basePath));
   return true;
 }
 
@@ -486,7 +489,7 @@ export default {
       path: "/xero/oauth/callback",
       auth: "plugin",
       match: "exact",
-      handler: handleOAuthCallback,
+      handler: (req, res) => handleOAuthCallback(req, res, api.config?.gateway?.controlUi?.basePath),
     });
   },
 };

@@ -465,6 +465,9 @@ test("callback closes the login tab without reflecting OAuth parameters", async 
   assert.match(html, /href="\/plugin\?plugin=arcforgelabs-xero&amp;id=connect"/);
   const nonce = html.match(/<script nonce="([^"]+)"/)[1];
   assert.ok(headers["Content-Security-Policy"].includes("script-src 'nonce-" + nonce + "'"));
+  api.config = { gateway: { controlUi: { basePath: "/team%20ops/openclaw/" } } };
+  await api.httpRoutes[0].handler({ method: "GET", url: "/xero/oauth/callback?state=example123&error=denied" }, res);
+  assert.ok(html.includes('href="/team%20ops/openclaw/plugin?plugin=arcforgelabs-xero&amp;id=connect"'));
 });
 
 test("administrator setup starts one fixed worker and resumes a pending sign-in after reload", async () => {
