@@ -849,10 +849,17 @@ async function webhook(
   if (!orderId || !subscriptionId) reject(400, 'Missing order reference')
   const order = await db
     .prepare(
-      'SELECT id, sku, request_livemode FROM checkout_orders WHERE id = ?'
+      'SELECT id, sku, origin, request_livemode FROM checkout_orders WHERE id = ?'
     )
     .bind(orderId!)
-    .first<{ id: string; sku: string; request_livemode?: number }>()
+    .first<{
+      id: string
+      sku: string
+      origin: string
+      request_livemode?: number
+    }>()
+  if (order?.origin === 'prepaid-sandbox')
+    reject(400, 'Invalid subscription order')
   if (
     order?.request_livemode != null &&
     order.request_livemode !== Number(live)

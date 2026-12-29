@@ -16,6 +16,7 @@
 // ConflictError and KeycloakError. With no directory every route is 404.
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
+import type { prepaidOrder } from '../billing/prepaid-order'
 import {
   Rejection,
   accountOrderStatus,
@@ -55,6 +56,7 @@ export function accountName(raw: unknown): string | null {
 // checkout.ts, behind one seam so the route tests need no Stripe or D1.
 // Each throws a Rejection (status and message) that the route passes on.
 export interface OrdersPort {
+  prepaid?: ReturnType<typeof prepaidOrder>
   products(accountId: string | null): Promise<Offer[]>
   create(input: {
     accountId: string | null
@@ -341,6 +343,10 @@ async function orderRoute(
     return json({ error: 'method not allowed' }, 405)
   // Buying is the Owner's alone (the role table, authz.ts).
   await authorize(dir, ctx.identity, accountId, 'boxes.buy')
+  const actor = { account: accountId, uid: ctx.identity.uid }
+  const prepaid = orders.prepaid?.belongs(actor) ? orders.prepaid : undefined
+  if (request.method === 'GET' && prepaid)
+    return json({ products: [], prepaid: await prepaid.status(actor) })
   if (request.method === 'GET')
     return json({ products: await orders.products(accountId) })
   const input = await body(request)
@@ -356,6 +362,13 @@ async function orderRoute(
     return json({ error: 'Select an available product' }, 400)
   const agentName = agent(input)
   if (!agentName) return json({ error: AGENT_ERROR }, 400)
+  if (prepaid || input.sku === 'prepaid-sandbox') {
+    if (!prepaid || input.sku !== 'prepaid-sandbox')
+      return json({ error: 'Offer unavailable' }, 409)
+    const started = await prepaid.start(actor, input.request_id, agentName)
+    await audit(ctx, accountId, 'order.create', started.order_id)
+    return json(started, 201)
+  }
   const made = await orders.create({
     accountId,
     uid: ctx.identity.uid,

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import Stripe from 'stripe'
 import { expect, it, vi } from 'vitest'
 import { consoleData } from '../data'
-import { beginPayg, receivePayg } from './payg-sandbox'
+import { beginPayg } from './payg-sandbox'
+import { prepaidOrder } from './prepaid-order'
 
 it('admits one Owner payment and reconciles a lost Metronome edit without double credit', async () => {
   const mf = new Miniflare(
@@ -13,7 +14,7 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
           name: 'proof',
           modules: true,
           script: 'export default {fetch(){return new Response("")}}',
-          d1Databases: { DB: 'proof' },
+          d1Databases: { DB: 'proof', Orders: 'orders' },
         },
       ],
     })
@@ -52,10 +53,45 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
       signingSecret: 'whsec_synthetic',
       metronomeSandboxKey: 'synthetic',
       price: 'price_test',
+      usageProduct: '77777777-7777-4777-8777-777777777777',
       order: 'a4123123-1234-4321-9321-100000000000',
       start: Date.now(),
       expires: Date.now() + 3300000,
     }
+    const store = (await mf.getD1Database(
+      'Orders',
+      'proof'
+    )) as unknown as typeof db
+    if (!store.alterTestSchema)
+      for (const file of [
+        '0001_checkout',
+        '0002_order_account',
+        '0008_embedded_checkout',
+        '0005_order_runner',
+      ]) {
+        await store.batch(
+          sql('../migrations/' + file + '.sql')
+            .split(/;(?!\s*END;)/)
+            .filter((s) => s.trim())
+            .map((s) => store.prepare(s))
+        )
+      }
+    const bridge = prepaidOrder(
+      b,
+      consoleData({ CHECKOUT_DB: store })!.system(),
+      {
+        account: b.account,
+        order: b.order,
+        expires: b.expires,
+        hourlyE8: 10000000,
+        holdE8: 20000000,
+      }
+    )
+    expect((await bridge.status(b)).state).toBe('offer')
+    await expect(
+      bridge.start({ ...b, uid: 'other' }, b.order, 'Beacon')
+    ).rejects.toThrow()
+    await expect(bridge.start(b, 'wrong', 'Beacon')).rejects.toThrow()
     const metadata = { topup_id: b.order, account_id: b.account }
     const hint = {
       id: 'cs_test_one',
@@ -78,6 +114,7 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
     }
     const session = {
       ...hint,
+      url: 'https://checkout.stripe.com/test',
       status: 'complete',
       payment_status: 'paid',
       currency: 'aud',
@@ -115,6 +152,12 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
         latest_charge: charge,
       },
     }
+    const customer = '55555555-5555-4555-8555-555555555555'
+    const contract = '66666666-6666-4666-8666-666666666666'
+    const rate_card_id = 'cdf72c4a-ffd1-436c-8450-280717703301'
+    let created = false,
+      entitled = false
+    const starting_at = '2026-01-01T00:00:00Z'
     let starts = 0,
       edits = 0
     const keys = new Set<string>()
@@ -140,12 +183,21 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
             })
           case '/v1/customers':
             return Response.json({
-              data: init?.method === 'POST' ? { id: 'customer' } : [],
+              data:
+                init?.method === 'POST'
+                  ? { id: customer }
+                  : created
+                    ? [{ id: customer, ingest_aliases: [b.account] }]
+                    : [],
               next_page: null,
             })
           case '/v1/checkout/sessions': {
             const f = new URLSearchParams(String(init?.body))
             expect(f.get('mode')).toBe('payment')
+            for (const key of ['success_url', 'cancel_url'])
+              expect(f.get(key)).toBe(
+                b.origin + '/create-agent?account=' + b.account
+              )
             expect(f.get('line_items[0][price]')).toBe(b.price)
             expect(f.get('allowed_payment_method_types[0]')).toBe('card')
             expect(f.get('expires_at')).toBe(
@@ -163,9 +215,55 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
           case '/v1/checkout/sessions/cs_test_one':
             return Response.json(session)
           case '/v2/contracts/list':
-            return Response.json({ data: [] })
+            return Response.json({
+              data: created
+                ? [
+                    {
+                      id: contract,
+                      customer_id: customer,
+                      commits: [],
+                      transitions: [],
+                      scheduled_charges: [],
+                      rate_card_id,
+                      starting_at,
+                      usage_filter: [],
+                      usage_statement_schedule: {
+                        frequency: 'MONTHLY',
+                        billing_anchor_date: starting_at,
+                      },
+                    },
+                  ]
+                : [],
+            })
           case '/v1/contracts/create':
-            return Response.json({ data: { id: 'contract' } })
+            expect(JSON.parse(String(init?.body)).overrides).toEqual([
+              {
+                product_id: b.usageProduct,
+                entitled: true,
+                starting_at: expect.any(String),
+              },
+            ])
+            created = true
+            return Response.json({ data: { id: contract } })
+          case '/v1/contracts/getContractRateSchedule':
+            return Response.json({
+              data: [
+                {
+                  product_id: b.usageProduct,
+                  rate_card_id,
+                  starting_at,
+                  entitled,
+                  list_rate: {
+                    price: 1,
+                    rate_type: 'FLAT',
+                    credit_type: {
+                      id: '876f700e-bb2a-48d4-85e6-aa30f23fa150',
+                      name: 'AUD',
+                    },
+                  },
+                },
+              ],
+            })
           case '/v2/contracts/edit': {
             const edit = JSON.parse(String(init?.body))
             expect(
@@ -192,12 +290,24 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
     await expect(
       beginPayg({ ...b, stripeKey: 'sk_live_synthetic' }, b)
     ).rejects.toThrow()
-    await expect(beginPayg(b, b)).rejects.toThrow()
+    await expect(bridge.start(b, b.order, 'Beacon')).rejects.toThrow()
+    expect((await bridge.status(b)).state).toBe('recover')
+    await expect(bridge.start(b, b.order, 'Changed')).rejects.toThrow()
     await expect(
       beginPayg({ ...b, expires: b.expires + 1 }, b)
     ).rejects.toThrow()
-    expect(await beginPayg(b, b)).toBe('https://checkout.stripe.com/test')
+    expect((await bridge.start(b, b.order, 'Beacon')).url).toBe(
+      'https://checkout.stripe.com/test'
+    )
     await expect(beginPayg(b, b)).rejects.toThrow()
+    session.status = 'open'
+    session.payment_status = 'unpaid'
+    expect((await bridge.status(b)).state).toBe('resume')
+    expect((await bridge.start(b, b.order, 'Beacon')).url).toBe(
+      'https://checkout.stripe.com/test'
+    )
+    session.status = 'complete'
+    session.payment_status = 'paid'
     expect(starts).toBe(2)
     async function send(secret = b.signingSecret, livemode = false) {
       const payload = JSON.stringify({
@@ -212,8 +322,7 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
         payload,
       })
       return (
-        await receivePayg(
-          b,
+        await bridge.webhook(
           new Request(b.origin + '/webhooks/stripe/payg', {
             method: 'POST',
             headers: { 'stripe-signature': signature },
@@ -238,10 +347,27 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
     session.line_items.data[0].price.id = b.price
     expect(edits).toBe(0)
     expect(await send()).toBe(503)
+    expect(created).toBe(true)
+    expect(edits).toBe(0)
+    entitled = true
+    expect(await send()).toBe(503)
     expect(edits).toBe(1)
+    expect((await bridge.status(b)).state).toBe('pending')
     expect(await send()).toBe(204)
     expect(await send()).toBe(204)
     expect(edits).toBe(2)
+    expect(await bridge.status(b)).toMatchObject({
+      state: 'building',
+      creditedCents: 1818,
+      name: 'Beacon',
+    })
+    expect(
+      await store
+        .prepare(
+          'SELECT count(*) AS n FROM checkout_orders WHERE paid_at IS NOT NULL'
+        )
+        .first()
+    ).toEqual({ n: 1 })
     expect([...keys]).toEqual(['topup-' + b.order])
     expect(
       await db
