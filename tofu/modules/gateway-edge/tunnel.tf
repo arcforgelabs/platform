@@ -16,7 +16,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway" {
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.gateway.id
 
   config = {
-    ingress = concat([
+    ingress = [for rule in concat([
       {
         # cloudflared itself rejects a request without a valid Access token
         # for this app. OpenClaw checks only that the headers are present.
@@ -62,7 +62,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway" {
       {
         service = "http_status:404"
       },
-    ])
+    ]) : rule if var.name != "cw42km" || var.reef_service_tunnel == null || contains(["ssh://localhost:2222", "http_status:404"], rule.service)]
   }
 
   # The SSH address is protected before it routes.

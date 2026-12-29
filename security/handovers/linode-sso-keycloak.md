@@ -1,5 +1,7 @@
 # Handover: Linode sign-in through a staff Keycloak with a YubiKey
 
+> For Linode SSO, consult the [Cloudflare Access change record and recovery steps](../runbooks/linode-sso-access.md) before using the historical Keycloak instructions below.
+
 Written 26 Oct 2026, updated 29 Oct 2026. For whichever agent or person builds it next.
 Owner and approver: Samuel (GitHub `IAMSamuelRodda`).
 Full runbook: [`runbooks/linode-sso-keycloak.md`](../runbooks/linode-sso-keycloak.md).

@@ -96,6 +96,9 @@ class ShortJobs(unittest.TestCase):
                 self.assertIn(name, listed)
             for name in CONFIG + BACKUPS:
                 self.assertNotIn(name, listed)
+        imported = tasks(mode_tags()["import"])
+        self.assertLess(imported.index("Prepare the destination for the import safety backup"),
+                        imported.index("Check the archive and switch to it"))
         listed = tasks(mode_tags()["restore"])
         for name in ALWAYS + job + CONFIG + CHECKS:
             self.assertIn(name, listed)
@@ -122,7 +125,7 @@ class ShortJobs(unittest.TestCase):
 
     def test_each_console_job_runs_after_the_service_user_environment_is_set(self):
         # The jobs read openclaw_gateway_env, which base.yml sets (always tag).
-        first = {"backup-on": "Turn on backups every 6 hours", "update": "Read the version before the update",
+        first = {"backup-on": "Refuse new agent backup schedules", "update": "Read the version before the update",
                  "device-list": "The device job is one the role knows"}
         for mode, name in first.items():
             listed = tasks(mode_tags()[mode])

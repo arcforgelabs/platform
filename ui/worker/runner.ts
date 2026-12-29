@@ -54,9 +54,10 @@
 // show it. Box user changes need no route: platform-box-users-sync on the
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
+import { devCredit } from './billing/dev-credit'
 import { gatewayCheck, type BoxStatusEnv } from './box-status'
-import type { CheckoutEnv } from './checkout'
-import { consoleData, pgBackupData, pgSetupData } from './data'
+import { trialFrom, type CheckoutEnv } from './checkout'
+import { consoleData, pgBackupData, pgSetupData, trialData } from './data'
 import type { ConsoleDb } from './db'
 import { BackupRefused, fetchBackup, listBackups, restore } from './pg/backup'
 import { copy, copyBack, CopyRefused, setup } from './pg/setup'
@@ -89,6 +90,10 @@ const SUPPORT_RECEIPT = new RegExp(
 const STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID}$`)
 const STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID}$`)
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
+const TRIAL_CLAIM = new RegExp(`^/api/runner/orders/${UUID}/trial-claim$`)
+const TRIAL_PREFIX = 'target2-claimed:'
+const TRIAL_EXPIRY = new RegExp(`^/api/runner/orders/${UUID}/trial-expiry$`)
+const FUNDING = new RegExp(`^/api/runner/orders/${UUID}/funding$`)
 const HEALTH = new RegExp(`^/api/runner/orders/${UUID}/health$`)
 const PROGRESS = new RegExp(`^/api/runner/orders/${UUID}/progress$`)
 // platform-order-runner MAX_PROGRESS: one order's signed progress.
@@ -206,6 +211,42 @@ function only(value: Record<string, unknown>, keys: string[]) {
     throw new BadRequest('unknown field')
 }
 
+// A private runner readiness check, also used before each trial frame.
+// Only the runner can read the global halt. Expose one boolean and no
+// database handle, caller-supplied lookup or account data to the relay.
+export async function target2Built(env: RunnerEnv) {
+  const db = consoleData(env)?.system()
+  if (!db || !env.PAYG_TEST_SETTINGS || !trialFrom(env)) return false
+  const p = JSON.parse(env.PAYG_TEST_SETTINGS)
+  return !!(await db
+    .prepare(
+      `SELECT 1 AS ok FROM checkout_orders o JOIN runner_orders r ON o.id=r.order_id
+    WHERE o.id=? AND o.account_id='cmanat' AND o.created_by=? AND o.origin='prepaid-sandbox'
+    AND o.request_livemode=0 AND o.sku='personal' AND o.price_id=? AND o.paid_at>=? AND o.paid_at<?
+    AND o.selection=? AND r.box_id='cmanat' AND r.state='built' AND r.stage=9
+    AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
+    AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=o.id)
+    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE order_id=o.id OR box_id='cmanat')`
+    )
+    .bind(
+      p.order,
+      p.uid,
+      p.price,
+      p.start,
+      p.expires,
+      JSON.stringify([
+        p.candidate,
+        p.price,
+        p.usageProduct,
+        p.stripeAccount,
+        p.hourlyE8,
+        p.holdE8,
+        p.expires,
+      ])
+    )
+    .first())
+}
+
 export async function handleRunner(
   request: Request,
   env: RunnerEnv,
@@ -251,6 +292,30 @@ export async function handleRunner(
     return await readStaffBoxBuild(db, preview[1], account)
   }
   try {
+    const dev = /^\/api\/runner\/dev-credit\/(quote|intent|claim|wallet)$/.exec(
+      path
+    )
+    if (dev) {
+      const ledger = devCredit(env)
+      if (!ledger) return json({ error: 'not found' }, 404)
+      const action = dev[1]
+      if (action === 'intent') {
+        if (
+          request.method !== 'GET' ||
+          url.searchParams.size !== 1 ||
+          !url.searchParams.has('order_id')
+        )
+          return json({ error: 'invalid intent request' }, 400)
+        return await ledger.runner(action, {
+          order_id: url.searchParams.get('order_id'),
+        })
+      }
+      if (request.method !== 'POST' || url.search)
+        return json({ error: 'invalid credit request' }, 400)
+      if (action === 'wallet')
+        return await ledger.wallet.publish(await body(request, MAX_LIST_BODY))
+      return await ledger.runner(action, await body(request))
+    }
     if (path === '/api/runner/reef-diagnostics' && deps.reef)
       return await deps.reef(db)
     const staffBox = STAFF_BOX.exec(path)
@@ -270,6 +335,125 @@ export async function handleRunner(
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
       return json({ orders: await openOrders(db), ...(await latch(db)) })
+    }
+    const claim = TRIAL_CLAIM.exec(path)
+    if (claim) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      if (
+        url.search ||
+        !env.PAYG_TEST_SETTINGS ||
+        !trialData(env) ||
+        env.SANDBOX_ORDER ||
+        env.SANDBOX_CHECKOUT_KEY ||
+        env.SANDBOX_WEBHOOK_SECRET
+      )
+        return json({ error: 'not found' }, 404)
+      return await claimPartial(
+        db,
+        claim[1],
+        JSON.parse(env.PAYG_TEST_SETTINGS),
+        await body(request, 4 * MAX_PROGRESS + MAX_BODY)
+      )
+    }
+    const expiry = TRIAL_EXPIRY.exec(path)
+    if (expiry) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      if (
+        url.search ||
+        !env.PAYG_TEST_SETTINGS ||
+        !trialData(env) ||
+        env.CONSOLE_WRITE_FREEZE === 'true' ||
+        env.SANDBOX_ORDER ||
+        env.SANDBOX_CHECKOUT_KEY ||
+        env.SANDBOX_WEBHOOK_SECRET
+      )
+        return json({ error: 'not found' }, 404)
+      const pin = JSON.parse(env.PAYG_TEST_SETTINGS)
+      const { box, removal, candidate, expires } = await body(request)
+      const now = Date.now()
+      const id = new RegExp('^' + UUID + '$')
+      if (
+        pin.order !== expiry[1] ||
+        pin.account !== 'cmanat' ||
+        typeof pin.uid !== 'string' ||
+        !id.test(pin.uid) ||
+        pin.uid === pin.order ||
+        typeof candidate !== 'string' ||
+        !/^[a-f0-9]{40}$/.test(candidate) ||
+        candidate !== pin.candidate ||
+        typeof box !== 'string' ||
+        !BOX_ID.test(box) ||
+        typeof removal !== 'string' ||
+        !id.test(removal) ||
+        removal === pin.uid ||
+        removal === pin.order ||
+        !Number.isSafeInteger(pin.start) ||
+        !Number.isSafeInteger(pin.expires) ||
+        expires !== pin.expires ||
+        pin.expires > now ||
+        pin.expires - pin.start < 2760000 ||
+        pin.expires - pin.start > 3600000
+      )
+        return json({ error: 'not due' }, 409)
+      // The timer is a service actor. It never records a buyer's request.
+      // Only the independently stopped, matching hold can pass the gateway.
+      await db
+        .prepare(
+          `INSERT INTO box_removals
+        (id,account_id,box_id,order_id,requested_by,requested_at,updated_at)
+        SELECT ?1,o.account_id,r.box_id,o.id,'target2-expiry',?2,?2
+        FROM checkout_orders o JOIN runner_orders r ON r.order_id=o.id
+        WHERE o.id=?3 AND o.account_id='cmanat' AND o.created_by=?4
+        AND o.origin='prepaid-sandbox' AND o.request_livemode=0 AND o.sku='personal'
+        AND o.price_id=?5 AND o.paid_at>=?6 AND o.paid_at<?7
+        AND r.state='built' AND r.stage=9 AND r.box_id=?8 AND o.selection=?9
+        AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=o.id)
+        ON CONFLICT(box_id) DO NOTHING`
+        )
+        .bind(
+          removal,
+          now,
+          pin.order,
+          pin.uid,
+          pin.price,
+          pin.start,
+          pin.expires,
+          box,
+          JSON.stringify([
+            candidate,
+            pin.price,
+            pin.usageProduct,
+            pin.stripeAccount,
+            pin.hourlyE8,
+            pin.holdE8,
+            pin.expires,
+          ])
+        )
+        .run()
+      const row = await db
+        .prepare(
+          "SELECT id,requested_by FROM box_removals WHERE order_id=? AND box_id=? AND account_id='cmanat'"
+        )
+        .bind(pin.order, box)
+        .first<{ id: string; requested_by: string }>()
+      if (row?.requested_by === pin.uid && row?.id !== removal)
+        return json({ state: 'owner-requested' })
+      if (row && (row.id !== removal || row.requested_by !== 'target2-expiry'))
+        return json({ error: 'conflicting removal' }, 409)
+      return json({ state: row ? 'recorded' : 'not-built' })
+    }
+    const funding = FUNDING.exec(path)
+    if (funding) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      if (url.search) return json({ error: 'query not allowed' }, 400)
+      const references = await trialFrom(env)?.fundingReferences(funding[1])
+      if (!references) return json({ error: 'not found' }, 404)
+      return Response.json(references, {
+        headers: { 'Cache-Control': 'private, no-store' },
+      })
     }
     const health = HEALTH.exec(path)
     if (health) {
@@ -339,7 +523,13 @@ export async function handleRunner(
     if (path === '/api/runner/removals') {
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
-      return json({ removals: await openRemovals(db) })
+      const removals = await openRemovals(db)
+      if (url.searchParams.get('reviews') !== 'due') return json({ removals })
+      try {
+        return json({ removals, reviews: await dueReviews(db) })
+      } catch {
+        return json({ removals, reviews: null })
+      }
     }
     const removal = REMOVAL.exec(path)
     if (removal) {
@@ -442,7 +632,7 @@ async function openOrders(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
-              o.sku, o.agent_name, o.paid_at, o.request_livemode,
+              o.sku, o.agent_name, o.paid_at, o.request_livemode, o.origin,
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id,
@@ -464,7 +654,14 @@ async function openOrders(db: ConsoleDb) {
     agent_name: r.agent_name,
     paid_at: r.paid_at,
     ...(r.request_livemode === 0 ? { sandbox: true } : {}),
-    subscription_id: r.subscription_id ?? null,
+    ...(r.origin === 'prepaid-sandbox'
+      ? {
+          funding:
+            r.request_livemode === 0 && r.subscription_id == null
+              ? 'prepaid'
+              : 'invalid',
+        }
+      : { subscription_id: r.subscription_id ?? null }),
     runner:
       r.state === null || r.state === undefined
         ? null
@@ -611,7 +808,7 @@ async function openRemovals(db: ConsoleDb) {
   const rows = await db
     .prepare(
       `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
-              d.requested_by, d.requested_at, o.sku, o.request_livemode,
+              d.requested_by, d.requested_at, o.sku, o.request_livemode, o.origin,
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = d.order_id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id
@@ -628,12 +825,36 @@ async function openRemovals(db: ConsoleDb) {
     order_id: r.order_id,
     sku: r.sku,
     ...(r.request_livemode === 0 ? { sandbox: true } : {}),
-    subscription_id: r.subscription_id ?? null,
+    ...(r.origin === 'prepaid-sandbox'
+      ? {
+          funding:
+            r.request_livemode === 0 && r.subscription_id == null
+              ? 'prepaid'
+              : 'invalid',
+        }
+      : { subscription_id: r.subscription_id ?? null }),
     requested_by: r.requested_by,
     requested_at: r.requested_at,
     state: r.state,
     stage: r.stage,
   }))
+}
+
+// Stage 8 records removal. Stage 9 records review delivery only. Neither
+// endpoint can delete a backup or shorten the minimum retention period.
+const retentionMs = 30 * 86400 * 1000
+async function dueReviews(db: ConsoleDb) {
+  const rows = await db
+    .prepare(
+      `SELECT id AS removal_id,order_id,account_id,box_id,updated_at AS removed_at FROM box_removals
+ WHERE state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
+ AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))
+ ORDER BY updated_at,id`
+    )
+    .bind(Date.now() - retentionMs)
+    .all()
+  return rows.results
 }
 
 async function reportRemoval(
@@ -660,6 +881,19 @@ async function reportRemoval(
     .bind(id)
     .first<{ state: string }>()
   if (!row) return json({ error: 'not found' }, 404)
+  if (row.state === 'removed' && state === 'removed' && stage === 9) {
+    const result = await db
+      .prepare(
+        `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
+ AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))`
+      )
+      .bind(id, Date.now() - retentionMs)
+      .run()
+    return result.meta.changes === 1
+      ? json({ ok: true })
+      : json({ error: 'No due review' }, 409)
+  }
   if (!REMOVAL_MOVES[row.state]?.includes(state))
     return json({ error: `a ${row.state} removal cannot be ${state}` }, 409)
   await db
@@ -784,6 +1018,122 @@ async function oneOrder(db: ConsoleDb, orderId: string): Promise<Response> {
   })
 }
 
+// The gateway independently verifies both signatures and the retirement
+// approval. This compare-and-set is only a single-dispatch fence. Never
+// acknowledge a replay as permission to send another provider request.
+async function claimPartial(
+  db: ConsoleDb,
+  id: string,
+  pin: Record<string, unknown>,
+  value: Record<string, unknown>
+) {
+  only(value, ['previous', 'next'])
+  const { previous, next } = value
+  if (
+    typeof previous !== 'string' ||
+    typeof next !== 'string' ||
+    previous.length > MAX_PROGRESS ||
+    next.length + TRIAL_PREFIX.length > MAX_PROGRESS
+  )
+    throw new BadRequest('invalid claim')
+  const parse = (text: string) => {
+    try {
+      return JSON.parse(text)
+    } catch {
+      throw new BadRequest('invalid progress')
+    }
+  }
+  const before = parse(previous),
+    after = parse(next)
+  const data = before?.data,
+    dispatch = after?.data?.trial_dispatch
+  const now = Date.now()
+  const uuid = new RegExp('^' + UUID + '$')
+  const sha = /^[a-f0-9]{40}$/
+  if (
+    pin.account !== 'cmanat' ||
+    pin.order !== id ||
+    typeof pin.uid !== 'string' ||
+    !uuid.test(pin.uid) ||
+    typeof pin.candidate !== 'string' ||
+    !sha.test(pin.candidate) ||
+    typeof pin.start !== 'number' ||
+    typeof pin.expires !== 'number' ||
+    !Number.isSafeInteger(pin.start) ||
+    !Number.isSafeInteger(pin.expires) ||
+    pin.start > now ||
+    pin.expires - pin.start < 2760000 ||
+    pin.expires - pin.start > 3600000 ||
+    data?.order?.order_id !== id ||
+    data.order.buyer_uid !== pin.uid ||
+    data.order.account_id !== pin.account ||
+    data.order.livemode !== false ||
+    data.order.sku !== 'personal' ||
+    data.box !== 'cmanat' ||
+    data.build !== 'standard' ||
+    data.cut !== pin.candidate ||
+    data.test_candidate !== pin.candidate ||
+    typeof data.trial_hold !== 'string' ||
+    !uuid.test(data.trial_hold) ||
+    [id, pin.uid].includes(data.trial_hold) ||
+    'test_subscription' in data ||
+    'trial_dispatch' in data ||
+    !Number.isInteger(data.stage) ||
+    data.stage < 4 ||
+    data.stage >= 9 ||
+    (data.done === undefined
+      ? data.stage !== 4
+      : !Array.isArray(data.done) || data.done.includes(9)) ||
+    (now < pin.expires && data.halted !== true) ||
+    !dispatch ||
+    typeof dispatch.provider_id !== 'string' ||
+    !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) ||
+    typeof dispatch.retired_commit !== 'string' ||
+    !sha.test(dispatch.retired_commit) ||
+    dispatch.removal_id !== data.trial_hold ||
+    !/^[a-f0-9]{64}$/.test(after.mac) ||
+    after.v !== before.v ||
+    JSON.stringify({ ...after.data, trial_dispatch: undefined }) !==
+      JSON.stringify(data)
+  )
+    return json({ error: 'claim mismatch' }, 409)
+  const result = await db
+    .prepare(
+      `UPDATE runner_orders SET state='halted',progress=?1,updated_at=?2
+    WHERE order_id=?3 AND box_id='cmanat' AND progress=?4 AND stage BETWEEN 3 AND 8
+    AND (state='halted' OR (state='building' AND CAST(?2 AS BIGINT)>=CAST(?7 AS BIGINT)))
+    AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
+    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE box_id='cmanat' OR order_id=?3)
+    AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=?3)
+    AND EXISTS(SELECT 1 FROM checkout_orders WHERE id=?3 AND account_id='cmanat'
+      AND created_by=?5 AND sku='personal' AND origin='prepaid-sandbox'
+      AND request_livemode=0 AND paid_at>=?6 AND paid_at<?7 AND selection=?8 AND price_id=?9)`
+    )
+    .bind(
+      TRIAL_PREFIX + next,
+      now,
+      id,
+      previous,
+      pin.uid,
+      pin.start,
+      pin.expires,
+      JSON.stringify([
+        pin.candidate,
+        pin.price,
+        pin.usageProduct,
+        pin.stripeAccount,
+        pin.hourlyE8,
+        pin.holdE8,
+        pin.expires,
+      ]),
+      pin.price
+    )
+    .run()
+  return result.meta.changes === 1
+    ? json({ state: 'claimed' })
+    : json({ error: 'claim unavailable' }, 409)
+}
+
 // The runner's signed progress of one order it has started (a runner_orders
 // row). A built order keeps the progress it had: no change after built.
 async function saveProgress(
@@ -796,13 +1146,14 @@ async function saveProgress(
   if (
     typeof progress !== 'string' ||
     progress.length === 0 ||
+    progress.startsWith(TRIAL_PREFIX) ||
     progress.length > MAX_PROGRESS
   )
     throw new BadRequest('progress is one signed value')
   const done = await db
     .prepare(
       `UPDATE runner_orders SET progress = ?2, updated_at = ?3
-        WHERE order_id = ?1 AND state != 'built'`
+        WHERE order_id = ?1 AND state != 'built' AND substr(coalesce(progress,''),1,16) <> 'target2-claimed:'`
     )
     .bind(orderId, progress, Date.now())
     .run()
@@ -878,7 +1229,8 @@ async function reportOrder(
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
          state = ?2, stage = ?3, box_id = COALESCE(?4, runner_orders.box_id), updated_at = ?5
-       WHERE (runner_orders.state != 'built'
+       WHERE substr(coalesce(runner_orders.progress,''),1,16) <> 'target2-claimed:'
+         AND (runner_orders.state != 'built'
               OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
     )

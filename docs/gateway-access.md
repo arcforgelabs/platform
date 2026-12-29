@@ -72,19 +72,15 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
-### Temporary witness policy for #2059
+### Withdraw the temporary witness policy
 
-The fixed order covers [Staff proof](https://github.com/arcforgelabs/platform/pull/2837)
-and [five main servers](https://github.com/arcforgelabs/platform/pull/2860).
-Use the full reviewed gateway role to install the private journal directory.
-Keep the deployment queue and hardware approval. Confirm the live policy and
-peer inventory, no witness client or device, and the approved withdrawal plan.
-The policy must define the tag before the client can be bound. Keep enrollment
-and every server change separate until the services and cleanup are ready.
-
-Use the ordinary attended hardware route with the exact activated source.
-Check the private journal first with
-`sudo -n /usr/local/sbin/platform-role-direct status recovery-2059-links-2860`.
+Use the full reviewed gateway role. Preserve the original journal
+`recovery-2059-links-2860`. Confirm no temporary witness client or device
+remains. Check that the only policy change removes the witness tag and its
+Staff and five-server grants. Keep the three unrelated denial checks.
+Use Samuel’s attended hardware route and the exact activated source.
+Check the new journal with
+`sudo -n /usr/local/sbin/platform-role-direct status recovery-2059-retire-2981`.
 For an unused order, `sudo -n /usr/local/sbin/platform-tofu apply tofu/tailscale FULL_SHA`
 records the fixed order and saved plan before the existing prompt. Independently
 check that plan against both reviewed policies. Only the ACL can change.
@@ -92,13 +88,57 @@ A declined prompt, interruption or failed readback leaves the record open.
 Reconcile the status before any further action. Never replay the apply.
 Require a successful end, fresh empty plan and close in the same journal.
 
-Retire the one-use guard by reviewed full role update before another attended
-cut with this same policy file. Preserve the journal and status lookup. For
-withdrawal remove the temporary client and device first, verify their absence,
-then use a separately reviewed inverse of both policy changes with its own
-order, approval and empty follow-up plan. Keep unrelated rules intact.
+Preserve both journals and status lookups. Retire the one-use guard by
+reviewed full role update before another cut with the same policy file.
 
-### Reef staging for #2779
+### Retire Reef 01 only (#2779)
+
+Samuel ordered removal of the old 16 GB Sydney server. Do not wait for a
+Home repair. The previous migration used an accepted older restore point.
+Deleting 01 destroys its root filesystem, including any later untransferred
+writes. There is no rollback of that data. Retain the separately billed 40 GB
+work disk because its contents have not been proven identical. Never log in
+to 01, restart it, write to its filesystem, or route traffic back to it.
+
+Use Gateway Deploy, the order and queue checks below, the approved installation,
+and Samuel's ordinary hardware SSH session. Keep the historical switch failure,
+recovery receipts and archive hold intact. Use one exact installed commit for
+both steps. No other customer work or tool publication may overlap. Verify a
+real 02 reply, service routes, files and the accepted recovery point before
+the deletion. Keep Grafana, backup keys and stored archives outside this cut.
+
+Each invocation of `sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA`
+shows **one** saved plan for independent review. Check its phase, private
+identity digest, commit and plan digest before the existing terminal prompt.
+The `samuel-direct-reef-retire` account records `reef-2779-retire` separately.
+A fresh full plan must agree before each write.
+
+1. **Detach** permits 0 additions, 1 update and 0 deletions. Only the original
+   work disk can detach, with live detach set. The published inventory and
+   private connector must select the existing 02 server and build SSH address.
+   Verify the empty full follow-up and both disks at Vultr. The old server
+   stays fenced. Stop if its disk is still attached or its identity differs.
+2. **Retire** requires the successful detach receipt on this source. It permits
+   0 additions, 0 updates and exactly 2 deletions. Only `prod-gw-cw42km-01`
+   and its single-use empty firewall qualify. Verify both absences, the
+   complete instance list, retained disk, working 02 and empty plan. Check
+   Access, protected services and a real reply again. Keep service records,
+   SSH Access and the original tunnel unchanged for separate edge review.
+
+Check `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-retire`
+after each step. Match the job, plan digest, identity digest and terminal exit.
+An interrupted start, failure or missing result requires read-only reconciliation
+of that journal and both provider inventories. Never replay a spent step.
+No confirmation or attempt authorizes a different plan. A new source needs
+a reviewed continuation if a step was attempted. Ordinary customer writes
+and diagnostics remain held by the archive hold. Verify monitoring for 02
+separately before any Grafana apply or customer role run. The inventory change
+selects a different per-host token and must not rotate it as a side effect here.
+
+### Reef staging for #2779 (historical, never replay)
+
+The following transfer and switch steps are historical. The same provider
+command now selects only the two retirement steps above.
 
 Use the activated main commit with the staging checks and the reviewed
 second host. Samuel uses the ordinary hardware SSH account. Keep the
@@ -180,15 +220,20 @@ rest of the customer stack.
 
 Before stopping service, run the attended apply command with this commit
 and the prepared box. Expect a preview only and no confirmation prompt.
-Check the source, plan digest, three service name changes and one ingress
-change independently. Stop on any other result. Verify backup access,
+Check the source, plan digest, three service name changes and both tunnel
+changes independently. The old tunnel must keep only SSH and a 404 fallback. Stop on any other result. Verify backup access,
 service status, disk space and quiet session window before starting.
 Keep the build and customer SSH names unchanged during this cut.
 
 1. Use the attended hardware session and fresh Staff approval for
-   `sudo -n /usr/local/sbin/platform-role-direct reef-copy FULL_SHA reef-2779-copy`.
-   This stops service on 01. The archive owner makes the work disk read-only
-   through reboot and verifies the final offsite copy. Require the stored
+   `sudo -n /usr/local/sbin/platform-role-direct reef-snapshot FULL_SHA reef-2779-snapshot`.
+   Require the original interrupted jobs and successful private start. Never
+   replay them. Keep the saved folder and the trial directory intact.
+   This is an authorized point-in-time restore, with loss of later changes.
+   Require the single point from the 04:43 UTC handover of 29 December 2026.
+   Download and verify its state and work disk before stopping 01. Refuse a
+   missing or ambiguous point. Never upload a replacement or select latest.
+   Keep the original work disk read-only through reboot. Require the stored
    checksum, original server ID, knowledge, conversation and worktree evidence.
    Keep all data and keys private. The replacement checks that exact copy
    before activation. The build tunnel stays separate.
@@ -196,16 +241,56 @@ Keep the build and customer SSH names unchanged during this cut.
    cancellation attempt. If restoration started, treat the replacement as
    the only possible writer. Keep the old service off. Do not retry the
    copy, thaw the old disk or revert traffic to the stale state.
-3. Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-copy`.
+3. Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-snapshot`.
    Only after success, run `sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA`.
    Compare the saved plan with the reviewed three proxied service names and
    matching ingress. Check the plan digest and fresh convergence receipt.
 4. Verify the public Access challenge, signed hooks, original conversations,
-   files, private RPC and a fresh backup. Reconnect dropped sessions. Keep
+   files, private RPC and recovery protection. Reconnect dropped sessions. Keep
    both servers and the hold through the separate inventory and retirement cut.
    If any check fails, repair forward on 02. A return to 01 requires fencing
    02 first and restoring its latest verified state and work disk together,
    with all subsequent writes and job offsets reconciled.
+
+If the switch reports incomplete, leave 01 stopped. From the clean reviewed
+checkout, run `sudo -n platform-tofu plan tofu/customers@box-cw42km --reef-routing`.
+This refreshes only the DNS and tunnel targets and their dependencies with
+read-only credentials. It skips disk and firewall targets. Compare the three
+service destinations and both tunnel settings. A difference or missing evidence
+requires reconciliation. This check cannot apply a plan or close the journal.
+
+### ClawRouter Access preview #2377
+
+Samuel can preview the two Workspace policies and the staging status app once
+from the installed main commit. Use the private hardware-backed session.
+Check the original journal first with the same arguments and the verb
+`access-plan-2377-status`. Stop if there is already a record.
+
+```
+sudo -n /usr/local/sbin/platform-role-direct access-plan-2377 <release-SHA> clawrouter-2377-groups-plan-01
+```
+
+The read-only sandbox checks the reviewed Access tree
+`2c5eb3bb48ca42b4d74e4aa8870707ce38f1699b`. Require three additions,
+zero changes and zero deletions. The private samuel-direct-access-2377
+journal records a filtered summary. Read it again after execution. Reconcile
+any interruption or unexpected result without retrying. No plan file is
+saved. Applying changes needs a separate reviewed operation.
+
+### Reef 02 sandbox selection #2779
+
+The one-use Staff action `platform-role-direct reef-engine <installed-sha> reef-2779-runtime`
+checks the retained switch, forward and start-only engine receipts.
+The prior environment stop stays recorded. An absent Docker address permits
+a trial with the verified user socket. An unexpected address always stops it. Only the build address of 02 is contacted.
+The unprivileged probe verifies the instance ID, isolated profile, live service binding,
+local client and rootless daemon. It refuses existing settings. Only a reproduced
+system socket denial and a successful temporary context trial allow a new user
+context. A failed final check removes only unchanged files it installed. Treat
+uncertain output as requiring reconciliation. Never replay or redirect to 01.
+
+The result covers Docker CLI selection only. Verify a real sandbox reply and
+read-only HubSpot status separately. No change to networking, groups or services.
 
 ### Console release #2766
 
@@ -1335,6 +1420,82 @@ If a README or script tells you to run a root-only form or to send a sudo
 password, it is stale. Do not run it; follow the routes above and fix the
 README in your pull request.
 
+## Target 2 clock and cleanup decision (#814)
+
+Keep `platform_target2_watch` empty outside the single approved test.
+Use a reviewed JSON object with exactly four fields. The `offer` is the
+entire Console `payg_test` object, including its dedicated database ID,
+with UTC millisecond times. The `source` is the installed full commit for
+the Staff decision. The `hold` is a fresh UUIDv4. The `key_id` is the
+public identifier of the verified project key. Never include a secret.
+
+Before checkout, review these four fields privately. Pass the object on
+standard input to the matching reviewed checkout's
+`python3 -I ansible/roles/gateway-runner/files/platform-order-runner target2-digest`.
+Only the digest is printed. After D1 preparation and before clock activation,
+use the admitted Staff operation
+`payg-trial-cleanup SOURCE payg-trial-cleanup-814 ORDER BUYER HOLD DIGEST`.
+Verify the completed journal. This decision neither starts the service nor
+authorizes deletion of archives.
+
+Bind that same object and the matching one-order candidate through a reviewed
+full role. The clock verifies the private database, installed binding and
+completed approval. A retry keeps the existing deadline and never resets
+progress. Verify heartbeat and private observer independently before enabling
+the offer. A watch file alone proves neither. A later role omitting the
+object cannot cancel pending cleanup. After settlement verify the clock
+has exited before disconnecting the dedicated store.
+
+For #814 only, after the private clock and FX pin exist, before enabling checkout,
+use the reviewed active source and the original order, buyer, hold and digest.
+Run `payg-trial-owner SOURCE payg-trial-owner-814 ORDER BUYER HOLD DIGEST KEY_EXPIRY_UTC_SECONDS`.
+The active owner check must use the cleanup source or a verified descendant.
+Keep the original cleanup source inside the trial digest.
+Only Samuel may confirm the dedicated Arc Forge Labs project, exact key ID,
+Responses Write only, owner, expiry covering the trial, and independent reader
+identity, sole usage scope, expiry and project eligibility. Stop if any cannot
+be verified. Both unused-day filters must succeed. Empty results alone never
+prove visibility. Check the distinct completed owner journal before admission.
+Never enter keys as arguments. This decision cannot authorize removal.
+
+Revoke the inference key and remove the trial server promptly. Preserve the
+private pin, dispatch, stopped grant and rate through reconciliation. After
+the UTC day closes and before settlement or store retirement, use
+`payg-trial-day SOURCE payg-trial-day-814 ORDER BUYER HOLD DIGEST` with
+the current reviewed source. Confirm exclusive use and revocation on the
+owner dashboard. This attended job reads the same private reporting slot as
+`openai-report`, which remains read-only. The only financial record it writes
+is one matched day of evidence. No debit, payment, grant or deletion follows
+from this receipt alone. An owner or day check marked `evidence-unconfirmed` allows
+another attended check for the same inputs. Reconcile an interrupted start
+before further action. Never count missing rows as zero.
+
+## Target 2 Test inference custody (#814)
+
+Only the isolated Arc Forge Labs project Target 2 Test
+(`proj_1b1wJsNyXWbtiw1oTSPvnDE8`) is eligible. Verify the installed full role.
+For this single sandbox trial Samuel approved a project key owned by Samuel.
+Use **You**, the exact project above, the shortest suitable expiry and
+**Restricted**. Leave every permission at None except Responses write.
+Check the effective scope and expiry before issuance. The paid tenant service
+account policy is unchanged. Never represent a user as a service account.
+Stop if the provider would create a broad key first or cannot isolate the grant.
+Never use an admin, shared router, reporting or other project key.
+
+In the approved private operator terminal with recording off, run
+`sudo -n /usr/local/sbin/place-key billing/payg-test-inference --private-terminal`.
+Complete Staff approval and wait for the hidden project-specific prompt. Enter
+the newly issued value only there. Verify root 0600 and check the provider's
+public key ID, project, permissions and separation from the shared router key
+independently before enabling traffic.
+The prefix alone cannot establish ownership. Placement does not activate any
+route. Never copy this key to Console, the customer machine or a chat.
+
+On failure or teardown stop dispatch, reconcile outstanding requests, revoke
+the dedicated key at the provider and verify revocation by ID. Preserve the
+private usage receipts. A missing receipt blocks settlement. Never retry
+issuance after an uncertain result or replace the stored key.
+
 ## OpenAI service account custody (#2380)
 
 Use the reviewed full gateway role to install the register and tools. Verify
@@ -1448,7 +1609,21 @@ the attended sitting. Run
 full installed commit. The reader checks direct sudo and the installed floor.
 There is no separate Staff approval per read. Do not use the provisioner.
 
-The job reads the [Costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
+For the single Target 2 trial only, the same attended reader accepts
+`sudo -n /usr/local/sbin/platform-order-setup openai-report SHA target2`.
+It reads the approved private trial record in read-only mode. The caller
+cannot choose a project, key or date. Both requests filter to the dedicated
+project, key and UTC day. The job prints only the period, completion status,
+matched count and USD total. No other job receives the reporting credential.
+
+An empty day cannot prove visibility. A new key with no use cannot pass this
+check before the first reply. Verify owner scope separately. Do not create
+a second model call for this check. An open day's observations are provisional.
+After the day closes, require the one exact text usage match and supplier
+amount. This read authorizes no debit. A missing or different record needs
+reconciliation against the original dispatch.
+
+Without the trial argument, the job reads the [Costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
 and [Completions usage](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions)
 reports for the last seven complete UTC days. It prints a single summary
 with Unix seconds, observed USD, completion request count, day and group
@@ -2194,45 +2369,110 @@ It grants no remote shell or generic support-root membership.
 See [the fixed action runbook](support-access.md#one-fixed-c235hc-git-repair-source-only)
 for installation, exact wires, honest notice failures and no-replay handling.
 
-## One offline restore for the Staff stage in #2835
+## One workstation file for the offline Staff stage in #2835
 
-After a full role installation, use the approved workstation launcher in a
-private foreground terminal. The named operator alone can run
-`sudo -n /usr/local/sbin/platform-role-direct stage-restore FULL_SHA stage-2835-restore`.
-Check the previous journal first. Use the active 40-character commit with
-passing CI. Supply only the private source descriptor at the hidden prompt.
-The SSH touch and Staff approval remain separate. Never send the backup
-passphrase. Unlock the backup locally on the original with its native
-restore operation. Stage only the reviewed data inventory in a private
-folder. Exclude host credentials, auth profiles and service configuration.
-Check the exact compressed archive digest and extracted file inventory
-against the reviewed pins before opening the attended session.
-
-Only the fixed box state and its live provider identities qualify. The setup
-host key uses first contact on the dedicated build route followed by strict
-pinning. The locked destination user generates a temporary age identity in
-private memory-backed storage. Use the public recipient printed on the trusted
-terminal to seal the compressed bundle on the original. Upload the ciphertext
-alone to `stage-2835/<public-recipient>.age` under the bound storage prefix.
-Confirm upload size and enter that same public recipient within 40 minutes.
-
-The gateway issues a 90-minute reader for that exact object and deletes its
-four-hour parent after download, including on handled transfer failure.
-The destination verifies the compressed archive hash before extraction
-under `/var/lib/stage-2835/offline`. Remove the temporary sealed object and
-source staging copies after verification. Keep the original backup.
-
-Compare the complete file and link digest and the database checks before
-accepting the receipt. The counts cover conversations, messages, summaries,
-events, archives, cold archives, memory chunks, memory files, agent sessions,
-CLI sessions, media, projects, knowledge files and assets, in order.
-A successful stage leaves all services and routing unchanged. A final sync
-and separate activation are required while the original continues receiving writes.
-
-If the connection breaks or a check fails, read
+Keep the original agent stopped. Preserve both machines and all earlier
+archives. The earlier restore is consumed. Check the old record with
 `sudo -n /usr/local/sbin/platform-role-direct status stage-2835-restore`.
-Treat a started journal as consumed. Reconcile the host pin, user, staging
-directory, temporary settings and any remaining reader with the platform
-owner. Confirm revocation or expiry. Keep the original running and preserve
-the evidence. A new attempt requires a reviewed journal and fresh approval.
-Remove this permission in the next role cleanup after reconciliation.
+Require exactly the interrupted start at e1511715. Confirm the prior reader
+was revoked or expired with the owner before proceeding. Never reuse its
+temporary settings or restore command.
+
+Compare the stopped source inventory and the offline workstation copy in
+the private request. Require a matching compressed digest, intact databases
+and matching receipt. Schedule the full reviewed release and a separate
+attended file window with Gateway Deploy. Check active source, floor, CI,
+pin and journals first. Require only the previous interrupted starts for
+`stage-2835-restore` and `stage-2835-file` at e1511715 and 6ac5a822 respectively.
+The old temporary receiver has no reusable checkpoint. Reconcile the earlier
+process and locked account. Never replay either job or delete unknown files.
+
+After an explicit release, run
+`python scripts/gateway/stage-file.py FULL_SHA stage-2835-part1` in the
+private Windows job terminal with the approved Ubuntu workspace present.
+Check that the selected journal has no previous start. The sender checks the
+archive before launching the installed gateway client. Only the named operator can run
+`sudo -n /usr/local/sbin/platform-role-direct stage-restore FULL_SHA JOURNAL`.
+The workstation touch and Staff approval are separate for each attempt.
+The gateway checks the pinned instance and earlier locked account. It
+refuses unexpected staging contents and needs no object storage access.
+
+If interrupted, stop and reconcile both journals, the original process and
+the destination. Only after separate approval and release, use the same
+sender with `stage-2835-part2` on the same or a reviewed descendant release.
+It requires an interrupted part1, no previous part2 and a private parts
+directory containing a contiguous, incomplete prefix. A complete set,
+existing offline tree or unexpected residue requires manual reconciliation.
+No automatic fallback or further attempt is allowed.
+
+The offline file job holds the destination lock through the final journal
+write. It uses the tools and shared role locks only for setup. Before the
+sender starts streaming, the job verifies the pinned receiver and session,
+then releases both setup locks. The existing SSH child and in-memory code
+finish the transfer on the original revision even if the gateway is updated.
+Do not launch gateway tools or reopen the active release during the relay.
+A gateway update can proceed during the upload. A job for the same box waits.
+The workstation allows two hours for setup. At receiver readiness it starts
+a separate four-hour deadline for the three-hour relay and final checks.
+These limits do not extend Staff approval or permit a retry.
+
+Only the destination creates the temporary receiving identity. The sender
+verifies the SHA-256 of any saved prefix against the workstation copy,
+then seals only the remaining 64 MiB pieces to the new public recipient.
+The raw terminal uses bounded frames with OpenSSH escapes removed.
+Only authenticated complete pieces enter the locked account's private
+parts directory as mode 0600 plaintext. Preserve them for reconciliation. No password or private key crosses the link.
+The receiver verifies the exact compressed hash before unpacking and checks
+the complete tree and SQLite copies in isolation. Compare the 14 receipt
+counts against the private record. No application startup or traffic
+change is included.
+
+On interruption or mismatch, stop. Read both job records, preserve the
+destination and reconcile with the owner. Never repeat a started job.
+Rollback removes the new command in a reviewed role release. Do not restore
+the previous spent permission or discard the evidence.
+
+### Checked private recovery after the interrupted start (#2835)
+
+Both `stage-boot` and `stage-resume` are retired. Preserve the Linode, verified
+transfer, all staged pieces and both earlier working copies. Require an isolated
+start order, all 14 verified counts, the completed `stage-2835-part1` on
+`4c141828`, one interrupted `stage-2835-boot` at `15f38fbe` and one interrupted
+`stage-2835-resume` at `4cdaa4b0`, in order.
+Check all three records with the installed direct status command and require an
+empty `stage-2835-launch` record. After verified installation of a reviewed
+descendant and separate release, the named operator runs through the launcher
+`sudo -n /usr/local/sbin/platform-role-direct stage-launch FULL_SHA stage-2835-launch`.
+Require a fresh hardware and Staff sign-in. Never replay a started job.
+
+The host checks that both previous units are inactive or failed, both main
+PIDs are zero and neither account has any processes. A second check immediately precedes private startup.
+Unknown or active state stops recovery. The new service uses a fresh
+locked account. A separate private-network preparation step verifies the
+inventory, repairs the six links and creates the private configuration.
+The copied machine database requests a client credential migration. Keep
+its entire directory, including sidecars, under `retained-machine` in the
+new account. Hide it from the service and let OpenClaw initialize a new
+machine database. Old device pairings, jobs, session routing records and
+machine settings stay offline. The agent stores, memories and conversations
+remain in place. After RPC readiness, require nonempty conversation,
+transcript, archive and memory tables. Do not run a general repair on the
+original. On failure use only the reported stage or fixed error category.
+
+The target creates a dedicated locked account and installs pinned Node and
+OpenClaw packages without npm lifecycle scripts. It fetches just the six
+project dependencies from the fixed upstream revision before copying data.
+Both sides of the local copy run without root privileges. The new service
+checks the entire inventory and databases before adding dependencies to its
+working copy. Its new private configuration selects the agent with the CLI
+history as primary. Neither a public route nor external chat, model
+credentials, schedules or backups are installed. The original offline point
+and staged pieces remain untouched.
+
+Require the private network, RPC and six-link receipt, a zero exit and a
+separate journal check. The transient service runs until stopped or rebooted.
+A missing startup acknowledgement triggers a stop and state check. On lost
+contact or any ambiguous result, do not replay. Reconcile the journal and
+the unit with the host owner. For rollback the admitted host owner stops
+`stage-2835-launch.service` and verifies it is inactive. Preserve both copies.
+A role revert alone does not stop an already running service.

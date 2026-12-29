@@ -48,8 +48,7 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day"):
                   on stdin through staff-ceremony.sh --runner-github-only
     agent       ansible-playbook playbooks/openbao-agent.yml: the OpenBao
                 Agent on each machine that signs in with a certificate
-    arc-keys    scripts/openbao/put-arc-keys.sh: Arc's keys into secret/arc/,
-                and the Claude link hand-off copy
+    arc-keys    scripts/openbao/put-arc-keys.sh: Arc's keys into secret/arc/
     handoff-clear
                 scripts/openbao/clear-handoff.sh: remove the hand-off copy
     gate        scripts/openbao/gate-audit.sh

@@ -10,6 +10,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { beforeAll, expect, it } from 'vitest'
+import { walletSchema } from '../billing/dev-wallet'
 import { toPostgres } from '../db'
 import { testPools, type TestPools } from './test-pool'
 
@@ -48,6 +49,16 @@ function statements(text: string): { sql: string | null; at: number }[] {
 let pools: TestPools
 beforeAll(async () => {
   pools = await testPools()
+  // Include the dedicated dev order store in SQL preparation, test schema only.
+  await pools.pg.exec(
+    readFileSync(path.join(root, 'billing/dev-credit.sql'), 'utf8')
+      .replace('TABLE dev_credit_order', 'TABLE console.dev_credit_order')
+      .replaceAll('_ms INTEGER', '_ms BIGINT') +
+      walletSchema
+        .replace('EXISTS dev_wallet', 'EXISTS console.dev_wallet')
+        .replace('stamp INTEGER', 'stamp BIGINT') +
+      ';'
+  )
 }, 60000)
 
 it('prepares every console statement on Postgres', async () => {

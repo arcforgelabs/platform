@@ -14,3 +14,9 @@ Run **Claw Router staging** manually on main. This secretless build pins upstrea
 ## Local proof
 
 Use Node 24 and run node --test scripts/clawrouter/staging/test.mjs. Set TEST_WRAPPED to a file URL for the wrapped bundle to exercise the router health handler. The tests use ephemeral signing keys. They do not establish a live login.
+
+## Additional Workspace status path
+
+Keep Staff /status. The new /workspace status path stays closed while workspace.json is null. After reviewing the dedicated staging Access application, commit only its public audience as {"aud":"<64 lowercase hex characters>"}. Require the signed clawrouter-viewers group and an assertion at most five minutes old. Console administration grants no testing access by itself.
+
+Build from merged source using the controls above. Require an admitted update and inverse for the existing Worker. Preserve state and review the domain separately. Verify status only, denial after removing viewer membership, session termination and the old Staff path. Restore the previous approved bundle with the same storage schema and verify closure before removing the app.

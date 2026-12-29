@@ -63,13 +63,6 @@ def verify_grant(mapping, inventory, binding, at, readers, *, service="ai", reso
     immutable source revisions. Each exposes a strict, normalized projection.
     Preserve this proof with the reservation, not as authority for another hold.
     """
-    def need(test):
-        if not test:
-            raise ValueError("prepaid grant not verified")
-
-    def identifier(value):
-        return type(value) is str and re.fullmatch(r"(?!sk-)[a-zA-Z0-9_-]{1,180}", value)
-
     need(type(at) is int and at > 0 and readers.authoritative_time(at) is True)
     account = binding["account"]
     need(account != "c8g5zq")
@@ -97,6 +90,32 @@ def verify_grant(mapping, inventory, binding, at, readers, *, service="ai", reso
         need(payer is not None and readers.resource_active(dict(binding), target, at) is True)
     need((payer.customer, payer.contract, payer.grant_id) ==
          (binding["customer"], binding["contract"], binding["grantId"]))
+    payment, grant, expires, reflected, _ = _purchase_balance(binding, payer, at, readers, service)
+    # The wallet checks remaining minus all other holds and unacknowledged
+    # deductions at commit. No free balance is inferred from this proof.
+    if service != "ai":
+        return ResourceProof(account, payer.customer, payer.contract, payer.grant_id, binding["purchase"],
+                             service, provider, target.tenant, target.resource_id, binding["revision"], at,
+                             expires,
+                             (payer.ownership_evidence, payer.payer_evidence, payment["evidence"], grant["evidence"]),
+                             grant["remaining"], grant["observedAt"], grant["evidence"], tuple(sorted(reflected)))
+    return GrantProof(account, project, key, binding["serviceAccountId"], payer.customer, payer.contract, payer.grant_id,
+                      binding["purchase"], binding["version"], binding["revision"], at,
+                      expires,
+                      (payer.ownership_evidence, payer.payer_evidence, payment["evidence"], grant["evidence"]),
+                      grant["remaining"], grant["observedAt"], grant["evidence"], tuple(sorted(reflected)))
+
+
+def need(test):
+    if not test:
+        raise ValueError("prepaid grant not verified")
+
+def identifier(value):
+    return type(value) is str and re.fullmatch(r"(?!sk-)[a-zA-Z0-9_-]{1,180}", value)
+
+
+def _purchase_balance(binding, payer, at, readers, service):
+    account = binding["account"]
     payment = deepcopy(readers.purchase(account, binding["purchase"]))
     grant = deepcopy(readers.metronome(payer.customer, payer.contract, payer.grant_id, at, service=service))
     for row in (payment, grant):
@@ -107,10 +126,12 @@ def verify_grant(mapping, inventory, binding, at, readers, *, service="ai", reso
              and 0 < row["observedAt"] <= at < row["expires"] <= 2**53 - 1)
     need(type(payment["creditCents"]) is int and payment["creditCents"] > 0)
     expires = min(payment["expires"], grant["expires"])
+    award_end = None
     if binding["purchase"].startswith("award_"):
         need(payment.get("source") == "credit" and "session" not in payment and "paid" not in payment)
         need(grant["type"] == "CREDIT")
         award = approved_credit.verified_award(readers.awards, payment, payment["creditCents"])
+        award_end = award.expires
         if award.expires is not None:
             expires = min(expires, award.expires)
             need(at < expires)
@@ -136,16 +157,4 @@ def verify_grant(mapping, inventory, binding, at, readers, *, service="ai", reso
     need(type(reflected) in (tuple, list) and all(identifier(item) for item in reflected))
     need(len(set(reflected)) == len(reflected))
     need(readers.snapshot_verified(deepcopy(grant), dict(binding), at) is True)
-    # The wallet checks remaining minus all other holds and unacknowledged
-    # deductions at commit. No free balance is inferred from this proof.
-    if service != "ai":
-        return ResourceProof(account, payer.customer, payer.contract, payer.grant_id, binding["purchase"],
-                             service, provider, target.tenant, target.resource_id, binding["revision"], at,
-                             expires,
-                             (payer.ownership_evidence, payer.payer_evidence, payment["evidence"], grant["evidence"]),
-                             grant["remaining"], grant["observedAt"], grant["evidence"], tuple(sorted(reflected)))
-    return GrantProof(account, project, key, binding["serviceAccountId"], payer.customer, payer.contract, payer.grant_id,
-                      binding["purchase"], binding["version"], binding["revision"], at,
-                      expires,
-                      (payer.ownership_evidence, payer.payer_evidence, payment["evidence"], grant["evidence"]),
-                      grant["remaining"], grant["observedAt"], grant["evidence"], tuple(sorted(reflected)))
+    return payment, grant, expires, reflected, award_end

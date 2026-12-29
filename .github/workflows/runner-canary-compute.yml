@@ -59,3 +59,8 @@ jobs:
       - name: Check the writer and its receipt boundary
         working-directory: scripts/runner-canary
         run: bash qualify.sh
+      - name: Exercise the Console fallback without private inputs
+        if: matrix.compute == 'blacksmith'
+        run: |
+          /usr/bin/python3 -I -B scripts/release/test-console-compute.py
+          /usr/bin/python3 -I -B scripts/release/test-console-executor.py

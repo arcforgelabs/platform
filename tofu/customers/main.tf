@@ -312,6 +312,7 @@ module "team_cloud" {
   for_each = local.cloud_boxes
 
   reef_service_tunnel = each.key == "cw42km" ? cloudflare_zero_trust_tunnel_cloudflared.reef_move[each.key].id : null
+  reef_detach_only    = each.key == "cw42km" && var.reef_detach_only
 
   client_id          = each.value.account
   box_id             = each.key == each.value.account ? null : each.key

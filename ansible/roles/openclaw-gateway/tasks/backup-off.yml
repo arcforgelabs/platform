@@ -1,0 +1,78 @@
+---
+# Keep scheduled work off on the selected managed host. Do not stop an active
+# upload, inspection or an unrelated Gateway service. Preserve recovery keys.
+- name: Check for an active managed backup before touching either timer
+  ansible.builtin.command:
+    argv: [systemctl, show, --property=ActiveState, --value, "{{ item }}.service"]
+  loop: &backup_companions
+    - arcforge-backup-history
+    - arcforge-backup-capture
+  register: backup_service_before
+  changed_when: false
+  failed_when: backup_service_before.rc != 0 or backup_service_before.stdout not in ['inactive', 'failed']
+
+- name: Read which companion timers exist
+  ansible.builtin.command:
+    argv: [systemctl, show, --property=LoadState, --value, "{{ item }}.timer"]
+  loop: *backup_companions
+  register: backup_timer_state
+  changed_when: false
+  failed_when: backup_timer_state.rc != 0 or backup_timer_state.stdout not in ['loaded', 'not-found', 'masked']
+
+- name: Stop and disable only the installed managed backup timers
+  ansible.builtin.systemd_service:
+    name: "{{ item.item }}.timer"
+    state: stopped
+    enabled: false
+  loop: "{{ backup_timer_state.results }}"
+  when: item.stdout == 'loaded'
+  loop_control:
+    label: "{{ item.item }}"
+
+# A broken live Gateway must not prevent recovery. For restore and import,
+# the throwaway Gateway removes the inherited job before the switch.
+- name: Turn off scheduled backups
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['backup', 'disable', '--offsite'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: true
+  when: openclaw_gateway_backup_job | default('') not in ['restore', 'import']
+
+- name: Require stopped timers and no running companion service
+  ansible.builtin.command:
+    argv: [systemctl, show, --property=ActiveState, --value, "{{ item }}"]
+  loop:
+    - arcforge-backup-history.timer
+    - arcforge-backup-history.service
+    - arcforge-backup-capture.timer
+    - arcforge-backup-capture.service
+  register: backup_service_after
+  changed_when: false
+  failed_when: >-
+    backup_service_after.rc != 0 or
+    (backup_service_after.stdout != 'inactive' and
+     not (item.endswith('.service') and backup_service_after.stdout == 'failed'))
+
+- name: Verify timers will stay disabled after restart
+  ansible.builtin.command:
+    argv: [systemctl, show, --property=UnitFileState, --value, "{{ item.item }}.timer"]
+  loop: "{{ backup_timer_state.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stdout != 'not-found'
+  register: backup_timer_after
+  changed_when: false
+  failed_when: backup_timer_after.rc != 0 or backup_timer_after.stdout not in ['disabled', 'masked']
+
+- name: Record the off state only after the managed schedule and timers stop
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-off"
+    state: touch
+    access_time: preserve
+    modification_time: preserve
+    mode: "0600"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  when: openclaw_gateway_backup_job | default('') not in ['restore', 'import']

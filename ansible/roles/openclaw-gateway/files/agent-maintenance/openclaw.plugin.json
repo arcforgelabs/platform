@@ -1,6 +1,7 @@
 {
   "id": "agent-maintenance",
-  "name": "Approved plugin maintenance",
+  "name": "Maintenance",
+  "description": "Check for plugin updates and approve them in chat.",
   "version": "1.0.0",
   "contracts": {"tools":["agent_maintenance"]},
   "activation": {"onStartup": true},

@@ -14,31 +14,14 @@
     fail_msg: "invalid backup job"
     quiet: true
 
-# On: the 6-hourly schedule again (enable replaces the job, it never adds a
-# second one). The enabled marker keeps backups.yml from adding it again.
-- name: Turn on backups every 6 hours
-  ansible.builtin.command:
-    argv: >-
-      {{ ['bash', '-c', '"$@" && rm -f ~/.openclaw/.arcforge-backup-off && touch ~/.openclaw/.arcforge-backup-enabled', 'openclaw-backup']
-         + openclaw_gateway_cli + ['backup', 'enable'] + openclaw_gateway_backup_args }}
-  become: true
-  become_user: "{{ openclaw_gateway_user }}"
-  environment: "{{ openclaw_gateway_env }}"
-  changed_when: true
+- name: Refuse new agent backup schedules
+  ansible.builtin.fail:
+    msg: Agent backup schedules are paused. No schedule was changed.
   when: openclaw_gateway_backup_job == 'on'
 
-# Off: no new scheduled backup. The backups already made stay in storage
-# until the plan ends.
-- name: Turn off scheduled backups
-  ansible.builtin.command:
-    argv: >-
-      {{ ['bash', '-c', '"$@" && touch ~/.openclaw/.arcforge-backup-off', 'openclaw-backup']
-         + openclaw_gateway_cli + ['backup', 'disable', '--offsite'] }}
-  become: true
-  become_user: "{{ openclaw_gateway_user }}"
-  environment: "{{ openclaw_gateway_env }}"
-  changed_when: true
-  when: openclaw_gateway_backup_job == 'off'
+- name: Stop managed backup scheduling for the selected agent
+  ansible.builtin.import_tasks: backup-off.yml
+  when: openclaw_gateway_backup_job in ['off', 'restore', 'import'] and not ansible_check_mode
 
 # Export (V0, Samuel 17 November 2026): a plain stock archive of the box as it
 # is now. It goes to the gateway, and the backup runner sends it to the
@@ -128,12 +111,23 @@
 # gateway; it goes to the box outside the state folder, restore-test.py
 # --archive checks and switches to it, and the box keeps the archive's
 # agent id. This run's config, backups and checks tags then write our box
-# settings, the box keys and the backup schedule on top. The upload is
+# settings and the box keys on top. The schedule stays off. The upload is
 # removed from the box, also on a failure. The gateway gets a report with
 # counts and names only.
 - name: Import an uploaded stock archive
   when: openclaw_gateway_backup_job == 'import'
   block:
+    # A fresh destination has no storage marker until a one-time operation
+    # needs it. Initialize only for the mandatory pre-import safety copy.
+    - name: Prepare the destination for the import safety backup
+      ansible.builtin.command:
+        argv: "{{ openclaw_gateway_cli + ['storage', item, 'offsite'] }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      loop: [init, test]
+      changed_when: false
+
     - name: Make a fresh import folder outside the state folder
       ansible.builtin.file:
         path: "{{ openclaw_gateway_home }}/.arcforge-import"
@@ -220,12 +214,3 @@
     mode: "0600"
   delegate_to: localhost
   become: false
-
-- name: Verify new offsite points on customer boxes
-  ansible.builtin.include_tasks:
-    file: backup-history.yml
-    apply:
-      tags: [backup-jobs]
-  when:
-    - openclaw_gateway_profile == 'customer'
-    - openclaw_gateway_backup_job == 'on'

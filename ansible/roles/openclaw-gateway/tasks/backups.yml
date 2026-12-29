@@ -15,22 +15,14 @@
   environment: "{{ openclaw_gateway_env }}"
   loop: [init, test]
   changed_when: false
+  when: openclaw_gateway_backup_now | bool or openclaw_gateway_restore_test | bool
 
-# The marker is written only when enable passes, so it runs once.
-- name: Turn on backups every 6 hours, first time only
-  ansible.builtin.command:
-    argv: >-
-      {{ ['bash', '-c', '"$@" && touch ~/.openclaw/.arcforge-backup-enabled', 'openclaw-backup'] + openclaw_gateway_cli + ['backup', 'enable'] + openclaw_gateway_backup_args }}
-    creates: "{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-enabled"
-  become: true
-  become_user: "{{ openclaw_gateway_user }}"
-  environment: "{{ openclaw_gateway_env }}"
-
-- name: Verify new offsite points on customer boxes
-  ansible.builtin.include_tasks:
-    file: backup-history.yml
-    apply:
-      tags: [backups]
+# Never attach a schedule during provisioning. Reconcile any inherited
+# schedules during full setup. The import job handles its own restored state.
+- name: Keep managed agent schedules off on new and existing installations
+  ansible.builtin.import_tasks: backup-off.yml
   when:
-    - openclaw_gateway_profile == 'customer'
+    - not ansible_check_mode
     - not (openclaw_gateway_backup_now | bool)
+    - openclaw_gateway_backup_job | default('') == ''
+    - not (reef_build | default(false) | bool)

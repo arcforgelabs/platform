@@ -21,3 +21,8 @@ path "secret/data/break-glass/*" {
 path "secret/metadata/break-glass/*" {
   capabilities = ["deny"]
 }
+
+# Retired Claude transfer. Keep metadata cleanup available to the gateway.
+path "secret/data/handoff/claude-link" {
+  capabilities = ["deny"]
+}

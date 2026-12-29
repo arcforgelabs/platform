@@ -79,10 +79,27 @@ test('tool does not return CLI output on failure',async()=>{
  plugin.register({registerCommand:()=>{},registerTool:t=>{tool=t}})
  assert.equal((await tool.execute('id',{action:'unknown'})).details.ok,false)
 })
-test('tool is discoverable through the manifest',async()=>{
+test('Maintenance exposes the Arc Forge icon and keeps its plugin and tool IDs',async()=>{
  const {readFileSync}=await import('node:fs')
- const m=JSON.parse(readFileSync(new URL('../files/agent-maintenance/openclaw.plugin.json',import.meta.url)))
- plugin.register({registerCommand:()=>{},registerTool:t=>assert.ok(m.contracts.tools.includes(t.name))})
+ const root=new URL('../files/agent-maintenance/',import.meta.url)
+ const manifest=JSON.parse(readFileSync(new URL('openclaw.plugin.json',root)))
+ const pkg=JSON.parse(readFileSync(new URL('package.json',root)))
+ assert.equal(manifest.id,'agent-maintenance')
+ assert.equal(plugin.id,manifest.id)
+ assert.equal(manifest.name,'Maintenance')
+ assert.equal(plugin.name,manifest.name)
+ assert.ok(manifest.description)
+ assert.equal(plugin.description,manifest.description)
+ assert.equal(pkg.description,manifest.description)
+ const {createHash}=await import('node:crypto')
+ // Black-on-white Arc Forge mark shared by extensions/*/assets/icon.png.
+ const icon=readFileSync(new URL('assets/icon.png',root))
+ assert.equal(createHash('sha256').update(icon).digest('hex'),
+   '1facdd69e26ae23f829875d14461cfbf55faac30ad3f3cf8f35ca6ea8bf0675f')
+ let tool
+ plugin.register({registerCommand:()=>{},registerTool:t=>{tool=t}})
+ assert.equal(tool.name,'agent_maintenance')
+ assert.ok(manifest.contracts.tools.includes(tool.name))
 })
 
 test('missing files are distinguished from a healthy pinned receipt',async()=>{
@@ -258,4 +275,23 @@ test('a channel owner gets the final result in the originating thread only',asyn
   assert.equal(f.report.accountId,route.accountId)
   assert.equal(f.report.threadId,'42')
   assert.match(f.report.message,/still disabled/)
+})
+
+test('Platform adds the private operations without changing the public tool or approval boundary',async()=>{
+  const {managed}=await import('../files/agent-maintenance/policy.mjs')
+  const release=await import('../../../../extensions/maintenance/index.mjs')
+  const {plugin:adapter,maintain:managedAction}=managed(release)
+  function register(entry) {
+    let tool,command
+    entry.register({registerTool:t=>{tool=t},registerCommand:c=>{command=c}})
+    return {tool,command}
+  }
+  const {tool,command}=register(adapter)
+  assert.equal(command.name,'pluginupdates')
+  assert.deepEqual(command.requiredScopes,['operator.admin'])
+  assert.deepEqual(tool.parameters.properties.action.enum,['status','install','repair','check_updates'])
+  assert.deepEqual(register(release.default).tool.parameters.properties.action.enum,['check_updates'])
+  for(const input of [{action:'approve'}, {action:'install',plugin:'other'}, {action:'check_updates',plugin:'other'}])
+    assert.equal((await tool.execute('id',input)).details.ok,false)
+  await release.exclusive(()=>assert.rejects(managedAction(request,fixture().run,async()=>{})))
 })

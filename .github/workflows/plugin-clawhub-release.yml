@@ -10,7 +10,7 @@ on:
         description: Folder under extensions/ to publish
         required: true
         type: choice
-        options: [artifact-review, deputy, fergus, field, hubspot, local-browser, model-instructions, xero]
+        options: [artifact-review, deputy, fergus, field, hubspot, local-browser, maintenance, model-instructions, xero]
       resume:
         description: Read an existing VERSION@ATTEMPT_ID without uploading (leave dry_run enabled)
         required: false
@@ -61,7 +61,7 @@ jobs:
             cp -R dist "$RUNNER_TEMP/build/dist"
             cp openclaw.plugin.json "$RUNNER_TEMP/build/openclaw.plugin.json"
             ;;
-          deputy|fergus|field|hubspot|local-browser|model-instructions|xero)
+          deputy|fergus|field|hubspot|local-browser|maintenance|model-instructions|xero)
             if [ -d lib ]; then cp -R lib "$RUNNER_TEMP/build/lib"; fi
             ;;
           *) echo "::error::unknown plugin"; exit 1 ;;
@@ -110,7 +110,7 @@ jobs:
             cp -R "$RUNNER_TEMP/build/dist" dist
             cp "$RUNNER_TEMP/build/openclaw.plugin.json" openclaw.plugin.json
             ;;
-          deputy|fergus|field|hubspot|local-browser|model-instructions|xero)
+          deputy|fergus|field|hubspot|local-browser|maintenance|model-instructions|xero)
             if [ -d "$RUNNER_TEMP/build/lib" ]; then cp -R "$RUNNER_TEMP/build/lib" lib; fi
             ;;
           *) echo "::error::unknown plugin"; exit 1 ;;
@@ -188,7 +188,7 @@ jobs:
           (inputs.resume == '' && needs.pack.result == 'success' && needs.validate.result == 'success'
           && !inputs.dry_run
           && ((inputs.plugin == 'artifact-review' && needs.attest-artifact-review.result == 'success')
-              || (contains(fromJSON('["fergus","hubspot","local-browser","model-instructions","xero"]'), inputs.plugin)
+              || (contains(fromJSON('["fergus","hubspot","local-browser","maintenance","model-instructions","xero"]'), inputs.plugin)
                   && needs.attest-artifact-review.result == 'skipped')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -234,10 +234,10 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.release-preflight.result == 'success'
           && ((inputs.resume == '' && !inputs.dry_run) || (inputs.resume != '' && inputs.dry_run))
-          && contains(fromJSON('["fergus","artifact-review","hubspot","local-browser","model-instructions","xero"]'), inputs.plugin)
+          && contains(fromJSON('["fergus","artifact-review","hubspot","local-browser","maintenance","model-instructions","xero"]'), inputs.plugin)
           && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 15
     environment:
       name: clawhub-release
       url: https://github.com/arcforgelabs/platform/actions/runs/${{ github.run_id }}
@@ -317,6 +317,7 @@ jobs:
           fergus) source_path=extensions/fergus ;;
           hubspot) source_path=extensions/hubspot ;;
           artifact-review) source_path=extensions/artifact-review ;;
+          maintenance) source_path=extensions/maintenance ;;
           model-instructions) source_path=extensions/model-instructions ;;
           xero) source_path=extensions/xero ;;
           local-browser) source_path=extensions/local-browser ;;
@@ -348,12 +349,11 @@ jobs:
           --source-ref "$GITHUB_REF" --source-path "$source_path" \
           --manual-override-reason "A configured release reviewer approved this run's exact $PLUGIN version and tarball SHA-256" \
           --json > "$RUNNER_TEMP/package-submit.json"
-        python3 -I scripts/plugin-release/release.py follow --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN"
-    - name: Record definitive non-secret publication receipt
+    - name: Verify ClawHub delivery and record publication state
       if: inputs.resume == ''
       env:
         PLUGIN: ${{ inputs.plugin }}
-      run: python3 -I scripts/plugin-release/release.py receipt --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN" --publication "$RUNNER_TEMP/package-publish.json"
+      run: python3 -I scripts/plugin-release/release.py receipt --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN" --publication "$RUNNER_TEMP/package-submit.json"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: always()
       with:
@@ -362,6 +362,6 @@ jobs:
           ${{ runner.temp }}/clawpack/approval.json
           ${{ runner.temp }}/clawpack/publication-receipt.json
           ${{ runner.temp }}/attempt.json
-          ${{ runner.temp }}/package-publish.json
+          ${{ runner.temp }}/clawpack/delivery-receipt.json
         if-no-files-found: error
         retention-days: 90

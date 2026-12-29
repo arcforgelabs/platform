@@ -1,6 +1,6 @@
 ---
-# The stock Gateway owns upload, retention and backup on/off. This reader
-# runs independently so a failed inspection never suppresses the next upload.
+# Existing customers keep the stock uploader. A dedicated new test box
+# runs one native create on its own timer and never polls with restore.
 - name: Install the backup history checker
   ansible.builtin.copy:
     src: restore-test.py
@@ -17,10 +17,10 @@
     group: root
     mode: "0644"
   loop:
-    - name: arcforge-backup-history.service
+    - name: "arcforge-backup-{{ 'capture' if openclaw_gateway_capture_active | bool else 'history' }}.service"
       content: |
         [Unit]
-        Description=Check chat history in a restored offsite backup
+        Description=Run the selected offsite backup task
         After=network-online.target
         ConditionPathExists={{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-enabled
         ConditionPathExists=!{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-off
@@ -34,13 +34,14 @@
         UMask=0077
         Nice=10
         TimeoutStartSec=90min
-        ExecStart=/usr/bin/python3 -I /usr/local/bin/openclaw-restore-test --history scheduled --namespace {{ inventory_hostname }}
-    - name: arcforge-backup-history.timer
+        ExecStart=/usr/bin/python3 -I /usr/local/bin/openclaw-restore-test --history {{ 'capture' if openclaw_gateway_capture_active | bool else 'scheduled' }} --namespace {{ inventory_hostname }}
+    - name: "arcforge-backup-{{ 'capture' if openclaw_gateway_capture_active | bool else 'history' }}.timer"
       content: |
         [Unit]
-        Description=Check for a new agent backup
+        Description=Run the selected agent backup schedule
         [Timer]
-        OnCalendar=*:0/15
+        OnCalendar={{ '00/6:00:00' if openclaw_gateway_capture_active | bool else '*:0/15' }}
+        Persistent={{ 'true' if openclaw_gateway_capture_active | bool else 'false' }}
         RandomizedDelaySec=2min
         [Install]
         WantedBy=timers.target
@@ -48,7 +49,7 @@
 
 - name: Start automatic customer history verification
   ansible.builtin.systemd_service:
-    name: arcforge-backup-history.timer
+    name: "arcforge-backup-{{ 'capture' if openclaw_gateway_capture_active | bool else 'history' }}.timer"
     daemon_reload: "{{ openclaw_gateway_history_units.changed }}"
     enabled: true
     state: "{{ 'restarted' if openclaw_gateway_history_units.changed else 'started' }}"

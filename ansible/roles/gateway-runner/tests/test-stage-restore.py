@@ -42,7 +42,348 @@ def fixture():
     return dict(values=dict(root_module=dict(resources=resources))), rows
 
 
+class PrivateResumeAdmission(unittest.TestCase):
+    def setUp(self):
+        self.direct = runpy.run_path(str(FILES / "platform-role-direct"))
+        self.argv = ["stage-launch", "a"*40, "stage-2835-launch"]
+        self.github = Mock(return_value={"status": "ahead"})
+        self.entries = []
+        for name, source in (("stage-2835-restore", "e15117157e44d5a2dc6e3344027ab0b53b38f9be"),
+                             ("stage-2835-file", "6ac5a822241d41d020d2ded9cb6df690e3efcd5a"),
+                             ("stage-2835-part1", "4c1418283ae5413adea33305805ef942604fd76a")):
+            who = dict(journal=name, job=name, operation="stage-restore", target="prod-forge-gateway",
+                       source=source, staff_subject="fixture", proof_sha256=hashlib.sha256(name.encode()).hexdigest())
+            if self.entries:
+                who["retry_of"] = self.entries[-1]["journal"]
+            self.entries.append(dict(who, event="start", command="stage-restore "+source))
+        self.entries.append(dict(who, event="end", result="done", exit=0))
+        boot_sha = "15f38fbe2754378794facfba9e58583d183d73bc"
+        self.entries.append(dict(event="start", journal="stage-2835-boot", job="boot", operation="stage-boot",
+                                 source=boot_sha, command="stage-boot "+boot_sha, target="prod-forge-gateway",
+                                 staff_subject="fixture", proof_sha256="d"*64))
+
+        sha = "4cdaa4b0dea895cfbc58d0360fd989887eae85bb"
+        self.entries.append(dict(event="start", journal="stage-2835-resume", job="resume", operation="stage-resume",
+                                 source=sha, command="stage-resume "+sha, target="prod-forge-gateway",
+                                 retry_of="stage-2835-boot", staff_subject="fixture", proof_sha256="e"*64))
+
+    def qualify(self, rows):
+        approval = self.direct["Approval"](None, None, None, self.argv)
+        ledger = Mock()
+        approval.journal_owner = lambda: ledger
+        ledger.journal_entries.return_value = rows
+        approval.qualify(self.github, "example", "mock")
+        ledger.journal_entries.assert_called_once_with("samuel-direct-stage-2835", strict=True)
+        self.assertEqual(approval.retry_of, "stage-2835-resume")
+
+    def test_only_complete_pinned_transfer_and_newer_source(self):
+        self.qualify(self.entries)
+        source = self.entries[-1]["source"]
+        self.github.assert_called_once_with(
+            "GET", f"/repos/example/compare/{source}...{self.argv[1]}?per_page=1", "mock")
+        for journal in ("stage-2835-boot", "stage-2835-resume", self.argv[2]):
+            status = self.direct["Approval"](None, None, None, ["status", journal])
+            self.assertEqual(status.account, "samuel-direct-stage-2835")
+        self.github.return_value = {"status": "diverged"}
+        with self.assertRaises(ValueError):
+            self.qualify(self.entries)
+        self.argv[1] = source
+        self.github.reset_mock()
+        with self.assertRaises(ValueError):
+            self.qualify(self.entries)
+        self.github.assert_not_called()
+
+    def test_reject_incomplete_different_or_reused_receipt(self):
+        old, file, part, end, boot, resume = self.entries
+        duplicate = dict(part, job="another", journal=self.argv[2], operation=self.argv[0])
+        for rows in ([], [old, file, part, boot, resume], [file, old, part, end, boot, resume], self.entries+[end],
+                     self.entries+[duplicate], [old, file, dict(part, source="c"*40,
+                     command="stage-restore "+"c"*40), dict(end, source="c"*40), boot, resume]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                self.qualify(rows)
+        for change in (dict(event="start"), dict(result="failed"), dict(exit=1), dict(exit=False),
+                       dict(target="other"), dict(job="other"), dict(operation="other"),
+                       dict(journal="stage-2835-part2"), dict(proof_sha256="c"*64),
+                       dict(staff_subject="other"), dict(retry_of=old["journal"])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.qualify([old, file, part, dict(end, **change), boot, resume])
+        self.github.assert_not_called()
+
+    def test_only_one_exact_interrupted_boot_permits_recovery(self):
+        history, boot = self.entries[:-1], self.entries[-1]
+        for rows in (history, self.entries+[boot], self.entries+[dict(boot, event="end", exit=0, result="done")]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                self.qualify(rows)
+        for change in (dict(source="c"*40, command="stage-boot "+"c"*40), dict(command="other"),
+                       dict(event="end"), dict(operation="stage-restore"), dict(target="other"),
+                       dict(journal="stage-2835-part2"), dict(job=history[0]["job"]),
+                       dict(proof_sha256=history[0]["proof_sha256"]), dict(staff_subject=""),
+                       dict(result="done"), dict(retry_of="stage-2835-part1")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.qualify(history+[dict(boot, **change)])
+        self.github.assert_not_called()
+
+    def test_resume_only_uses_fixed_installed_inputs(self):
+        native = runpy.run_path(str(FILES / "platform-ordinary-provider"))["native_admission"]
+        job_type = runpy.run_path(str(FILES / "platform-job-context"))["Job"]
+        job = job_type.__new__(job_type)
+        job.owner, job.sha = "/installed/platform-role-direct", self.argv[1]
+        job.authority = {"kind": "installed"}
+        job.owner_args = self.argv
+        with patch.dict(native.__globals__, load=Mock(), root_file=Mock(side_effect=ValueError("check owner"))):
+            with self.assertRaisesRegex(ValueError, "check owner"):
+                native(self.argv, direct_role=True)
+            job._policy(["staff-stage-inputs"], {})
+            with self.assertRaises(ValueError):
+                job._policy(["staff-stage-inputs", "extra"], {})
+            for args in (self.argv+["extra"], self.argv[:2]+["stage-2835-part1"],
+                         ["stage-resume", self.argv[1], "stage-2835-resume"], ["stage-boot", self.argv[1], "stage-2835-boot"], self.argv[:2]+["stage-2835-boot"],
+                         ["stage-restore", *self.argv[1:]], ["stage-launch", "abc", self.argv[2]]):
+                job.owner_args = args
+                with self.assertRaises(ValueError):
+                    self.direct["parse_request"](args)
+                with self.assertRaisesRegex(ValueError, "invalid fixed direct role"):
+                    native(args, direct_role=True)
+                with self.assertRaises(ValueError):
+                    job._policy(["staff-stage-inputs"], {})
+            job.owner_args = self.argv
+            job.authority = {"kind": "console-release"}
+            with self.assertRaises(ValueError):
+                job._policy(["staff-stage-inputs"], {})
+
+
+class BootRuntime(unittest.TestCase):
+    def setUp(self):
+        self.scope = {}
+        exec(stage["boot_script"](FILES).removesuffix("main()\n"),self.scope)
+
+    def test_previous_must_be_off(self):
+        from types import SimpleNamespace
+        scope = self.scope
+        account = SimpleNamespace(pw_uid=90,pw_dir="/var/lib/private-2835",pw_shell="/usr/sbin/nologin")
+        with patch("pwd.getpwnam",return_value=account), patch("subprocess.run") as procs:
+            for state,pid,rc in [(b"active",b"0",1),(b"inactive",b"7",1),
+                                 (b"inactive",b"0",0),(b"failed",b"0",2)]:
+                procs.return_value.returncode=rc
+                scope["checked"]=Mock(side_effect=[state,pid])
+                with self.assertRaises(ValueError):
+                    scope["preflight"]()
+            procs.return_value.returncode=1
+            second = SimpleNamespace(pw_uid=91,pw_dir="/var/lib/resume-2835",pw_shell="/usr/sbin/nologin")
+            scope["checked"]=Mock(side_effect=[b"inactive",b"0",b"active"])
+            with self.assertRaises(ValueError):
+                scope["preflight"]()
+            scope["checked"]=Mock(side_effect=[b"inactive",b"0",b"failed",b"0"])
+            with patch("pwd.getpwnam",side_effect=[account,second]):
+                scope["preflight"]()
+            self.assertEqual(scope["classify"](b"sqlite text not public"),b"database")
+            self.assertEqual(scope["classify"](b"unrecognized private detail"),b"startup")
+
+    def test_phase_order(self):
+        scope = self.scope
+        events = []
+        scope.update(separate_machine=lambda *_:events.append("machine"),inspect=lambda _:events.append("inventory"),
+                     repair=lambda *_:events.append("links") or 6,
+                     configure=lambda _:events.append("config"))
+        with patch("socket.if_nameindex",return_value=[(1,"lo")]),redirect_stdout(io.StringIO()):
+            scope["stage_copy"]()
+        self.assertEqual(events,["inventory","links","machine","config"])
+        with patch("socket.if_nameindex",return_value=[(1,"lo"),(2,"eth0")]),self.assertRaises(ValueError):
+            scope["stage_copy"]()
+
+    def test_machine_store_kept_whole_without_reuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            state = home/"copy"
+            (state/"state").mkdir(parents=True)
+            retained = home/"retained-machine"
+            for name in ("openclaw.sqlite", "openclaw.sqlite-wal"):
+                (state/"state"/name).write_text(name)
+            self.scope["separate_machine"](state, retained)
+            self.assertEqual(list((state/"state").iterdir()), [])
+            for name in ("openclaw.sqlite", "openclaw.sqlite-wal"):
+                self.assertEqual((retained/name).read_text(), name)
+            (state/"state/openclaw.sqlite").touch()
+            with self.assertRaises(ValueError):
+                self.scope["separate_machine"](state, retained)
+
+    def test_history_must_survive_startup(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp).resolve()
+            agent = state/"agents/example/agent/openclaw-agent.sqlite"
+            agent.parent.mkdir(parents=True)
+            for path, tables in [(state/"lcm.db", ("conversations","messages","summaries")),
+                                 (agent, ("transcript_events","session_transcript_archives",
+                                          "session_transcript_cold_archives","memory_index_chunks"))]:
+                db = sqlite3.connect(path)
+                for name in tables:
+                    db.execute("CREATE TABLE "+name+"(id INTEGER)")
+                    db.execute("INSERT INTO "+name+" VALUES (1)")
+                db.commit()
+                db.close()
+            self.scope["verify_history"](state,"example")
+            db = sqlite3.connect(agent)
+            db.execute("DELETE FROM memory_index_chunks")
+            db.commit()
+            db.close()
+            with self.assertRaises(ValueError):
+                self.scope["verify_history"](state,"example")
+
+    def test_private_config(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state/"agents/other").mkdir(parents=True)
+            cli = state/"agents/example/agent/codex-home"
+            cli.mkdir(parents=True)
+            (cli/"thread_history_1.sqlite").touch()
+            self.assertEqual(self.scope["configure"](state), "example")
+            config = json.loads((state/"openclaw.json").read_text())
+            self.assertFalse(config["cron"]["enabled"])
+            self.assertEqual(config["channels"],{})
+            self.assertEqual(config["gateway"]["bind"],"loopback")
+            self.assertEqual(config["gateway"]["auth"]["mode"],"token")
+            primary, = [entry for entry in config["agents"]["list"] if entry["default"]]
+            self.assertEqual(primary["agentDir"],str(cli.parent))
+            with self.assertRaises(FileExistsError):
+                self.scope["configure"](state)
+
+    def test_confirm_or_stop(self):
+        props = b"ActiveState=active\nPrivateNetwork=yes\nSubState=running\n"
+        for response in (b"confirmed\n", b"", b"bad\n"):
+            check = Mock(side_effect=[b"",props,OSError() if not response else b"rpc",b"",b"inactive"])
+            self.scope["checked"] = check
+            with patch("sys.stdin", Mock(buffer=io.BytesIO(response))), patch("signal.signal"), \
+                    patch("select.select", return_value=([1],[],[])), redirect_stdout(io.StringIO()) as out:
+                if response == b"confirmed\n":
+                    self.scope["confirm_start"](["systemd-run"],["python3"])
+                    self.assertEqual(out.getvalue().strip(),stage["READY"])
+                    self.assertEqual(check.call_count,2)
+                else:
+                    with self.assertRaises(ValueError):
+                        self.scope["confirm_start"](["systemd-run"],["python3"])
+                    self.assertEqual(check.call_args_list[3].args,("systemctl","stop",self.scope["UNIT"]))
+                self.assertIn("--property=PrivateNetwork=yes",check.call_args_list[0].args)
+
+    def test_script_transport(self):
+        from unittest.mock import MagicMock
+        import shlex
+        customer = Mock(ROBOFORGE_SSH_ARGS="-o StrictHostKeyChecking=yes", DEPLOY_KEY="fixture")
+        meta = stage["binding"](fixture()[0])
+        customer.bounded_observation.return_value = (stage["HOST"]+"\n"+meta["server"]+"\n").encode()
+        peer = MagicMock()
+        peer.wait.return_value = 0
+        peer.stdout.read.return_value = b""
+        with patch("subprocess.Popen") as launch, patch.dict(stage["private_start"].__globals__,
+                receive=Mock(side_effect=[b"Both prior services stopped with PID zero.",
+                    b"Preparing pinned runtime and project dependencies.",
+                    b"Copying the preserved offline state.",
+                    b"Validating copied inventory and SQLite databases.",
+                    b"Inventory checked, six links resolved, private config created.",stage["READY"].encode()])), \
+                redirect_stdout(io.StringIO()):
+            launch.return_value.__enter__.return_value=peer
+            stage["private_start"](customer,meta,{},FILES)
+        first, second = peer.stdin.write.call_args_list
+        entry = first.args[0]
+        self.assertEqual(second.args[0],b"confirmed\n")
+        compile(entry,"<boot-entry>","exec")
+        loader = shlex.split(launch.call_args.args[0][-1])[-1]
+        self.assertIn(hashlib.sha256(entry).hexdigest(),loader)
+        with patch("sys.stdin",Mock(buffer=io.BytesIO(entry[:-1]))), self.assertRaises(SystemExit):
+            exec(loader,{})
+
+
 class Restore(unittest.TestCase):
+    @patch("subprocess.Popen")
+    def test_recognize_only_pinned_peer(self, popen):
+        customer = Mock(ROBOFORGE_SSH_ARGS="-o StrictHostKeyChecking=yes", DEPLOY_KEY="fixture")
+        meta = stage["binding"](fixture()[0])
+        customer.bounded_observation.return_value = b"other"
+        with self.assertRaises(ValueError):
+            stage["start_peer"](customer,meta,{})
+        popen.assert_not_called()
+        customer.bounded_observation.return_value = (stage["HOST"]+"\n"+meta["server"]+"\n").encode()
+        stage["start_peer"](customer,meta,{})
+        args = popen.call_args.args[0]
+        self.assertEqual(args[:-1],customer.bounded_observation.call_args.args[0][:-1])
+        self.assertIn("StrictHostKeyChecking=yes",args)
+        self.assertIn("arcforge@"+stage["BUILD"],args)
+        self.assertNotIn("useradd", args[-1])
+        compile(stage["REMOTE"],"<stage>","exec")
+
+    def test_only_interrupted_source_qualifies_once(self):
+        direct = runpy.run_path(str(FILES / "platform-role-direct"))
+        ledger = Mock()
+        github = Mock(return_value={"status":"ahead"})
+        first, second = "stage-2835-part1", "stage-2835-part2"
+
+        def start(name, sha, **kwargs):
+            return dict(event="start", job=name, journal=name, source=sha,
+                        command="stage-restore "+sha, operation="stage-restore",
+                        target="prod-forge-gateway", **kwargs)
+
+        def qualify(name, records, sha="a"*40):
+            approval = direct["Approval"](None, None, None, ["stage-restore", sha, name])
+            approval.journal_owner = lambda: ledger
+            ledger.journal_entries.return_value = records
+            approval.qualify(github, "example", "mock")
+            return approval.retry_of
+
+        old = start("stage-2835-restore", "e15117157e44d5a2dc6e3344027ab0b53b38f9be")
+        file = start("stage-2835-file", "6ac5a822241d41d020d2ded9cb6df690e3efcd5a", retry_of=old["journal"])
+        part = start(first, "a"*40, retry_of=file["journal"])
+        self.assertEqual(qualify(first, [old, file]), file["journal"])
+        self.assertEqual(qualify(second, [old, file, part]), first)
+        self.assertEqual(qualify(second, [old, file, part], "b"*40), first)
+        for name, records in (
+                (first, []), (first, [old]), (first, [file, old]),
+                (first, [old, dict(file, source="c"*40, command="stage-restore "+"c"*40)]),
+                (first, [old, dict(file, target="other")]), (first, [old, dict(file, operation="other")]),
+                (first, [old, file, part]), (second, [old, file]),
+                (second, [old, file, dict(part, retry_of=old["journal"])]),
+                (second, [old, file, dict(part, job=file["job"])]),
+                (second, [old, file, part, dict(part, event="end", exit=0)]),
+                (second, [old, file, part, start(second, "a"*40, retry_of=first)])):
+            with self.subTest(name=name, records=records), self.assertRaises(ValueError):
+                qualify(name, records)
+        github.return_value = {"status":"diverged"}
+        with self.assertRaises(ValueError):
+            qualify(first, [old, file])
+        with self.assertRaises(ValueError):
+            qualify(second, [old, file, part], "b"*40)
+        for journal in (old["journal"], file["journal"], "stage-2835-part3"):
+            with self.assertRaises(ValueError):
+                direct["parse_request"](["stage-restore", "a"*40, journal])
+        for journal in (old["journal"], file["journal"], first, second):
+            status = direct["Approval"](None,None,None,["status",journal])
+            self.assertEqual(status.account, "samuel-direct-stage-2835")
+
+    def test_stage_parts_are_the_only_installed_input_owners(self):
+        native = runpy.run_path(str(FILES / "platform-ordinary-provider"))["native_admission"]
+        job_type = runpy.run_path(str(FILES / "platform-job-context"))["Job"]
+        job = job_type.__new__(job_type)
+        job.owner, job.sha = "/installed/platform-role-direct", "a"*40
+        job.authority = {"kind": "installed"}
+        inputs = ["staff-stage-inputs"]
+        with patch.dict(native.__globals__, load=Mock(), root_file=Mock(side_effect=ValueError("check owner"))):
+            for order in ("stage-2835-part1", "stage-2835-part2"):
+                job.owner_args = ["stage-restore", job.sha, order]
+                with self.assertRaisesRegex(ValueError, "check owner"):
+                    native(job.owner_args, direct_role=True)
+                job._policy(inputs, {})
+                with self.assertRaises(ValueError):
+                    job._policy(inputs + ["extra"], {})
+            for order in ("stage-2835-restore", "stage-2835-file", "stage-2835-part3"):
+                job.owner_args = ["stage-restore", job.sha, order]
+                with self.assertRaisesRegex(ValueError, "invalid fixed direct role"):
+                    native(job.owner_args, direct_role=True)
+                with self.assertRaises(ValueError):
+                    job._policy(inputs, {})
+            job.owner_args = ["stage-restore", job.sha, "stage-2835-part1"]
+            job.authority = {"kind": "console-release"}
+            with self.assertRaises(ValueError):
+                job._policy(inputs, {})
+
     def test_binding(self):
         state, rows = fixture()
         self.assertEqual(stage["binding"](state)["token_id"], "one")
@@ -76,31 +417,152 @@ class Restore(unittest.TestCase):
             stage["execute"](approval,None)
         approval.role.host_lock.assert_not_called()
 
-    def test_read_grant(self):
-        recipient = "age1"+"x"*58
-        descriptor = "test/offsite/source"
-        restore = stage["restore_config"]
-        for failed in (False, True):
-            mint, parent, child = Mock(ACCOUNT_ID="example"), Mock(), Mock()
-            mint.Api.side_effect = [parent,child]
-            parent.request.side_effect = [{"result":[]},{"result":{"id":"a"*32,"value":"test"}},{}]
-            child.request.return_value = {"result":dict(accessKeyId="test",secretAccessKey="test",sessionToken="test")}
-            send = Mock(side_effect=ValueError if failed else None)
-            with patch.dict(restore.__globals__, SOURCE_BINDING=hashlib.sha256(descriptor.encode()).hexdigest()):
-                if failed:
-                    with self.assertRaises(ValueError):
-                        restore(mint,descriptor,recipient,send)
-                else:
-                    restore(mint,descriptor,recipient,send)
-            parent.request.assert_called_with("DELETE","user/tokens/"+"a"*32)
-            body = child.request.call_args.args[2]
-            self.assertEqual(body["objects"],["offsite/stage-2835/"+recipient+".age"])
-            self.assertEqual(body["permission"],"object-read-only")
-            self.assertEqual(body["ttlSeconds"],5400)
-            child.close.assert_called_once()
-            parent.close.assert_called_once()
-        with self.assertRaises(ValueError):
-            restore(None,"other","test",None)
+    def test_only_destination_locked_during_upload(self):
+        for fail in (False, True):
+            with self.subTest(interrupted=fail):
+                self.check_upload_locks(fail)
+
+    def check_upload_locks(self, fail):
+        import os
+        from unittest.mock import MagicMock
+
+        # Use the production flock implementation against a private directory.
+        locks = runpy.run_path(str(FILES / "platform-role-self"))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shelf = root/"releases"/"old"
+            shelf.mkdir(parents=True)
+            current = root/"current"
+            current.symlink_to(shelf)
+            sha = "a"*40
+            approval = MagicMock(shelf=shelf, sha=sha, account="samuel-direct-stage-2835",
+                                 argv=["stage-restore", sha, stage["ORDER"]])
+            role = approval.role
+            role.TOOLS_LOCK, role.ROLE_LOCK = locks["TOOLS_LOCK"], locks["ROLE_LOCK"]
+            def acquire(name, shared=False):
+                return locks["host_lock"](name, shared=shared, lock_dir=folder, wait=0)
+            role.host_lock.side_effect = acquire
+            role.installed_source.return_value.selected.return_value = sha
+            role.installed_source.return_value.snapshot.return_value = root
+            approval.trusted.return_value.read_bytes.return_value = b'{"repo":"arcforgelabs/platform"}'
+            job = approval.load.return_value.start.return_value.__enter__.return_value
+            job.run.return_value = Mock(returncode=0, stdout=b"{}")
+            approval.admitted_session.return_value = approval.session
+            targets = ("customer-brtnrg", "customers@box-brtnrg")
+            global_locks = (role.TOOLS_LOCK, role.ROLE_LOCK)
+            events = []
+
+            def blocked(names):
+                for name in names:
+                    with self.assertRaises(locks["Refused"]):
+                        os.close(acquire(name))
+
+            def ready(*args):
+                blocked(targets + global_locks)
+                events.append("ready")
+                return b"age1" + b"a"*58 + b" 0 " + b"0"*64
+
+            def upload(peer, recipient):
+                blocked(targets)
+                # Model an unrelated host operation and a full release switch.
+                os.close(acquire("customer-other"))
+                for name in global_locks:
+                    os.close(acquire(name))
+                current.unlink()
+                current.symlink_to(root/"releases"/"new")
+                events.append("upload")
+                if fail:
+                    raise BrokenPipeError("interrupted upload")
+
+            def finish(result):
+                blocked(targets)
+                events.append("receipt")
+
+            approval.finish.side_effect = finish
+            original = tempfile.TemporaryDirectory
+            with patch.dict(stage["execute"].__globals__, start_peer=Mock(), receive=ready,
+                            transfer=upload), patch.object(tempfile, "TemporaryDirectory",
+                            side_effect=lambda **kw: original(dir=root)):
+                with redirect_stdout(io.StringIO()):
+                    result = stage["execute"](approval, shelf/"sbin/platform-role-direct")
+            if fail:
+                self.assertEqual(result, 1)
+                self.assertEqual(events, ["ready", "upload"])
+                approval.finish.assert_not_called()
+            else:
+                self.assertEqual(result, 0)
+                self.assertEqual(events, ["ready", "upload", "receipt"])
+                approval.finish.assert_called_once_with(0)
+            for name in targets + global_locks:
+                os.close(acquire(name))
+
+    def test_sender_restarts_deadline_at_receiver_readiness(self):
+        sender = runpy.run_path(str(FILES.parents[3]/"scripts/gateway/stage-file.py"))
+        ssh, seal = Mock(), Mock()
+        ssh.stdout = io.BytesIO(b"Ready for sealed file age1"+b"a"*58+b" 0 "+hashlib.sha256(b"").hexdigest().encode()+bytes([10])
+                                + b"Offline only. Counts for comparison, not permission to switch:"
+                                + b" 1"*14+bytes([10]))
+        ssh.wait.return_value = seal.wait.return_value = 0
+        timers = [Mock(), Mock()]
+        def stream(*args):
+            timers[0].cancel.assert_called_once_with()
+            timers[0].join.assert_called_once_with()
+            timers[1].start.assert_called_once_with()
+        proc = Mock()
+        proc.check_output.return_value = sender["EXPECTED"].encode()
+        proc.Popen.side_effect = [ssh, seal]
+        with patch.dict(sender["send"].__globals__, os=Mock(name="platform"), subprocess=proc,
+                        upload=stream), patch("threading.Timer", side_effect=timers) as timer, redirect_stdout(io.StringIO()):
+            sender["send"].__globals__["os"].name = "nt"
+            sender["send"]("a"*40,stage["ORDER"])
+        self.assertEqual([item.args[0] for item in timer.call_args_list], [7200, 14400])
+        timers[1].cancel.assert_called_once_with()
+
+    def test_workstation_relay(self):
+        content = b"age-encryption.org/v1\n" + bytes(range(256))*450
+        def encode(data):
+            wire = data.replace(b"}",b"}]").replace(b"~",b"}^")
+            return f"{len(wire):06d}".encode()+wire
+        frame = encode(content[:65536])+encode(content[65536:])
+        src, dst = io.BytesIO(frame), io.BytesIO()
+        stage["relay"](lambda n: src.read(min(n,317)), dst, len(content))
+        self.assertEqual(dst.getvalue(),f"{len(content):012d}".encode()+content)
+        for bad in (frame[:-1], b"!" + frame[1:], frame.replace(b"age-", b"xxx-"),
+                    frame.replace(b"}^", b"}?"), b"999999"):
+            with self.assertRaises(ValueError):
+                stage["relay"](io.BytesIO(bad).read,io.BytesIO(),len(content))
+        self.assertNotIn("temp-access-credentials", (FILES/"platform-stage-restore").read_text())
+        self.assertNotIn("accept-new", (FILES/"platform-stage-restore").read_text())
+
+    def test_checkpoint(self):
+        import os
+        scope = dict(globals(), os=os, LAYOUT=(7,7), SIZES=(7,7))
+        exec("def fetch("+stage["REMOTE"].split("def fetch(",1)[1].split("def restore():",1)[0],scope)
+        def decrypt(*args):
+            Path(args[-2]).write_bytes(Path(args[-1]).read_bytes())
+        scope["run"] = decrypt
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            folder = tmp/"parts"
+            checkpoint = scope["checkpoint"]
+            self.assertEqual(checkpoint(folder,False), (0,hashlib.sha256(b"").hexdigest()))
+            first = b"000000000007example"
+            with self.assertRaises(ValueError):
+                scope["stage_parts"](io.BytesIO(first+first[:-1]), folder, 0, "key", tmp)
+            self.assertEqual(checkpoint(folder,True), (1,hashlib.sha256(b"example").hexdigest()))
+            (tmp/"sealed").unlink()
+            scope["stage_parts"](io.BytesIO(b"000000000007another"),folder,1,"fresh",tmp)
+            self.assertEqual((folder/"0").read_bytes()+(folder/"1").read_bytes(), b"exampleanother")
+            with self.assertRaises(ValueError):
+                checkpoint(folder,True)
+            (folder/"1").unlink()
+            (folder/"0").chmod(0o644)
+            with self.assertRaises(ValueError):
+                checkpoint(folder,True)
+            (folder/"0").unlink()
+            (folder/"0").symlink_to("missing")
+            with self.assertRaises(ValueError):
+                checkpoint(folder,True)
 
     def test_sealed_object(self):
         import tarfile
@@ -122,19 +584,6 @@ class Restore(unittest.TestCase):
             exec("def fetch("+code,scope)
             scope["unpack"](archive,root/"verified")
             self.assertEqual((root/"verified/history").read_text(),"sample message")
-            settings = dict(accountId="f"*32, bucket="test", prefix="private/export",
-                            accessKeyId="fixture-id",secretAccessKey="fixture-password",
-                            sessionToken="fixture-session")
-            request = {"object":"stage-2835/sample.age","settings":settings}
-            with patch("subprocess.run",return_value=SimpleNamespace(stdout=b"200")) as curl:
-                scope["fetch"](request,root/"output")
-                argv = curl.call_args.args[0]
-                self.assertTrue(argv[-1].endswith("/test/private/export/stage-2835/sample.age"))
-                self.assertNotIn("fixture-",str(argv))
-                self.assertIn(b"fixture-session",curl.call_args.kwargs["input"])
-                curl.return_value.stdout = b"403"
-                with self.assertRaises(ValueError):
-                    scope["fetch"](request,root/"output")
 
     def test_inventory(self):
         with tempfile.TemporaryDirectory() as d:
@@ -181,6 +630,85 @@ class Restore(unittest.TestCase):
             memory.write_text("v2")
             with self.assertRaises(ValueError):
                 scope["inspect"](target)
+
+
+class StageProjectTest(unittest.TestCase):
+    def setUp(self):
+        self.module = runpy.run_path(str(FILES/"stage-project.py"))
+        self.repair = self.module["repair"]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name).resolve()
+        self.dest = home/"dependency"
+        self.state = home/"state"
+        self.flow = self.state/"projects/fixture/flow"
+        self.vendor = self.flow/"vendor/openclaw"
+        self.vendor.mkdir(parents=True)
+        self.links = self.flow/".agents/skills"
+        self.links.mkdir(parents=True)
+        for name in self.module["PROJECT_SKILLS"]:
+            skill = self.dest/".agents/skills"/name
+            skill.mkdir(parents=True)
+            (skill/"SKILL.md").write_text(name)
+            (self.links/name).symlink_to("../../vendor/openclaw/.agents/skills/" + name)
+        digest = self.module["_project_digest"](self.dest/".agents")
+        self.receipt = patch.dict(self.repair.__globals__, PROJECT_DIGEST=digest)
+        self.receipt.start()
+        self.addCleanup(self.receipt.stop)
+
+    def test_offline_placement_never_runs_restored_project(self):
+        config = self.flow/".git/config"
+        config.parent.mkdir()
+        config.write_text("unusable project config")
+        with patch("subprocess.Popen", side_effect=AssertionError):
+            self.assertEqual(self.repair(self.state, self.dest), 6)
+        self.assertEqual(config.read_text(), "unusable project config")
+        self.assertFalse((self.vendor/".git").exists())
+        for link in self.links.iterdir():
+            self.assertTrue(link.is_symlink())
+            self.assertEqual((link/"SKILL.md").read_text(), link.name)
+
+    def test_reject_changed_dependency_and_redirected_link_before_placement(self):
+        file = self.dest/".agents/skills/test-audit/SKILL.md"
+        file.write_text("other")
+        with self.assertRaises(ValueError):
+            self.repair(self.state, self.dest)
+        file.write_text("test-audit")
+        link = self.links/"test-audit"
+        link.unlink()
+        link.symlink_to("../../vendor/openclaw/.agents/skills/proof-video")
+        with self.assertRaises(ValueError):
+            self.repair(self.state, self.dest)
+        self.assertFalse(any(self.vendor.iterdir()))
+
+    def test_reject_occupied_or_symlinked_vendor(self):
+        (self.vendor/"existing").touch()
+        with self.assertRaises(ValueError):
+            self.repair(self.state, self.dest)
+        old = self.vendor.with_name("old")
+        self.vendor.rename(old)
+        self.vendor.symlink_to(old)
+        with self.assertRaises(ValueError):
+            self.repair(self.state, self.dest)
+        self.assertTrue((old/"existing").exists())
+
+    def test_fetch_is_isolated_and_rejects_other_revision(self):
+        dest = self.dest.with_name("empty")
+        dest.mkdir()
+        with patch("subprocess.check_output", return_value=b"0"*40) as git:
+            with self.assertRaises(ValueError):
+                self.module["prepare"](dest)
+        self.assertFalse(any(dest.iterdir()))
+        for call in git.call_args_list:
+            self.assertEqual(Path(call.kwargs["cwd"]).parent, dest)
+            env = call.kwargs["env"]
+            self.assertEqual(env["HOME"], call.kwargs["cwd"])
+            self.assertEqual(env["GIT_CONFIG_GLOBAL"], "/dev/null")
+            self.assertEqual(env["GIT_CONFIG_NOSYSTEM"], "1")
+            self.assertEqual(env["GIT_ALLOW_PROTOCOL"], "https")
+            self.assertIn("core.hooksPath=/dev/null", call.args[0])
+        self.assertEqual(git.call_args_list[1].args[0][-1], "https://github.com/openclaw/openclaw.git")
+        self.assertEqual(git.call_args_list[2].args[0][-1], self.module["PROJECT_PIN"])
 
 
 if __name__ == "__main__":

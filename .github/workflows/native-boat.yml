@@ -20,7 +20,12 @@ concurrency:
 jobs:
   request:
     if: vars.PLATFORM_NATIVE_BOAT != 'off' && (github.event_name == 'push' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository))
-    runs-on: ubuntu-slim
+    runs-on: >-
+      ${{ github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
+          github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on' &&
+          (github.event_name == 'push' ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
+          'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-slim' }}
     timeout-minutes: 9
     permissions:
       contents: read

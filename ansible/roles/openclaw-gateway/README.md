@@ -1,5 +1,11 @@
 # openclaw-gateway
 
+### Model Notes
+
+New customer gateways on OpenClaw 2026.12.17 or later receive the local Model Notes extension and the [shared skill](https://github.com/arcforgelabs/agent-skills/blob/79ea586d83d5a68da9f6d0a91955ab89047247f6/skills/model-notes/SKILL.md) on first setup. Existing gateways, imports, restores and explicit plugin choices are preserved. The role copies the [reviewed source](../../../extensions/model-instructions) into `/opt/arcforge-model-notes`. The standalone ClawHub package requires 2026.12.20 or later.
+
+Profiles start empty. The prompt hook has conversation read and prompt modification permission. It ignores message contents and selects guidance by agent, provider and model ID for qualifying local Ollama models. The gateway operator can run `node /opt/arcforge-model-notes/picker.mjs <agent-id>` to manage notes. No model, provider or elevated agent tool is added.
+
 ### New customer isolation
 
 Fresh customer installs use isolation by default. The first run checks for an existing service account or home before creating either. Set `openclaw_gateway_isolation_rollout: false` before provisioning to opt out. A root-owned marker retains this choice on later runs. Previously provisioned installations stay on their original profile. The legacy desktop, Docker group and administrator exceptions described below do not apply to the new profile. Do not enroll an existing host by manually creating the marker.
@@ -44,7 +50,7 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | `secrets.yml` | `~/.arcforge/secrets.json`, mode 600, outside the state folder so no backup or Export takes it (a file at the old `~/.openclaw/secrets.json` moves there once): the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and the backup passphrase from OpenBao custody (every profile, below). Values go in on stdin with `no_log`, never in argv |
 | `config-repair.yml` | Before the first CLI call that reads the config: a config the installed OpenClaw rejects only for the old `skills.workshop` key (a newer release moved it to the skill-workshop plugin) loses that key and gets the same mode through `config set plugins.entries.skill-workshop.config.autonomous.mode`. Any other rejection is left for the run to report. A repair also starts the Gateway in `recommended-setup.yml` |
 | `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config by the box settings rule (see Box settings below): only the enforced list is set on every run, every other setting only when the box does not have it. The installed OpenClaw validates the merged candidate first (a check run too); a config it rejects stops the run before the Gateway stops. The Workshop policy is written as `plugins.entries.skill-workshop.config` (2026.11.10 rejects `skills.workshop`); a legacy key a saved config holds moves there when the release rejects it, and a release with no skill-workshop plugin (2026.11.5, 2026.11.7: it warns "plugin removed") gets the same policy at `skills.workshop`. A first setup (onboarded in this run, or our trusted-proxy setup never written) also gets `browser.extensionRelay.allowLegacyAuth: false`; an existing box keeps its own setting. Then one write with the Gateway stopped, `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and filtered web downloads on new standard installs; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow`. Memory is Knowledge plus Lossless on every box (see Memory below) |
-| `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12`. |
+| `backups.yml` | `storage init offsite`, `storage test offsite`, only during the existing one-time backup or restore check. No schedule is installed. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
 | `no-tailnet.yml` | Customer profile only: if Tailscale is on the host, `tailscale logout`, then purge the package, its source and its key. The run comes through the tunnel, so this does not cut it off |
 | `support-ssh.yml` | Customer profile with an SSH route. OpenSSH trusts the box's Access CA from applied state. Pilot boxes require the signed full Arc Forge identity, live staff SSH roster membership and the local UTC grant expiry. Other boxes keep their existing principal rule, including the named b2ka0z exception. See the [pilot and operator checks](../../../tofu/customers/README.md#pilot-for-group-based-support-ssh). |
@@ -322,13 +328,16 @@ an older package from PATH.
 
 ## Customer backup history checks
 
-A customer apply or backup-on installs the `arcforge-backup-history.timer` companion.
-The Gateway still owns the six-hour encrypted upload and retention schedule.
-Every 15 minutes, with up to two minutes of jitter, the companion checks the newest
-listed point in the box namespace. Backup-off suppresses the reader. The reader
-uses the existing service account and storage settings. It downloads an unchecked
-point into private scratch without starting a Gateway. Budget for one extra restore
-per new point and retries on failure. Check disk space and transfer costs before rollout.
+New applies do not install backup timers. Existing schedules continue until
+a coordinated single-agent backup-off job or full setup. Import and restore
+also disable the inherited managed schedule. First reconcile current one-time
+operations, in-flight uploads, host identity and any active exception. Only
+the managed offsite job and its history and capture timers are in scope.
+Check stock schedule state separately. A failed job can leave a partial
+stop. Reconcile before further action and preserve all stored backups.
+The Console and queue refuse new on and now requests. Existing operator
+proof and retirement checks stay separate. The following describes existing timers.
+
 Inspect `journalctl -u arcforge-backup-history.service` for failures. A passed upload
 alone does not establish recovery. The timer checks the latest visible key and
 does not backfill older keys or prove the schedule is fresh.
@@ -348,3 +357,114 @@ and moves to another machine without a receipt report `unreferenced`.
 Keep the existing recovery path for those points. The local receipt is neither
 an independent custody record nor proof of attachments, Knowledge or Lossless.
 Archive capture still compares the stopped state. No additional access is needed.
+
+## Restore one normal R2 backup on another machine
+
+Use the installed checker with `--restore-new-machine` for **private staging only**.
+It uses stock OpenClaw backup restore with the original namespace and exact key.
+It never creates a backup, lists other points, claims the source namespace,
+initializes storage, starts the agent or replaces live state. The usual restore
+switch first saves the current box. Do not use that switch for a read-only move.
+
+### Caller contract
+
+The trusted job owner must verify current owner or authorized admin approval,
+the source box and backup, the empty destination and its pinned provider identity,
+the installed version, the cost and expiry **before sending anything**. Hold the
+destination lock. Only use an approved private delivery mechanism. This command
+cannot authorize a transfer, issue credentials or create a new gateway route.
+Never put a job in a shell command, disk file, log, chat or support ticket.
+
+Run as the unprivileged service user on a clean, isolated managed machine with
+the same service home, a trusted OpenClaw executable on PATH and cloud-init.
+Use the authenticated two-way job stream described below. The full job fields are
+
+- `job`, `source_id`, `target_id` — job UUID and two distinct provider instance UUIDs
+- `target` — provisioned destination hostname, checked against the local machine
+- `namespace`, `point` — original managed hostname and exact timestamped backup key
+- `account`, `prefix` — R2 account ID and original single folder name. The bucket
+  is the source box ID followed by `-gw-backups`.
+- `expires` — integer UTC Unix seconds, no later than the job and reader deadlines
+- `capture` — trusted evidence for the exact, unchanged object. Its `binding` must
+  match `source_id`, `namespace`, `point`, `account` and `prefix`. Retain the
+  matching private `.capture` record from Back up now or the capture timer. It includes the namespace, point, manifest SHA-256, supported
+  database roles and a creation summary. Verify the original upload size
+  against storage and retain evidence outside the source. Only the creation
+  result lists volatile skips. Scheduled saves lacking that evidence are
+  ineligible. Add only the verified binding. Require shared and agent SQLite,
+  explicit empty PostgreSQL snapshots, no anchors and no companion profile.
+  Never infer this inventory from current settings or accept user assertions.
+  The sender must verify the immutable copy and restrict target network access
+  to R2 with no database connectivity. Native restore can import a PostgreSQL
+  export before returning. Stop before delivery if evidence or isolation is
+  missing. Older saves without this evidence are unsupported by this operation.
+- `reader` — temporary `accessKeyId`, `secretAccessKey`, `sessionToken` for read-only
+  access to the marker and selected object, plus the source `passphrase` from
+  recovery custody. The issuer must enforce this scope. Stop on a refused
+  storage probe. Before delivery the issuer must confirm the temporary
+  reader passes HeadBucket with the same two-object read limit. If this
+  fails, stop without expanding access. Never substitute a writer or create a replacement key.
+
+The first version accepts one agent in the normal state folder and refuses links,
+skipped session transcripts and assets outside that folder. A private directory
+`~/.arcforge-recovery` reserves the attempt. If it exists, reconcile the original
+job before any further action. A failed or interrupted job can leave sensitive
+partial data. Keep it isolated. Never retry automatically.
+
+Require successful exit and matching `staged.json` beside `state/`. The file digest
+describes what was extracted. A history match covers the supported transcript
+tables only. Older captures without a history digest report unverified.
+The caller must close the reader, compare the expected files and history,
+replace credentials and validate dependencies before a full agent boot. Keep
+channels, jobs and external actions disabled. Verify a private reply after
+restart. Staging never permits a traffic switch or original server removal.
+
+### Scheduled capture for a new test box
+
+The schedule installer is disconnected while schedules are paused. The
+previous opt-in used `openclaw_gateway_capture_schedule` on a dedicated
+new customer test box with a fresh storage prefix. Existing schedules cannot
+be converted here. Backup off disables both managed timers. Check that the
+stock offsite schedule is disabled and exactly one timer is enabled.
+
+The six-hour `arcforge-backup-capture.timer` runs native create with verification
+and an explicit plaintext output inside private scratch. Reserve space for a
+full copy plus the agent database. The helper reads the manifest, copies
+only the standard config and agent database into private scratch, compares
+the saved chats with the source at capture time and releases scratch. It
+records the key, creation evidence and history digest in `~/.arcforge-history`.
+It never restores or asks to prune. Monitor failed units and storage growth.
+Reconcile partial files after interruption. Unsupported inventory or skipped
+chat files can leave a stored object without a usable receipt. Collect each
+receipt independently through the approved job before losing the source.
+The target rechecks this history digest. Keep normal retention on existing boxes.
+
+### Delivery and private startup
+
+Use bounded, private, authenticated job pipes with no terminal, tracing,
+stream logging or inherited secrets. Require Linux and OpenSSL 3. Use one
+compact JSON line per message. The controller must verify the destination
+and authenticate both ends throughout. Encryption alone cannot do this.
+
+1. Send the approved job without `reader` to `--restore-new-machine`. It
+   returns a public certificate and order digest. Pin the SHA-256 of the
+   exact ASCII PEM bytes from that authenticated target in the job record.
+2. Run `--seal-recovery` on the trusted sender with `job` (including reader),
+   `recipient` (the returned object) and `pin` (the recorded hex digest).
+   Forward its single encrypted response unchanged over the same authenticated
+   stream within five minutes and before expiry. The enclosed checksum detects
+   transport damage only. The one-use private key lives in memory on the target.
+   A disconnected job stops. Reconcile the result and close the reader on every exit.
+3. After independent file checks and confirmed reader closure, the approved
+   host supervisor may invoke `--isolated-boot` with private input containing
+   `job`, `target_id`, independently checked staged `sha256`, a fresh boot
+   deadline `expires` and verified `reader_closed: true`. No reader goes to boot.
+   The transient unit runs the internal probe with only loopback. It copies the
+   standard workspace and optional knowledge folder, uses the recovered agent ID
+   and fresh settings, and excludes the old agent database and credentials.
+   Only use sanitized test content. The checker stops the private Gateway after
+   RPC and leaves the original staged folder intact. Inspect the unit exit,
+   boot attempt and `private.json`. A second start is refused.
+
+An RPC pass leaves chat usability, dependencies, model reply and routing unproven.
+No operator allowlist, live delivery path or permission is added here.

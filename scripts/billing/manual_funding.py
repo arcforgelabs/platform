@@ -45,6 +45,10 @@ class ManualFunding:
              and all(c in "0123456789abcdef" for c in receipt))
         return receipt
 
+    def _credit(self, now):
+        scope = self.pin.scope
+        return read_credit(self.auth.read, scope, now), "award_" + UUID(scope.grant_id).hex
+
     def refresh(self):
         self.current = None
         p, a = self.pin, self.auth
@@ -52,10 +56,10 @@ class ManualFunding:
         now = a.now_ms()
         need(a.authoritative_time(now) is True and a.production_scope(p) is True)
         owner = self._owner_receipt()
-        credit = read_credit(a.read, s, now)
+        credit, purchase = self._credit(now)
         need(type(p.cents) is int and p.cents * 1_000_000 == credit.original_e8)
         need((p.item_id, p.start, p.end) == (credit.item_id, credit.start, credit.end))
-        award = Award("award_" + UUID(s.grant_id).hex, s.account, s.customer,
+        award = Award(purchase, s.account, s.customer,
                       s.contract, p.cents, p.reason, expires=p.end)
         award.validate()
         # Reflections are cumulative receipts for this exact observation.
@@ -96,9 +100,13 @@ class ManualFunding:
                     environment="prod", eligible=True, grantConfirmed=True)
 
     def metronome(self, customer, contract, grant_id, at, *, service):
+        need(service == "ai")
+        return self._projection(customer, contract, grant_id, at, service)
+
+    def _projection(self, customer, contract, grant_id, at, service):
         award, credit, row, reflected = self._check()
         need((customer, contract, grant_id) == (award.customer, award.contract, credit.grant_id))
-        need(service == "ai" and row["observedAt"] <= at < row["expires"])
+        need(row["observedAt"] <= at < row["expires"])
         need(self.auth.shared_product_verified(self.pin, at) is True)
         need(self._check()[2] == row)
         return dict(row, type="CREDIT", accessType="SPEND", active=True, voided=False, archived=False,

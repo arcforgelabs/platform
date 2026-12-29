@@ -374,6 +374,183 @@ class RoleCheckCleanupTests(unittest.TestCase):
                 os.close(root_fd)
 
 
+class ReefRetirement(unittest.TestCase):
+    def setUp(self):
+        self.owner = rs.load("retire_direct", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        self.rows = []
+        self.journal = mock.Mock()
+        self.journal.journal_entries.side_effect = lambda *a, **kw: self.rows.copy()
+        self.journal.journal_append.side_effect = lambda account, row, **kw: self.rows.append(row)
+
+    def test_reef_retire_status_reads_its_own_private_receipts(self):
+        owner = self.owner
+        approval = owner.Approval(rs, owner.trusted_file, Path("/shelf"), ["status", owner.REEF_RETIRE_ORDER])
+        self.assertEqual(approval.account, owner.REEF_RETIRE_ACCOUNT)
+        owner.reef_retire_receipt(self.journal, "review", "detach", SHA, "1" * 64, "2" * 64)
+        self.rows[0]["private"] = "must not leave"
+        with mock.patch.object(approval, "load"), mock.patch.object(owner, "require_tailnet"), \
+                mock.patch.object(approval, "journal_owner", return_value=self.journal), mock.patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(approval.status(), 0)
+        result, = json.loads(out.getvalue())["entries"]
+        self.assertEqual((result["job"], result["plan_sha256"]), ("reef-2779-detach", "1" * 64))
+        self.assertNotIn("private", result)
+
+    def test_reef_retire_one_way_receipts(self):
+        phase = self.owner.reef_retire_phase
+        def record(op, name, status=0, sha=SHA, binding="2" * 64):
+            self.owner.reef_retire_receipt(self.journal, op, name, sha, "1" * 64, binding, status)
+        self.assertEqual(phase([], SHA), "detach")
+        with self.assertRaises(ValueError):
+            record("review", "retire")
+        record("review", "detach")
+        with self.assertRaises(ValueError):
+            record("start", "detach", sha="b" * 40)
+        record("start", "detach")
+        with self.assertRaises(ValueError):
+            phase(self.rows, SHA)
+        record("end", "detach", status=1)
+        with self.assertRaises(ValueError):
+            phase(self.rows, SHA)
+        self.rows.pop()
+        record("end", "detach")
+        self.assertEqual(phase(self.rows, SHA), "retire")
+        with self.assertRaises(ValueError):
+            record("review", "retire", binding="4" * 64)
+        for action in ("review", "start", "end"):
+            record(action, "retire")
+        with self.assertRaises(ValueError):
+            phase(self.rows, SHA)
+
+    def fixture(self, phase, after):
+        import base64
+        def uid(n):
+            return f"00000000-0000-4000-8000-{n:012d}"
+        owner = self.owner
+        old = owner.REEF_OLD
+        edge = old + "module.edge."
+        move = '.reef_move["cw42km"]'
+        tunnel = "cloudflare_zero_trust_tunnel_cloudflared"
+        ssh, build = "cw42km-ssh.arcforge.space", owner.REEF_SSH
+        names = ["cw42km" + suffix + ".arcforge.space" for suffix in ("-widgets", "-hooks", "")]
+        detaching = phase == "detach" and not after
+        retired = phase == "retire" and after
+        old_host, old_disk = old + "vultr_instance.gateway", old + "vultr_block_storage.worktrees"
+        old_group = old + "vultr_firewall_group.gateway"
+        pair, obj, live = {}, {}, {}
+        for i, slot, machine, disk, plan, ip in (
+                (1, "old", old_host, old_disk, "vx1-m-2c-16g-120s", "8.8.4.4"),
+                (2, "new", "vultr_instance" + move, "vultr_block_storage" + move, "vx1-g-2c-8g-120s", "8.8.8.8")):
+            name = f"prod-gw-cw42km-0{i}"
+            pair[slot] = dict(server_id=uid(i), disk_id=uid(10+i), public_ips=[ip])
+            obj[disk] = dict(id=uid(10+i), label=name+"-worktrees", live=True, region="syd", size_gb=40,
+                             block_type="high_perf", attached_to_instance=uid(i) if i == 2 or detaching else "")
+            live["block", uid(10+i)] = obj[disk].copy()
+            if i == 1 and retired:
+                continue
+            obj[machine] = dict(id=uid(i), label=name, hostname=name, main_ip=ip, region="syd",
+                                firewall_group_id=uid(20+i), plan=plan)
+            live["instance", uid(i)] = dict(obj[machine], power_status="running", status="active")
+            group = old_group if i == 1 else "vultr_firewall_group.reef_move[0]"
+            obj[group] = dict(id=uid(20+i),
+                              description=name+": no inbound rule (tofu/customers)")
+            live["firewall_group", uid(20+i)] = dict(obj[group], instance_count=1, rule_count=0)
+        obj["vultr_firewall_rule.reef_move[0]"] = dict(firewall_group_id=uid(22))
+        obj[edge+tunnel+".gateway"] = dict(id="old", name="cw42km-gw")
+        obj[tunnel+move] = dict(id="new", name="cw42km-02-build", account_id="account",
+                                connections=[dict(id="one", origin_ip="8.8.8.8")])
+        obj["random_bytes"+move] = dict(base64="secret")
+        obj[edge+"cloudflare_r2_bucket.backups"] = dict(name="cw42km-gw-backups")
+        obj[edge+"cloudflare_zero_trust_access_application.gateway"] = dict(id="app", aud="aud", domain=names[2])
+        for name in [*names, ssh, build]:
+            addr = "cloudflare_dns_record"+move if name == build else edge+f'cloudflare_dns_record.gateway["{name}"]'
+            obj[addr] = dict(name=name, proxied=True, ttl=1, type="CNAME",
+                             content=("old" if name == ssh else "new")+".cfargotunnel.com")
+        catch = dict(service="http_status:404")
+        obj[edge+tunnel+"_config.gateway"] = dict(tunnel_id="old", config=dict(ingress=[
+            dict(hostname=ssh, service="ssh://localhost:2222"), catch]))
+        obj[tunnel+"_config"+move] = dict(tunnel_id="new", config=dict(ingress=[
+            dict(hostname=build, service="ssh://localhost:2222"),
+            dict(hostname=names[0], service="http://localhost:18790"),
+            dict(hostname=names[1], service="http://localhost:18789", path="^/hubspot/webhook$"),
+            dict(hostname=names[2], service="http://localhost:18789", origin_request=dict(
+                access=dict(required=True, team_name="arcforgelabs", aud_tag=["aud"]))), catch]))
+        rows = {}
+        for addr, value in obj.items():
+            change = dict(before=value, after=value.copy(), actions=["no-op"])
+            if addr == old_disk and detaching:
+                change.update(actions=["update"], after=dict(value, attached_to_instance=""))
+            if addr in (old_host, old_group) and phase == "retire":
+                change.update(actions=["delete"], after=None)
+            rows[addr] = dict(address=addr, mode="managed", change=change)
+        def gateway(i):
+            return dict(cw42km=dict(host=f"prod-gw-cw42km-0{i}", account="cw42km", server_id=uid(i),
+                                    public_ips=["8.8.4.4" if i == 1 else "8.8.8.8"], ssh_hostname=ssh if i == 1 else build,
+                                    tunnel_id="old" if i == 1 else "new", access_app_id="app", access_aud="aud",
+                                    backup_bucket="cw42km-gw-backups"))
+        token = base64.b64encode(json.dumps(dict(a="account", t="new", s="secret")).encode()).decode()
+        output = ["update" if detaching else "no-op"]
+        outputs = dict(gateways=dict(actions=output, before=gateway(1 if detaching else 2), after=gateway(2)),
+                       host_secrets=dict(actions=output, after_sensitive=True, after=dict(cw42km=dict(tunnel_token=token))))
+        plan = dict(format_version="1.2", resource_changes=list(rows.values()), output_changes=outputs)
+        def read(kind, identity, absent=False):
+            if identity is None:
+                return [value for (name, _), value in live.items() if name == kind]
+            if absent:
+                self.assertNotIn((kind, identity), live)
+                return None
+            return live[kind, identity]
+        return plan, pair, read, rows, live
+
+    def test_reef_retire_two_plans_and_full_readback(self):
+        bound = None
+        for phase in ("detach", "retire"):
+            for after in (False, True):
+                plan, pair, read, _, _ = self.fixture(phase, after)
+                proof = self.owner.reef_retire_plan(plan, phase, pair, read=read, after=after, previous=bound)
+                if bound:
+                    self.assertEqual(proof, bound)
+                bound = proof
+
+    def test_reef_retire_never_deletes_work_or_changes_routes(self):
+        old = self.owner.REEF_OLD
+        for change in (
+                lambda r: r[old+"vultr_block_storage.worktrees"]["change"].update(actions=["delete"]),
+                lambda r: r['vultr_instance.reef_move["cw42km"]']["change"].update(actions=["update"]),
+                lambda r: r[old+"vultr_instance.gateway"]["change"].update(actions=["delete", "create"]),
+                lambda r: r[old+"vultr_firewall_group.gateway"].update(previous_address="foreign"),
+                lambda r: r[old+"module.edge.cloudflare_r2_bucket.backups"]["change"].update(actions=["delete"]),
+                lambda r: r['cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]'][
+                    "change"]["before"]["config"]["ingress"][3]["origin_request"]["access"].update(required=False)):
+            plan, pair, read, rows, _ = self.fixture("retire", False)
+            change(rows)
+            with self.assertRaises(ValueError):
+                self.owner.reef_retire_plan(plan, "retire", pair, read=read)
+        for key in ("extra", "firewall", "volume", "host", "output", "secret", "live", "unknown", "second", "offline"):
+            plan, pair, read, rows, live = self.fixture("detach", False)
+            if key == "extra":
+                plan["resource_changes"].append(plan["resource_changes"][0])
+            elif key == "second":
+                live["block", "extra"] = dict(id="extra", attached_to_instance=pair["old"]["server_id"])
+            elif key == "offline":
+                live["instance", pair["new"]["server_id"]]["power_status"] = "stopped"
+            elif key == "firewall":
+                live["firewall_group", rows[old+"vultr_firewall_group.gateway"]["change"]["before"]["id"]]["instance_count"] = 2
+            elif key == "volume":
+                live["block", pair["old"]["disk_id"]]["attached_to_instance"] = pair["new"]["server_id"]
+            elif key == "host":
+                pair["old"]["server_id"] = pair["new"]["server_id"]
+            elif key == "output":
+                plan["output_changes"]["gateways"]["after"]["cw42km"]["server_id"] = pair["old"]["server_id"]
+            elif key == "secret":
+                plan["output_changes"]["host_secrets"]["after_sensitive"] = False
+            elif key == "live":
+                rows[old+"vultr_block_storage.worktrees"]["change"]["after"]["live"] = False
+            else:
+                rows[old+"vultr_block_storage.worktrees"]["change"]["after_unknown"] = {"attached_to_instance": True}
+            with self.assertRaises(ValueError):
+                self.owner.reef_retire_plan(plan, "detach", pair, read=read)
+
+
 class RoleSelfTests(unittest.TestCase):
     def setUp(self):
         self.dest = tempfile.mkdtemp()
@@ -884,8 +1061,8 @@ class RoleSelfTests(unittest.TestCase):
         row = dict(address="tailscale_acl.policy", mode="managed", type="tailscale_acl", change=change)
         plan = dict(resource_changes=[row])
         with mock.patch.object(direct, "link_policy_digest", side_effect={
-                "old": "480f6029cfee8f0b8ed086206f4302c86bb3ebcb7ec931fedb898612b1c399dd",
-                "new": "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432",
+                "old": "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432",
+                "new": "1df0321e4f68174b329ff5faa0e89c146d93656efdd4edf5e2fa833824d4da97",
                 "other": "f" * 64}.__getitem__):
             direct.link_plan(plan)
             with self.assertRaises(ValueError):
@@ -1282,7 +1459,14 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                     dict(hostname=names[1], service="http://localhost:18790"),
                     dict(hostname=names[2], service="http://localhost:18789", path="^/hubspot/webhook$")]
         row(prefix + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway",
-            dict(config=dict(ingress=services + [{}, {}])))
+            dict(id="old", tunnel_id="source", config=dict(ingress=services + [
+                dict(hostname="cw42km-ssh.arcforge.space", service="ssh://localhost:2222"),
+                dict(service="http_status:404")])))
+        retained = rows[-1]["change"]
+        original = retained["before"]
+        retained.update(actions=["update"], after=dict(original, config=dict(ingress=original["config"]["ingress"][-2:])))
+        with mock.patch.dict(retained, after=original), self.assertRaises(ValueError):
+            direct.reef_switch_plan(plan)
         before = dict(config["after"], id="config", tunnel_id="replacement")
         ssh, deny = before["config"]["ingress"]
         config.update(actions=["update"], before=before, after=dict(before, config=dict(ingress=[ssh, *services, deny])))
@@ -1330,6 +1514,115 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         for item in rows:
             item["change"].update(actions=["no-op"], before=item["change"]["after"])
         self.assertEqual(direct.reef_switch_plan(plan, empty=True), binding)
+
+    def test_reef_move_requires_exact_private_start_and_unused_journal(self):
+        direct = rs.load("reef_move_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        sha = "39eccee8a61e2577e282f8478f47c8e1a73f0ee4"
+        start = dict(operation="reef-start", journal="reef-2779-start", job="private",
+                     source=sha, target=direct.TARGET, event="start")
+        rows = [start, dict(start, event="end", result="done", exit=0)]
+        direct.reef_private_ready(rows)
+        move = dict(event="start", source="3827f8d7969866c9844649d1f0e6c5394af6766f", target=direct.TARGET,
+                    at="2026-12-29T03:36:56Z", operation="reef-move", journal="reef-2779-move")
+        task = "TASK [openclaw-gateway : Save the original service state and stop the Gateway] ****"
+        for reason, expected in (("nonportable stopped link", "archive-link-outside-home"),
+                                 ("private data", "archive-service-stop-failed")):
+            payload = json.dumps(dict(rc=1, stdout=json.dumps(dict(result="failed", reason=reason))))
+            self.assertEqual(direct.archive_stop_label(["fatal: [host] => " + payload, task]), expected)
+        move["job"] = "interrupted"
+        direct.reef_move_stopped(rows + [move])
+        approval = mock.Mock(account=direct.REEF_START_ACCOUNT, journal=direct.REEF_HANDOVER_JOB,
+                             mode=direct.REEF_HANDOVER, recovery_of=None, sha=SHA)
+        approval.journal_owner.return_value.journal_entries.return_value = rows + [move]
+        github = mock.Mock(return_value={"status": "ahead"})
+        with mock.patch.object(direct, "reef_copy_files", return_value={"hold": "absent", "receipt": "absent"}) as files:
+            direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
+            files.return_value["hold"] = "present"
+            with self.assertRaises(ValueError):
+                direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
+        with self.assertRaises(ValueError):
+            direct.reef_move_stopped(rows + [move, move])
+        self.assertEqual(direct.parse_request(["reef-snapshot", SHA, "reef-2779-snapshot"])[0], SHA)
+        handover = dict(move, operation=direct.REEF_HANDOVER, journal=direct.REEF_HANDOVER_JOB,
+                        source="e15117157e44d5a2dc6e3344027ab0b53b38f9be", job="handover", at="2026-12-29T04:43:30Z")
+        approval.mode = direct.REEF_SNAPSHOT
+        approval.journal = direct.REEF_SNAPSHOT_JOB
+        approval.journal_owner.return_value.journal_entries.return_value = rows + [move, handover]
+        with mock.patch.object(direct, "reef_copy_files", return_value={"hold": "absent", "receipt": "absent"}) as files:
+            direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
+            self.assertEqual(files.call_args.args[1], direct.REEF_HANDOVER_NAMESPACE)
+            files.return_value["receipt"] = "present"
+            with self.assertRaises(ValueError):
+                direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
+        snapshot = dict(handover, operation=direct.REEF_SNAPSHOT, journal=direct.REEF_SNAPSHOT_JOB,
+                        source="ca1332e29859a329d76a8eb7f0b04a0e140c69d7", job="snapshot", at="2026-12-29T05:40:22Z")
+        approval.mode = direct.REEF_FORWARD
+        approval.journal = direct.REEF_FORWARD_JOB
+        approval.journal_owner.return_value.journal_entries.return_value = rows + [move, handover, snapshot]
+        with mock.patch.object(direct, "reef_copy_files", return_value={"hold": "present", "receipt": "present"}) as files:
+            direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
+            files.return_value["hold"] = "absent"
+            with self.assertRaises(ValueError):
+                direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
+        attempt = dict(snapshot, operation=direct.REEF_FORWARD, journal=direct.REEF_FORWARD_JOB,
+                       source="a6dc461b61c0562b3c096787ccb90eb547453bf8", at="2026-12-29T09:50:11Z")
+        direct.reef_forward_history(rows + [move, handover, snapshot, attempt], direct.REEF_FORWARD_RECHECK, SHA)
+        with self.assertRaises(ValueError):
+            direct.reef_forward_history(rows + [move, handover, snapshot, dict(attempt, source=SHA)], direct.REEF_FORWARD_RECHECK, SHA)
+        with self.assertRaises(ValueError):
+            direct.reef_interrupted_snapshot(rows + [move, handover, dict(snapshot, source=SHA)])
+        for invalid in ([], rows[:1], rows + [start], [start, dict(rows[1], exit=1)]):
+            with self.assertRaises(ValueError):
+                direct.reef_private_ready(invalid)
+        self.assertEqual(direct.parse_request(["reef-move", SHA, "reef-2779-move"])[0], SHA)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-move", SHA, "reef-2779-copy"])
+
+    def test_reef_engine_exact_job_and_reconcile_only(self):
+        direct = rs.load("reef_engine", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        direct.parse_request(["reef-engine", SHA, "reef-2779-runtime"])
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-engine", SHA, "reef-2779-forward"])
+        sha = "b6c5105afb913679016c963849cc60dc0fc64e41"
+        rows = [dict(event=e, caller="samuel", job="reef-2779-route", source=sha, target=direct.REEF_STAGE_STACK,
+                     command="platform-tofu apply " + direct.REEF_STAGE_STACK + " " + sha, journal="reef-2779-switch",
+                     plan_sha256="f2fba3143d4fc9356f30c2c0673a5828f66fdb62c0eb1f914e28c5cd251ae10c")
+                for e in ("review", "start", "end")]
+        rows[-1].update(result="reconcile", exit=1)
+        previous = [dict(event="start", source="ca98259832fea772749fc2ec1b6f78ff251e021a",
+                         at="2026-12-29T13:06:58Z", operation="reef-engine", target=direct.TARGET, journal="reef-2779-engine")]
+        direct.reef_rental_rows = lambda account=None: previous if account == direct.REEF_ENGINE_PRIOR else rows
+        with mock.patch.dict(previous[0], event="end"), self.assertRaises(ValueError):
+            direct.reef_engine_binding()
+        direct.reef_forward_history = mock.Mock()
+        direct.reef_completed = mock.Mock()
+        direct.reef_copy_files = mock.Mock(return_value={"hold": "present", "receipt": "present"})
+        direct.interrupted_reef = mock.Mock(return_value="bound")
+        self.assertEqual(direct.reef_engine_binding(), "bound")
+        for change in (dict(exit=None), dict(exit=0), dict(source=SHA), dict(plan_sha256=SHA), dict(result="done")):
+            with mock.patch.dict(rows[-1], change), self.assertRaises(ValueError):
+                direct.reef_engine_binding()
+        direct.reef_copy_files.return_value = {}
+        with self.assertRaises(ValueError):
+            direct.reef_engine_binding()
+
+    def test_reef_forward_only_dispatches_restore_even_on_failure(self):
+        direct = rs.load("reef_forward", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        approval = mock.Mock(sha=SHA, shelf=Path("/test"))
+        approval.load.return_value.read_archive_receipt.return_value = ("point", "b" * 64)
+        for status, output in [(1, b""), (0, b""), (0, b"Reef forward verified")]:
+            with mock.patch.object(subprocess, "Popen") as invoke:
+                child = invoke.return_value.__enter__.return_value
+                child.stdout.readline.side_effect = [output, b""]
+                child.wait.return_value = status
+                if status or not output:
+                    with self.assertRaises(ValueError):
+                        direct.reef_forward(approval, "customer", {"old": {"server_id": "01"}})
+                else:
+                    direct.reef_forward(approval, "customer", {"old": {"server_id": "01"}})
+                self.assertEqual(invoke.call_count, 1)
+                self.assertEqual(invoke.call_args.args[0][1], "archive-restore")
+        approval.finish.assert_called_once_with(0)
 
     def test_reef_copy_never_reopens_source_after_a_restore_attempt(self):
         direct = rs.load("reef_copy", os.path.join(HERE, "..", "files", "platform-role-direct"))
@@ -1621,6 +1914,79 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                                  ["open", "review", "start", "end"] + ([] if status else ["close"]))
                 self.assertEqual(rows[3]["exit"], status)
 
+    def test_access_plan_requires_provider_refresh(self):
+        sandbox = (Path(HERE).parent / "files/platform-tofu-sandbox").read_text()
+        guard = sandbox.split("# #2377 must observe", 1)[1].split("\n", 1)[1].split("refresh=()", 1)[0]
+        for stack, refresh, status in (("tofu/clawrouter-access", "false", 1),
+                                       ("tofu/clawrouter-access", "", 0), ("tofu/other", "false", 0)):
+            result = subprocess.run(["bash", "-c", guard], env={"stack": stack, "PLAN_REFRESH": refresh},
+                                    capture_output=True)
+            self.assertEqual(result.returncode, status)
+
+    def test_access_plan_only_once_at_the_reviewed_tree(self):
+        d = rs.load("access_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        order = "clawrouter-2377-groups-plan-01"
+        for verb in d.ACCESS_PLAN:
+            self.assertEqual(d.parse_request([verb, SHA, order]), (SHA, order, None))
+            for args in ([verb, SHA[:8], order], [verb, SHA, order, "apply"], [verb, SHA, d.CONSOLE_ORDER]):
+                with self.assertRaises(ValueError):
+                    d.parse_request(args)
+        plan = (b'  # cloudflare_zero_trust_access_policy.workspace_console["admin"] will be created\n'
+                b'  # cloudflare_zero_trust_access_policy.workspace_console["status"] will be created\n'
+                b'  # cloudflare_zero_trust_access_application.workspace_status[0] will be created\n'
+                b'    + name = "private"\nPlan: 3 to add, 0 to change, 0 to destroy.\n')
+        for bad in (plan * 2, plan.replace(b"admin", b"status"), plan.replace(b"0 to change", b"1 to change"),
+                    b"Warning: incomplete\n" + plan, b"Note: Objects have changed outside of OpenTofu\n" + plan):
+            self.assertFalse(d.access_summary(bad))
+        a = mock.Mock(argv=[d.ACCESS_PLAN[0], SHA, order], sha=SHA)
+        a.admitted_session.return_value = a.session
+        a.trusted.side_effect = Path
+        rows = []
+        j = a.journal_owner.return_value
+        j.journal_entries.return_value = rows
+        def append(account, row, *, durable):
+            self.assertTrue(durable)
+            self.assertEqual(account, "samuel-direct-access-2377")
+            rows.append(row)
+        j.journal_append.side_effect = append
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(d.subprocess, "run") as run:
+            d.CONSOLE_PLAN_ROOT = tmp
+            d.SHELVES = Path(tmp, "releases")
+            a.shelf = d.SHELVES / SHA
+            Path(tmp, "current").symlink_to(a.shelf)
+            a.role.CONFIG = Path(tmp, "config")
+            a.role.CONFIG.write_text('{"repo":"arcforgelabs/platform"}')
+            a.role.PATH = "/fixed"
+            installed = a.role.installed_source.return_value
+            installed.snapshot.return_value = tmp
+            installed.selected.return_value = SHA
+            for name in ("platform-role-direct", "platform-ordinary-provider", "platform-tofu"):
+                for directory in (a.shelf / "sbin", Path(tmp, "ansible/roles/gateway-runner/files")):
+                    directory.mkdir(parents=True, exist_ok=True)
+                    (directory / name).write_text(name)
+            launcher = a.shelf / "sbin/platform-role-direct"
+            stack = Path(tmp, "fixture")
+            stack.mkdir()
+            (stack / "main.tf").write_text("reviewed")
+            d.ACCESS_DIGEST = d.access_digest(stack)
+            def checkout(sha, dest):
+                shutil.copytree(stack, Path(dest, "tofu/clawrouter-access"))
+            installed.checkout.side_effect = checkout
+            with mock.patch.object(d, "ACCESS_DIGEST", "other"), self.assertRaisesRegex(ValueError, "Access source"):
+                d.access_plan(a, launcher)
+            self.assertFalse(rows)
+            run.assert_not_called()
+            run.return_value = mock.Mock(returncode=0, stdout=plan)
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            self.assertEqual(run.call_args.args[0], [str(a.shelf / "sbin/platform-tofu"), "plan", "tofu/clawrouter-access"])
+            self.assertEqual([r["event"] for r in rows], ["open", "start", "end"])
+            self.assertNotIn("private", str(rows))
+            with self.assertRaisesRegex(ValueError, "reconcile"):
+                d.access_plan(a, launcher)
+            a.argv[0] = d.ACCESS_PLAN[1]
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            run.assert_called_once()
+
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
         request = mock.Mock(argv=[direct.CONSOLE_PLAN[0], SHA, direct.CONSOLE_ORDER], sha=SHA)
@@ -1864,6 +2230,160 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         self.assertEqual(api.request.call_count, 2)
         minter.request.assert_called_with("DELETE", "user/tokens/" + parent["id"])
         self.assertEqual(minter.tokens.call_count, 2)
+
+    def test_target2_attended_owner_uses_pin_and_fixed_modules(self):
+        import sqlite3
+        d = rs.load("target2_attended", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        snapshot = Path(HERE).parents[3]
+        files = Path(HERE).parent / "files"
+        job = mock.Mock(mode=d.PAYG_OWNER, sha=SHA, shelf=files)
+        ids = [str(n) * 8 + "-2222-4333-8444-555555555555" for n in range(1, 4)]
+        job.argv = [job.mode, SHA, job.mode + "-814", *ids, "b"*64, "1900000000"]
+        job.trusted = lambda path: files / path.name
+        job.admitted_session.return_value = job.session
+        runner = mock.Mock()
+        setup = rs.load("target2_attended_reader", str(files / "platform-order-setup"))
+        setup._attended_reporting_key = mock.Mock()
+        setup.openai_page = mock.Mock()
+        def load(name, path):
+            if name.startswith("evidence_"):
+                return runner if path.name == "platform-order-runner" else setup
+            return rs.load(name, str(path))
+        job.load = load
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE daily_fx(day, rate, observed)")
+        db.execute("INSERT INTO daily_fx VALUES(0, '3/2', 600000)")
+        p = dict(approval_source="f"*40, order_id=ids[0], buyer_uid=ids[1], hold=ids[2], account_id="cmanat",
+                 ai_project="proj_1b1wJsNyXWbtiw1oTSPvnDE8", ai_key_id="key_fixture", start=600, expires=4200)
+        runner.target2_placements.return_value = {"inference": [10, 20, 30]}
+        runner.trial_database.return_value = (db, p)
+        runtime = runner.InstalledTrial.return_value
+        runtime.pin, runtime.digest = p, "b"*64
+        runtime.wallet._row.return_value = (None,) * 4
+        setup._attended_reporting_key.return_value = b"fixture\n"
+        setup.openai_page.return_value = dict(object="page", has_more=False,
+            data=[dict(object="bucket", start_time=0, end_time=86400, results=[])])
+        with mock.patch("time.time_ns", return_value=700000000000), mock.patch("time.time", return_value=700):
+            compare = mock.Mock(return_value="ahead")
+            self.assertNotEqual(SHA, p["approval_source"])
+            self.assertEqual(d.target2_evidence(job, snapshot, None, compare), 0)
+            compare.assert_called_once_with(p["approval_source"], SHA)
+            runner.trial_database.return_value = (sqlite3.connect(":memory:"), p)
+            compare.return_value = "diverged"
+            with self.assertRaisesRegex(ValueError, "descend"):
+                d.target2_evidence(job, snapshot, None, compare)
+        runner.trial_database.assert_called_with(readonly=True)
+        job.authorize.assert_called_once_with(d.TARGET, SHA)
+        job.finish.assert_called_once_with(0)
+        self.assertEqual(job.placements, runner.target2_placements.return_value)
+        self.assertEqual(runner.target2_placements.call_count, 2)
+        self.assertIn(p["ai_key_id"], job.evidence_scope)
+        self.assertNotIn("supplier_reader", sys.modules)
+
+    def test_target2_evidence(self):
+        d = rs.load("evidence_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        ids = [str(n) * 8 + "-2222-4333-8444-555555555555" for n in range(1, 4)]
+        for task in d.PAYG_EVIDENCE:
+            args = [task, SHA, task + "-814", *ids, "a" * 64]
+            if task == d.PAYG_OWNER:
+                args.append("1900000000")
+            job = d.Approval(None, None, None, args)
+            self.assertEqual(job.account, "samuel-direct-target2-" + task.split("-")[-1])
+            self.assertEqual(d.Approval(None, None, None, ["status", args[2]]).account, job.account)
+            for invalid in (args[:-1], args + ["1"], args[:2] + ["payg-trial-cleanup-814"] + args[3:]):
+                with self.assertRaises(ValueError):
+                    d.parse_request(invalid)
+        import hashlib
+        journal = mock.Mock()
+        job.journal_owner = lambda: journal
+        digest = hashlib.sha256(" ".join(args[3:]).encode()).hexdigest()
+        who = dict(operation=d.PAYG_DAY, journal=args[2], target=d.TARGET, source=SHA, job="prior")
+        entries = [dict(who, event="start", command=f"{d.PAYG_DAY} {SHA} {digest}"),
+                   dict(who, event="end", result="evidence-unconfirmed", exit=1)]
+        journal.journal_entries.return_value = entries
+        job.qualify(None, None, None)
+        for bad in (entries[:1], [entries[0], dict(entries[1], result="done", exit=0)],
+                    [dict(entries[0], command="different"), entries[1]]):
+            journal.journal_entries.return_value = bad
+            self.assertRaises(ValueError, job.qualify, None, None, None)
+        job, runtime = mock.Mock(), mock.Mock()
+        setup = rs.load("target2_reader", os.path.join(HERE, "..", "files", "platform-order-setup"))
+        setup._attended_reporting_key = mock.Mock()
+        setup.openai_page = mock.Mock()
+        runtime.pin = dict(ai_project="project", ai_key_id="id", expires=1999999999)
+        runtime.wallet._row.return_value = (None,) * 4
+        setup.openai_page.return_value = dict(object="page", has_more=False,
+            data=[dict(object="bucket", start_time=86400, end_time=172800, results=[])])
+        setup._attended_reporting_key.return_value = b"fixture\n"
+        reader = setup.Target2Reports(job, None, runtime, 86400000)
+        job.approved = None
+        self.assertRaises(ValueError, reader.unused)
+        setup._attended_reporting_key.assert_not_called()
+        job.approved = object()
+        job.admitted_session.return_value = job.session
+        reader.unused()
+        self.assertEqual(setup.openai_page.call_count, 2)
+        setup.openai_page.return_value["data"][0]["results"] = [{}]
+        self.assertRaises(ValueError, reader.unused)
+        self.assertRaises(ValueError, reader.verified_reporting_token, "other")
+        job.mode = d.PAYG_DAY
+        runtime.owner_eligibility.return_value = 2000000000
+        self.assertTrue(reader.exclusive_text_key("project", "id", 86400000, 172800000))
+        self.assertFalse(reader.exclusive_text_key("project", "other", 86400000, 172800000))
+
+    def test_target2_cleanup_separate_single_use_approval(self):
+        d = rs.load("cleanup_direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        ids = [str(n) * 8 + "-2222-4333-8444-555555555555" for n in range(1, 4)]
+        args = [d.PAYG_CLEANUP, SHA, d.PAYG_CLEANUP + "-814", *ids, "a" * 64]
+        for invalid in (args[:-1], args[:-1] + ["bad"], args[:3] + [ids[0]] * 3 + args[-1:],
+                        args[:2] + ["payg-store-prepare-814"] + args[3:]):
+            with self.assertRaises(ValueError):
+                d.parse_request(invalid)
+        job = d.Approval(None, None, None, args)
+        self.assertEqual(job.account, "samuel-direct-target2-cleanup")
+        self.assertEqual(d.Approval(None, None, None, ["status", args[2]]).account, job.account)
+        journal = mock.Mock()
+        job.journal_owner = lambda: journal
+        journal.journal_entries.return_value = []
+        job.qualify(None, None, None)
+        journal.journal_entries.return_value = [dict(event="start", job="prior", journal=args[2],
+                                                       operation=args[0])]
+        with self.assertRaises(ValueError):
+            job.qualify(None, None, None)
+
+    def test_target2_fixed_store_and_recovery(self):
+        import hashlib
+        d = rs.load("payg_direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        order = "11111111-2222-4333-8444-555555555555"
+        buyer = "22222222-2222-4333-8444-555555555555"
+        for mode in d.PAYG_STORE:
+            args = [mode, SHA, mode + "-814", order, buyer]
+            for invalid in (args[:3], args[:-1] + [order], args[:2] + ["other", order, buyer],
+                            args + ["extra"], [mode, "main", *args[2:]]):
+                with self.assertRaises(ValueError):
+                    d.parse_request(invalid)
+            job = d.Approval(None, None, None, args)
+            self.assertEqual(job.account, "samuel-direct-target2")
+            entries = [dict(event="start", job="id", operation=mode, journal=args[2], source=SHA,
+                            target=d.TARGET, command=mode + " " + SHA + " " +
+                            hashlib.sha256((order + " " + buyer).encode()).hexdigest())]
+            journal = mock.Mock()
+            journal.journal_entries.return_value = entries
+            job.journal_owner = lambda: journal
+            if mode == d.PAYG_STORE[1]:
+                with self.assertRaises(ValueError):
+                    job.qualify(None, None, None)
+                entries.insert(0, dict(event="end", job="prior", journal=d.PAYG_STORE[0] + "-814",
+                                       operation=d.PAYG_STORE[0], result="done", exit=0))
+            job.qualify(None, None, None)
+            self.assertEqual(job.retry_of, args[2])
+            other = d.Approval(None, None, None, args[:3] + [buyer, order])
+            other.journal_owner = lambda: journal
+            with self.assertRaises(ValueError):
+                other.qualify(None, None, None)
+            entries.append(dict(event="end", job="id", journal=args[2], result="done"))
+            with self.assertRaises(ValueError):
+                job.qualify(None, None, None)
 
     def test_arc_recovery_selects_only_latest_and_pins_recipient(self):
         d = rs.load("arc_direct_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))

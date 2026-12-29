@@ -6,8 +6,11 @@
 # modules/customer-gateway must not move (platform-tofu destroy-target and
 # the order runner name it).
 locals {
-  box_id          = coalesce(var.box_id, var.client_id)
-  host            = "prod-gw-${local.box_id}-${var.instance}"
+  box_id = coalesce(var.box_id, var.client_id)
+  # Reef 02 already exists at the root. Keep 01's volume at its original
+  # address. Never turn the new customer inventory into a second 02 here.
+  reef            = local.box_id == "cw42km"
+  host            = local.reef ? "prod-gw-cw42km-01" : "prod-gw-${local.box_id}-${var.instance}"
   hostname        = "${local.box_id}.${var.zone_name}"
   widget_hostname = "${local.box_id}-widgets.${var.zone_name}"
   ssh_hostname    = "${local.box_id}-ssh.${var.zone_name}"
@@ -18,6 +21,11 @@ locals {
 
 resource "random_bytes" "tunnel_secret" {
   length = 32
+}
+
+variable "reef_detach_only" {
+  type    = bool
+  default = false
 }
 
 variable "reef_service_tunnel" {
@@ -65,6 +73,9 @@ module "edge" {
 # sees it; the host firewall (nftables in first boot, policy drop) is the
 # second guard.
 resource "vultr_firewall_group" "gateway" {
+  lifecycle {
+    enabled = !local.reef || var.reef_detach_only
+  }
   description = "${local.host}: no inbound rule (tofu/customers)"
 }
 
@@ -72,7 +83,7 @@ resource "vultr_instance" "gateway" {
   label             = local.host
   hostname          = local.host
   region            = var.region
-  plan              = var.plan
+  plan              = local.reef ? "vx1-m-2c-16g-120s" : var.plan
   os_id             = var.os_id
   firewall_group_id = vultr_firewall_group.gateway.id
   # The same tags as a customer Linode: client: is the account.
@@ -95,6 +106,7 @@ resource "vultr_instance" "gateway" {
     # The first-boot tunnel token is read once: a new value must never
     # replace the host and the team's state. A new OS is the next instance
     # beside this one. A bigger plan is an in-place resize (Vultr: up only).
+    enabled        = !local.reef || var.reef_detach_only
     ignore_changes = [user_data, os_id]
   }
 }
@@ -103,10 +115,12 @@ resource "vultr_instance" "gateway" {
 # openclaw-gateway role makes it the Btrfs mount /srv/openclaw-worktrees
 # (tasks/team-layout.yml, layout "block-volume"). State stays on root (ext4).
 resource "vultr_block_storage" "worktrees" {
-  label                = "${local.host}-worktrees"
-  region               = var.region
-  size_gb              = var.worktrees_gb
-  block_type           = "high_perf"
-  attached_to_instance = vultr_instance.gateway.id
+  label      = "${local.host}-worktrees"
+  region     = var.region
+  size_gb    = var.worktrees_gb
+  block_type = "high_perf"
+  # The provider treats null as computed. An explicit empty ID detaches
+  # the original work disk without rebooting the fenced source.
+  attached_to_instance = local.reef ? "" : vultr_instance.gateway.id
   live                 = true
 }

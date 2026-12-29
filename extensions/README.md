@@ -17,6 +17,7 @@ package with its own lockfile, tests and `openclaw.plugin.json`.
 | [`field`](field/README.md) | `@arcforgelabs/openclaw-field` | `arcforgelabs-field` | Field MCP connector, OAuth |
 | [`hubspot`](hubspot/README.md) | `@arcforgelabs/openclaw-hubspot` | `arcforgelabs-hubspot` | HubSpot tools (`hs_*`) |
 | [`local-browser`](local-browser/README.md) | `@arcforgelabs/openclaw-robo-local-browser` | `arcforgelabs-robo-local-browser` | Inspect, click, and type in a visible Linux desktop browser tab |
+| [`maintenance`](maintenance/README.md) | `@arcforgelabs/agent-maintenance` | `agent-maintenance` | Check for plugin updates and approve them in chat |
 | [`model-instructions`](model-instructions/README.md) | `@arcforgelabs/model-notes` | `model-instructions` | Local Ollama provider and model guidance |
 | [`xero`](xero/README.md) | `@arcforgelabs/openclaw-xero` | `arcforgelabs-xero` | Xero MCP and CLI; each customer uses their own Xero app |
 
@@ -58,7 +59,7 @@ on main. Keep **dry_run=true** for validation (the default).
    stage step only. It runs no npm build or plugin code with the key.
    It packs once and saves the tarball and approval receipt.
 4. The pinned official reusable workflow always validates with dry_run=true.
-5. Fergus, HubSpot, Artifact Review, Model Notes, and Linux Desktop Browser use the official pinned
+5. Fergus, HubSpot, Artifact Review, Maintenance, Model Notes, Xero, and Linux Desktop Browser use the official pinned
    CLI and the protected `clawhub-release` environment.
 
 For a real release, set dry_run=false. Before approving the environment job,
@@ -67,9 +68,11 @@ attempt, artifact name and tarball SHA-256 in the pack summary and
 `clawpack-<plugin>/approval.json`. A previous dry-run's bytes are not this run's
 approval. A rerun has a new attempt and needs fresh preparation and approval;
 do not rerun only the publish job. No package is rebuilt after approval.
-The final job checks the same tarball and metadata, waits for publication,
-and saves `clawhub-publication-<plugin>`. A failed or uncertain publication needs
-receipt/registry reconciliation before any retry; do not dispatch again blindly.
+The final job verifies the same tarball and metadata and saves
+`clawhub-publication-<plugin>`. A successful upload means ClawHub accepted
+delivery. Publication and scans can still be pending. Check the
+[delivery summary and later status](../scripts/plugin-release/README.md#delivery-and-publication)
+before installing or retrying. Never resubmit a pending version.
 
 ### Setup blockers (not performed by a source merge)
 

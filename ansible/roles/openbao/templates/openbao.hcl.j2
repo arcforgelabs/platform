@@ -1,7 +1,7 @@
 # {{ ansible_managed }}
 # Integrated Raft storage. Seal: {{ openbao_seal }} (platform#25,
 # #675: the transit unseal box uses the default Shamir seal).
-ui        = false
+ui        = {{ 'true' if inventory_hostname == 'prod-forge-openbao' and openbao_seal == 'transit' else 'false' }}
 log_level = "info"
 # OpenBao does not use mlock. The role turns swap off and keeps it off
 # (tasks/main.yml, platform#543), so memory is never paged to disk.

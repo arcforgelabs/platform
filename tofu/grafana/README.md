@@ -596,3 +596,19 @@ applies it only when that one create is the whole plan
 (`check_grafana_plan`). `platform-tofu` admits no other `tofu/grafana` plan
 for the runner. The role run then places the token on the box. A box from a
 person-written customer file still needs a `tofu/grafana` apply.
+
+## Alert links after the December 29 rollout
+
+At 03:45 UTC on December 29, 2026, 22 alert IDs changed owners as the
+provider updated the health and security lists by position (#2828).
+Older messages and bookmarks can open another rule. A notification sent
+during the change can contain both IDs. Find the alert by its exact name
+in Grafana and verify its folder and labels before acting. Avoid the old
+view and silence links. Use the [incident mapping](tests/alert-uids-2026-12-29.csv)
+to trace history. Blank fields mean the name or ID was new.
+
+Keep the [current IDs](alert-uids.tf) stable by group and name. Allocate a
+fresh ID for a new rule. Never reuse a retired ID. The dated test fixture
+records the rollout and must stay independent of the configuration.
+Review any rename or removal explicitly. For the initial pins, require
+a native plan showing no changes. Stop if any rule or other resource changes.

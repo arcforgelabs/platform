@@ -5,9 +5,10 @@
 mock_provider "cloudflare" {}
 
 variables {
-  clawrouter_staff_idp = null
-  state_passphrase     = "test-passphrase-that-is-long-enough-000"
-  adopt_console        = false
+  prepare_workspace_console = false
+  clawrouter_staff_idp      = null
+  state_passphrase          = "test-passphrase-that-is-long-enough-000"
+  adopt_console             = false
 }
 
 run "only_the_staff_gateway_token_opens_the_console_app" {

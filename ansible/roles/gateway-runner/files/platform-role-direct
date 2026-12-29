@@ -28,6 +28,10 @@ CONSOLE_ISSUE = "https://github.com/arcforgelabs/platform/issues/2766"
 CONSOLE_ACCOUNT = "samuel-direct-console-release"
 CONSOLE_PLAN = ("console-plan-2766", "console-plan-2766-status")
 CONSOLE_PLAN_ROOT = "/run"
+ACCESS_PLAN = ("access-plan-2377", "access-plan-2377-status")
+ACCESS_ORDER = "clawrouter-2377-groups-plan-01"
+ACCESS_ACCOUNT = "samuel-direct-access-2377"
+ACCESS_DIGEST = "54c2d31117965c00759a23ea1d49ff1c1be0c519b758c54efd06727eafe3c0b1"
 ARCHIVE_TARGET = "arcforge-console-orders"
 ARCHIVE_ACCOUNT = "samuel-direct-console"
 SURE_ACCOUNT = "samuel-direct-sure"
@@ -105,6 +109,15 @@ ARCHIVE_CAPTURE_STOPS = (
     (r"the Knowledge registry|the Knowledge vault|a Knowledge store|"
      r"(?:Knowledge registry|Knowledge store|Lossless) (?:has an unsafe SQLite sidecar|SQLite)|"
      r"a restored Lossless file has the wrong size", "archive-knowledge-lossless-invalid"),
+    (r"ambiguous Reef recovery point", "archive-point-ambiguous"),
+    (r"invalid Reef recovery point", "archive-point-invalid"),
+    (r"incomplete Reef history", "archive-history-incomplete"),
+    (r"nonportable stopped link", "archive-link-outside-home"),
+    (r"unsupported stopped entry", "archive-entry-unsupported"),
+    (r"unsafe stopped path", "archive-entry-path"),
+    (r"unsupported stopped member", "archive-entry-type"),
+    (r"unsafe stopped link", "archive-link-unsafe"),
+    (r"handover needs running original", "archive-original-state"),
     (r"a required recovery file or directory is missing", "archive-recovery-file-missing"),
     (r"a recovery path leaves the restored state or uses a symbolic link|"
      r"a required recovery folder has a symbolic link|a recovery path is invalid", "archive-recovery-path-invalid"),
@@ -170,6 +183,22 @@ REEF_INSPECT = "reef-inspect"
 REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
+REEF_ENGINE = "reef-engine"
+REEF_ENGINE_JOB = "reef-2779-runtime"
+REEF_ENGINE_ACCOUNT = "samuel-direct-reef-runtime"
+REEF_ENGINE_PRIOR = "samuel-direct-reef-engine"
+REEF_FORWARD = "reef-forward"
+REEF_FORWARD_JOB = "reef-2779-forward"
+REEF_FORWARD_RECHECK = "reef-2779-forward-recheck"
+REEF_SNAPSHOT = "reef-snapshot"
+REEF_SNAPSHOT_JOB = "reef-2779-snapshot"
+REEF_SNAPSHOT_NAMESPACE = "archive-33b05f20-8e73-4d46-a0b6-20178775c1dd"
+REEF_HANDOVER = "reef-handover"
+REEF_HANDOVER_JOB = "reef-2779-handover"
+REEF_HANDOVER_NAMESPACE = "archive-0ca4333b-a0a5-4a0c-949c-12f4dd7b7691"
+REEF_MOVE = "reef-move"
+REEF_MOVE_JOB = "reef-2779-move"
+REEF_MOVE_NAMESPACE = "archive-4ef9c042-3608-4e9f-a460-752646cf75ce"
 REEF_START = "reef-start"
 REEF_START_JOB = "reef-2779-start"
 REEF_START_ACCOUNT = "samuel-direct-reef-start"
@@ -186,13 +215,31 @@ ROBOFORGE_NAMESPACE = "archive-df32a702-6ac7-4f10-b2e8-1dfdc4e7968d"
 ROBOFORGE_POINT = "20261213T110540Z-a7d43421.tar.gz"
 ROBOFORGE_BUCKET = "c235hc-gw-backups"
 ROBOFORGE_TTL = 10800
+PAYG_OWNER = "payg-trial-owner"
+PAYG_DAY = "payg-trial-day"
+PAYG_EVIDENCE = (PAYG_OWNER, PAYG_DAY)
+PAYG_CLEANUP = "payg-trial-cleanup"
+PAYG_STORE = ("payg-store-prepare", "payg-store-retire")
+PAYG_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 ARC_RECOVERY = "arc-recovery"
 ARC_JOURNAL = "arc-drill-cb30197b"
 ARC_RECIPIENT = "cb30197bad4efcc2ae3821278788a5a14455ce9d72b4e346d98a7a427badde6a"
 ARC_BUCKET = "b2ka0z-gw-backups"
 ARC_NAMESPACE = "prod-gw-b2ka0z-01"
 STAGE_RESTORE = "stage-restore"
-STAGE_JOURNAL = "stage-2835-restore"
+STAGE_BOOT = "stage-boot"
+STAGE_BOOT_JOB = "stage-2835-boot"
+STAGE_TRANSFER_SOURCE = "4c1418283ae5413adea33305805ef942604fd76a"
+STAGE_BOOT_SOURCE = "15f38fbe2754378794facfba9e58583d183d73bc"
+STAGE_RESUME_JOB = "stage-2835-resume"
+STAGE_RESUME_SOURCE = "4cdaa4b0dea895cfbc58d0360fd989887eae85bb"
+STAGE_LAUNCH = "stage-launch"
+STAGE_LAUNCH_JOB = "stage-2835-launch"
+STAGE_PARTS = ("stage-2835-part1", "stage-2835-part2")
+STAGE_HISTORY = {
+    "stage-2835-restore": "e15117157e44d5a2dc6e3344027ab0b53b38f9be",
+    "stage-2835-file": "6ac5a822241d41d020d2ded9cb6df690e3efcd5a",
+}
 LOCAL_HANDOFF = "first-reply-handoff"
 LOCAL_JOURNAL = "first-reply-2819-delivery"
 LOCAL_PAIRING = "45150245-bc56-4729-8cc9-e25e0173f701"
@@ -215,7 +262,13 @@ MODES = {
     "console-d1-0041-reconcile": ("Read back Console D1 migrations through 0041", "console-d1-0041-reconcile"),
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
-    STAGE_RESTORE: ("Restore one encrypted archive offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    STAGE_LAUNCH: ("Check prod-gw-brtnrg-01. Only if both stopped, repair six links and start a fresh private copy. No routing", STAGE_LAUNCH),
+    REEF_ENGINE: ("Reef 02 only. Check Docker and select the verified rootless context only on reproduced failure", REEF_ENGINE),
+    REEF_FORWARD: ("Check 01 stays stopped. Preserve idle unmarked 02 folder and finish 02 only from pinned receipt", REEF_FORWARD),
+    REEF_SNAPSHOT: ("Restore existing Reef 04:43 UTC point to 02 after checking it and stopping 01. Later writes lost", REEF_SNAPSHOT),
+    REEF_HANDOVER: ("Check Reef online, fence 01, verify latest state and activate 02 before routing", REEF_HANDOVER),
+    REEF_MOVE: ("Stop Reef 01 and private trial, verify latest files and activate 02 before routing", REEF_MOVE),
     REEF_START: ("Start isolated Reef 02 from verified online backup, keep 01 serving", REEF_START),
     REEF_COMPARE: ("Compare Reef 01 with stopped backup in scratch, keep service online", REEF_COMPARE),
     REEF_FINAL: ("Pause Reef 01, verify final backup and restore privately to 02", REEF_FINAL),
@@ -223,16 +276,48 @@ MODES = {
     REEF_INSPECT: ("Check Reef 01 writer and 02 staging without stopping either host", REEF_INSPECT),
     REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
     REEF_PREPARE: ("Prepare Reef prod-gw-cw42km-02 and its backup key, keep 01 live", REEF_PREPARE),
+    PAYG_OWNER: ("Confirm Samuel owns this Responses-only Target 2 key and the separate usage reader matches", PAYG_OWNER),
+    PAYG_DAY: ("Confirm exclusive use and revocation. Match closed-day Target 2 usage without charging", PAYG_DAY),
+    PAYG_CLEANUP: ("Preapprove removal of only the Target 2 server on failure, expiry or completion", PAYG_CLEANUP),
+    PAYG_STORE[0]: ("Create one Target 2 test credit database and verify its tables", PAYG_STORE[0]),
+    PAYG_STORE[1]: ("Remove only the disconnected and reconciled Target 2 credit database", PAYG_STORE[1]),
     ARC_RECOVERY: ("Restore latest Arc backup in isolated Ubuntu", ARC_RECOVERY),
     ROBOFORGE_RECOVERY: ("Approve the Robo Forge backup drill", ROBOFORGE_RECOVERY),
 }
 
 
 def parse_request(argv):
-    if argv and argv[0] == STAGE_RESTORE and (len(argv) != 3 or argv[-1] != STAGE_JOURNAL):
+    if argv and argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
+        if argv[0] == PAYG_OWNER:
+            if len(argv) != 8 or not re.fullmatch("[1-9][0-9]{9}", argv[7]):
+                raise ValueError("Target 2 requires the observed key expiry")
+            argv = argv[:7]
+        if (len(argv) != 7 or not SHA.fullmatch(argv[1]) or argv[2] != argv[0] + "-814"
+                or not all(PAYG_ID.fullmatch(v) for v in argv[3:6]) or len(set(argv[3:6])) != 3
+                or not re.fullmatch("[a-f0-9]{64}", argv[6])):
+            raise ValueError("Target 2 needs one order, buyer, hold and trial digest")
+        return argv[1], argv[2], None
+    if argv and argv[0] in PAYG_STORE:
+        if (len(argv) != 5 or not SHA.fullmatch(argv[1]) or argv[2] != argv[0] + "-814"
+                or not all(PAYG_ID.fullmatch(v) for v in argv[3:]) or argv[3] == argv[4]):
+            raise ValueError("Target 2 requires a fixed journal and separate order and buyer IDs")
+        return argv[1], argv[2], None
+    if argv and argv[0] == STAGE_RESTORE and (len(argv) != 3 or argv[-1] not in STAGE_PARTS):
         raise ValueError("wrong isolated restore journal")
+    if argv and argv[0] == STAGE_LAUNCH and (len(argv) != 3 or argv[-1] != STAGE_LAUNCH_JOB):
+        raise ValueError("wrong private recovery journal")
     if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
         raise ValueError("wrong Local delivery journal")
+    if argv and argv[0] == REEF_ENGINE and (len(argv) != 3 or argv[-1] != REEF_ENGINE_JOB):
+        raise ValueError("wrong Reef engine journal")
+    if argv and argv[0] == REEF_FORWARD and (len(argv) != 3 or argv[-1] not in (REEF_FORWARD_JOB, REEF_FORWARD_RECHECK)):
+        raise ValueError("wrong Reef forward journal")
+    if argv and argv[0] == REEF_SNAPSHOT and (len(argv) != 3 or argv[-1] != REEF_SNAPSHOT_JOB):
+        raise ValueError("wrong Reef snapshot journal")
+    if argv and argv[0] == REEF_HANDOVER and (len(argv) != 3 or argv[-1] != REEF_HANDOVER_JOB):
+        raise ValueError("wrong Reef handover journal")
+    if argv and argv[0] == REEF_MOVE and (len(argv) != 3 or argv[-1] != REEF_MOVE_JOB):
+        raise ValueError("wrong Reef move journal")
     if argv and argv[0] == REEF_START and (len(argv) != 3 or argv[-1] != REEF_START_JOB):
         raise ValueError("wrong Reef start journal")
     if argv and argv[0] == REEF_COMPARE and (len(argv) != 3 or argv[-1] != REEF_COMPARE_JOB):
@@ -249,6 +334,8 @@ def parse_request(argv):
         raise ValueError("wrong Reef journal")
     if argv and argv[0].startswith("console-d1-0055") and argv[-1] != "console-2766-d1":
         raise ValueError("invalid fixed direct role argv")
+    if len(argv) == 3 and argv[0] in ACCESS_PLAN and SHA.fullmatch(argv[1]) and argv[2] == ACCESS_ORDER:
+        return argv[1], ACCESS_ORDER, None
     if (len(argv) == 3 and argv[0] in CONSOLE_PLAN and SHA.fullmatch(argv[1])
             and argv[2] == CONSOLE_ORDER):
         return argv[1], CONSOLE_ORDER, None
@@ -387,6 +474,7 @@ def archive_stop_label(lines):
     details = None
     summary = None
     receipt_parse_failed = False
+    prepare_reason = None
     for line in lines:
         if line.startswith("TASK ["):
             match = re.fullmatch(r"TASK \[(?:openclaw-gateway : )?([^\]]+)\] +\*+", line)
@@ -398,6 +486,8 @@ def archive_stop_label(lines):
                 summary, details = details, None
                 receipt_parse_failed = False
                 continue
+            if task == "Save the original service state and stop the Gateway" and prepare_reason:
+                return prepare_reason
             if task in ARCHIVE_CLEANUP_TASKS:
                 if not cleanup_finished:
                     return ARCHIVE_CLEANUP_TASKS[task]
@@ -416,6 +506,14 @@ def archive_stop_label(lines):
             except ValueError:
                 failure = None
             messages = [failure.get("msg"), failure.get("assertion")] if isinstance(failure, dict) else []
+            if isinstance(failure, dict) and failure.get("rc") == 1 and isinstance(failure.get("stdout"), str):
+                try:
+                    record = json.loads(failure["stdout"])
+                except (ValueError, RecursionError):
+                    record = None
+                if isinstance(record, dict) and record.get("result") == "failed":
+                    prepare_reason = next((label for pattern, label in ARCHIVE_CAPTURE_STOPS
+                                           if record.get("reason") == pattern), None)
             messages.append(header if "UNREACHABLE!" in header else None)
         elif line.startswith(("[ERROR]: Task failed:", "platform-customer-gateway: refused:")):
             messages = [line]
@@ -475,8 +573,8 @@ def archive_stop_status(native, request_id):
 
 
 
-LINK_ACCOUNT = "samuel-direct-recovery-links"
-LINK_ORDER = "recovery-2059-links-2860"
+LINK_ACCOUNT = "samuel-direct-recovery-retire"
+LINK_ORDER = "recovery-2059-retire-2981"
 
 
 def link_policy_digest(text):
@@ -495,7 +593,7 @@ def link_policy_digest(text):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-LINK_BASE = "480f6029cfee8f0b8ed086206f4302c86bb3ebcb7ec931fedb898612b1c399dd"
+LINK_BASE = "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432"
 
 
 def link_equal(left, right):
@@ -508,7 +606,7 @@ def link_unknown(change):
 
 
 def link_refresh(plan, live):
-    """Only a representation change of the original #2627 ACL can join this cut."""
+    """Only a representation change of the installed witness ACL can join this cut."""
     drift = plan.get("resource_drift", [])
     if drift == []:
         return
@@ -550,7 +648,7 @@ def link_plan(plan):
             or link_unknown(change)
             or not link_equal(dict(before, acl=None), dict(after, acl=None))
             or link_policy_digest(before["acl"]) != LINK_BASE
-            or link_policy_digest(after["acl"]) != "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432"):
+            or link_policy_digest(after["acl"]) != "1df0321e4f68174b329ff5faa0e89c146d93656efdd4edf5e2fa833824d4da97"):
         raise ValueError("network order differs")
 
 
@@ -558,7 +656,7 @@ def link_receipt(journals, action, sha, digest, status):
     # Called under both stack and publication locks. A lost start stays spent.
     rows = journals.journal_entries(LINK_ACCOUNT, strict=True)
     events = ["open", "review", "start", "end", "verify", "close"]
-    record = dict(journal=LINK_ORDER, order="https://github.com/arcforgelabs/platform/pull/2860",
+    record = dict(journal=LINK_ORDER, order="https://github.com/arcforgelabs/platform/pull/2981",
                   source=sha, caller="samuel", target="tofu/tailscale", plan_sha256=digest,
                   job="links", command="platform-tofu apply tofu/tailscale " + sha,
                   operation="tailscale_acl.policy 0/1/0")
@@ -571,6 +669,82 @@ def link_receipt(journals, action, sha, digest, status):
     if action in ("end", "verify"):
         record.update(exit=status, result="reconcile" if status else "done")
     journals.journal_append(LINK_ACCOUNT, dict(record, event=action), durable=True)
+
+
+def stage_starts(entries, expected):
+    # Only an exact prefix of interrupted starts qualifies. In particular
+    # an end, an extra entry, or an out-of-order attempt closes this route.
+    if len(entries) != len(expected):
+        raise ValueError("reconcile the interrupted stages first")
+    jobs = set()
+    previous = None
+    for row, name in zip(entries, expected):
+        source = row.get("source")
+        job = row.get("job")
+        if (row.get("event") != "start" or row.get("journal") != name
+                or row.get("operation") != STAGE_RESTORE or row.get("target") != TARGET
+                or not isinstance(source, str) or not SHA.fullmatch(source)
+                or source != STAGE_HISTORY.get(name, source)
+                or row.get("command") != f"{STAGE_RESTORE} {source}"
+                or row.get("retry_of") != previous or "recovery_of" in row
+                or not isinstance(job, str) or not job or job in jobs):
+            raise ValueError("unexpected interrupted stage history")
+        jobs.add(job)
+        previous = name
+    return entries[-1]
+
+
+def stage_predecessor(entries, journal):
+    return stage_starts(entries, (*STAGE_HISTORY, *STAGE_PARTS[:STAGE_PARTS.index(journal)]))
+
+
+def stage_boot_receipt(entries):
+    # The approved transfer finished in part 1. A resume or any later
+    # activity needs fresh review, even if the most recent entry says done.
+    start = stage_starts(entries[:-1], (*STAGE_HISTORY, STAGE_PARTS[0]))
+    end = entries[-1]
+    identity = ("operation", "journal", "target", "job", "source", "retry_of", "staff_subject", "proof_sha256")
+    if (start["source"] != STAGE_TRANSFER_SOURCE or not isinstance(start.get("staff_subject"), str)
+            or not start["staff_subject"] or not isinstance(start.get("proof_sha256"), str)
+            or not PLAN_SHA.fullmatch(start["proof_sha256"])
+            or end.get("event") != "end" or end.get("result") != "done"
+            or type(end.get("exit")) is not int or end["exit"] != 0 or "recovery_of" in end
+            or any(end.get(key) != start[key] for key in identity)):
+        raise ValueError("private start requires the verified offline transfer receipt")
+
+
+def interrupted_stage_boot(entries):
+    # Exactly one private start after the completed transfer. Never accept a
+    # second attempt, a terminal result, or a different source as the trigger.
+    stage_boot_receipt(entries[:-1])
+    boot = entries[-1]
+    if (boot.get("event") != "start" or boot.get("operation") != STAGE_BOOT
+            or boot.get("journal") != STAGE_BOOT_JOB or boot.get("target") != TARGET
+            or boot.get("source") != STAGE_BOOT_SOURCE or boot.get("command") != f"{STAGE_BOOT} {STAGE_BOOT_SOURCE}"
+            or any(k in boot for k in ("exit", "result", "retry_of", "recovery_of"))
+            or not isinstance(boot.get("job"), str) or not boot["job"]
+            or not isinstance(boot.get("staff_subject"), str) or not boot["staff_subject"]
+            or not isinstance(boot.get("proof_sha256"), str) or not PLAN_SHA.fullmatch(boot["proof_sha256"])
+            or any(row.get("job") == boot["job"] or row.get("proof_sha256") == boot["proof_sha256"]
+                   for row in entries[:-1])):
+        raise ValueError("private recovery requires the exact interrupted start")
+    return boot
+
+
+def interrupted_stage_resume(entries):
+    interrupted_stage_boot(entries[:-1])
+    row = entries[-1]
+    if (row.get("event") != "start" or row.get("operation") != "stage-resume"
+            or row.get("journal") != STAGE_RESUME_JOB or row.get("target") != TARGET
+            or row.get("source") != STAGE_RESUME_SOURCE or row.get("command") != f"stage-resume {STAGE_RESUME_SOURCE}"
+            or row.get("retry_of") != STAGE_BOOT_JOB or any(k in row for k in ("exit", "result", "recovery_of"))
+            or not isinstance(row.get("job"), str) or not row["job"]
+            or not isinstance(row.get("staff_subject"), str) or not row["staff_subject"]
+            or not isinstance(row.get("proof_sha256"), str) or not PLAN_SHA.fullmatch(row["proof_sha256"])
+            or any(old.get("job") == row["job"] or old.get("proof_sha256") == row["proof_sha256"]
+                   for old in entries[:-1])):
+        raise ValueError("expected the interrupted private recovery")
+    return row
 
 
 class JournalOwner:
@@ -597,17 +771,39 @@ class Approval(JournalOwner):
         self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043", "console-d1-0055")) else ACCOUNT
         if self.mode in SURE_MODES:
             self.account = SURE_ACCOUNT
-        if self.mode == STAGE_RESTORE or argv == ["status", STAGE_JOURNAL]:
+        if self.mode in (STAGE_RESTORE, STAGE_LAUNCH) or (
+                argv[0] == "status" and self.journal in (*STAGE_HISTORY, *STAGE_PARTS, STAGE_BOOT_JOB, STAGE_RESUME_JOB, STAGE_LAUNCH_JOB)):
             self.account = "samuel-direct-stage-2835"
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
         if self.mode == ROBOFORGE_RECOVERY or (argv[0] == "status" and self.journal == ROBOFORGE_JOURNAL):
             self.account = "samuel-direct-roboforge"
+        if self.mode in PAYG_STORE or (argv[0] == "status" and self.journal in {m + "-814" for m in PAYG_STORE}):
+            self.account = "samuel-direct-target2"
+        for task in PAYG_EVIDENCE:
+            if self.mode == task or argv == ["status", task + "-814"]:
+                self.account = "samuel-direct-target2-" + task.split("-")[-1]
+        if self.mode == PAYG_CLEANUP or argv == ["status", PAYG_CLEANUP + "-814"]:
+            self.account = "samuel-direct-target2-cleanup"
         if self.mode == ARC_RECOVERY or (argv[0] == "status" and self.journal == ARC_JOURNAL):
             self.account = "samuel-direct-arc-drill"
+        if argv == ["status", "recovery-2059-links-2860"]:
+            self.account = "samuel-direct-recovery-links"
         if argv == ["status", LINK_ORDER]:
             self.account = LINK_ACCOUNT
-        if self.mode == REEF_START or argv == ["status", REEF_START_JOB]:
+        if argv == ["status", REEF_RETIRE_ORDER]:
+            self.account = REEF_RETIRE_ACCOUNT
+        if argv == ["status", "reef-2779-engine"]:
+            self.account = REEF_ENGINE_PRIOR
+        if self.mode == REEF_ENGINE or argv == ["status", REEF_ENGINE_JOB]:
+            self.account = REEF_ENGINE_ACCOUNT
+        if self.mode == REEF_FORWARD or argv in (["status", REEF_FORWARD_JOB], ["status", REEF_FORWARD_RECHECK]):
+            self.account = REEF_START_ACCOUNT
+        if self.mode == REEF_SNAPSHOT or argv == ["status", REEF_SNAPSHOT_JOB]:
+            self.account = REEF_START_ACCOUNT
+        if self.mode == REEF_HANDOVER or argv == ["status", REEF_HANDOVER_JOB]:
+            self.account = REEF_START_ACCOUNT
+        if self.mode in (REEF_START, REEF_MOVE) or argv in (["status", REEF_START_JOB], ["status", REEF_MOVE_JOB]):
             self.account = REEF_START_ACCOUNT
         if self.mode == REEF_COMPARE or argv == ["status", REEF_COMPARE_JOB]:
             self.account = REEF_COMPARE_ACCOUNT
@@ -654,10 +850,53 @@ class Approval(JournalOwner):
         used = [entry for entry in entries if entry.get("journal") == self.journal]
         failed = {entry["job"] for entry in used if entry["event"] == "end" and entry.get("result") == "no-handoff"}
         retryable = self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, LOCAL_HANDOFF) and all(entry["job"] in failed for entry in used)
+        if self.mode in PAYG_STORE:
+            binding = hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
+            if self.mode == PAYG_STORE[1] and not any(
+                    entry.get("event") == "end" and entry.get("result") == "done" and entry.get("exit") == 0
+                    and entry.get("operation") == PAYG_STORE[0] and entry.get("journal") == PAYG_STORE[0] + "-814"
+                    for entry in entries):
+                raise ValueError("No completed Target 2 preparation")
+            starts = [row for row in entries if row.get("event") == "start"]
+            for row in starts:
+                op = row.get("operation")
+                if (op not in PAYG_STORE or row["journal"] != op + "-814" or row["target"] != TARGET
+                        or not SHA.fullmatch(row["source"]) or row["command"] != f"{op} {row['source']} {binding}"
+                        or (self.mode == PAYG_STORE[0] and op == PAYG_STORE[1])):
+                    raise ValueError("Target 2 requires the same order and buyer")
+            retryable = latest is not None and latest["operation"] == self.mode and latest["job"] not in ended
+        if self.mode in PAYG_EVIDENCE and used:
+            # A provider report can arrive late. Only a closed, explicitly
+            # unsuccessful attestation for these exact inputs can be retried.
+            digest = hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
+            retryable = len(used) == len(entries) and len(used) % 2 == 0 and all(
+                a["event"] == "start" and b["event"] == "end" and b["result"] == "evidence-unconfirmed"
+                and a["job"] == b["job"] and a["operation"] == b["operation"] == self.mode
+                and a["target"] == b["target"] == TARGET and a["source"] == b["source"]
+                and a["command"] == f"{self.mode} {a['source']} {digest}" and b["exit"] == 1
+                for a, b in zip(used[::2], used[1::2]))
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
-        if self.recovery_of is not None:
+        if self.mode == STAGE_LAUNCH:
+            if (self.account != "samuel-direct-stage-2835" or self.recovery_of is not None
+                    or self.journal != STAGE_LAUNCH_JOB or self.sha == STAGE_RESUME_SOURCE
+                    or pending is not interrupted_stage_resume(entries)):
+                raise ValueError("private recovery needs a new reviewed source and interrupted start")
+            comparison = github("GET", f"/repos/{repo}/compare/{STAGE_RESUME_SOURCE}...{self.sha}?per_page=1", token)
+            if comparison.get("status") != "ahead":
+                raise ValueError("private recovery requires a reviewed descendant")
+            self.retry_of = STAGE_RESUME_JOB
+        elif self.mode == STAGE_RESTORE:
+            if (self.account != "samuel-direct-stage-2835" or self.recovery_of is not None
+                    or pending is not stage_predecessor(entries, self.journal)):
+                raise ValueError("reconcile the exact interrupted stage first")
+            if self.journal == STAGE_PARTS[0] or pending["source"] != self.sha:
+                comparison = github("GET", f"/repos/{repo}/compare/{pending['source']}...{self.sha}?per_page=1", token)
+                if comparison.get("status") != "ahead":
+                    raise ValueError("workstation intake requires a reviewed descendant")
+            self.retry_of = pending["journal"]
+        elif self.recovery_of is not None:
             if pending is None or pending["journal"] != self.recovery_of:
                 raise ValueError("recovery must name the latest unresolved journal")
             prior_sha = pending["source"]
@@ -667,6 +906,39 @@ class Approval(JournalOwner):
             if comparison.get("status") != "ahead":
                 raise ValueError("recovery requires a strictly newer reviewed main source")
             self.prior_sha = prior_sha
+        elif self.mode == REEF_FORWARD:
+            reef_forward_history(entries, self.journal, self.sha)
+            if (self.account != REEF_START_ACCOUNT
+                    or pending is not entries[-1] or reef_copy_files(
+                        Path("/var/lib/platform-customer-gateway/cw42km"), REEF_SNAPSHOT_NAMESPACE)
+                    != {"hold": "present", "receipt": "present"}):
+                raise ValueError("Reef recovery requires the original fence")
+            if github("GET", f"/repos/{repo}/compare/{pending['source']}...{self.sha}?per_page=1", token).get("status") != "ahead":
+                raise ValueError("Reef recovery requires a newer reviewed source")
+        elif self.mode in (REEF_HANDOVER, REEF_SNAPSHOT):
+            # Keep every interrupted start intact. Never reuse its namespace.
+            if self.mode == REEF_SNAPSHOT:
+                reef_handover_stopped(entries)
+                expected, previous = REEF_SNAPSHOT_JOB, REEF_HANDOVER_NAMESPACE
+            else:
+                reef_move_stopped(entries)
+                expected, previous = REEF_HANDOVER_JOB, REEF_MOVE_NAMESPACE
+            if (self.account != REEF_START_ACCOUNT or self.journal != expected
+                    or pending is not entries[-1] or reef_copy_files(
+                        Path("/var/lib/platform-customer-gateway/cw42km"), previous)
+                    != {"hold": "absent", "receipt": "absent"}):
+                raise ValueError("reconcile the interrupted Reef move")
+            comparison = github("GET", f"/repos/{repo}/compare/{pending['source']}...{self.sha}?per_page=1", token)
+            if comparison.get("status") != "ahead":
+                raise ValueError("handover requires a newer reviewed source")
+        elif pending is not None and self.mode in PAYG_STORE:
+            if not retryable or pending is not entries[-1]:
+                raise ValueError("Target 2 needs reconciliation of the prior operation")
+            if pending["source"] != self.sha and github(
+                    "GET", f"/repos/{repo}/compare/{pending['source']}...{self.sha}?per_page=1", token
+            ).get("status") != "ahead":
+                raise ValueError("Target 2 retry needs the same or newer approved source")
+            self.retry_of = pending["journal"]
         elif pending is not None:
             if (self.mode not in SURE_MODES or pending.get("operation") != self.mode
                     or pending["target"] != SURE_TARGET or not SHA.fullmatch(pending["source"])):
@@ -704,6 +976,13 @@ class Approval(JournalOwner):
                     raise ValueError("Sure approval lost its foreground workstation session")
                 title, _ = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
+                if self.mode in PAYG_EVIDENCE:
+                    print(self.evidence_scope, file=terminal)
+                if self.mode == PAYG_CLEANUP:
+                    print(f"Server cmanat only. Order {self.argv[3]} buyer {self.argv[4]} hold {self.argv[5]}"
+                          f"\nTrial SHA-256 {self.argv[6]}\nPreserve backups. No database removal.", file=terminal)
+                if self.mode in PAYG_STORE:
+                    print(f"Target 2 Test cmanat, order {self.argv[3]}, buyer {self.argv[4]}", file=terminal)
                 if self.mode == LOCAL_HANDOFF:
                     print(f"First Reply Test {LOCAL_ACCOUNT} pairing {LOCAL_PAIRING}", file=terminal)
                 if self.mode == ARC_RECOVERY:
@@ -714,7 +993,13 @@ class Approval(JournalOwner):
                           f"Ubuntu recipient certificate SHA-256 {self.argv[3]}", file=terminal)
                 if self.recovery_of is not None:
                     print(f"Recovery of unresolved journal {self.recovery_of}\nPrior commit {self.prior_sha}", file=terminal)
-                if self.retry_of is not None:
+                if self.retry_of is not None and self.mode in PAYG_STORE:
+                    print(f"Reconcile the same Target 2 operation {self.retry_of}", file=terminal)
+                elif self.mode == STAGE_RESTORE:
+                    print(f"Replacement for interrupted offline stage {self.retry_of}", file=terminal)
+                elif self.mode == STAGE_LAUNCH:
+                    print(f"Check interrupted private start {self.retry_of} at {STAGE_RESUME_SOURCE}", file=terminal)
+                elif self.retry_of is not None:
                     print(f"Retry of Sure activation {self.retry_of}", file=terminal)
                 print(f"Open the staff Keycloak page with your YubiKey:\n{link}", file=terminal)
 
@@ -736,8 +1021,13 @@ class Approval(JournalOwner):
             who["retry_of"] = self.retry_of
         if self.mode is not None:
             who["operation"] = self.mode
+        if self.mode == PAYG_OWNER:
+            who["key_expiry"] = int(self.argv[7])
+            who["placements"] = self.placements
         _, wire = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
         command = f"{wire} {sha}"
+        if self.mode in PAYG_STORE or self.mode in (*PAYG_EVIDENCE, PAYG_CLEANUP):
+            command += " " + hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
         if self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
             command += " " + self.argv[3]
         journals.journal_append(self.account, {"event": "start", "command": command, **who}, durable=True)
@@ -775,12 +1065,20 @@ class Approval(JournalOwner):
             print(json.dumps({"journal": self.journal, "archive_stop": archive_stop_status(native, archive[1])}))
             return 0
         keys = ("at", "event", "source", "target", "journal", "recovery_of", "result", "exit", "operation")
+        if self.account == REEF_RETIRE_ACCOUNT and self.journal == REEF_RETIRE_ORDER:
+            keys += ("job", "plan_sha256", "binding")
         status = {"journal": self.journal,
                   "entries": [{key: entry[key] for key in keys if key in entry} for entry in entries]}
         start = next((entry for entry in entries if entry["event"] == "start" and entry["journal"] == self.journal), None)
         if (self.journal == "reef-2779-copy" and self.account == REEF_STAGE_ACCOUNT
                 and start is not None and start.get("operation") == REEF_COPY):
             status["archive_files"] = reef_copy_status(self.role)
+        if self.journal in (REEF_SNAPSHOT_JOB, REEF_FORWARD_JOB, REEF_FORWARD_RECHECK) and self.account == REEF_START_ACCOUNT and start is not None:
+            status["archive_files"] = reef_copy_status(self.role, REEF_SNAPSHOT_NAMESPACE)
+        if self.journal == REEF_HANDOVER_JOB and self.account == REEF_START_ACCOUNT and start is not None:
+            status["archive_files"] = reef_copy_status(self.role, REEF_HANDOVER_NAMESPACE)
+        if self.journal == REEF_MOVE_JOB and self.account == REEF_START_ACCOUNT and start is not None:
+            status["archive_files"] = reef_copy_status(self.role, REEF_MOVE_NAMESPACE)
         if self.journal == REEF_FINAL_JOB and self.account == REEF_INSPECT_ACCOUNT and start is not None:
             status["archive_files"] = reef_copy_status(self.role, REEF_FINAL_NAMESPACE)
         if start is not None and self.account == ACCOUNT:
@@ -797,9 +1095,11 @@ class Approval(JournalOwner):
         return 0 if entries else 1
 
     def finish(self, result, recovery_receipt=None):
-        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode == REEF_INSPECT):
+        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode in (REEF_INSPECT, *PAYG_EVIDENCE)):
             journals, who = self.approved
             state = "done" if result == 0 else "rehearsal-failed"
+            if result != 0 and self.mode in PAYG_EVIDENCE:
+                state = "evidence-unconfirmed"
             if result != 0 and self.mode == REEF_INSPECT:
                 state = "inspection-incomplete"
             if result != 0 and self.mode in SURE_MODES:
@@ -807,6 +1107,8 @@ class Approval(JournalOwner):
             if result != 0 and self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, LOCAL_HANDOFF):
                 state = "no-handoff"
             entry = {"event": "end", "exit": result, "result": state, **who}
+            if self.mode == PAYG_DAY and result == 0:
+                entry["day_sha256"] = self.day_sha256
             if recovery_receipt is not None:
                 sealed, expires = recovery_receipt
                 entry.update(sealed_config=sealed, expires_at=expires)
@@ -1086,19 +1388,30 @@ def reef_stop(reason):
     raise ValueError("Reef plan refused")
 
 
-def reef_vultr(kind, identity):
+def reef_vultr(kind, identity, *, absent=False):
     """Read one bound Vultr object without following redirects or printing responses."""
     import http.client
-    collection = {"instance": "instances", "block": "blocks"}[kind]
+    collection = {"instance": "instances", "block": "blocks", "firewall_group": "firewalls"}[kind]
     connection = http.client.HTTPSConnection("api.vultr.com", timeout=15)
     try:
-        connection.request("GET", f"/v2/{collection}/{identity}",
-                           headers={"Authorization": "Bearer " + os.environ["TF_VAR_vultr_api_key"]})
+        path = f"/v2/{collection}" + ("?per_page=500" if identity is None else "/" + identity)
+        connection.request("GET", path, headers={"Authorization": "Bearer " + os.environ["TF_VAR_vultr_api_key"]})
         response = connection.getresponse()
+        if absent:
+            if response.status != 404 or "not found" not in json.loads(response.read(4096))["error"].lower():
+                reef_stop("identity")
+            return None
         if response.status != 200:
             print("Reef read failed:", kind, response.status, file=sys.stderr)
             reef_stop("identity")
-        return json.loads(response.read(1048576))[kind]
+        data = json.loads(response.read(1048576))
+        if identity is not None:
+            return data[kind]
+        rows, meta = data[collection], data["meta"]
+        if (meta["links"]["next"] not in ("", None) or type(meta["total"]) is not int
+                or len(rows) != meta["total"] or len({r["id"] for r in rows}) != len(rows)):
+            reef_stop("identity")
+        return rows
     finally:
         connection.close()
 
@@ -1577,6 +1890,93 @@ def console_2766_receipt(journals, action, digest, status, sha):
     journals.journal_append(CONSOLE_ACCOUNT, dict(record, event=action), durable=True)
 
 
+def access_digest(stack):
+    digest = hashlib.sha256()
+    if stack.is_symlink() or not stack.is_dir():
+        raise ValueError("invalid Access directory")
+    for path in sorted(stack.rglob("*"), key=lambda x: x.relative_to(stack).as_posix()):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError("invalid Access source")
+        if path.is_file():
+            digest.update(path.relative_to(stack).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def access_summary(output):
+    clean = re.sub(rb"\x1b\[[0-9;]*m", b"", output)
+    counts = re.findall(rb"^Plan: .*?$", clean, re.M)
+    expected = {
+        b'cloudflare_zero_trust_access_policy.workspace_console["admin"]',
+        b'cloudflare_zero_trust_access_policy.workspace_console["status"]',
+        b'cloudflare_zero_trust_access_application.workspace_status[0]',
+    }
+    rows = re.findall(rb"^  # (.+) will be created$", clean, re.M)
+    if (counts != [b"Plan: 3 to add, 0 to change, 0 to destroy."] or len(rows) != 3
+            or set(rows) != expected or b"Objects have changed outside" in clean
+            or b"Warning:" in clean or b"Error:" in clean):
+        return []
+    return ["add=3 change=0 destroy=0", *sorted(address.decode() for address in expected)]
+
+
+def access_plan(approval, launcher):
+    """One attended preview. No caller path, plan file or provider output."""
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
+    approval.account = ACCESS_ACCOUNT
+    role.host_lock(role.TOOLS_LOCK)
+    role.host_lock("clawrouter-access")
+    role.host_lock(role.ROLE_LOCK, shared=True)
+    if (SHELVES.parent / "current").resolve(strict=True) != shelf:
+        raise ValueError("Access launcher changed")
+    journals = approval.journal_owner()
+    rows = journals.journal_entries(ACCESS_ACCOUNT, strict=True)
+    if approval.argv[0] == ACCESS_PLAN[1]:
+        if any(r.get("journal") != ACCESS_ORDER or r.get("source") != sha for r in rows):
+            raise ValueError("different Access order or source")
+        print(json.dumps(rows))
+        return 0
+    if rows:
+        raise ValueError("reconcile the original Access journal")
+    repo = "arcforgelabs/platform"
+    if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
+        raise ValueError("unexpected Access repository")
+    github = approval.load("access_github", shelf / "libexec/platform-runner/platform-github-token")
+    role.resolve(github.github, repo, github.installation_token({"contents": "read"}), sha, trains=False)
+    role.ci_gate_passed(repo, sha)
+    installed = role.installed_source()
+    if installed.selected() != sha:
+        raise ValueError("Access preview requires the active source")
+    current = Path(installed.snapshot(sha))
+    tofu = approval.trusted(shelf / "sbin/platform-tofu")
+    native_path = approval.trusted(shelf / "sbin/platform-ordinary-provider")
+    for path in (launcher, tofu, native_path):
+        if path.read_bytes() != (current / "ansible/roles/gateway-runner/files" / path.name).read_bytes():
+            raise ValueError("installed Access tools differ")
+    with tempfile.TemporaryDirectory(prefix="access-2377-", dir=CONSOLE_PLAN_ROOT) as dest:
+        installed.checkout(sha, dest)
+        target = "tofu/clawrouter-access"
+        if access_digest(Path(dest, target)) != ACCESS_DIGEST:
+            raise ValueError("unexpected Access source")
+        native = approval.load("access_native", native_path)
+        if approval.admitted_session(native) != approval.session:
+            raise ValueError("Access session changed")
+        record = dict(journal=ACCESS_ORDER, source=sha, target=target)
+        journals.journal_append(ACCESS_ACCOUNT, dict(record, event="open",
+            order="https://github.com/arcforgelabs/platform/issues/2377"), durable=True)
+        record.update(job="group-plan", caller="samuel", command="platform-tofu plan " + target)
+        journals.journal_append(ACCESS_ACCOUNT, dict(record, event="start"), durable=True)
+        result = subprocess.run([str(tofu), "plan", target], cwd=dest, stdin=subprocess.DEVNULL,
+                                env={"PATH": role.PATH, "HOME": "/root", "LANG": "C.UTF-8"},
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        summary = access_summary(result.stdout) if result.returncode == 0 else []
+        code = 0 if summary else 1
+        receipt = dict(record, event="end", exit=code, provider_exit=result.returncode,
+                       tail=summary or ["Access plan needs reconciliation"])
+        journals.journal_append(ACCESS_ACCOUNT, receipt, durable=True)
+        print(json.dumps(receipt))
+        return code
+
+
 def console_plan(approval, launcher):
     role, shelf = approval.role, approval.shelf
     approval.account = CONSOLE_ACCOUNT
@@ -2018,6 +2418,7 @@ def reef_switch_report(plan, expected, dns, route):
     """Explain the scope mismatch without exposing provider values or arbitrary keys."""
     labels = dict(zip(dns, ("main DNS", "widget DNS", "hook DNS"), strict=True))
     labels[route] = "02 ingress"
+    labels['module.team_cloud["cw42km"].module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway'] = "01 ingress"
     kinds = set("""cloudflare_zero_trust_access_policy cloudflare_zero_trust_access_application
         cloudflare_zero_trust_access_group cloudflare_zero_trust_tunnel_cloudflared
         cloudflare_zero_trust_tunnel_cloudflared_config cloudflare_dns_record cloudflare_r2_bucket
@@ -2074,7 +2475,8 @@ def reef_switch_plan(plan, *, empty=False):
     rows = plan["resource_changes"]
     changes = {row["address"] for row in rows if row["mode"] == "managed"
                and row["change"]["actions"] != ["no-op"]}
-    expected = set() if empty else {route, *dns}
+    retained = prefix + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway"
+    expected = set() if empty else {route, retained, *dns}
     if changes != expected:
         reef_switch_report(plan, expected, dns, route)
         reef_stop("conflict")
@@ -2107,8 +2509,18 @@ def reef_switch_plan(plan, *, empty=False):
     if not set(dns).issubset(observed):
         reef_stop("tunnel")
     rules = observed[route]["config"]["ingress"]
-    original = observed[prefix + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway"]["config"]["ingress"]
-    if (len(rules) != 5 or len(original) != 5 or rules[1:4] != original[:3]
+    ssh_only = observed[retained]["config"]["ingress"]
+    previous = next(row["change"]["before"] for row in rows if row["address"] == retained)
+    original = previous["config"]["ingress"]
+    if (observed[retained]["tunnel_id"] != old or previous["tunnel_id"] != old
+            or len(ssh_only) != 2 or ssh_only[0]["hostname"] != "cw42km-ssh.arcforge.space"
+            or ssh_only[0]["service"] != "ssh://localhost:2222" or ssh_only[0].get("path")
+            or ssh_only[1]["service"] != "http_status:404" or ssh_only[1].get("hostname")
+            or ssh_only[1].get("path") or original[-2:] != ssh_only
+            or len(rules) != 5 or (not empty and rules[1:4] != original[:-2])
+            or [rule["hostname"] for rule in rules[1:4]] != list(dns.values())
+            or [rule["service"] for rule in rules[1:4]] != [
+                "http://localhost:18789", "http://localhost:18790", "http://localhost:18789"]
             or rules[0]["hostname"] != "cw42km-02-build.arcforge.space"
             or rules[0]["service"] != "ssh://localhost:2222" or rules[-1]["service"] != "http_status:404"
             or rules[-1].get("hostname") or rules[1]["origin_request"]["access"]["required"] is not True
@@ -2124,6 +2536,17 @@ def reef_preview(entries, handoff):
             raise ValueError("Reef preview host mismatch")
         recovery = reef_rental_rows(REEF_INSPECT_ACCOUNT)
         reef_preserved(recovery[:6])
+        if len(recovery) == 7 and recovery[-1].get("source") == "8900b0502056858f54fb05f3fcd1f62bfabc4c63":
+            reef_stopped_comparison(recovery)
+            private = reef_rental_rows(REEF_START_ACCOUNT)
+            reef_private_ready(private[:2])
+            if len(private) >= 4:
+                reef_handover_stopped(private[:4])
+                return len(private) == 4
+            if len(private) == 3:
+                reef_move_stopped(private)
+                return True
+            return len(private) == 2
         return len(recovery) == 6
     if not entries or entries[-1].get("journal") != "reef-2779-prepare":
         return False
@@ -2143,7 +2566,16 @@ def reef_switch_receipt(journals, action, sha, digest, status, handoff):
         binding = interrupted_reef(entries[:first])
         recovery = reef_rental_rows(REEF_INSPECT_ACCOUNT)
         reef_preserved(recovery[:6])
-        reef_completed(recovery[6:], REEF_FINAL, REEF_FINAL_JOB, sha)
+        if len(recovery) == 7:
+            reef_stopped_comparison(recovery)
+            private = reef_rental_rows(REEF_START_ACCOUNT)
+            reef_private_ready(private[:2])
+            reef_handover_stopped(private[:4])
+            recovery_job = private[-1]["journal"]
+            reef_forward_history(private[:-2], recovery_job, sha)
+            reef_completed(private[-2:], REEF_FORWARD, recovery_job, sha)
+        else:
+            reef_completed(recovery[6:], REEF_FINAL, REEF_FINAL_JOB, sha)
     else:
         reef_completed(entries[first-2:first], REEF_COPY, "reef-2779-copy", sha)
         binding = prepared_reef(entries[:first-2])
@@ -2240,13 +2672,311 @@ def reef_stopped_comparison(entries):
         raise ValueError("wrong Reef stopped capture")
 
 
+def reef_private_ready(rows):
+    reef_completed(rows, REEF_START, REEF_START_JOB, "39eccee8a61e2577e282f8478f47c8e1a73f0ee4")
+
+
+def reef_move_stopped(rows):
+    reef_private_ready(rows[:2])
+    if len(rows) != 3 or any(rows[-1].get(key) != value for key, value in {
+            "at": "2026-12-29T03:36:56Z", "operation": REEF_MOVE, "journal": REEF_MOVE_JOB,
+            "source": "3827f8d7969866c9844649d1f0e6c5394af6766f", "target": TARGET, "event": "start"}.items()):
+        raise ValueError("wrong Reef handover predecessor")
+
+
+def reef_handover_stopped(rows):
+    reef_move_stopped(rows[:3])
+    if len(rows) != 4 or any(rows[-1].get(key) != value for key, value in {
+            "at": "2026-12-29T04:43:30Z", "operation": REEF_HANDOVER, "journal": REEF_HANDOVER_JOB,
+            "source": "e15117157e44d5a2dc6e3344027ab0b53b38f9be", "target": TARGET, "event": "start"}.items()):
+        raise ValueError("wrong Reef snapshot predecessor")
+
+
+def reef_interrupted_snapshot(rows):
+    reef_handover_stopped(rows[:4])
+    if len(rows) != 5 or any(rows[-1].get(k) != v for k, v in {
+            "event": "start", "operation": REEF_SNAPSHOT, "journal": REEF_SNAPSHOT_JOB,
+            "at": "2026-12-29T05:40:22Z", "source": "ca1332e29859a329d76a8eb7f0b04a0e140c69d7",
+            "target": TARGET}.items()):
+        raise ValueError("Reef recovery requires the interrupted snapshot")
+
+
+def reef_forward_history(rows, journal, sha):
+    reef_interrupted_snapshot(rows[:5])
+    if journal == REEF_FORWARD_JOB and len(rows) == 5:
+        return
+    if (journal != REEF_FORWARD_RECHECK or len(rows) != 6 or any(rows[-1].get(k) != v for k, v in {
+            "event": "start", "operation": REEF_FORWARD, "journal": REEF_FORWARD_JOB,
+            "source": "a6dc461b61c0562b3c096787ccb90eb547453bf8", "target": TARGET,
+            "at": "2026-12-29T09:50:11Z"}.items())):
+        raise ValueError("require the interrupted Reef 02 observation")
+
+
+def reef_engine_binding():
+    previous = reef_rental_rows(REEF_ENGINE_PRIOR)
+    expected = dict(event="start", source="ca98259832fea772749fc2ec1b6f78ff251e021a",
+                    at="2026-12-29T13:06:58Z", operation=REEF_ENGINE, target=TARGET, journal="reef-2779-engine")
+    if len(previous) != 1 or any(previous[0].get(k) != v for k, v in expected.items()):
+        raise ValueError("unexpected Reef engine observation")
+    # The switch ended in reconciliation. Reading it never closes or repeats it.
+    source = "b6c5105afb913679016c963849cc60dc0fc64e41"
+    rows = reef_rental_rows()
+    switch = rows[-3:]
+    if ([r.get("event") for r in switch] != ["review", "start", "end"]
+            or switch[-1].get("result") != "reconcile" or type(switch[-1].get("exit")) is not int
+            or not 0 < switch[-1]["exit"] <= 255
+            or any(r.get("caller") != "samuel" or r.get("job") != "reef-2779-route"
+                   or r.get("command") != "platform-tofu apply " + REEF_STAGE_STACK + " " + source for r in switch)
+            or any(r.get("journal") != "reef-2779-switch" or r.get("source") != source
+                   or r.get("target") != REEF_STAGE_STACK
+                   or r.get("plan_sha256") != "f2fba3143d4fc9356f30c2c0673a5828f66fdb62c0eb1f914e28c5cd251ae10c"
+                   for r in switch)):
+        raise ValueError("unexpected Reef routing receipt")
+    recovery = reef_rental_rows(REEF_START_ACCOUNT)
+    reef_forward_history(recovery[:-2], REEF_FORWARD_RECHECK, source)
+    reef_completed(recovery[-2:], REEF_FORWARD, REEF_FORWARD_RECHECK, source)
+    if (reef_copy_files(Path("/var/lib/platform-customer-gateway/cw42km"), REEF_SNAPSHOT_NAMESPACE)
+            != {"hold": "present", "receipt": "present"}):
+        raise ValueError("Reef hold or receipt changed")
+    return interrupted_reef(rows[:-3])
+
+
+REEF_RETIRE_ACCOUNT = "samuel-direct-reef-retire"
+REEF_RETIRE_ORDER = "reef-2779-retire"
+REEF_OLD = 'module.team_cloud["cw42km"].'
+REEF_SSH = "cw42km-02-build.arcforge.space"
+
+
+def reef_retire_phase(rows, sha):
+    # A failed or interrupted write is never permission for another attempt.
+    if not SHA.fullmatch(sha):
+        reef_stop("scope")
+    for phase in ("detach", "retire"):
+        if not rows:
+            return phase
+        first = rows[0]
+        if not PLAN_SHA.fullmatch(first["plan_sha256"]) or not PLAN_SHA.fullmatch(first["binding"]):
+            reef_stop("identity")
+        fixed = reef_retire_record(phase, sha, first["plan_sha256"], first["binding"])
+        if ([r["event"] for r in rows[:3]] != ["review", "start", "end"]
+                or any(r.get(k) != v for r in rows[:3] for k, v in fixed.items())
+                or rows[2].get("exit") != 0 or rows[2].get("result") != "done"):
+            raise ValueError("Reef retirement needs reconciliation")
+        rows = rows[3:]
+    raise ValueError("Reef retirement already spent")
+
+
+def reef_retire_record(phase, sha, digest, binding):
+    return dict(journal=REEF_RETIRE_ORDER, job="reef-2779-" + phase, source=sha,
+                plan_sha256=digest, binding=binding, caller="samuel", target=REEF_STAGE_STACK,
+                command="platform-tofu apply " + REEF_STAGE_STACK + " " + sha)
+
+
+def reef_retire_receipt(journals, action, phase, sha, digest, binding, status=0):
+    rows = journals.journal_entries(REEF_RETIRE_ACCOUNT, strict=True)
+    record = reef_retire_record(phase, sha, digest, binding)
+    prefix = {"review": [], "start": ["review"], "end": ["review", "start"]}[action]
+    count = 0 if phase == "detach" else 3
+    if (not PLAN_SHA.fullmatch(digest) or not PLAN_SHA.fullmatch(binding)
+            or reef_retire_phase(rows[:count], sha) != phase
+            or [r["event"] for r in rows[count:]] != prefix
+            or any(r.get(k) != v for r in rows[count:] for k, v in record.items())
+            or count and rows[0]["binding"] != binding):
+        reef_stop("conflict")
+    if action == "end":
+        record.update(exit=status, result="reconcile" if status else "done")
+    journals.journal_append(REEF_RETIRE_ACCOUNT, dict(record, event=action), durable=True)
+
+
+def reef_retire_routes(values, outputs, pair, promote):
+    edge = REEF_OLD + "module.edge."
+    tunnel = "cloudflare_zero_trust_tunnel_cloudflared"
+    old = values[edge + tunnel + ".gateway"]
+    new = values[REEF_BUILD_TUNNEL]
+    app = values[edge + "cloudflare_zero_trust_access_application.gateway"]
+    old_config = values[edge + tunnel + "_config.gateway"]
+    new_config = values[tunnel + '_config.reef_move["cw42km"]']
+    ssh = "cw42km-ssh.arcforge.space"
+    names = ["cw42km" + suffix + ".arcforge.space" for suffix in ("-widgets", "-hooks", "")]
+    if (not old["id"] or not new["id"] or new["id"] == old["id"]
+            or old_config["tunnel_id"] != old["id"] or new_config["tunnel_id"] != new["id"]
+            or old["name"] != "cw42km-gw" or new["name"] != "cw42km-02-build"
+            or not app["aud"] or app["domain"] != names[-1]
+            or values[edge + "cloudflare_r2_bucket.backups"]["name"] != "cw42km-gw-backups"):
+        reef_stop("tunnel")
+    reef_connections(new["connections"], pair["new"]["public_ips"][0])
+    for name in [*names, ssh, REEF_SSH]:
+        row = values['cloudflare_dns_record.reef_move["cw42km"]' if name == REEF_SSH
+                     else edge + 'cloudflare_dns_record.gateway["' + name + '"]']
+        target = old if name == ssh else new
+        if (row["name"] != name or row["type"] != "CNAME" or row["proxied"] is not True
+                or row["ttl"] != 1 or row["content"] != target["id"] + ".cfargotunnel.com"):
+            reef_stop("tunnel")
+    def routes(config):
+        return [(r.get("hostname") or "", r.get("path") or "", r["service"])
+                for r in config["config"]["ingress"]]
+    catch = ("", "", "http_status:404")
+    access = new_config["config"]["ingress"][3]["origin_request"]["access"]
+    if (routes(old_config) != [(ssh, "", "ssh://localhost:2222"), catch]
+            or routes(new_config) != [(REEF_SSH, "", "ssh://localhost:2222"),
+                                      (names[0], "", "http://localhost:18790"),
+                                      (names[1], "^/hubspot/webhook$", "http://localhost:18789"),
+                                      (names[2], "", "http://localhost:18789"), catch]
+            or access["required"] is not True or access["team_name"] != "arcforgelabs"
+            or access["aud_tag"] != [app["aud"]]):
+        reef_stop("tunnel")
+
+    # A promotion may change only the five machine fields and the private connector.
+    for key, change in outputs.items():
+        expected = "update" if promote and key in ("gateways", "host_secrets") else "no-op"
+        if change["actions"] != [expected] or not reef_known(change.get("after_unknown", False), change["after"]):
+            reef_stop("outputs")
+    gateway, secret = outputs["gateways"], outputs["host_secrets"]
+    if (secret["after_sensitive"] is not True or set(secret["after"]) != {"cw42km"}
+            or set(secret["after"]["cw42km"]) != {"tunnel_token"}
+            or set(gateway["before"]) != {"cw42km"}):
+        reef_stop("outputs")
+    before = gateway["before"]["cw42km"]
+    for side, slot, suffix, link, hostname in (
+            ("after", "new", "02", new, REEF_SSH),
+            ("before", "old", "01", old, ssh) if promote else ("before", "new", "02", new, REEF_SSH)):
+        expected = dict(before, account="cw42km", host="prod-gw-cw42km-" + suffix,
+                        server_id=pair[slot]["server_id"], public_ips=pair[slot]["public_ips"],
+                        ssh_hostname=hostname, tunnel_id=link["id"], access_app_id=app["id"],
+                        access_aud=app["aud"], backup_bucket="cw42km-gw-backups")
+        if gateway[side] != {"cw42km": expected}:
+            reef_stop("outputs")
+    token = json.loads(base64.b64decode(secret["after"]["cw42km"]["tunnel_token"], validate=True))
+    if token != dict(a=new["account_id"], t=new["id"], s=values['random_bytes.reef_move["cw42km"]']["base64"]):
+        reef_stop("outputs")
+    return [old["id"], new["id"], app["id"], app["aud"]]
+
+
+def reef_retire_plan(plan, phase, pair, *, after=False, read=reef_vultr, previous=None):
+    if (phase not in ("detach", "retire") or plan.get("errored") or plan.get("deferred_changes")
+            or plan.get("complete") is False or plan.get("format_version", "").split(".")[0] != "1"):
+        reef_stop("unknown")
+    disk = REEF_OLD + "vultr_block_storage.worktrees"
+    host = REEF_OLD + "vultr_instance.gateway"
+    firewall = REEF_OLD + "vultr_firewall_group.gateway"
+    detach = phase == "detach" and not after
+    gone = phase == "retire" and after
+    expected = {} if after else {disk: ["update"]} if detach else {host: ["delete"], firewall: ["delete"]}
+    changes, values = {}, {}
+    for row in plan["resource_changes"]:
+        addr, change = row["address"], row["change"]
+        if (row.get("previous_address") or row.get("deposed") or change.get("importing") is not None
+                or change.get("generated_config") or addr in changes):
+            reef_stop("scope")
+        if row["mode"] == "data" and change["actions"] in (["read"], ["no-op"]):
+            continue
+        if row["mode"] != "managed" or change["actions"] != expected.get(addr, ["no-op"]):
+            reef_stop("conflict")
+        if change["actions"] == ["delete"]:
+            if change["after"] is not None:
+                reef_stop("conflict")
+        elif not reef_known(change.get("after_unknown", False), change["after"]):
+            reef_stop("unknown")
+        elif change["actions"] == ["no-op"] and change["before"] != change["after"]:
+            reef_stop("conflict")
+        changes[addr] = change
+        values[addr] = change["before"]
+    if (not expected.keys() <= changes.keys() or gone and (host in changes or firewall in changes)
+            or any(r["change"]["actions"] != ["update"] or r["address"] not in values
+                   or r["change"]["after"] != values[r["address"]]
+                   or r["change"]["before"].get("id") != values[r["address"]].get("id")
+                   for r in plan.get("resource_drift", []))):
+        reef_stop("scope")
+
+    old, new = pair["old"], pair["new"]
+    ids = {slot[key] for slot in (old, new) for key in ("server_id", "disk_id")}
+    if (len(ids) != 4 or old["public_ips"] == new["public_ips"]
+            or any(not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", i) for i in ids)):
+        reef_stop("identity")
+    blocks = read("block", None)
+    attached_ids = {b["id"] for b in blocks if b["attached_to_instance"] == old["server_id"]}
+    if attached_ids != ({old["disk_id"]} if detach else set()):
+        reef_stop("identity")
+    group = values["vultr_firewall_group.reef_move[0]"]["id"]
+    old_group = previous["firewall"] if gone else values[firewall]["id"]
+    if (old_group == group or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", old_group)
+            or values["vultr_firewall_rule.reef_move[0]"]["firewall_group_id"] != group):
+        reef_stop("firewall")
+    for slot, number, cpu, machine, volume, fw in (
+            (new, "02", "vx1-g-2c-8g-120s", 'vultr_instance.reef_move["cw42km"]',
+             'vultr_block_storage.reef_move["cw42km"]', group),
+            (old, "01", "vx1-m-2c-16g-120s", host, disk, old_group)):
+        label = "prod-gw-cw42km-" + number
+        attached = slot["server_id"] if number == "02" or detach else ""
+        want = dict(id=slot["disk_id"], label=label + "-worktrees", attached_to_instance=attached,
+                    size_gb=40, region="syd", block_type="high_perf")
+        for actual in (values[volume], read("block", slot["disk_id"])):
+            if any(actual.get(k) != v for k, v in want.items()) or actual.get("bootable"):
+                reef_stop("identity")
+        if number == "01" and gone:
+            if (read("instance", slot["server_id"], absent=True) or read("firewall_group", fw, absent=True)
+                    or any(r["id"] == slot["server_id"] or r["label"] == label for r in read("instance", None))):
+                reef_stop("identity")
+            continue
+        want = dict(id=slot["server_id"], label=label, hostname=label, plan=cpu, region="syd",
+                    firewall_group_id=fw, main_ip=slot["public_ips"][0])
+        instance = read("instance", slot["server_id"])
+        if number == "02" and (instance["power_status"] != "running" or instance["status"] != "active"):
+            reef_stop("identity")
+        for actual in (values[machine], instance):
+            if any(actual.get(k) != v for k, v in want.items()):
+                reef_stop("identity")
+    if not gone:
+        # Vultr provider 2.33.2 has counts on its data source only. Require
+        # both counts directly from the API, tied to the plan's exact ID.
+        live_group = read("firewall_group", old_group)
+        if (live_group["id"] != old_group or live_group["instance_count"] != 1 or live_group["rule_count"] != 0
+                or live_group["description"] != values[firewall]["description"]
+                or live_group["description"] != "prod-gw-cw42km-01: no inbound rule (tofu/customers)"):
+            reef_stop("firewall")
+    if detach and (values[disk]["live"] is not True
+                   or changes[disk]["after"] != dict(values[disk], attached_to_instance="")):
+        reef_stop("identity")
+    routes = reef_retire_routes(values, plan["output_changes"], pair, detach)
+    return dict(pair=pair, firewall=old_group, replacement_firewall=group, routes=routes)
+
+
+def reef_forward(approval, customer, binding):
+    runner = approval.load("reef_forward_reader", approval.shelf / "libexec/platform-runner/platform-order-runner")
+    namespace = REEF_SNAPSHOT_NAMESPACE
+    point, digest = runner.read_archive_receipt("cw42km", namespace, binding["old"]["server_id"])
+    print("Reef recovery receipt verified. Original remains fenced.", flush=True)
+    with subprocess.Popen([customer, "archive-restore", "cw42km", approval.sha,
+                           ":".join((namespace, point, digest)), "--data", approval.sha],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          env={"PATH": approval.role.PATH, "HOME": "/root", "LANG": "C.UTF-8"}) as child:
+        stage = "admission"
+        verified = False
+        for raw in iter(lambda: child.stdout.readline(16384), b""):
+            if re.fullmatch(rb"Reef forward (fenced|empty|staged|active|unknown|conflict|verified|unmarked|mount|folder|writer|marker|generation)", raw.strip()):
+                print(raw.strip().decode("ascii"), flush=True)
+                verified = verified or raw.strip() == b"Reef forward verified"
+            elif raw.startswith(b"TASK ["):
+                # Report only a stable task fingerprint, never Ansible output.
+                import hashlib
+                stage = hashlib.sha256(raw.partition(b"]")[0]).hexdigest()[:12]
+            elif raw.startswith(b"platform-customer-gateway: refused:"):
+                stage = "customer-check"
+        if child.wait() or not verified:
+            print("Reef 02 held at", stage, flush=True)
+            raise ValueError("Reef recovery incomplete")
+    approval.finish(0)
+    print("Reef 02 verified. Keep 01 stopped.", flush=True)
+    return 0
+
+
 def copy_reef(approval, customer, binding, namespace=REEF_NAMESPACE):
     runner = approval.load("reef_transfer_reader", approval.shelf / "libexec/platform-runner/platform-order-runner")
     original = binding["old"]["server_id"]
     sha = approval.sha
 
     def invoke(action, suffix=""):
-        if namespace == REEF_FINAL_NAMESPACE and action == "archive-capture":
+        if namespace in (REEF_FINAL_NAMESPACE, REEF_MOVE_NAMESPACE, REEF_HANDOVER_NAMESPACE, REEF_SNAPSHOT_NAMESPACE) and action == "archive-capture":
             from collections import deque
             with subprocess.Popen([customer, action, "cw42km", sha, namespace, "--data", sha],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2271,14 +3001,17 @@ def copy_reef(approval, customer, binding, namespace=REEF_NAMESPACE):
             raise ValueError("capture incomplete")
         point, digest = runner.read_archive_receipt("cw42km", namespace, original)
     except (OSError, ValueError, runner.Refused):
-        if namespace == REEF_FINAL_NAMESPACE:
+        if namespace in (REEF_FINAL_NAMESPACE, REEF_MOVE_NAMESPACE, REEF_HANDOVER_NAMESPACE, REEF_SNAPSHOT_NAMESPACE):
             state = reef_copy_files(Path("/var/lib/platform-customer-gateway/cw42km"), namespace)
             if state["hold"] != "present":
                 raise ValueError("no matching final hold, reconcile original service") from None
         if invoke("archive-cancel", ":" + original):
             raise ValueError("reconcile the source freezer before retrying") from None
         raise ValueError("copy stopped, check the original service") from None
-    print("Verified final Reef archive and work disk. Starting private restore.", flush=True)
+    if namespace == REEF_SNAPSHOT_NAMESPACE:
+        print("Verified existing Reef recovery point and stopped 01. Starting 02 restore.", flush=True)
+    else:
+        print("Verified final Reef archive and work disk. Starting private restore.", flush=True)
     result = invoke("archive-restore", ":" + point + ":" + digest)
     if result:
         raise ValueError("restore uncertain, keep source fenced and reconcile new writes")
@@ -2308,6 +3041,47 @@ def prepare_reef(approval, launcher):
                     source / "ansible/roles/gateway-runner/files" / live.name).read_bytes():
                 raise ValueError("Reef prepare tool does not match the installed source")
         approval.qualify(github.github, repo, token)
+        if approval.mode == REEF_ENGINE:
+            if approval.ledger[1] or approval.account != REEF_ENGINE_ACCOUNT:
+                raise ValueError("Reef engine already used")
+            reef_engine_binding()
+            approval.authorize(TARGET, sha)
+            result = subprocess.run([customer, REEF_ENGINE, "cw42km", sha], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    env={"PATH": role.PATH, "LANG": "C.UTF-8", "HOME": "/root"}, check=False)
+            labels = [line for line in result.stdout.splitlines() if re.fullmatch(
+                rb"Reef 02 engine (legacy|identity|service|groups|profile|home|context|config|client|host-mismatch|socket|daemon|policy|image|bridge|settings|"
+                rb"reproduce|trial|changed|healthy|missing-corrected|bound-corrected|rolled-back|uncertain)", line)]
+            if len(labels) == 1:
+                print(labels[0].decode("ascii"), flush=True)
+            if result.returncode or labels not in ([b"Reef 02 engine healthy"], [b"Reef 02 engine missing-corrected"], [b"Reef 02 engine bound-corrected"]):
+                raise ValueError("Reef 02 engine needs reconciliation")
+            approval.finish(0)
+            return 0
+        if approval.mode == REEF_FORWARD:
+            reef_forward_history(approval.ledger[1], approval.journal, sha)
+            reef_stopped_comparison(reef_rental_rows(REEF_INSPECT_ACCOUNT))
+            binding = interrupted_reef(reef_rental_rows())
+            approval.authorize(TARGET, sha)
+            return reef_forward(approval, customer, binding)
+        if approval.mode == REEF_SNAPSHOT:
+            reef_handover_stopped(approval.ledger[1])
+            reef_stopped_comparison(reef_rental_rows(REEF_INSPECT_ACCOUNT))
+            binding = interrupted_reef(reef_rental_rows())
+            approval.authorize(TARGET, sha)
+            return copy_reef(approval, customer, binding, REEF_SNAPSHOT_NAMESPACE)
+        if approval.mode == REEF_HANDOVER:
+            reef_move_stopped(approval.ledger[1])
+            reef_stopped_comparison(reef_rental_rows(REEF_INSPECT_ACCOUNT))
+            binding = interrupted_reef(reef_rental_rows())
+            approval.authorize(TARGET, sha)
+            return copy_reef(approval, customer, binding, REEF_HANDOVER_NAMESPACE)
+        if approval.mode == REEF_MOVE:
+            reef_private_ready(approval.ledger[1])
+            reef_stopped_comparison(reef_rental_rows(REEF_INSPECT_ACCOUNT))
+            binding = interrupted_reef(reef_rental_rows())
+            approval.authorize(TARGET, sha)
+            return copy_reef(approval, customer, binding, REEF_MOVE_NAMESPACE)
         if approval.mode == REEF_START:
             if approval.ledger[1]:
                 raise ValueError("start already used")
@@ -2427,6 +3201,210 @@ def seal_local_delivery(outputs, recipient, env):
             or not sealed.stdout.rstrip().endswith(b"-----END AGE ENCRYPTED FILE-----")):
         raise ValueError("could not seal Local delivery")
     return sealed.stdout
+
+
+def target2_evidence(job, snapshot, native, compare):
+    from contextlib import closing
+    previous = sys.dont_write_bytecode
+    loaded = []
+    try:
+        sys.dont_write_bytecode = True
+        def installed(name, location):
+            live = job.shelf / location / name
+            if job.trusted(live).read_bytes() != job.trusted(
+                    snapshot / "ansible/roles/gateway-runner/files" / name).read_bytes():
+                raise ValueError("Target 2 evidence tool mismatch")
+            return job.load("evidence_" + name.replace("-", "_"), live)
+        runner = installed("platform-order-runner", "libexec/platform-runner")
+        setup = installed("platform-order-setup", "sbin")
+        owner = job.mode == PAYG_OWNER
+        db, p = runner.trial_database(readonly=owner)
+        with closing(db):
+            runtime = runner.InstalledTrial({"api": None}, None, db, p)
+            runtime.approved()
+            if job.argv[3:7] != [p["order_id"], p["buyer_uid"], p["hold"], runtime.digest]:
+                raise ValueError("Target 2 scope changed")
+            for name in ("daily_fx", "target2_pair", "openai_reconciliation", "supplier_reader", "target2_day"):
+                if name in sys.modules:
+                    raise ValueError("Target 2 module collision")
+                sys.modules[name] = job.load(name, snapshot / "scripts/billing" / (name + ".py"))
+                loaded.append(name)
+            billing = sys.modules["target2_day"]
+            day = billing.scope(runtime)
+            now = time.time_ns() // 1000000
+            grant, box, stop, settled = runtime.wallet._row()
+            if owner:
+                expiry = int(job.argv[7])
+                # The reviewed watch configuration includes the earlier cleanup
+                # source. The commit installing it cannot contain its own SHA.
+                if job.sha != p["approval_source"] and compare(p["approval_source"], job.sha) != "ahead":
+                    raise ValueError("Target 2 source does not descend from cleanup approval")
+                if (not day <= now < p["expires"] * 1000
+                        or expiry < p["expires"] or (grant, box, stop, settled) != (None, None, None, None)):
+                    raise ValueError("Target 2 owner check requires an unused current trial")
+                sys.modules["daily_fx"].lookup(db, now)
+                job.placements = runner.target2_placements()
+            else:
+                expiry = runtime.owner_eligibility(historical=True)
+                if (not day + billing.DAY <= now < day + 34 * billing.DAY or not grant or not stop
+                        or box != "cmanat" or settled is not None):
+                    raise ValueError("Target 2 requires a closed day and stopped grant")
+            job.evidence_scope = (
+                f"Arc Forge Labs cmanat / {p['order_id']} buyer {p['buyer_uid']} hold {p['hold']}\n"
+                f"Trial {runtime.digest} / UTC day start {day // 1000} / deadline {p['expires']}\n"
+                f"Samuel Responses Write only / {p['ai_project']} / key ID {p['ai_key_id']} / expiry {expiry}\n"
+                "Verify the installed reader separately matches this org, api.usage.read only and unexpired. "
+                "Confirm project eligibility in the owner dashboard. No debit or removal.")
+            if owner:
+                job.evidence_scope += (" Verify these exact installed trial slots against placement records: "
+                                       "Stripe test, Metronome sandbox reader and sender, dedicated inference key.")
+            job.authorize(TARGET, job.sha)
+            try:
+                setup.attended_trial_evidence(job, native, runtime, billing)
+                if not owner:
+                    job.day_sha256, _ = runtime.matched_day()
+                if owner and job.placements != runner.target2_placements():
+                    raise ValueError("Target 2 key placement changed")
+            except Exception:
+                job.finish(1)
+                raise ValueError("Target 2 evidence unconfirmed") from None
+            job.finish(0)
+            return 0
+    finally:
+        for name in loaded:
+            sys.modules.pop(name, None)
+        sys.dont_write_bytecode = previous
+
+
+def target2_store(approval, launcher):
+    """Only the reviewed Target 2 payment store, never the order database."""
+    import sqlite3
+    from contextlib import closing
+
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
+    mode, _, _, order, buyer = approval.argv[:5]
+    if parse_request(approval.argv) != (sha, approval.journal, None) or mode != approval.mode:
+        raise ValueError("Target 2 request changed")
+    retire = mode == "payg-store-retire"
+    if mode in PAYG_EVIDENCE:
+        role.host_lock("order-setup")
+    role.host_lock(role.TOOLS_LOCK)
+    role.host_lock("console")
+    role.host_lock(role.ROLE_LOCK, shared=True)
+    source = role.installed_source()
+    repo = "arcforgelabs/platform"
+    if ((SHELVES.parent / "current").resolve(strict=True) != shelf or source.selected() != sha or
+            json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo):
+        raise ValueError("Target 2 requires the active Platform source")
+    github = approval.load("payg_github", shelf / "libexec/platform-runner/platform-github-token")
+    token = github.installation_token({"contents": "read"})
+    if mode in PAYG_EVIDENCE:
+        setup = approval.load("target2_reader_gate", shelf / "sbin/platform-order-setup")
+        setup.reporting_source(role, github.github, repo, token, sha)
+    else:
+        role.resolve(github.github, repo, token, sha, trains=False)
+    role.ci_gate_passed(repo, sha)
+    snapshot = Path(source.snapshot(sha))
+    for name in ("platform-role-direct", "platform-console", "platform-ordinary-provider"):
+        live = launcher if name == "platform-role-direct" else shelf / "sbin" / name
+        if approval.trusted(live).read_bytes() != approval.trusted(
+                snapshot / "ansible/roles/gateway-runner/files" / name).read_bytes():
+            raise ValueError("Target 2 tool mismatch")
+    previous = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True
+        store = approval.load("payg_store", snapshot / "scripts/console/payg_store.py")
+    finally:
+        sys.dont_write_bytecode = previous
+    console = approval.load("payg_console", shelf / "sbin/platform-console")
+    native = approval.load("payg_native", shelf / "sbin/platform-ordinary-provider")
+    store.schema()
+    if not retire and mode != PAYG_DAY and "cmanat" not in json.loads(approval.trusted(snapshot / "catalogue/test-accounts.json").read_bytes()):
+        raise ValueError("Target 2 trial no longer eligible")
+    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service",
+                            "--state=active,activating,deactivating,reloading", "platform-apply-console-*"],
+                           check=True, capture_output=True, text=True)
+    if units.stdout.strip():
+        raise ValueError("Console apply still active")
+    approval.qualify(github.github, repo, token)
+
+    if mode in PAYG_EVIDENCE:
+        try:
+            def compare(base, head):
+                return github.github("GET", f"/repos/{repo}/compare/{base}...{head}?per_page=1", token)["status"]
+            return target2_evidence(approval, snapshot, native, compare)
+        except Exception:
+            raise ValueError("Target 2 evidence unavailable") from None
+    if mode == PAYG_CLEANUP:
+        # A separate Staff decision, before the first buyer action. No
+        # mutation authority over D1, the host, or the payment ledger here.
+        root = Path("/var/lib/platform-operator-journal/samuel-direct-target2")
+        ledger = root / "trial.sqlite"
+        info = approval.trusted(ledger).stat()
+        if (info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600
+                or stat.S_IMODE(root.stat().st_mode) != 0o700 or (root / "watch.json").exists()):
+            raise ValueError("Target 2 requires a private, unarmed trial")
+        with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True)) as db:
+            row, = db.execute("SELECT order_id,buyer,phase,store_id FROM target2_store WHERE slot=1")
+            if row[:3] != (order, buyer, "ready") or not PAYG_ID.fullmatch(row[3]):
+                raise ValueError("Target 2 store binding differs")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='trial'").fetchone():
+                raise ValueError("Target 2 trial already prepared")
+        approval.authorize(TARGET, sha)
+        approval.finish(0)
+        return 0
+
+    def attended():
+        return approval.approved is not None and approval.admitted_session(native) == approval.session
+
+    def credential():
+        if not attended():
+            raise ValueError("Target 2 lost its approved session")
+        return console.target2_apply_token()
+
+    # Resolve by fixed name, then require the active Worker's independent D1 target.
+    import http.client
+    client = http.client.HTTPSConnection("api.cloudflare.com", timeout=30)
+    try:
+        client.request("GET", "/client/v4/accounts/fdc03af65091401927c0557d895df743/d1/database?name=arcforge-console-orders",
+                       headers={"Authorization": "Bearer " + console.console_plan_token()})
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError("Target 2 order database read unavailable")
+        data = json.loads(response.read(1048576))
+        row, = data["result"]
+        if data["success"] is not True or row["name"] != "arcforge-console-orders":
+            raise ValueError("Target 2 refused ambiguous order database")
+        orders = store.identifier(row["uuid"])
+    finally:
+        client.close()
+    store.unbound(console, orders, None)
+    root = Path("/var/lib/platform-operator-journal/samuel-direct-target2")
+    ledger = root / "trial.sqlite"
+    if approval.admitted_session(native) != approval.session:
+        raise ValueError("Target 2 session ended")
+    first = not ledger.exists()
+    if first:
+        if retire or approval.retry_of:
+            raise ValueError("No Target 2 ledger")
+        os.close(os.open(ledger, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+    info = approval.trusted(ledger).stat()
+    if (info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600 or
+            stat.S_IMODE(root.stat().st_mode) != 0o700):
+        raise ValueError("Target 2 ledger is not private")
+    with closing(sqlite3.connect(ledger.as_uri() + "?mode=rw", uri=True)) as db:
+        db.execute("PRAGMA synchronous=FULL")
+        if first:
+            store.StoreOwner.provision(db, order, buyer, orders)
+        owner = store.StoreOwner(db, None, None)
+        if owner.key != ("cmanat", order, buyer, orders):
+            raise ValueError("Target 2 private binding differs")
+        store.unbound(console, orders, owner.created(owner.key))
+        approval.authorize(TARGET, sha)
+        result = store.execute(db, console, orders, order, buyer, retire, attended, credential)
+    approval.finish(0)
+    print("Target 2 D1", result)
+    return 0
 
 
 def local_handoff(approval, launcher):
@@ -2556,16 +3534,20 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status"):
         return approval.status()
     approval.prepare()
-    if argv[0] == STAGE_RESTORE:
+    if argv[0] in PAYG_STORE or argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
+        return target2_store(approval, launcher)
+    if argv[0] in (STAGE_RESTORE, STAGE_LAUNCH):
         module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")
         return module.execute(approval, launcher)
     if argv[0] == LOCAL_HANDOFF:
         return local_handoff(approval, launcher)
+    if argv[0] in ACCESS_PLAN:
+        return access_plan(approval, launcher)
     if argv[0] in CONSOLE_PLAN:
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
-    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START):
+    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START, REEF_MOVE, REEF_HANDOVER, REEF_SNAPSHOT, REEF_FORWARD, REEF_ENGINE):
         return prepare_reef(approval, launcher)
     if argv[0] in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
         return roboforge_recovery(approval, launcher)

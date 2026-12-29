@@ -47,3 +47,54 @@ if(process.env.TEST_WRAPPED) test('built Worker returns real staging health',asy
  assert.equal(result.environment,'staging')
  if(process.env.EXPECT_VERSION)assert.equal(result.version,process.env.EXPECT_VERSION)
 })
+
+test('Workspace status checks its own application, viewer group and freshness independently of Staff',async t=>{
+  const iss='https://arcforgelabs.cloudflareaccess.com'
+  const alg={name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'}
+  const pair=await crypto.subtle.generateKey({...alg,modulusLength:2048,publicExponent:new Uint8Array([1,0,1])},true,['sign','verify'])
+  const jwk=await crypto.subtle.exportKey('jwk',pair.publicKey)
+  const owner='fixture'
+  const aud='1'.repeat(64)
+  const candidate=stagingGate(router,page,{aud})
+  let calls=0
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    assert.equal(url,iss+'/cdn-cgi/access/certs')
+    assert.equal(init.redirect,'error')
+    assert(!init.headers)
+    calls++
+    return Response.json({keys:[{...jwk,kid:'fixture'}]})
+  })
+  const viewerEmail=name=>[name,"arcforge.au"].join("@")
+  async function sign(change={}) {
+    const body=b64({alg:'RS256',kid:'fixture'})+'.'+b64({iss,type:'app',aud:[aud],sub:owner,
+      email:viewerEmail('one'),custom:{clawrouter_roles:['clawrouter-viewers']},iat:now-5,exp:now+895,...change})
+    return body+'.'+Buffer.from(await crypto.subtle.sign(alg,pair.privateKey,Buffer.from(body))).toString('base64url')
+  }
+  const read=(value,path='/workspace',worker=candidate)=>worker.fetch(new Request(host+path,
+    {headers:{'Cf-Access-Jwt-Assertion':value}}),env,{})
+  const start=hits
+  const valid=await sign()
+  assert.equal((await read(valid,'/workspace',gate)).status,404)
+  assert.equal((await read(valid,'/status')).status,403)
+  assert.equal((await read(valid,'/workspace?extra')).status,404)
+  assert.equal((await read(valid,'/v1/admin')).status,404)
+  const denied=await read(good)
+  assert.equal(denied.status,403)
+  assert.match(await denied.text(),/fresh sign-in/)
+  assert.equal(calls,0)
+  for(const change of [{sub:''},{custom:null},{custom:{}},{custom:{clawrouter_roles:'clawrouter-admins'}},
+    {custom:{clawrouter_roles:'clawrouter-viewers-other'}},{email:'another@example.invalid'},{aud:['console']},
+    {aud:[aud,'other']},{type:'org'},{iss:'https://example.invalid'},{iat:now-310,exp:now+100},
+    {exp:now-1},{nbf:now+100},{exp:now+1000}]){
+    assert.equal((await read(await sign(change))).status,403)
+  }
+  assert.equal((await read(valid.slice(0,-8)+'aaaaaaaa')).status,403)
+  assert.equal(hits,start)
+  assert.deepEqual(await (await read(valid)).json(),{environment:'staging',version:'test',release:'fixture',retention:false})
+  assert.equal(hits,start+1)
+  const second={sub:'second',email:viewerEmail('two')}
+  assert.equal((await read(await sign({...second,custom:{clawrouter_roles:['clawrouter-admins','clawrouter-viewers']}}))).status,200)
+  assert.equal((await read(await sign({...second,custom:{clawrouter_roles:'clawrouter-viewers'}}))).status,200)
+  assert.equal((await read(await sign({...second,custom:{clawrouter_roles:['clawrouter-admins']}}))).status,403)
+  assert.equal(hits,start+3)
+})

@@ -74,7 +74,7 @@ export function BackupStatus({
   const lastBackup = last ? `Last backup ${since(last)}` : undefined
   const label = pending
     ? 'Loading backup status'
-    : !backup
+    : !backup || backup.state === 'unknown'
       ? 'Backup status unavailable'
       : backup.state === 'off'
         ? 'Scheduled backups off'

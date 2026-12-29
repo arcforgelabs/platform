@@ -440,6 +440,36 @@ test("connection state maps auth status without token fields", () => {
   assert.equal(status({ ok: true, identity_approved: true, tenant_count: 1, active_tenant_id: "t" }), "ready");
 });
 
+test("callback closes the login tab without reflecting OAuth parameters", async (t) => {
+  const api = mockApi();
+  plugin.register(api);
+  const directory = await mkdtemp(path.join(os.tmpdir(), "xero-return-"));
+  const key = "ARC_FORGE_XERO_OAUTH_PENDING_DIR";
+  const previous = process.env[key];
+  t.after(async () => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+    await rm(directory, { recursive: true, force: true });
+  });
+  process.env[key] = directory;
+  await writeFile(path.join(directory, "example123.expect"), "");
+  const headers = {};
+  let html;
+  const res = { setHeader(k, v) { headers[k] = v; }, end(value) { html = value; } };
+  await api.httpRoutes[0].handler({ method: "GET", url: "/xero/oauth/callback?state=example123&code=private123" }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(headers["Cache-Control"], "no-store");
+  assert.equal(headers["Referrer-Policy"], "no-referrer");
+  assert.doesNotMatch(html, /example123|private123/);
+  assert.match(html, /window\.close\(\)/);
+  assert.match(html, /href="\/plugin\?plugin=arcforgelabs-xero&amp;id=connect"/);
+  const nonce = html.match(/<script nonce="([^"]+)"/)[1];
+  assert.ok(headers["Content-Security-Policy"].includes("script-src 'nonce-" + nonce + "'"));
+  api.config = { gateway: { controlUi: { basePath: "/team%20ops/openclaw/" } } };
+  await api.httpRoutes[0].handler({ method: "GET", url: "/xero/oauth/callback?state=example123&error=denied" }, res);
+  assert.ok(html.includes('href="/team%20ops/openclaw/plugin?plugin=arcforgelabs-xero&amp;id=connect"'));
+});
+
 test("administrator setup starts one fixed worker and resumes a pending sign-in after reload", async () => {
   const { setupHandler } = await import("../setup.js");
   const { PassThrough } = await import("node:stream");
@@ -516,7 +546,7 @@ test("the Xero setup page shows the exact callback and submits only operator inp
     nodes.find(n => n.tag === "form").onsubmit({ preventDefault() {} });
     await Promise.resolve();
     assert.deepEqual(calls[1], { method: "xero.setup", action: "start", client: client.value,
-      email: email.value, redirect: callback, level: "basic" });
+      email: email.value, redirect: callback, level: "basic", autoConnect: true });
     assert.equal(nodes.at(-1).textContent, "Continue to Xero ↗");
     host.request = async (_, data) => {
       calls.push(data);
@@ -528,7 +558,7 @@ test("the Xero setup page shows the exact callback and submits only operator inp
     for (const n of nodes.filter(n => n.type === "radio")) n.checked = n.value === "full";
     nodes.find(n => n.tag === "form").onsubmit({ preventDefault() {} });
     await Promise.resolve();
-    assert.deepEqual(calls.at(-1), { action: "upgrade", redirect: callback, level: "full" });
+    assert.deepEqual(calls.at(-1), { action: "upgrade", redirect: callback, level: "full", autoConnect: true });
   } finally {
     view?.dispose();
     globalThis.document = documentBefore;

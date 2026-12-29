@@ -1,0 +1,33 @@
+---
+- name: Read the installed backup scheduler choice
+  ansible.builtin.stat:
+    path: /etc/systemd/system/arcforge-backup-capture.service
+  register: openclaw_gateway_capture_installed
+
+- name: Keep the original scheduler on short jobs
+  ansible.builtin.set_fact:
+    openclaw_gateway_capture_active: >-
+      {{ openclaw_gateway_capture_installed.stat.exists or
+         (openclaw_gateway_capture_schedule | bool and
+          not (openclaw_gateway_backup_now | bool) and openclaw_gateway_backup_job == '') }}
+
+- name: Limit first capture setup to a new customer box
+  when: openclaw_gateway_capture_active | bool
+  block:
+    - name: Require a dedicated managed customer
+      ansible.builtin.assert:
+        that:
+          - openclaw_gateway_profile == 'customer'
+          - inventory_hostname is match('^prod-gw-[bc][0-9a-hjkmnp-tv-z]{5}-[0-9]{2}$')
+        quiet: true
+
+    - name: Refuse conversion of an existing backup schedule
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/systemd/system/arcforge-backup-history.timer
+        - "{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-enabled"
+        - "{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-off"
+      register: old_schedule
+      failed_when: old_schedule.stat.exists
+      when: not openclaw_gateway_capture_installed.stat.exists

@@ -60,3 +60,4 @@ else
 fi
 printf '%s\n' "$key" |
   ssh "${connection[@]}" "$gateway" sudo -n platform-openbao "$step" "$1"
+unset key

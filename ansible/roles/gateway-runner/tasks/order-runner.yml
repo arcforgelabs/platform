@@ -30,7 +30,7 @@
     group: root
     mode: "0644"
   loop: ["platform-order-runner@.service", "platform-order-runner@.timer", "platform-fixed-grant@.timer",
-         "platform-archive-runner.service", "platform-archive-runner.timer"]
+         "platform-archive-runner.service", "platform-archive-runner.timer", "platform-target2-clock.service"]
   register: platform_order_runner_units
 
 # Before the pool there was one runner unit. Its timer must never run beside
@@ -308,3 +308,42 @@
     path: /etc/arcforge/platform/backup-minter.enabled
     state: absent
   when: not platform_backup_minter_enabled
+
+- name: Prepare only the reviewed Target 2 clock
+  # Never stop a pending cleanup because a later role omits the trial.
+  when: platform_target2_watch != {}
+  block:
+    - name: Require the same order and candidate as the installed runner
+      ansible.builtin.assert:
+        that:
+          - platform_order_runner_enabled | bool
+          - platform_order_candidate.account_id == 'cmanat'
+          - platform_order_candidate.order_id == platform_target2_watch.offer.order
+          - platform_order_candidate.commit == platform_target2_watch.offer.candidate
+      no_log: true
+
+    - name: Install the WebSocket dependency only for the reviewed one-hour trial
+      ansible.builtin.apt:
+        name: python3-websocket
+        state: present
+
+    - name: Check the Staff journal and prepare the private trial ledger once
+      ansible.builtin.command:
+        cmd: "{{ platform_libexec_dir }}/platform-order-runner target2-prepare"
+        stdin: "{{ platform_target2_watch | to_json }}"
+      register: platform_target2_prepared
+      changed_when: platform_target2_prepared.stdout == 'prepared'
+      no_log: true
+
+    - name: Show the pending Target 2 preparation in check mode
+      ansible.builtin.debug:
+        msg: The approved trial ledger and clock would be checked before startup.
+      changed_when: true
+      when: ansible_check_mode
+
+    - name: Start the independent deadline check for the approved ledger
+      ansible.builtin.systemd_service:
+        name: platform-target2-clock.service
+        state: started
+        enabled: true
+        daemon_reload: true

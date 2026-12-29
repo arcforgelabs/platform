@@ -1,0 +1,1 @@
+import{t as _}from"./general-DIYd8bvE.js";var $=_;export{$ as component};

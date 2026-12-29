@@ -1,0 +1,56 @@
+---
+# Keep the operator-owned load path and the public package separate. Do not
+# promote a user-writable plugin or change enablement on an existing gateway.
+- name: Prepare root-owned paths for Maintenance
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /opt/arcforge-agent-maintenance
+    - /opt/arcforge-agent-maintenance/public
+
+- name: Install the pinned public package before switching entry points
+  when: not ansible_check_mode
+  block:
+    - name: Verify the published ClawPack against the approved release archive
+      ansible.builtin.get_url:
+        url: https://clawhub.ai/api/v1/packages/%40arcforgelabs%2Fagent-maintenance/versions/1.1.0/artifact/download
+        dest: /opt/arcforge-agent-maintenance/maintenance-1.1.0.tgz
+        checksum: sha256:d740dd3bd1ecf8f521f84ec18d0225029622e4c19b3d4e0c332aff2f977f07a6
+        owner: root
+        group: root
+        mode: '0644'
+        use_netrc: false
+        timeout: 60
+
+    - name: Extract the public release including its skill and icon
+      ansible.builtin.unarchive:
+        src: /opt/arcforge-agent-maintenance/maintenance-1.1.0.tgz
+        remote_src: true
+        dest: /opt/arcforge-agent-maintenance/public
+        extra_opts: [--strip-components=1]
+        owner: root
+        group: root
+      register: maintenance_payload
+
+    - name: Install the same private policy used on older gateways
+      ansible.builtin.copy:
+        src: agent-maintenance/policy.mjs
+        dest: /opt/arcforge-agent-maintenance/policy.mjs
+        owner: root
+        group: root
+        mode: '0644'
+      register: maintenance_policy
+
+    - name: Load the public plugin with Platform's install and repair policy
+      ansible.builtin.copy:
+        src: agent-maintenance-public/
+        dest: /opt/arcforge-agent-maintenance/
+        owner: root
+        group: root
+        mode: '0644'
+        directory_mode: '0755'
+      register: maintenance_adapter

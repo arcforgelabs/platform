@@ -156,6 +156,15 @@
 {%- if openclaw_gateway_update_channel | default('') | length > 0 -%}
 {%- set _ = setup.update({'update': {'channel': openclaw_gateway_update_channel}}) -%}
 {%- endif -%}
+{%- if openclaw_gateway_target2 | default(false) | bool -%}
+{%- set _ = setup.update({'models': {'mode': 'replace', 'providers': {'target2': {
+  'baseUrl': 'http://127.0.0.1:18647/v1',
+  'api': 'openai-completions',
+  'apiKey': main_ref | combine({'id': '/target2/apiKey'}),
+  'models': [{'id': 'gpt-6-luna', 'name': 'Target 2 Test', 'input': ['text'], 'maxTokens': 512}],
+}}}}) -%}
+{%- set _ = setup.agents.defaults.update({'model': {'primary': 'target2/gpt-6-luna', 'fallbacks': []}}) -%}
+{%- endif -%}
 {#- The shared ClawRouter (stock bundled clawrouter plugin,
     docs/providers/clawrouter.md): our router origin and the box's own key as
     a SecretRef. Chat uses the plan's routing default

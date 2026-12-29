@@ -23,6 +23,72 @@ PEM = "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----\n"
 
 
 class PlaceKeyTests(unittest.TestCase):
+    def test_trial_inference_is_attended_first_placement_only(self):
+        patch, out = unittest.mock.patch, io.StringIO()
+        slot = pk.PAYG_AI
+        args = [slot, "--private-terminal"]
+        shared, dedicated = ["sk-proj-" + letter * 40 for letter in ("x", "y")]
+        pk.place_key_file(self.dir, "clawrouter/openai-boxes-key", shared, False)
+        self.assertTrue(pk.infrastructure_slot(slot))
+        with (patch.object(pk, "require_local_owner_slot") as approve,
+              patch.object(pk.getpass, "getpass") as prompt, redirect_stdout(out), redirect_stderr(out),
+              patch.object(sys.stdin, "isatty", return_value=True), patch.object(out, "isatty", return_value=True),
+              patch.dict(os.environ, SUDO_USER="samuel")):
+            for invalid in ([slot], args, args + ["--replace"]):
+                with self.assertRaises(SystemExit):
+                    pk.main(invalid, stdin=dedicated, secrets=self.dir)
+            with patch.dict(os.environ, SUDO_USER="other"), self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+            approve.assert_not_called()
+            with patch.object(pk, "require_local_owner_slot", side_effect=SystemExit), self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+            prompt.assert_not_called()
+            for bad in (shared, "sk-admin-" + "x"*40, "sk-" + "x"*40, dedicated + "\n"):
+                prompt.return_value = bad
+                with self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+            prompt.return_value = dedicated
+            pk.main(args, secrets=self.dir)
+            pk.check_file(os.path.join(self.dir, slot))
+            prompt.reset_mock()
+            with self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+            prompt.assert_not_called()
+            self.assertNotIn(dedicated, out.getvalue())
+            self.assertNotIn(shared, out.getvalue())
+
+    def test_private_trial_readers_never_replace_and_do_not_share_production_meter(self):
+        patch, out = unittest.mock.patch, io.StringIO()
+        with (patch.object(pk, "require_local_owner_slot") as approve,
+              patch.object(pk.getpass, "getpass") as prompt, redirect_stdout(out), redirect_stderr(out),
+              patch.object(sys.stdin, "isatty", return_value=True), patch.object(out, "isatty", return_value=True),
+              patch.dict(os.environ, SUDO_USER="samuel")):
+            for slot, token in ((pk.PAYG_STRIPE, "rk_test_" + "a" * 32), (pk.PAYG_METER, "m" * 48),
+                                (pk.PAYG_INGEST, "i" * 48)):
+                self.assertTrue(pk.infrastructure_slot(slot))
+                args = [slot, "--private-terminal"]
+                for bad in ([slot], [slot, "--replace"], args + ["--replace"], args):
+                    with self.assertRaises(SystemExit):
+                        pk.main(bad, stdin=token, secrets=self.dir)
+                with patch.dict(os.environ, SUDO_USER="other"), self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                prompt.return_value = "rk_live_" + "b" * 32
+                with self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                if slot == pk.PAYG_INGEST:
+                    prompt.return_value = "m" * 48
+                    with self.assertRaises(SystemExit):
+                        pk.main(args, secrets=self.dir)
+                prompt.return_value = token
+                pk.main(args, secrets=self.dir)
+                with self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                pk.check_file(os.path.join(self.dir, slot))
+                self.assertNotIn(token, out.getvalue())
+            self.assertEqual(approve.call_count, 10)
+            with self.assertRaises(SystemExit):
+                pk.main(["billing/metronome-reader", "--private-terminal"], secrets=self.dir)
+
     def test_isolated_metronome_production_slots(self):
         events, out = [], io.StringIO()
         patch = unittest.mock.patch
@@ -93,7 +159,9 @@ class PlaceKeyTests(unittest.TestCase):
               patch.dict(os.environ, SUDO_USER="samuel")):
             for slot, dest in pk.SANDBOX_SLOTS.items():
                 args = [slot, "--private-terminal"]
-                secret = ("whsec_" if slot == "sandbox-webhook" else "rk_test_") + "a" * 32
+                secret = ("whsec_" if slot.endswith("-webhook") else "rk_test_") + "a" * 32
+                if slot == "payg-meter":
+                    secret = "m" * 42
                 for bad in (list(dest), [*dest, "--replace"], args + ["--replace"], args):
                     with self.assertRaises(SystemExit):
                         pk.main(bad, stdin=secret, secrets=self.dir)
@@ -107,8 +175,15 @@ class PlaceKeyTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     pk.main(args, secrets=self.dir)
                 self.assertNotIn(secret, out.getvalue())
-            self.assertEqual(approval.call_count, 12)
-            self.assertEqual(prompt.call_count, 8)
+            self.assertEqual(approval.call_count, 3 * len(pk.SANDBOX_SLOTS))
+            self.assertEqual(prompt.call_count, 2 * len(pk.SANDBOX_SLOTS))
+            for slot in ("payg-checkout", "payg-webhook", "payg-meter"):
+                args = ["--remove", *pk.SANDBOX_SLOTS[slot]]
+                with patch.dict(os.environ, SUDO_USER="other"), self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                pk.main(args, secrets=self.dir)
+            with open(env_path) as stream:
+                self.assertNotIn("TF_VAR_payg_test_", stream.read())
         with open(env_path) as stream:
             self.assertIn("TF_VAR_stripe_secret_key=preserved", stream.read())
 

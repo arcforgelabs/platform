@@ -1,7 +1,15 @@
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { AccessError, verifyService } from './access'
 import { handleRunner, type RunnerEnv } from './runner'
 
@@ -42,6 +50,7 @@ beforeAll(async () => {
     '0012_box_imports.sql',
     '0013_box_support_jobs.sql',
     '0018_runner_progress.sql',
+    '0024_box_removals.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -63,6 +72,7 @@ beforeEach(async () => {
   await db.batch([
     db.prepare('DELETE FROM backup_requests'),
     db.prepare('DELETE FROM account_audit'),
+    db.prepare('DELETE FROM box_removals'),
     db.prepare('DELETE FROM runner_orders'),
     db.prepare('DELETE FROM runner_halt'),
     db.prepare('DELETE FROM stripe_events'),
@@ -371,6 +381,25 @@ describe('runner API access', () => {
 })
 
 describe('runner orders', () => {
+  it('projects a prepaid test receipt without a subscription', async () => {
+    const id = '33333333-3333-4333-8333-333333333333'
+    await db
+      .prepare(
+        "INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,account_id,created_by,agent_name,paid_at,request_livemode) VALUES (?,'h','personal','price_2',1,'prepaid-sandbox','cqrs00',?,'Beacon',200,0)"
+      )
+      .bind(id, BUYER)
+      .run()
+    const result = (await (await call('/api/runner/orders')).json()) as {
+      orders: Record<string, unknown>[]
+    }
+    expect(result.orders[0].subscription_id).toBe('sub_1')
+    expect(result.orders[1]).toMatchObject({
+      order_id: id,
+      sandbox: true,
+      funding: 'prepaid',
+    })
+    expect(result.orders[1]).not.toHaveProperty('subscription_id')
+  })
   it('lists paid orders with an account, oldest first, never an unpaid one', async () => {
     const res = await call('/api/runner/orders')
     expect(res.status).toBe(200)
@@ -609,4 +638,290 @@ describe('runner progress: the rebuildable gateway', () => {
       expect((await halt(bad)).status).toBe(400)
     expect((await call('/api/runner/halt')).status).toBe(405)
   })
+})
+
+it('keeps a prepaid review pending for 30 full days and acknowledges only the due removal', async () => {
+  const trial = '66666666-6666-4666-8666-666666666666'
+  const rid = '77777777-7777-4777-8777-777777777777'
+  const removed = Date.now() - 30 * 86400000
+  await db
+    .prepare(
+      "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin,account_id,created_by,agent_name,paid_at,request_livemode) VALUES (?, 'h', 'personal','price_1',1,'prepaid-sandbox','cmanat',?,'Trial',100,0)"
+    )
+    .bind(trial, BUYER)
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO box_removals(id,account_id,box_id,order_id,state,stage,requested_by,requested_at,updated_at) VALUES (?,'cmanat','b4x9tz',?,'removed',8,?,1,?)"
+    )
+    .bind(rid, trial, BUYER, removed)
+    .run()
+  const reviews = async () =>
+    (
+      (await (await call('/api/runner/removals?reviews=due')).json()) as {
+        reviews: unknown[]
+      }
+    ).reviews
+  const acknowledge = () =>
+    call('/api/runner/removals/' + rid, 'POST', { state: 'removed', stage: 9 })
+  const clock = vi
+    .spyOn(Date, 'now')
+    .mockReturnValue(removed + 30 * 86400000 - 1)
+  try {
+    expect(await reviews()).toEqual([])
+    expect((await acknowledge()).status).toBe(409)
+    clock.mockReturnValue(removed + 30 * 86400000)
+    expect(await reviews()).toEqual([
+      {
+        removal_id: rid,
+        account_id: 'cmanat',
+        box_id: 'b4x9tz',
+        order_id: trial,
+        removed_at: removed,
+      },
+    ])
+    expect((await acknowledge()).status).toBe(200)
+    expect(await reviews()).toEqual([])
+    expect(
+      await db
+        .prepare('SELECT stage,updated_at FROM box_removals WHERE id=?')
+        .bind(rid)
+        .first()
+    ).toEqual({ stage: 9, updated_at: removed })
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('fences one failed Target 2 dispatch against replay, progress and late assignment', async () => {
+  const id = '66666666-6666-4666-8666-666666666666'
+  const hold = '77777777-7777-4777-8777-777777777777'
+  const candidate = 'a'.repeat(40)
+  const expires = Date.now() + 3000000
+  const pin = {
+    account: 'cmanat',
+    uid: BUYER,
+    order: id,
+    price: 'price_1',
+    usageProduct: UNPAID,
+    stripeAccount: 'acct_trial',
+    hourlyE8: 100,
+    holdE8: 200,
+    start: expires - 3600000,
+    expires,
+    candidate,
+  }
+  const trial = env({
+    PAYG_TEST_DB: {} as D1Database,
+    PAYG_TEST_SETTINGS: JSON.stringify(pin),
+  })
+  const endpoint = '/api/runner/orders/' + id
+  const data = {
+    order: {
+      order_id: id,
+      account_id: 'cmanat',
+      buyer_uid: BUYER,
+      livemode: false,
+      sku: 'personal',
+    },
+    box: 'cmanat',
+    build: 'standard',
+    stage: 4,
+    cut: candidate,
+    test_candidate: candidate,
+    trial_hold: hold,
+    halted: true,
+  }
+  const previous = JSON.stringify({ v: 1, data, mac: 'a'.repeat(64) })
+  const dispatch = {
+    removal_id: hold,
+    provider_id: '123',
+    retired_commit: 'b'.repeat(40),
+  }
+  const next = JSON.stringify({
+    v: 1,
+    data: { ...data, trial_dispatch: dispatch },
+    mac: 'b'.repeat(64),
+  })
+  const request = { previous, next }
+  const claim = endpoint + '/trial-claim'
+  await db
+    .prepare(
+      `INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,account_id,created_by,agent_name,paid_at,request_livemode,selection)
+    VALUES (?,'h','personal','price_1',1,'prepaid-sandbox','cmanat',?,'Trial',?,0,?)`
+    )
+    .bind(
+      id,
+      BUYER,
+      expires - 3100000,
+      JSON.stringify([
+        candidate,
+        pin.price,
+        pin.usageProduct,
+        pin.stripeAccount,
+        pin.hourlyE8,
+        pin.holdE8,
+        expires,
+      ])
+    )
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO runner_orders(order_id,state,stage,box_id,updated_at,progress) VALUES(?,'building',3,'cmanat',?,?)"
+    )
+    .bind(id, Date.now(), previous)
+    .run()
+  expect((await call(claim, 'POST', request)).status).toBe(404)
+  expect((await call(claim, 'POST', request, trial)).status).toBe(409)
+  await db
+    .prepare("UPDATE runner_orders SET state='halted' WHERE order_id=?")
+    .bind(id)
+    .run()
+  expect(
+    (await call(claim, 'POST', { previous: previous + ' ', next }, trial))
+      .status
+  ).toBe(409)
+  expect(
+    (
+      await call(
+        claim,
+        'POST',
+        { previous, next: next.replace('cmanat', 'c235hc') },
+        trial
+      )
+    ).status
+  ).toBe(409)
+  expect((await call(claim, 'POST', request, trial)).status).toBe(200)
+  expect((await call(claim, 'POST', request, trial)).status).toBe(409)
+  expect(
+    (await call(endpoint + '/progress', 'POST', { progress: previous })).status
+  ).toBe(404)
+  expect(
+    (
+      await call(endpoint, 'POST', {
+        state: 'built',
+        stage: 9,
+        box_id: 'cmanat',
+      })
+    ).status
+  ).toBe(409)
+  const saved = (await (await call(endpoint)).json()) as {
+    order: { progress: string }
+  }
+  expect(saved.order.progress).toBe('target2-claimed:' + next)
+})
+
+it('queues the same expired Target 2 box once and keeps the service actor distinct', async () => {
+  const order = '66666666-6666-4666-8666-666666666666'
+  const removal = '77777777-7777-4777-8777-777777777777'
+  const expires = Date.now() - 1000
+  const candidate = 'a'.repeat(40)
+  const pin = {
+    account: 'cmanat',
+    uid: BUYER,
+    order,
+    price: 'price_1',
+    usageProduct: UNPAID,
+    stripeAccount: 'acct_trial',
+    hourlyE8: 100,
+    holdE8: 200,
+    start: expires - 3600000,
+    expires,
+    candidate,
+  }
+  const endpoint = '/api/runner/orders/' + order + '/trial-expiry'
+  const body = { removal, box: 'b4x9tz', candidate, expires }
+  const testEnv = env({
+    PAYG_TEST_DB: {} as D1Database,
+    PAYG_TEST_SETTINGS: JSON.stringify(pin),
+  })
+  await db
+    .prepare(
+      "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin,account_id,created_by,agent_name,paid_at,request_livemode,selection) VALUES (?, 'h', 'personal','price_1',1,'prepaid-sandbox','cmanat',?,'Trial',?,0,?)"
+    )
+    .bind(
+      order,
+      BUYER,
+      expires - 10000,
+      JSON.stringify([
+        candidate,
+        pin.price,
+        pin.usageProduct,
+        pin.stripeAccount,
+        pin.hourlyE8,
+        pin.holdE8,
+        pin.expires,
+      ])
+    )
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO runner_orders(order_id,state,stage,box_id,updated_at) VALUES(?,'building',8,'b4x9tz',?)"
+    )
+    .bind(order, expires)
+    .run()
+  expect((await call(endpoint, 'POST', body)).status).toBe(404)
+  expect(await (await call(endpoint, 'POST', body, testEnv)).json()).toEqual({
+    state: 'not-built',
+  })
+  await db
+    .prepare("UPDATE runner_orders SET state='built',stage=9 WHERE order_id=?")
+    .bind(order)
+    .run()
+  expect(
+    (
+      await call(
+        endpoint,
+        'POST',
+        { ...body, candidate: 'b'.repeat(40) },
+        testEnv
+      )
+    ).status
+  ).toBe(409)
+  const later = expires + 100000
+  expect(
+    (
+      await call(
+        endpoint,
+        'POST',
+        { ...body, expires: later },
+        {
+          ...testEnv,
+          PAYG_TEST_SETTINGS: JSON.stringify({
+            ...pin,
+            expires: later,
+            start: later - 3600000,
+          }),
+        }
+      )
+    ).status
+  ).toBe(409)
+  expect(
+    await (
+      await call(endpoint, 'POST', body, {
+        ...testEnv,
+        PAYG_TEST_SETTINGS: JSON.stringify({ ...pin, holdE8: 201 }),
+      })
+    ).json()
+  ).toEqual({ state: 'not-built' })
+  for (let i = 0; i < 2; i++)
+    expect(await (await call(endpoint, 'POST', body, testEnv)).json()).toEqual({
+      state: 'recorded',
+    })
+  expect(
+    (await call(endpoint, 'POST', { ...body, removal: UNPAID }, testEnv)).status
+  ).toBe(409)
+  expect(
+    (await db.prepare('SELECT id,requested_by FROM box_removals').all()).results
+  ).toEqual([{ id: removal, requested_by: 'target2-expiry' }])
+  await db
+    .prepare('UPDATE box_removals SET id=?,requested_by=? WHERE id=?')
+    .bind(UNPAID, BUYER, removal)
+    .run()
+  expect(await (await call(endpoint, 'POST', body, testEnv)).json()).toEqual({
+    state: 'owner-requested',
+  })
+  expect(await db.prepare('SELECT id FROM box_removals').first('id')).toBe(
+    UNPAID
+  )
 })

@@ -114,3 +114,20 @@ gateways. It preserves removed paths and disabled entries. No terminal,
 elevated execution, sandbox exception or additional mount is required.
 Check the gateway log for approval and outcome. Follow the recovery steps
 above for an unverified write or pending activation.
+
+### Public Maintenance release
+
+On OpenClaw 2026.12.22 and newer, isolated gateways with the managed load
+path use the Maintenance 1.1.0 ClawPack. The role verifies the approved SHA-256
+and unpacks the public plugin and skill under the existing root-owned path.
+A private entry point adds the pinned operations to the same tool and uses
+the same lock as chat approvals. Earlier cores retain the compatibility entry
+point. This rollout does not upgrade OpenClaw or opt a removed path back in.
+
+When the package changes, the role activates it during the config restart or
+restarts the gateway once if config is unchanged. Check the activation report
+for the icon, skill eligibility and read-only update check. A restricted tool
+policy can hide the tool. Preserve the restriction and use the authenticated
+chat command. No chat approval or third-party update runs during verification.
+To roll back, restore the preceding reviewed role and restart the gateway to
+reload the original managed entry point.

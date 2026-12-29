@@ -22,6 +22,7 @@ Keeps every other value already in the file
 "changed" and the names of the keys present, never a value.
 """
 import json
+import re
 import os
 import secrets
 import sys
@@ -88,6 +89,16 @@ if router_key is not None:
     if not isinstance(router_key, str) or not router_key.strip() or router_key != router_key.strip():
         raise SystemExit("the ClawRouter key is not one plain line")
     data.setdefault("clawrouter", {})["apiKey"] = router_key
+
+# Only a local one-use bearer goes into OpenClaw. The Access credentials
+# stay with the separate systemd service, outside the workspace and backup.
+if "target2" in given:
+    token = given["target2"]["bearer"]
+    if (not isinstance(token, str) or not re.fullmatch("[a-f0-9]{64}", token)
+            or data.get("clawrouter") or data.get("openai") or data.get("memory", {}).get("openaiKey")
+            or data.get("target2", {}).get("apiKey", token) != token):
+        raise SystemExit("invalid or conflicting Target 2 model binding")
+    data["target2"] = {"apiKey": token}
 
 # The box's Twilio sub-account auth token (stock voice-call plugin,
 # twilio.authToken SecretRef /voiceCall/twilioAuthToken). The account SID is an

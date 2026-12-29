@@ -55,11 +55,77 @@ const ordersPath = (account?: string) =>
     ? `/api/accounts/${encodeURIComponent(account)}/orders`
     : '/api/orders'
 
+export type CreditOffer = {
+  account: string
+  order: string
+  quote: string
+  server: string
+  hourlyE8: number
+  backupHourlyE8: number | null
+  availableE8: number
+  minutes: number
+  expires: number
+  state: 'offered' | 'expired' | 'requested' | 'claimed'
+  name: string | null
+  backups: boolean
+}
+export const requestCreditAgent = (
+  offer: CreditOffer,
+  name: string,
+  backups: boolean
+) =>
+  postJson<{ order_id: string; state: 'requested' }>(
+    ordersPath(offer.account),
+    {
+      sku: 'dev-credit',
+      agent_name: name,
+      request_id: offer.order,
+      quote_id: offer.quote,
+      backups,
+    }
+  )
+
+export type PrepaidOffer = {
+  account: string
+  order: string
+  hourlyE8: number
+  holdE8: number
+  expires: number
+  name: string | null
+  stage: number | null
+  creditedCents: number | null
+  state:
+    | 'offer'
+    | 'resume'
+    | 'recover'
+    | 'pending'
+    | 'building'
+    | 'stopped'
+    | 'ready'
+    | 'expired'
+}
+export const startPrepaid = (account: string, order: string, name: string) =>
+  postJson<{ url: string; order_id: string }>(ordersPath(account), {
+    sku: 'prepaid-sandbox',
+    request_id: order,
+    agent_name: name,
+  })
 export function useProducts(account?: string) {
   return useQuery({
-    queryKey: ['products', account ?? null],
-    queryFn: async () =>
-      (await getJson<{ products: Product[] }>(ordersPath(account))).products,
+    queryKey: ['order-offers', account ?? null],
+    queryFn: () =>
+      getJson<{
+        products: Product[]
+        credit?: CreditOffer
+        prepaid?: PrepaidOffer
+      }>(ordersPath(account)),
+    refetchInterval: (q) =>
+      q.state.data?.credit?.state === 'requested' ||
+      ['pending', 'building', 'resume', 'recover'].includes(
+        q.state.data?.prepaid?.state ?? ''
+      )
+        ? 3000
+        : false,
   })
 }
 

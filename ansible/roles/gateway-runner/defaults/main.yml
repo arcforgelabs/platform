@@ -188,6 +188,7 @@ platform_order_runner_resume: ""
 platform_order_cut: ""
 # One reviewed non-live order only. See docs/releasing.md.
 platform_order_candidate: {}
+platform_target2_watch: {}
 platform_fixed_grant_slots: []
 
 # ClawRouter for paid boxes (tasks/clawrouter.yml). Off: only its activation
@@ -266,6 +267,10 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-stack-keys, dir: libexec, dest: platform-stack-keys, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}
+  # Imported by the order worker only for the approved one-hour Target 2 trial.
+  - {src: scripts/billing/daily_fx.py, dir: libexec, dest: platform-target2-fx, mode: "0600"}
+  - {src: scripts/billing/target2_pair.py, dir: libexec, dest: platform-target2-pair, mode: "0600"}
+  - {src: scripts/billing/target2_day.py, dir: libexec, dest: platform-target2-day, mode: "0600"}
   - {src: ansible/roles/gateway-runner/files/platform-order-runner, dir: libexec, dest: platform-order-runner, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-billing-watch, dir: libexec, dest: platform-billing-watch, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-backup-runner, dir: libexec, dest: platform-backup-runner, mode: "0700"}

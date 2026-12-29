@@ -905,7 +905,7 @@ why = "#2380 Samuel reads one pinned production customer's free AUD credit, no m
 
 [job."order-setup.openai-report"]
 lane = "yubikey"
-why = "#2380 direct operator reads seven complete UTC days of OpenAI cost and usage totals only"
+why = "#2380 direct operator reads seven complete UTC days of OpenAI totals or one exact Target 2 key day (#814)"
 
 [job."order-setup.cloudflare-usage"]
 lane = "yubikey"

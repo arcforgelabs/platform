@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
-"""One attended offline restore. No customer service start or routing changes."""
+"""Attended restore and separately approved private startup. No routing changes."""
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -10,13 +11,12 @@ import subprocess
 import sys
 import tempfile
 import termios
-from datetime import datetime, timezone
+
 
 HOST = "prod-gw-brtnrg-01"
 BUILD = "brtnrg-01-build.arcforge.space"
-ORDER = "stage-2835-restore"
-SOURCE_BINDING = "3431a4b2dc8a14ced6b5592b774c5efbc816b668fe8477e03237f03fe03699c3"
-POINT = "20261228T143326Z-0730a84b.tar.gz"
+ORDER = "stage-2835-part1"
+ORDERS = (ORDER, "stage-2835-part2")
 UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 
 
@@ -93,70 +93,15 @@ def verify_live(state, meta):
             raise ValueError("target offline")
 
 
-def read_private():
-    """Read one source description only at the foreground controlling tty."""
-    with open("/dev/tty", "r", encoding="utf-8") as tty, open("/dev/tty", "w", encoding="utf-8") as display:
-        fd = tty.fileno()
-        if os.tcgetpgrp(fd) != os.getpgrp():
-            raise ValueError("not foreground")
-        before = termios.tcgetattr(fd)
-        hidden = termios.tcgetattr(fd)
-        hidden[3] &= ~(termios.ECHO | termios.ECHONL)
-        try:
-            termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
-            print("Private source (bucket/prefix/namespace): ", end="", file=display, flush=True)
-            descriptor = tty.readline(512).rstrip("\n")
-            if hashlib.sha256(descriptor.encode()).hexdigest() != SOURCE_BINDING:
-                raise ValueError("source mismatch")
-            return descriptor
-        finally:
-            termios.tcsetattr(fd, termios.TCSAFLUSH, before)
-            print("", file=display)
-
-
-def restore_config(mint, descriptor, recipient, send):
-    if hashlib.sha256(descriptor.encode()).hexdigest() != SOURCE_BINDING:
-        raise ValueError("source mismatch")
-    bucket, rest = descriptor.split("/", 1)
-    prefix, _ = rest.rsplit("/", 1)
-    if not re.fullmatch("age1[a-z0-9]{58}",recipient):
-        raise ValueError("invalid receiver")
-    key = "stage-2835/"+recipient+".age"
-    minter = mint.Api(mint.minter_from_openbao(), owner="user")
-    parent_id = None
-    try:
-        groups = minter.request("GET", "user/tokens/permission_groups")["result"]
-        policy = mint.token_body(ORDER, groups, ["Workers R2 Storage Bucket Item Read"], [bucket],
-                                 [], mint.parse_ttl("4h", datetime.now(timezone.utc)), mint.ACCOUNT_ID,
-                                 any_ip=True)
-        parent = minter.request("POST", "user/tokens", policy)["result"]
-        if not re.fullmatch(r"[0-9a-f]{32}", parent["id"]):
-            raise ValueError("reader was not issued")
-        parent_id = parent["id"]
-        api = mint.Api(parent["value"], owner="user")
-        try:
-            access = api.request("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
-                "bucket": bucket, "parentAccessKeyId": parent_id, "ttlSeconds": 5400,
-                "permission": "object-read-only",
-                "objects": [prefix+"/"+key],
-            })["result"]
-        finally:
-            api.close()
-        settings = {k: access[k] for k in ("accessKeyId", "secretAccessKey", "sessionToken")}
-        if not all(isinstance(v, str) and v for v in settings.values()):
-            raise ValueError("missing temporary credential")
-        return send({"object":key, "settings":dict(settings, accountId=mint.ACCOUNT_ID,
-                                                       bucket=bucket, prefix=prefix)})
-    finally:
-        try:
-            if parent_id:
-                minter.request("DELETE", f"user/tokens/{parent_id}")
-        finally:
-            minter.close()
 # No startup, plugin execution from a restored workspace, or routing change.
 # Work runs as a new locked account, outside any service home. The account has
 # no inherited credentials. The receiver identity is on tmpfs only.
-REMOTE = r'''
+TOTAL = 3979014109
+CHUNK = 64 * 1024**2
+LAYOUT = tuple(min(CHUNK, TOTAL-i) for i in range(0, TOTAL, CHUNK))
+SIZES = tuple(n + 184 + 16*((n+65535)//65536) for n in LAYOUT)
+SEALED_SIZE = sum(SIZES)
+REMOTE = f"LAYOUT = {LAYOUT!r}\nSIZES = {SIZES!r}\n" + r'''
 import json, os, shutil, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -169,50 +114,98 @@ def run(*args, timeout=1200):
     subprocess.run(args, env=env, check=True, stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
 
-def fetch(request, output):
-    """Only the temporary object reader reaches curl, via stdin."""
-    import re
-    settings = request["settings"]
-    if not re.fullmatch("[a-f0-9]{32}", settings["accountId"]):
+def fetch(stream, output, expected):
+    header = stream.read(12)
+    if len(header) != 12 or not header.isdigit() or int(header) != expected:
         raise ValueError()
-    if not re.fullmatch("[a-z0-9-]+",settings["bucket"]) or not re.fullmatch("[a-z0-9/-]+",settings["prefix"]):
-        raise ValueError()
-    user, password, session = (settings[k] for k in ("accessKeyId","secretAccessKey","sessionToken"))
-    if not all(re.fullmatch(r"[A-Za-z0-9+/._=-]+", v) for v in (user,password,session)):
-        raise ValueError()
-    config = f'user = "{user}:{password}"\nheader = "x-amz-security-token: {session}"\n'
-    base = "https://"+settings["accountId"]+".r2.cloudflarestorage.com/"
-    url = base+settings["bucket"]+"/"+settings["prefix"]+"/"+request["object"]
-    result = subprocess.run(["/usr/bin/curl","-q","-s","--aws-sigv4","aws:amz:auto:s3",
-        "--proto","=https","--connect-timeout","20","--max-time","1800","--max-filesize",
-        str(16*1024**3),"--config","-","-w","%{http_code}","-o",str(output),url],
-        env=env,input=config.encode(),capture_output=True,timeout=1830,check=True)
-    if result.stdout != b"200":
-        raise ValueError()
+    left = expected
+    with output.open("xb") as f:
+        while left:
+            block = stream.read(min(left, 1024*1024))
+            if not block:
+                raise ValueError()
+            f.write(block)
+            left -= len(block)
+
 
 
 def unpack(archive, target):
     import hashlib, tarfile
     with archive.open("rb") as stream:
-        if hashlib.file_digest(stream,"sha256").hexdigest() != "d6fba118aa59892f3f3a0f01b4bcf84fc682a75a6d2a2e1e74d25ad18fe68c2f":
+        if hashlib.file_digest(stream,"sha256").hexdigest() != "e0cae209028d90c5ed67abec63289f9b81be6eac0ed448ddbc7f5605d12471d7":
             raise ValueError()
     target.mkdir()
     with tarfile.open(archive, "r:gz") as bundle:
-        bundle.extractall(target, filter="data")
+        bundle.extractall(target, members=(m for m in bundle if m.name not in
+                          ("stopped","inventory","native-status")), filter="data")
+
+
+def checkpoint(folder, resume):
+    import hashlib, stat
+    if not resume:
+        folder.mkdir(mode=0o700)
+    def owned(path, mode):
+        st = path.lstat()
+        if st.st_uid != os.getuid() or st.st_mode != mode:
+            raise ValueError()
+        return st
+    owned(folder, stat.S_IFDIR | 0o700)
+    count = len(list(folder.iterdir()))
+    if count >= len(LAYOUT) or (not resume and count):
+        raise ValueError()
+    digest = hashlib.sha256()
+    for index in range(count):
+        path = folder/str(index)
+        st = owned(path, stat.S_IFREG | 0o600)
+        if st.st_nlink != 1 or st.st_size != LAYOUT[index]:
+            raise ValueError()
+        with path.open("rb") as part:
+            while data := part.read(1024**2):
+                digest.update(data)
+    return count, digest.hexdigest()
+
+
+def stage_parts(stream, folder, start, identity, tmp):
+    for index in range(start, len(LAYOUT)):
+        encrypted, piece = tmp/"sealed", tmp/"plain"
+        fetch(stream, encrypted, SIZES[index])
+        run("./age/age","-d","-i",identity,"-o",str(piece),str(encrypted))
+        if piece.stat().st_size != LAYOUT[index]:
+            raise ValueError()
+        piece.chmod(0o600)
+        with piece.open("rb") as f:
+            os.fsync(f.fileno())
+        piece.rename(folder/str(index))
+        encrypted.unlink()
+    if stream.read(1):
+        raise ValueError()
 
 
 def restore():
-    import hashlib, urllib.request, tarfile, re
+    import hashlib, tarfile, re
     if shutil.disk_usage(home).free < 40*1024**3:
         raise ValueError()
-    with urllib.request.urlopen("https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz", timeout=90) as res:
-        data = res.read(32*1024**2)
-    if hashlib.sha256(data).hexdigest() != "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10":
+    resume = sys.argv[1] == "stage-2835-part2"
+    folder = home/"parts"
+    # Verify the earlier locked account and its exact tool-only residue.
+    import pwd, stat
+    account = pwd.getpwuid(os.getuid())
+    if (account.pw_name != "stage2835" or account.pw_shell != "/usr/sbin/nologin"
+            or account.pw_dir != str(home) or home.resolve(strict=True) != home
+            or home.stat().st_uid != os.getuid() or stat.S_IMODE(home.stat().st_mode) != 0o700
+            or {p.name for p in home.iterdir()} != ({"age", "age.tgz"} | ({"parts"} if resume else set()))
+            or Path("age").is_symlink() or Path("age.tgz").is_symlink()
+            or {p.name for p in Path("age").iterdir()} != {"age","age-keygen"}):
         raise ValueError()
-    Path("age.tgz").write_bytes(data)
-    with tarfile.open("age.tgz","r:gz") as tools:
-        tools.extractall(members=[tools.getmember(n) for n in ("age/age","age/age-keygen")],filter="data")
-    run("/usr/bin/curl","--version")
+    with open("age.tgz","rb") as source:
+        if hashlib.file_digest(source,"sha256").hexdigest() != "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10":
+            raise ValueError()
+        source.seek(0)
+        with tarfile.open(fileobj=source,mode="r:gz") as tools:
+            for name in ("age/age","age/age-keygen"):
+                p = Path(name)
+                if p.is_symlink() or not p.is_file() or p.read_bytes() != tools.extractfile(name).read():
+                    raise ValueError()
     with tempfile.TemporaryDirectory(dir="/dev/shm") as scratch:
         identity = str(Path(scratch)/"receiver")
         run("./age/age-keygen","-o",identity)
@@ -220,16 +213,16 @@ def restore():
             stdin=subprocess.DEVNULL,env=env,timeout=10).decode().strip()
         if not re.fullmatch("age1[a-z0-9]{58}",recipient):
             raise ValueError()
-        print(recipient,flush=True)
-        request = json.loads(sys.stdin.buffer.readline(65536))
-        expected = "stage-2835/"+recipient+".age"
-        if request["object"] != expected:
-            raise ValueError()
+        start, digest = checkpoint(folder, resume)
+        print(recipient,start,digest,flush=True)
         with tempfile.TemporaryDirectory(dir=home) as tmp:
-            encrypted, archive = Path(tmp)/"bundle.age", Path(tmp)/"bundle.tar.gz"
-            fetch(request, encrypted)
+            stage_parts(sys.stdin.buffer, folder, start, identity, Path(tmp))
             print("received",flush=True)
-            run("./age/age","-d","-i",identity,"-o",str(archive),str(encrypted))
+            archive = Path(tmp)/"bundle.tar.gz"
+            with archive.open("xb") as dest:
+                for index in range(len(LAYOUT)):
+                    with (folder/str(index)).open("rb") as part:
+                        shutil.copyfileobj(part, dest)
             unpack(archive,home/"offline")
     inspect(home/"offline")
 
@@ -274,7 +267,7 @@ def inspect(target):
         r'(find . -printf "%y %p %l\0" | sort -z; find . -type f -print0 | sort -z | xargs -0 -r sha256sum -z) | sha256sum'],
         cwd=target,env={"PATH":"/usr/bin:/bin","LC_ALL":"C"},capture_output=True,
         timeout=1000,check=True).stdout.split()[0].decode("ascii")
-    if digest != "a312d6fdcb47b9dcd8ba87b9d0b3b9b2f343ec032e5f95e31c87b26f659e26c4":
+    if digest != "444dbee585a3533c9e292ebdc0001d662da366606615f67fc7590c825a546f53":
         raise ValueError()
     manifest, = target.glob("*/manifest.json")
     assets=json.loads(manifest.read_text())["assets"]
@@ -311,16 +304,16 @@ if __name__ == "__main__":
     restore()
 '''
 
-def start_peer(customer, meta, env):
-    # First-use policy matches the ordinary build runner, for this unique
-    # setup hostname only. Subsequent connections require the persisted pin.
+def pinned_peer(customer, meta, env):
+    if not UUID.fullmatch(meta["server"]):
+        raise ValueError("invalid instance")
     opts = shlex.split(customer.ROBOFORGE_SSH_ARGS)
+    if "StrictHostKeyChecking=yes" not in opts:
+        raise ValueError("require installed host pin")
     base = ["/usr/bin/ssh", *opts, "-o", "UpdateHostKeys=no", "-T",
             "-i", customer.DEPLOY_KEY, "arcforge@" + BUILD]
-    initial = base.copy()
-    initial[initial.index("StrictHostKeyChecking=yes")] = "StrictHostKeyChecking=accept-new"
     check = "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id"
-    if customer.bounded_observation(initial+[check], env) != (HOST+"\n"+meta["server"]+"\n").encode():
+    if customer.bounded_observation(base+[check], env) != (HOST+"\n"+meta["server"]+"\n").encode():
         raise ValueError("wrong build host")
     # No arbitrary shell input. The only interpolated ID was checked against
     # the box state, then constrained to canonical UUID syntax.
@@ -328,13 +321,19 @@ def start_peer(customer, meta, env):
 test "$(/usr/bin/hostnamectl --static)" = prod-gw-brtnrg-01
 test "$(/usr/bin/cloud-init query instance_id)" = """ + shlex.quote(meta["server"]) + """
 /usr/bin/cloud-init status --wait >/dev/null
-test ! -e /var/lib/stage-2835
 test ! -e /home/deploy
 test ! -e /home/openclaw
-if /usr/bin/getent passwd stage2835 >/dev/null; then exit 1; fi
-sudo -n /usr/sbin/useradd --system --user-group --home-dir /var/lib/stage-2835 --no-create-home --shell /usr/sbin/nologin stage2835
-sudo -n /usr/bin/install -d -m 0700 -o stage2835 -g stage2835 /var/lib/stage-2835
-exec sudo -n -u stage2835 /usr/bin/python3 -I -c """ + shlex.quote(REMOTE)
+test "$(sudo -n /usr/bin/passwd -S stage2835 | /usr/bin/cut -d ' ' -f 2)" = L
+if /usr/bin/pgrep -u stage2835 >/dev/null; then exit 1; else test "$?" = 1; fi
+"""
+    return base, setup
+
+
+def start_peer(customer, meta, env, order=ORDER):
+    if order not in ORDERS:
+        raise ValueError()
+    base, setup = pinned_peer(customer, meta, env)
+    setup += "exec sudo -n -u stage2835 /usr/bin/python3 -I -c " + shlex.quote(REMOTE) + " " + order
     return subprocess.Popen(base+[setup], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL)
 
@@ -355,13 +354,55 @@ def receive(peer, limit, seconds):
     raise ValueError("unexpected response")
 
 
-def transfer(peer, mint, descriptor, recipient):
-    def send(config):
-        peer.stdin.write(json.dumps(config).encode()+b"\n")
-        peer.stdin.close()
-        if receive(peer, 64, 4300) != b"received":
-            raise ValueError("restore incomplete")
-    restore_config(mint, descriptor, recipient, send)
+def relay(read, sink, size):
+    def exact(n):
+        result = bytearray()
+        while len(result) < n:
+            data = read(n-len(result))
+            if not data:
+                raise ValueError("short workstation input")
+            result.extend(data)
+        return bytes(result)
+
+    sink.write(f"{size:012d}".encode("ascii"))
+    for offset in range(0, size, 65536):
+        need = min(65536, size-offset)
+        header = exact(6)
+        if not header.isdigit() or not need <= int(header) <= 2*need:
+            raise ValueError("bad frame size")
+        wire = exact(int(header))
+        block = wire.replace(b"}^",b"~").replace(b"}]",b"}")
+        if len(block) != need or block.replace(b"}",b"}]").replace(b"~",b"}^") != wire:
+            raise ValueError("invalid escaping")
+        if not offset and not block.startswith(b"age-encryption.org/v1\n"):
+            raise ValueError("expected sealed piece")
+        sink.write(block)
+    sink.flush()
+
+
+def transfer(peer, recipient):
+    import signal, tty
+    with open("/dev/tty","rb",buffering=0) as terminal:
+        fd = terminal.fileno()
+        if os.tcgetpgrp(fd) != os.getpgrp():
+            raise ValueError("foreground terminal required")
+        saved = termios.tcgetattr(fd)
+        def timeout(*args):
+            raise TimeoutError("file transfer expired")
+        previous = signal.signal(signal.SIGALRM, timeout)
+        try:
+            tty.setraw(fd)
+            signal.alarm(3 * 60 * 60)
+            print("Ready for sealed file", recipient, flush=True)
+            for size in SIZES[int(recipient.split()[1]):]:
+                relay(terminal.read, peer.stdin, size)
+            peer.stdin.close()
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM,previous)
+            termios.tcsetattr(fd, termios.TCSAFLUSH, saved)
+    if receive(peer,64,300) != b"received":
+        raise ValueError("file transfer failed")
     numbers = json.loads(receive(peer, 512, 2700))
     if (peer.wait(timeout=60) != 0 or not isinstance(numbers, list) or len(numbers) != 14
             or any(type(n) is not int or n < 1 or n > 10**10 for n in numbers)):
@@ -369,14 +410,78 @@ def transfer(peer, mint, descriptor, recipient):
     print("Offline only. Counts for comparison, not permission to switch:", *numbers, flush=True)
 
 
+BOOT = "stage-2835-launch"
+READY = "Private gateway active. Inventory verified, six links resolved, RPC ready, network isolated."
+
+
+def boot_script(files):
+    # Reuse the exact offline verifier against the *copy*, before any changes.
+    verifier = REMOTE[REMOTE.index("def count("):REMOTE.index('if __name__ == "__main__":')]
+    code = (files/"stage-private.py").read_text() + "\n" + (files/"stage-project.py").read_text()
+    code += "\n" + verifier + "\nmain()\n"
+    compile(code, "<private-start>", "exec")
+    return code
+
+
+def private_start(customer, meta, env, files):
+    base, setup = pinned_peer(customer, meta, env)
+    script = boot_script(files)
+    # The only program sent is from the verified, immutable release.
+    entry = (script.removesuffix("main()\n") + "start(" + repr(script) + ")\n").encode()
+    loader = ("import sys,hashlib; data=sys.stdin.buffer.read(" + str(len(entry)) + "); "
+              "digest=hashlib.sha256(data).hexdigest(); "
+              "digest==" + repr(hashlib.sha256(entry).hexdigest()) + " or sys.exit(1); exec(data)")
+    command = setup + "exec sudo -n /usr/bin/python3 -I -B -c " + shlex.quote(loader)
+    with subprocess.Popen(base+[command], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as peer:
+        try:
+            peer.stdin.write(entry)
+            peer.stdin.flush()
+            if receive(peer,180,120) != b"Both prior services stopped with PID zero.":
+                raise ValueError("previous state unconfirmed")
+            print("Both prior services stopped with PID zero.",flush=True)
+            for expected in ("Preparing pinned runtime and project dependencies.",
+                             "Copying the preserved offline state.",
+                             "Validating copied inventory and SQLite databases.",
+                             "Inventory checked, six links resolved, private config created.", READY):
+                line = receive(peer, 180, 3100)
+                if line != expected.encode():
+                    if re.fullmatch(rb"Stopped in phase (inventory|links|config|staged)|"
+                                    rb"Private start stopped and verified inactive: "
+                                    rb"(starting|rpc|verify|database|permissions|lock|config|memory|module|auth|startup|unknown)",line):
+                        print(line.decode(),flush=True)
+                    raise ValueError("unexpected startup progress")
+                if expected != READY:
+                    print(expected,flush=True)
+            peer.stdin.write(b"confirmed\n")
+            peer.stdin.close()
+            if peer.wait(timeout=60) or peer.stdout.read(1):
+                raise ValueError("no private startup receipt")
+            print(READY,flush=True)
+        finally:
+            if peer.poll() is None:
+                peer.kill()
+                peer.wait()
+
+
 def execute(approval, launcher):
-    role, shelf, sha = approval.role, approval.shelf, approval.sha
-    if (approval.argv != ["stage-restore", sha, ORDER] or approval.account != "samuel-direct-stage-2835"
-            or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.tar\.gz", POINT)):
+    role, sha = approval.role, approval.sha
+    allowed = [["stage-restore", sha, order] for order in ORDERS] + [["stage-launch", sha, BOOT]]
+    if (approval.argv not in allowed or approval.account != "samuel-direct-stage-2835"
+            or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
-    role.host_lock("customers@box-brtnrg")
-    role.host_lock(role.TOOLS_LOCK)
-    role.host_lock(role.ROLE_LOCK, shared=True)
+    # The source is a sealed workstation file. Only the destination is live.
+    with ExitStack() as target, ExitStack() as setup:
+        # Match customer-gateway's outer host lock before the tofu state lock.
+        target.callback(os.close, role.host_lock("customer-brtnrg"))
+        target.callback(os.close, role.host_lock("customers@box-brtnrg"))
+        setup.callback(os.close, role.host_lock(role.TOOLS_LOCK))
+        setup.callback(os.close, role.host_lock(role.ROLE_LOCK, shared=True))
+        return run_pinned(approval, launcher, setup)
+
+
+def run_pinned(approval, launcher, setup):
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
     source = role.installed_source()
     if (shelf.parent.parent / "current").resolve(strict=True) != shelf or source.selected() != sha:
         raise ValueError("restore needs the active source")
@@ -397,8 +502,11 @@ def execute(approval, launcher):
         if approval.trusted(live).read_bytes() != approval.trusted(snapshot/relative).read_bytes():
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
-    print("Restore",POINT,"only to",HOST,"under a locked offline account. No switch.",flush=True)
-    descriptor = read_private()
+    boot = approval.argv == ["stage-launch", sha, BOOT]
+    if boot:
+        print("Check stopped service, repair six links on fresh copy and start privately on",HOST,flush=True)
+    else:
+        print("Receive one encrypted file on",HOST,"offline only. No switch.",flush=True)
     with tempfile.TemporaryDirectory(prefix="stage-2835-", dir="/run") as dest:
         source.checkout(sha, dest)
         approval.authorize("prod-forge-gateway",sha)
@@ -412,31 +520,34 @@ def execute(approval, launcher):
                     raise ValueError("binding failed")
             meta = json.loads(result.stdout)
             customer = approval.load("stage_customer",shelf/"sbin/platform-customer-gateway")
-            mint = approval.load("stage_mint",shelf/"sbin/mint-token")
-            peer = start_peer(customer,meta,customer.ssh_env(meta,env))
-            try:
-                recipient = receive(peer,80,300).decode("ascii")
-                if not re.fullmatch("age1[a-z0-9]{58}", recipient):
-                    raise ValueError("no receiver")
-                print("Public recipient on",HOST,recipient,flush=True)
-                # Issue the reader only once the operator confirms the upload.
-                import select
-                with open("/dev/tty", "r", encoding="ascii") as tty:
-                    print("After the sealed upload, confirm its public recipient:",flush=True)
-                    if (not select.select([tty],[],[],2400)[0]
-                            or os.tcgetpgrp(tty.fileno()) != os.getpgrp()
-                            or tty.readline(80) != recipient+"\n"):
-                        raise ValueError("upload not confirmed")
+            if boot:
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 if approval.admitted_session(native) != approval.session:
                     raise ValueError("lost admission")
-                transfer(peer,mint,descriptor,recipient)
-            finally:
-                if peer.poll() is None:
-                    peer.kill()
-                    peer.wait()
+                private_start(customer, meta, customer.ssh_env(meta,env),
+                              snapshot/"ansible/roles/gateway-runner/files")
+            else:
+                peer = start_peer(customer,meta,customer.ssh_env(meta,env), approval.argv[-1])
+                try:
+                    recipient = receive(peer,150,300).decode("ascii")
+                    if (not re.fullmatch(r"age1[a-z0-9]{58} (0|[1-9][0-9]?) [0-9a-f]{64}", recipient)
+                            or int(recipient.split()[1]) >= len(SIZES)
+                            or (approval.argv[-1] == ORDER and recipient.split()[1] != "0")):
+                        raise ValueError("no receiver")
+                    native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
+                    if approval.admitted_session(native) != approval.session:
+                        raise ValueError("lost admission")
+                    # SSH already runs the pinned receiver. The relay and durable
+                    # journal writer are loaded in this process. Never resolve the
+                    # current shelf or start another gateway tool after this point.
+                    setup.close()
+                    transfer(peer,recipient)
+                finally:
+                    if peer.poll() is None:
+                        peer.kill()
+                        peer.wait()
         except Exception:
-            print("Offline stage incomplete. Reconcile the account, archive and reader. Do not retry.")
+            print("Stage incomplete. Reconcile the account, journal and unit. Do not retry.")
             return 1
         approval.finish(0)
         return 0

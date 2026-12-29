@@ -1,0 +1,1 @@
+import{n as _}from"./checkout-B8dXt500.js";var $=_;export{$ as component};

@@ -9,14 +9,12 @@ import json
 import os
 from pathlib import Path
 import re
-import signal
 import tarfile
 import time
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-FOLLOW_SECONDS = 300
 ENVIRONMENT = "clawhub-release"
 API = "https://api.github.com/repos/arcforgelabs/platform"
 PACKAGE_NAMES = {
@@ -26,6 +24,7 @@ PACKAGE_NAMES = {
     "field": "@arcforgelabs/openclaw-field",
     "hubspot": "@arcforgelabs/openclaw-hubspot",
     "local-browser": "@arcforgelabs/openclaw-robo-local-browser",
+    "maintenance": "@arcforgelabs/agent-maintenance",
     "model-instructions": "@arcforgelabs/model-notes",
     "xero": "@arcforgelabs/openclaw-xero",
 }
@@ -223,7 +222,7 @@ def report(record):
         summary.write('    ' + line + '\n\n')
 
 
-def observe(key, token, submission=None):
+def observe(key, token):
     path = Path(os.environ['RUNNER_TEMP']) / 'attempt.json'
     previous = None
 
@@ -237,14 +236,13 @@ def observe(key, token, submission=None):
             previous = record
 
     checkpoint(key)
-    deadline = time.monotonic() + (FOLLOW_SECONDS if submission else 120)
+    deadline = time.monotonic() + 120
     delay = 5
     while time.monotonic() < deadline:
         data = fetch_attempt(key['attemptId'], token)
         if data is not None:
             require(all(data.get(k) == v for k, v in key.items()), 'attempt identity mismatch')
-            require(data.get('releaseId') and (not submission or
-                    data['releaseId'] == submission['releaseId']), 'release identity mismatch')
+            require(data.get('releaseId'), 'missing release identity')
             state = data['status']
             publication = data['publicationStatus']
             terminal = state in ('blocked', 'failed', 'expired', 'finalized')
@@ -264,14 +262,9 @@ def observe(key, token, submission=None):
                 record['artifactSha256'] = digest
             checkpoint(record)
             require(publication in ('pending', 'published'), 'ClawHub stopped publication')
-            if not submission:
-                return  # Explicit status dispatch is a snapshot, never a release receipt.
             if publication == 'published':
                 require(all(v == 'clean' for v in checks.values()), 'unconfirmed checks')
-                result = dict(submission, status='published', publicationStatus=publication)
-                if 'artifactSha256' in record:
-                    result['artifactSha256'] = record['artifactSha256']
-                return result
+            return  # An explicit status read never uploads or issues a receipt.
         else:
             print('Temporary ClawHub status error, retrying the same attempt', flush=True)
         time.sleep(max(0, min(delay, deadline - time.monotonic())))
@@ -280,35 +273,47 @@ def observe(key, token, submission=None):
                      key['version'] + '@' + key['attemptId'] + ' to check it. Do not upload again.')
 
 
-def follow(current):
-    temp = Path(os.environ['RUNNER_TEMP'])
-    result = read_json(temp / 'package-submit.json')
+def record_delivery(root, current, result):
+    """Accept only the pinned CLI's acknowledgement. Never wait on registry scans."""
     require(result.get('name') == current['name'] and result.get('version') == current['version']
-            and result.get('commit') == current['source'] and result.get('releaseId'),
-            'submitted package identity mismatch')
-    if result.get('publicationStatus') != 'published':
-        require(result.get('publicationStatus') == 'pending', 'unknown submission status')
-        key = attempt_key(current['name'], current['version'], result.get('attemptId'))
-        token = read_json(os.environ['CLAWHUB_CONFIG_PATH'])['token']
-
-        def expired(*_):
-            raise ValueError('Publication unconfirmed. Use dry_run with resume=' +
-                             key['version'] + '@' + key['attemptId'] + ' to check it. Do not upload again.')
-
-        # On the Linux release runner, interrupt even a stalled response body.
-        previous = signal.signal(signal.SIGALRM, expired)
-        try:
-            signal.alarm(FOLLOW_SECONDS)
-            result = observe(key, token, result)
-        finally:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, previous)
-    (temp / 'package-publish.json').write_text(json.dumps(result) + '\n')
+            and result.get('commit') == current['source'], 'submitted package identity mismatch')
+    release_id = result.get('releaseId')
+    require(isinstance(release_id, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', release_id),
+            'missing or invalid release ID')
+    state = result.get('publicationStatus')
+    require(state in ('pending', 'published') and
+            result.get('status') == ('pending-publication' if state == 'pending' else 'published'),
+            'ClawHub did not acknowledge delivery')
+    # Do not retain the raw CLI response or inspector diagnostics.
+    delivery = {k: result[k] for k in ('name', 'version', 'commit', 'releaseId', 'publicationStatus', 'status')}
+    if state == 'pending' or result.get('attemptId') is not None:
+        delivery.update(attempt_key(current['name'], current['version'], result.get('attemptId')))
+    if result.get('artifactSha256') is not None:
+        digest = result['artifactSha256']
+        require(isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest), 'invalid registry digest')
+        delivery['artifactSha256'] = digest
+    # The registry fingerprint can differ from the approved tarball digest.
+    (root / 'delivery-receipt.json').write_text(json.dumps({
+        **current, 'delivery': delivery}, indent=2) + '\n')
+    if state == 'published':
+        (root / 'publication-receipt.json').write_text(json.dumps({
+            **current, 'publication': delivery}, indent=2) + '\n')
+        message = 'ClawHub confirmed publication.'
+    else:
+        key = delivery['version'] + '@' + delivery['attemptId']
+        message = ('Publication pending. Do not upload again. For a status check, '
+                   'use dry_run with resume=' + key + '.')
+    (Path(os.environ['RUNNER_TEMP']) / 'attempt.json').write_text(json.dumps(delivery) + '\n')
+    title = f"Delivered to ClawHub — {delivery['name']} {delivery['version']}"
+    print(title, message, flush=True)
+    with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf8') as summary:
+        summary.write(f'## {title}\n\n{message}\n\n')
+    report(delivery)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['prepare', 'verify', 'preflight', 'receipt', 'follow', 'request', 'status'])
+    parser.add_argument('mode', choices=['prepare', 'verify', 'preflight', 'receipt', 'request', 'status'])
     parser.add_argument('--root', type=Path)
     parser.add_argument('--plugin')
     parser.add_argument('--publication', type=Path)
@@ -337,19 +342,8 @@ def main():
                           json.dumps(current, indent=2) + '\n')
     else:
         require(read_json(receipt) == current, 'approval identity or tarball changed')
-        if args.mode == 'follow':
-            follow(current)
         if args.mode == 'receipt':
-            published = read_json(args.publication)
-            require(published.get('publicationStatus') == 'published' and
-                    published.get('name') == current['name'] and
-                    published.get('version') == current['version'] and
-                    published.get('commit') == current['source'] and
-                    bool(published.get('releaseId')), 'publication not definitive or identity mismatch')
-            # Plugin artifactSha256 need not equal the input tgz digest.
-            # Preserve both without claiming they are equivalent.
-            (args.root / 'publication-receipt.json').write_text(json.dumps({
-                **current, 'publication': published}, indent=2) + '\n')
+            record_delivery(args.root, current, read_json(args.publication))
     print(json.dumps(current))
 
 

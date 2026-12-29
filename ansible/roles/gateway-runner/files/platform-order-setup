@@ -5,7 +5,7 @@
     platform-order-setup backup-key <box id> <full main SHA>
     platform-order-setup minter-check <full main SHA>
     platform-order-setup cloudflare-usage <full main SHA>
-    platform-order-setup openai-report <full main SHA>
+    platform-order-setup openai-report <full main SHA> [target2]
     platform-order-setup metronome-catalogue <full main SHA>
     platform-order-setup metronome-credit <full main SHA>  # private Scope JSON on stdin
     platform-order-setup prepaid-inventory <full main SHA>  # same scope after clawrouter snapshot
@@ -1394,12 +1394,21 @@ def cloudflare_usage():
     print("Cloudflare read only:", json.dumps(usage_totals(raw[:-1].decode("ascii"), day), sort_keys=True))
 
 
-def openai_page(key, kind, start, end):
+def openai_page(key, kind, start, end, *, target=None):
     # Fixed network surface. No SDK retries, proxy, redirects or provider error text.
     path = {"costs": "costs", "usage": "usage/completions"}[kind]
     # Leave one bucket of page headroom. The requested interval stays seven days.
     query = (f"start_time={start}&end_time={end}&bucket_width=1d&limit=8"
              "&group_by=project_id&group_by=api_key_id")
+    if target is not None:
+        project, identity = target
+        if (project != "proj_1b1wJsNyXWbtiw1oTSPvnDE8" or not re.fullmatch("(?!sk-)[A-Za-z0-9_-]{6,128}", identity)
+                or start % 86400 or end - start != 86400):
+            raise Refused("invalid Target 2 scope")
+        query = (f"start_time={start}&end_time={end}&bucket_width=1d&limit=1"
+                 f"&project_ids={project}&api_key_ids={identity}&group_by=project_id&group_by=api_key_id")
+        if kind == "usage":
+            query += "&group_by=model&group_by=batch"
     conn = http.client.HTTPSConnection("api.openai.com", timeout=15)
     try:
         conn.request("GET", f"/v1/organization/{path}?{query}",
@@ -1802,7 +1811,148 @@ def _inventory(account, directory, mark):
     return "KEY_OWNER_UNVERIFIED"
 
 
-def openai_report():
+class TrialReportEmpty(Refused):
+    pass
+
+
+def trial_report_values(read, pin, now, dispatch):
+    # No user-selected project, key, interval or cost. No rows prove nothing.
+    project, key = pin["ai_project"], pin["ai_key_id"]
+    start = pin["start"] // 86400 * 86400
+    end = start + 86400
+    if not (start <= now < end + 33 * 86400 and start <= pin["start"] < pin["expires"] <= end):
+        raise Refused("Target 2 reporting window unavailable")
+    totals = {}
+    for kind in ("usage", "costs"):
+        page = read(kind, start, end, target=(project, key))
+        if (page["object"] != "page" or page["has_more"] is not False or page.get("next_page") is not None):
+            raise Refused("incomplete Target 2 reporting page")
+        bucket, = page["data"]
+        if (bucket["object"] != "bucket" or type(bucket["start_time"]) is not int
+                or type(bucket["end_time"]) is not int or bucket["start_time"] != start or bucket["end_time"] != end
+                or type(bucket["results"]) is not list):
+            raise Refused("unexpected Target 2 day")
+        if not bucket["results"]:
+            continue
+        row, = bucket["results"]
+        if (row["object"] != ("organization.usage.completions.result" if kind == "usage"
+                              else "organization.costs.result")
+                or row["project_id"] != project or row["api_key_id"] != key):
+            raise Refused("unmatched Target 2 report")
+        if kind == "usage":
+            values = tuple(row[k] for k in ("input_tokens", "output_tokens", "input_cached_tokens"))
+            cached_text = row.get("input_cached_text_tokens", values[2])
+            if (row["batch"] is not False or row["model"] != "gpt-6-luna"
+                    or type(cached_text) is not int or cached_text != values[2]
+                    or type(row["num_model_requests"]) is not int or row["num_model_requests"] != 1
+                    or not all(type(n) is int and n >= 0 for n in values)
+                    or values != dispatch or not 0 < values[1] <= 512 or values[2] > values[0]
+                    or any(type(row.get(k, 0)) is not int or row.get(k, 0) != 0 for k in ("input_audio_tokens", "output_audio_tokens",
+                           "input_image_tokens", "output_image_tokens", "input_cached_audio_tokens",
+                           "input_cached_image_tokens"))):
+                raise Refused("unmatched Target 2 text usage")
+            totals["requests"] = 1
+        else:
+            cost = row["amount"]["value"]
+            if (row["amount"]["currency"] != "usd" or type(cost) not in (int, Decimal)
+                    or not Decimal(cost).is_finite() or not 0 < cost <= Decimal("0.10")
+                    or Decimal(cost).as_tuple().exponent < -9):
+                raise Refused("unexpected Target 2 costs")
+            totals["usd"] = str(cost)
+    if len(totals) != 2:
+        raise TrialReportEmpty("Target 2 filters accepted but no matched usage and cost")
+    return dict(start_utc=start, day_closed=now >= end, **totals)
+
+
+def trial_report(token):
+    try:
+        runner = RS.load("target2_reporting", RS.LIBEXEC + "/platform-order-runner")
+        db, pin = runner.trial_database(readonly=True)
+        with contextlib.closing(db):
+            runtime = runner.InstalledTrial({"api": None}, None, db, pin)
+            runtime.approved()
+            dispatch = None
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='target2_call'").fetchone():
+                rows = db.execute("""SELECT scope,project,key_id,model,grant_id,submitted,generation,provider_request,
+                                     input_tokens,output_tokens,cached FROM target2_call""").fetchall()
+                if rows:
+                    row, = rows
+                    grant, box, _, _ = runtime.wallet._row()
+                    if (box != "cmanat" or row[:5] != (runtime.digest, pin["ai_project"], pin["ai_key_id"],
+                            "gpt-6-luna", json.loads(grant)[-1]) or not pin["start"] <= row[5] < pin["expires"]
+                            or not row[6] or not row[7]):
+                        raise Refused("unconfirmed Target 2 dispatch")
+                    dispatch = tuple(row[8:])
+            return trial_report_values(lambda *a, **kw: openai_page(token, *a, **kw),
+                                       pin, int(time.time()), dispatch)
+    except TrialReportEmpty:
+        raise Refused("Target 2 filters accepted. Missing rows do not prove project visibility.") from None
+    except Exception:
+        pass
+    raise Refused("Target 2 report unverified. Empty or incomplete evidence cannot confirm access.")
+
+
+class Target2Reports:
+    """One direct session. Never expose this capability to a service or customer."""
+    def __init__(self, job, native, runtime, day):
+        self.job, self.native, self.runtime = job, native, runtime
+        self.day = day
+
+    def attended(self):
+        if self.job.approved is None or self.job.admitted_session(self.native) != self.job.session:
+            raise ValueError("Target 2 lost its approved terminal")
+
+    def now_ms(self):
+        return time.time_ns() // 1000000
+
+    def authoritative_time(self, now):
+        self.attended()
+        return self.day + 86400000 <= now <= self.now_ms() < now + 5000
+
+    def exclusive_text_key(self, project, key, start, end):
+        self.attended()
+        p = self.runtime.pin
+        return (self.job.mode == "payg-trial-day" and self.runtime.owner_eligibility(historical=True) >= p["expires"]
+                and (project, key, start, end) == (p["ai_project"], p["ai_key_id"], self.day, self.day + 86400000))
+
+    def verified_reporting_token(self, project):
+        self.attended()
+        if project != self.runtime.pin["ai_project"]:
+            raise ValueError("Target 2 reporting project changed")
+        return _attended_reporting_key()[:-1].decode("ascii")
+
+    def unused(self):
+        p = self.runtime.pin
+        start = self.day // 1000
+        target = p["ai_project"], p["ai_key_id"]
+        key = self.verified_reporting_token(target[0])
+        for kind in ("usage", "costs"):
+            page = openai_page(key, kind, start, start + 86400, target=target)
+            bucket, = page["data"]
+            if (page["object"] != "page" or page["has_more"] is not False or page.get("next_page") is not None
+                    or bucket["object"] != "bucket" or bucket["start_time"] != start
+                    or bucket["end_time"] != start + 86400 or bucket["results"] != []):
+                raise ValueError("Target 2 needs an unused key and accepted reporting filters")
+        # Empty filters never establish visibility. The attended owner check is separate.
+        self.attended()
+        if self.runtime.wallet._row() != (None, None, None, None) or time.time() >= p["expires"]:
+            raise ValueError("Target 2 already started or expired")
+
+
+def attended_trial_evidence(job, native, runtime, billing):
+    """Internal attended reporting operation. Never return a credential or provider payload."""
+    reports = Target2Reports(job, native, runtime, billing.scope(runtime))
+    reports.attended()
+    if job.mode == "payg-trial-owner":
+        reports.unused()
+    elif job.mode == "payg-trial-day":
+        billing.closed_day(runtime, reports)
+    else:
+        raise Refused("not a trial evidence job")
+    reports.attended()
+
+
+def _attended_reporting_key():
     if os.environ.get("SUDO_USER") != "samuel" or os.geteuid() != 0:
         raise Refused("OpenAI reporting requires direct operator sudo")
     directory = SECRETS / "billing"
@@ -1817,6 +1967,14 @@ def openai_report():
         raw = stream.read(268)
     if not re.fullmatch(rb"sk-admin-[A-Za-z0-9_-]{20,256}\n", raw):
         raise Refused("invalid reporting credential")
+    return raw
+
+
+def openai_report(*, target2=False):
+    raw = _attended_reporting_key()
+    if target2:
+        print("Target 2 read only:", json.dumps(trial_report(raw[:-1].decode("ascii")), sort_keys=True))
+        return
     end = int(time.time()) // 86400 * 86400
     start = end - 7*86400
     report = {"start_utc": start, "end_exclusive_utc": end}
@@ -1851,7 +2009,7 @@ def run(mode, box, dest, *, delivery=None):
     elif mode == "cloudflare-usage":
         cloudflare_usage()
     elif mode == "openai-report":
-        openai_report()
+        openai_report(target2=box == "target2")
     elif mode == "metronome-catalogue":
         metronome_catalogue()
     else:
@@ -1862,7 +2020,9 @@ def main(argv):
     global RS, _JOB
     keyed = (len(argv) == 2 and (argv[0] in ("place-key", "replace-key") and argv[1] in KEY_SLOTS
                                  or argv[0] == "remove-key" and argv[1] in REMOVE_SLOTS))
-    if keyed:
+    if len(argv) == 3 and argv[0] == "openai-report" and argv[2] == "target2" and SHA.fullmatch(argv[1]):
+        mode, commit, box = argv
+    elif keyed:
         mode, box, commit = argv[0], argv[1], None
     elif len(argv) == 2 and argv[0] in MODES and SHA.fullmatch(argv[1]):
         mode, box, commit = argv[0], None, argv[1]

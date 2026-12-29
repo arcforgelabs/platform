@@ -69,6 +69,7 @@ class ConsoleTests(unittest.TestCase):
         e.journal.observe.return_value = True
         e.apply_saved.return_value = 0
         version = "00000000-0000-0000-0000-000000000002"
+        e.verify_completion.return_value = True
         e.proof_verified.return_value = True
         e.independent_readback.return_value = r.Observation(
             key=r.attempt(self.order), state_before=self.order.state, state_after="2"*64,

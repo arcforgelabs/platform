@@ -1,0 +1,1 @@
+import{t as _}from"./unauthorized-error-DFN6ffv1.js";var $=_;export{$ as component};

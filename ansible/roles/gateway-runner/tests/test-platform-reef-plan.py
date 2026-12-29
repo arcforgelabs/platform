@@ -508,6 +508,54 @@ tofu() {
                     self.assertNotIn("credentials:apply", operations)
                     self.assertEqual(result.stdout, "")
 
+    def test_reef_route_read_reports_only_fresh_fixed_labels(self):
+        source = (FILES / "platform-tofu-sandbox").read_text()
+        block = source.split('if [ "$mode" = reef-routing-plan ]; then', 1)[1].split("\nfi\n", 1)[0]
+        self.assertIn("-lock=false -no-color -refresh=true", block)
+        self.assertNotIn("tofu apply", block)
+        targets = [line.strip().split("'")[1] for line in block.splitlines() if "'-target=" in line]
+        self.assertCountEqual(targets, [
+            '-target=module.team_cloud["cw42km"].module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway',
+            '-target=cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]',
+            '-target=module.team_cloud["cw42km"].module.edge.cloudflare_dns_record.gateway',
+        ])
+        code = block.split("python3 -I -c '", 1)[1].split("\n'\n", 1)[0]
+        edge = 'module.team_cloud["cw42km"].module.edge.'
+        tunnel = "cloudflare_zero_trust_tunnel_cloudflared"
+        other = '.reef_move["cw42km"]'
+        rows = []
+
+        def add(addr, **before):
+            rows.append(dict(address=addr, mode="managed", change=dict(before=before, actions=["no-op"])))
+
+        def run(ok):
+            result = subprocess.run([sys.executable, "-I", "-c", code], text=True,
+                                    input=json.dumps({"resource_changes": rows}), capture_output=True)
+            self.assertEqual(result.returncode == 0, ok, result.stderr)
+            self.assertNotIn("private", result.stdout + result.stderr)
+            return result.stdout
+
+        add(edge+tunnel+".gateway", id="private-old")
+        add(tunnel+other, id="private-new")
+        add(edge+tunnel+"_config.gateway", tunnel_id="private-old")
+        add(tunnel+"_config"+other, tunnel_id="private-new")
+        for suffix in ("", "-widgets", "-hooks"):
+            host = "cw42km"+suffix+".arcforge.space"
+            add(edge+"cloudflare_dns_record.gateway["+json.dumps(host)+"]", name=host, type="CNAME",
+                proxied=True, ttl=1, content="private-new.cfargotunnel.com")
+        self.assertIn("widgets 02 unchanged", run(True))
+        rows[3]["change"]["actions"] = ["update"]
+        self.assertIn("02 ingress matched tunnel difference", run(False))
+        rows[3]["change"]["actions"] = ["no-op"]
+        rows[-1]["change"]["before"]["content"] = "private-old.cfargotunnel.com"
+        self.assertIn("hooks 01", run(False))
+        rows.pop()
+        self.assertEqual(run(False), "")
+        for args in (["tofu/customers", "box-brtnrg"], ["tofu/customers"], ["tofu/estate", "box-cw42km"]):
+            result = subprocess.run(["bash", FILES / "platform-tofu-sandbox", "reef-routing-plan", *args],
+                                    capture_output=True)
+            self.assertEqual(result.returncode, 2)
+
     def test_sandbox_checks_the_projection_and_only_runs_read_only_commands(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)

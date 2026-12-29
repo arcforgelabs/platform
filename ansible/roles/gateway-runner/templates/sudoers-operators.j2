@@ -51,6 +51,9 @@ Defaults!/usr/local/sbin/platform-role-direct !use_pty, !log_input, !log_output
 # Four fixed test-only inputs. Existing hardware operator admission still applies.
 Cmnd_Alias ORDER_SANDBOX_PRIVATE = /usr/local/sbin/place-key ^sandbox-(read|cancel|webhook|checkout) --private-terminal$
 Defaults!ORDER_SANDBOX_PRIVATE !use_pty, !log_input, !log_output
+# Only the seven attended Target 2 prompts. Existing operator admission still applies.
+Cmnd_Alias PAYG_SANDBOX_PRIVATE = /usr/local/sbin/place-key ^(payg-(checkout|webhook|meter)|billing/payg-test-(stripe|meter|ingest|inference)) --private-terminal$
+Defaults!PAYG_SANDBOX_PRIVATE !use_pty, !log_input, !log_output
 Cmnd_Alias RUNNER_FIRST_PRIVATE = /usr/local/sbin/platform-openbao ^runner-first(-approval)? [0-9a-f]{40} [0-9a-f]{64}$
 Defaults!RUNNER_FIRST_PRIVATE !use_pty, !log_input, !log_output
 # Match the existing attended private-input transport. No new sudo grant.
@@ -63,20 +66,32 @@ Defaults!SURE_PERSONAL !use_pty, !log_input, !log_output
 samuel ALL=(root) NOPASSWD: SURE_PERSONAL
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-sure-capacity ""
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^roboforge-recovery [0-9a-f]{40} roboforge-drill-a7d43421 [0-9a-f]{64}$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^payg-store-prepare [0-9a-f]{40} payg-store-prepare-814 [a-f0-9-]{36} [a-f0-9-]{36}$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^payg-trial-cleanup [0-9a-f]{40} payg-trial-cleanup-814 [a-f0-9-]{36} [a-f0-9-]{36} [a-f0-9-]{36} [a-f0-9]{64}$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^payg-trial-owner [0-9a-f]{40} payg-trial-owner-814 [a-f0-9-]{36} [a-f0-9-]{36} [a-f0-9-]{36} [a-f0-9]{64} [1-9][0-9]{9}$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^payg-trial-day [0-9a-f]{40} payg-trial-day-814 [a-f0-9-]{36} [a-f0-9-]{36} [a-f0-9-]{36} [a-f0-9]{64}$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^payg-store-retire [0-9a-f]{40} payg-store-retire-814 [a-f0-9-]{36} [a-f0-9-]{36}$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^arc-recovery [0-9a-f]{40} arc-drill-cb30197b [0-9a-f]{64}$
 Cmnd_Alias SURE_PRIVATE_APPROVAL = /usr/local/sbin/platform-stack-setup ^(keys|revoke-staging) clawrouter-staging [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^sure-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^runner-canary-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^clawrouter-staging-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-stack-setup ^keys sure-host [0-9a-f]{40}$
 Defaults!SURE_PRIVATE_APPROVAL !use_pty, !log_input, !log_output
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^([0-9a-f]{40}|status) [a-z0-9][a-z0-9-]{2\,63}$
-samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^stage-restore [0-9a-f]{40} stage-2835-restore$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^stage-restore [0-9a-f]{40} stage-2835-part[12]$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^stage-launch [0-9a-f]{40} stage-2835-launch$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-preserve [0-9a-f]{40} reef-2779-preserve$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-inspect [0-9a-f]{40} reef-2779-state$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-copy [0-9a-f]{40} reef-2779-copy$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-final [0-9a-f]{40} reef-2779-final$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-compare [0-9a-f]{40} reef-2779-compare$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-start [0-9a-f]{40} reef-2779-start$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-engine [0-9a-f]{40} reef-2779-runtime$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-move [0-9a-f]{40} reef-2779-move$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-snapshot [0-9a-f]{40} reef-2779-snapshot$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-forward [0-9a-f]{40} reef-2779-forward$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-forward [0-9a-f]{40} reef-2779-forward-recheck$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-prepare [0-9a-f]{40} reef-2779-prepare$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^first-reply-handoff [0-9a-f]{40} first-reply-2819-delivery$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^access-plan-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-plan-01$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^(check|tools) [0-9a-f]{40} [a-z0-9][a-z0-9-]{2\,63}$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^grafana-key-dates(-reconcile)? [0-9a-f]{40} [a-z0-9][a-z0-9-]{2\,63}$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^reef-support-approval-check [0-9a-f]{40} [a-z0-9][a-z0-9-]{2\,63} [0-9a-f]{64}$

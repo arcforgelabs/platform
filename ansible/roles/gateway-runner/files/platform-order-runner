@@ -1295,9 +1295,25 @@ class RunnerAPI:
             raise Refused("an invalid halt tag")
         self.call("POST", f"{self.base}/api/runner/halt/clear", self.headers, {"tag": tag})
 
+    def trial_expiry(self, pin, box, rid):
+        """Queue a completed trial only. A partial build still needs its separate authority."""
+        trial_require(pin["account_id"] == "cmanat" and pin["sku"] == "personal"
+                      and UUID.fullmatch(pin["order_id"]) and BOX_ID.fullmatch(box)
+                      and UUID.fullmatch(rid) and rid == pin["hold"] and time.time() >= pin["expires"]
+                      and re.fullmatch("[a-f0-9]{40}", pin["candidate"]))
+        answer = self.call("POST", self.base + "/api/runner/orders/" + pin["order_id"] + "/trial-expiry",
+                           self.headers, dict(box=box, removal=rid, candidate=pin["candidate"],
+                                              expires=pin["expires"] * 1000))
+        trial_require(answer in ({"state": "recorded"}, {"state": "not-built"}, {"state": "owner-requested"}))
+        return answer["state"]
+
     def removals(self) -> list:
         """The console's box delete asks not yet done (routes/removals.ts)."""
-        answer = self.call("GET", self.base + "/api/runner/removals", self.headers)
+        answer = self.call("GET", self.base + "/api/runner/removals?reviews=due", self.headers)
+        self.retention_reviews = answer.get("reviews", []) if isinstance(answer, dict) else []
+        if not isinstance(self.retention_reviews, list):
+            print("prepaid retention review list unavailable")
+            self.retention_reviews = []
         rows = answer.get("removals") if isinstance(answer, dict) else None
         if not isinstance(rows, list):
             raise Refused("the runner API did not give a list of box deletes")
@@ -1665,6 +1681,7 @@ def blob_at(gh, path: str, ref: str) -> bytes:
 # What a signature does not stop: an old signed value sent again. That needs
 # the runner token or the Cloudflare account (the module docstring).
 
+TRIAL_CLAIM_PREFIX = "target2-claimed:"
 PROGRESS_FORM = 1
 PROGRESS_MAC = re.compile(r"[0-9a-f]{64}")
 MAX_PROGRESS = 24 * 1024
@@ -1699,7 +1716,8 @@ def seal(key: bytes, order_id: str, data: dict) -> str:
 def unseal(key: bytes, order_id: str, text: str, trust: bool = False) -> dict:
     import hmac
     try:
-        outer = json.loads(text)
+        claimed = isinstance(text, str) and text.startswith(TRIAL_CLAIM_PREFIX)
+        outer = json.loads(text.removeprefix(TRIAL_CLAIM_PREFIX) if claimed else text)
         data, mac = outer["data"], outer["mac"]
         ok = (isinstance(outer, dict) and set(outer) == {"v", "data", "mac"} and outer["v"] == PROGRESS_FORM
               and isinstance(data, dict) and isinstance(mac, str) and PROGRESS_MAC.fullmatch(mac) is not None)
@@ -1708,7 +1726,9 @@ def unseal(key: bytes, order_id: str, text: str, trust: bool = False) -> dict:
     if not ok:
         raise Refused("the order's progress in the console cannot be read")
     body = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    if not hmac.compare_digest(mac, _mac(key, order_id, body)) and not trust:
+    if claimed != ("trial_dispatch" in data):
+        raise Refused("trial dispatch marker mismatch")
+    if not hmac.compare_digest(mac, _mac(key, order_id, body)) and (claimed or not trust):
         raise Refused("the order's progress in the console fails its signature check")
     return data
 
@@ -1745,6 +1765,39 @@ class Progress:
                 raise Refused("the order's progress in the console cannot be read")
             return unseal(self.key, order_id, text, trust)
         return self.load_legacy(order_id)
+
+    def trial_claim(self, ask, identity, retirement, expected, *, dispatch):
+        """A lost write response is never permission to redispatch, including after replacement."""
+        order_id = ask["order_id"]
+        trial_require(ask["account"] == ask["box"] == "cmanat" and ask["build"] == STANDARD
+                      and UUID.fullmatch(order_id) and UUID.fullmatch(ask["removal_id"])
+                      and re.fullmatch("[1-9][0-9]{0,19}", identity)
+                      and re.fullmatch("[a-f0-9]{40}", retirement))
+        claim = dict(removal_id=ask["removal_id"], provider_id=identity, retired_commit=retirement)
+        self.forget(order_id)
+        row = self.api.order(order_id)
+        runner = row["runner"]
+        text = row["progress"]
+        state = unseal(self.key, order_id, text)
+        trial_require(row["order_id"] == order_id and runner["state"] in ("building", "halted")
+                      and runner["box_id"] == state["box"] == "cmanat" and 3 <= runner["stage"] < 9
+                      and state["order"]["order_id"] == order_id and state["order"]["account_id"] == "cmanat"
+                      and state["order"]["livemode"] is False and state["trial_hold"] == ask["removal_id"]
+                      and state["build"] == STANDARD and 4 <= state["stage"] < 9 and 9 not in state.get("done", []))
+        previous = {k: v for k, v in expected.items() if k != "trial_dispatch"}
+        wanted = dict(previous, trial_dispatch=claim)
+        if dispatch:
+            trial_require("trial_dispatch" not in expected and state == previous and text == seal(self.key, order_id, previous))
+            new = seal(self.key, order_id, wanted)
+            trial_require(len(TRIAL_CLAIM_PREFIX + new) <= MAX_PROGRESS)
+            reply = self.api.call("POST", self.api.base + "/api/runner/orders/" + order_id + "/trial-claim",
+                                  self.api.headers, dict(previous=text, next=new))
+            trial_require(reply == {"state": "claimed"})
+            return self.trial_claim(ask, identity, retirement, previous, dispatch=False)
+        trial_require(runner["state"] == "halted" and state == wanted
+                      and text == TRIAL_CLAIM_PREFIX + seal(self.key, order_id, wanted))
+        self.known[order_id] = text
+        return True
 
     def load_legacy(self, order_id: str) -> dict:
         if not self.legacy:
@@ -1823,7 +1876,521 @@ def sandbox_key(slot):
     raise Wait("sandbox Stripe slot unavailable")
 
 
+def trial_require(ok):
+    if not ok:
+        raise Refused("prepaid sandbox evidence unavailable")
+
+
+def verify_trial_box(account, box, prepaid):
+    # Only the fresh sandbox owner's first box is excluded from normal usage.
+    if box == "cmanat" or (prepaid and account == "cmanat"):
+        trial_require(prepaid and account == box == "cmanat")
+
+
+class TrialReaders:
+    """Read only the installed test order through independently scoped readers."""
+
+    CARD = "cdf72c4a-ffd1-436c-8450-280717703301"
+
+    def __init__(self, api, pin, call=https):
+        self.api, self.pin, self.call = api, dict(pin), call
+
+    def topup(self, order):
+        p = self.pin
+        trial_require(p["account_id"] == "cmanat" and order == p["order_id"] and UUID.fullmatch(order))
+        row = self.api.call("GET", self.api.base + "/api/runner/orders/" + order + "/funding", self.api.headers)
+        trial_require(row["id"] == order and row["account_id"] == p["account_id"]
+                      and row["created_by"] == p["buyer_uid"] and row["candidate"] == p["candidate"]
+                      and row["usage_product"] == p["usage_product"] and row["price_id"] == p["price"]
+                      and type(row["hourly_e8"]) is int and row["hourly_e8"] == p["hourly_e8"]
+                      and type(row["hold_e8"]) is int and row["hold_e8"] == p["hold_e8"]
+                      and type(row["expires_ms"]) is int and row["expires_ms"] == p["expires"] * 1000)
+        return row
+
+    @staticmethod
+    def _key(slot):
+        trial_require(slot in ("stripe", "meter", "ingest"))
+        try:
+            with os.fdopen(os.open(SECRETS + "/billing/payg-test-" + slot,
+                                   os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+                info = os.fstat(source.fileno())
+                trial_require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+                              and stat.S_IMODE(info.st_mode) == 0o600)
+                raw = source.read(514)
+            pattern = rb"rk_test_[A-Za-z0-9]{20,200}\n" if slot == "stripe" else rb"(?!sk-|sk_|rk_|pk_|whsec_)[!-~]{16,512}\n"
+            trial_require(re.fullmatch(pattern, raw))
+            return raw[:-1].decode("ascii")
+        except OSError:
+            raise Refused("isolated prepaid test reader unavailable") from None
+
+    def stripe(self, path):
+        trial_require(path == "/v1/account" or re.fullmatch(
+            r"/v1/checkout/sessions/cs_test_[A-Za-z0-9]+\?expand\[\]=line_items&expand\[\]=payment_intent.latest_charge",
+            path))
+        return stripe_reader(self._key("stripe"), self.call)(path)
+
+    def metronome(self, path, query, *, reader_fingerprint=None):
+        trial_require(path == "/v2/contracts/get" and set(query) == {"customer_id", "contract_id", "include_balance"}
+                      and query["include_balance"] is True and UUID.fullmatch(query["customer_id"])
+                      and UUID.fullmatch(query["contract_id"]))
+        import hashlib
+        key = self._key("meter")
+        if reader_fingerprint is not None:
+            trial_require(hashlib.sha256(key.encode("ascii")).hexdigest() == reader_fingerprint)
+        headers = {"Authorization": "Bearer " + key}
+        origin = "https://api.metronome.com"
+        card = self.call("POST", origin + "/v1/contract-pricing/rate-cards/get", headers, {"id": self.CARD})["data"]
+        trial_require(card["id"] == self.CARD and card.get("archived_at") is None)
+        reply = self.call("POST", origin + path, headers, query)
+        # Admission, including every resumed build. Settlement separately uses
+        # the original reader fingerprint and reconciles historical events.
+        if reader_fingerprint is None:
+            self.verify_contract(query, reply["data"], headers)
+        return reply
+
+    def verify_contract(self, query, data, headers):
+        from datetime import datetime, timezone
+        now = datetime.fromtimestamp(time.time(), timezone.utc)
+        def active(row):
+            def utc(value):
+                stamp = datetime.fromisoformat(value)
+                trial_require(stamp.tzinfo is not None)
+                return stamp
+            return (utc(row["starting_at"]) <= now and
+                    (row.get("ending_before") is None or utc(row["ending_before"]).timestamp() >= self.pin["expires"]))
+        product = self.pin["usage_product"]
+        trial_require(product == "eb4743f0-04e1-4d47-ad7b-97faa1aa9281"
+                      and self.pin["metric"] == "78f6a7d5-1f23-4650-a768-9d2ed8c506e4"
+                      and self.pin["account_id"] == "cmanat" and data["rate_card_id"] == self.CARD
+                      and data["id"] != data["customer_id"]
+                      and (data["id"], data["customer_id"]) == (query["contract_id"], query["customer_id"])
+                      and active(data) and all(v is False for v in data["has_more"].values())
+                      and data["scheduled_charges"] == data["transitions"] == data["usage_filter"] == [])
+        for field in ("archived_at", "minimum_config", "hierarchy_configuration", "billing_provider_configuration",
+                      "customer_billing_provider_configuration", "prepaid_balance_threshold_configuration",
+                      "spend_threshold_configuration"):
+            trial_require(data.get(field) is None)
+        for field in ("subscriptions", "recurring_commits", "recurring_credits", "billing_provider_configuration_schedule",
+                      "discounts", "credit_type_conversion_schedules", "professional_services"):
+            trial_require(data.get(field) in (None, []))
+        commit, = data["commits"]
+        invoice = commit.get("invoice_schedule")
+        trial_require(commit.get("invoice_contract") is None and (invoice is None or (
+            set(invoice) <= {"schedule_items", "credit_type", "do_not_invoice"}
+            and invoice["schedule_items"] == [] and invoice["do_not_invoice"] is False)))
+        schedule = data["usage_statement_schedule"]
+        trial_require(schedule["frequency"] in ("MONTHLY", "monthly") and schedule.get("minimum_config") is None
+                      and re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])-01T00:00:00(?:[.]0+)?(?:Z|[+]00:00)",
+                                       schedule["billing_anchor_date"]))
+        rates = self.call("POST", "https://api.metronome.com/v1/contracts/getContractRateSchedule", headers,
+                          dict(customer_id=data["customer_id"], contract_id=data["id"], at=now.isoformat(),
+                               selectors=[dict(product_id=product)]))
+        trial_require(rates.get("cursor") is None and rates.get("next_page") is None)
+        row, = rates["data"]
+        rate = row["override_rate"] if row.get("override_rate") is not None else row["list_rate"]
+        trial_require(row["product_id"] == product and row["rate_card_id"] == self.CARD and row["entitled"] is True
+                      and active(row) and row.get("billing_frequency", "MONTHLY") == "MONTHLY"
+                      and all(r.get("pricing_group_values") in (None, {}) and r.get("minimum_config") is None
+                              for r in (row, rate))
+                      and rate["rate_type"] == "FLAT" and rate.get("tiers") in (None, [])
+                      and type(rate["price"]) in (int, float) and rate["price"] == 1
+                      and rate["credit_type"]["id"] == "876f700e-bb2a-48d4-85e6-aa30f23fa150"
+                      and rate["credit_type"]["name"] in ("AUD", "AUD (dollars)"))
+
+
+class TrialUsage:
+    """One sandbox wallet. Amounts come from finalized independent receipts.
+
+    The installed owner verifies sender scope, metric, assignment, measured
+    units and rate at the send boundary. No request or worker-supplied totals.
+    An uncertain POST only permits looking up the original event.
+    """
+    BASE = "https://api.metronome.com"
+
+    def __init__(self, wallet, evidence):
+        self.wallet, self.evidence = wallet, evidence
+        self.db, self.pin = wallet.db, wallet.pin
+
+    @staticmethod
+    def prepare(db):
+        with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS trial_usage(
+                service TEXT PRIMARY KEY CHECK(service IN ('compute','ai')),
+                txn TEXT NOT NULL UNIQUE, body TEXT NOT NULL, source TEXT NOT NULL UNIQUE,
+                confirmed TEXT UNIQUE)""")
+
+    def matched(self, event, reader_key):
+        from datetime import datetime
+        reader = self.wallet.readers
+        records = reader.call("POST", self.BASE + "/v1/events/search",
+                              {"Authorization": "Bearer " + reader_key},
+                              {"transactionIds": [event["transaction_id"]]})
+        if records == []:
+            return None
+        record, = records
+        trial_require(record["is_duplicate"] is False and type(record["id"]) is str and bool(record["id"])
+                      and record["matched_customer"]["id"] == event["customer_id"]
+                      and all(record[k] == event[k] for k in ("transaction_id", "customer_id", "event_type", "properties"))
+                      and datetime.fromisoformat(record["timestamp"]) == datetime.fromisoformat(event["timestamp"])
+                      <= datetime.fromisoformat(record["processed_at"]))
+        found = [record[k] for k in ("matched_billable_metrics", "billable_metrics") if k in record]
+        trial_require(bool(found) and all(row == found[0] for row in found))
+        metric, = found[0]
+        trial_require(UUID.fullmatch(self.pin["metric"]) and metric["id"] == self.pin["metric"])
+        return record["id"]
+
+    def settle(self, box, rid):
+        import hashlib
+        from datetime import datetime, timezone
+        from decimal import Decimal
+        encoded, target, stop, settled = self.wallet._row()
+        trial_require(target == box and BOX_ID.fullmatch(box) and stop == rid and UUID.fullmatch(rid)
+                      and encoded and settled is None and self.pin["account_id"] == "cmanat")
+        _, _, _, cents, customer, contract, grant = json.loads(encoded)
+        trial_require(type(cents) is int and 0 < cents <= 2000 and
+                      all(UUID.fullmatch(item) for item in (customer, contract, grant)))
+        trial_require(UUID.fullmatch(self.pin["metric"]) and UUID.fullmatch(self.pin["usage_product"]))
+        reader = self.wallet.readers
+        key, reader_key = reader._key("ingest"), reader._key("meter")
+        trial_require(key != reader_key)
+        fingerprints = tuple(hashlib.sha256(k.encode("ascii")).hexdigest() for k in (key, reader_key))
+        events = []
+        total = 0
+        for service in ("compute", "ai"):
+            receipt = self.evidence.final(dict(self.pin), box, rid, service)
+            amount, at, source = receipt["amount_e8"], receipt["at"], receipt["source"]
+            trial_require(type(amount) is int and amount >= 0 and re.fullmatch("[a-f0-9]{64}", source)
+                          and type(at) is int and self.pin["start"] <= at < self.pin["expires"] and at <= time.time())
+            total += amount
+            tx = "target2_" + hashlib.sha256((self.wallet.key + ":" + service).encode()).hexdigest()
+            event = dict(transaction_id=tx, customer_id=customer, event_type="shared_aud_usage",
+                         timestamp=datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z"),
+                         properties=dict(service=service, amount_aud_1e8=str(amount)))
+            events.append((service, tx, event, source))
+        trial_require(total <= self.pin["hold_e8"] <= cents * 1000000 and events[0][3] != events[1][3])
+        for service, tx, event, source in events:
+            trial_require(self.evidence.authorized(dict(self.pin), box, rid, service, source,
+                                                   dict(event["properties"]), event["timestamp"], grant,
+                                                   fingerprints) is True)
+        reflected = []
+        for service, tx, event, source in events:
+            body = json.dumps(event, sort_keys=True, separators=(",", ":"))
+            row = self.db.execute("SELECT txn,body,source,confirmed FROM trial_usage WHERE service=?", (service,)).fetchone()
+            if event["properties"]["amount_aud_1e8"] == "0":
+                if row is None:
+                    with self.db:
+                        self.db.execute("INSERT INTO trial_usage VALUES(?,?,?,?,?)",
+                                        (service, tx, body, source, "zero-" + service))
+                else:
+                    trial_require(tuple(row) == (tx, body, source, "zero-" + service))
+                continue
+            reflected.append(tx)
+            if row is None:
+                trial_require(self.matched(event, reader_key) is None)
+                trial_require(self.evidence.authorized(dict(self.pin), box, rid, service, source,
+                                                       dict(event["properties"]), event["timestamp"], grant,
+                                                       fingerprints) is True)
+                with self.db:
+                    self.db.execute("INSERT INTO trial_usage VALUES(?,?,?,?,NULL)", (service, tx, body, source))
+                reader.call("POST", self.BASE + "/v1/ingest", {"Authorization": "Bearer " + key}, [event])
+            else:
+                trial_require(tuple(row[:3]) == (tx, body, source))
+            event_id = self.matched(event, reader_key)
+            if event_id is None:
+                raise Wait("trial usage confirmation pending")
+            with self.db:
+                changed = self.db.execute("""UPDATE trial_usage SET confirmed=? WHERE service=? AND txn=?
+                    AND (confirmed IS NULL OR confirmed=?)""", (event_id, service, tx, event_id))
+                trial_require(changed.rowcount == 1)
+        result = self.wallet.readers.metronome("/v2/contracts/get", dict(
+            customer_id=customer, contract_id=contract, include_balance=True), reader_fingerprint=fingerprints[1])["data"]
+        commit, = result["commits"]
+        trial_require(result["id"] == contract and result["customer_id"] == customer and commit["id"] == grant
+                      and result["rate_card_id"] == TrialReaders.CARD and result.get("archived_at") is None
+                      and result["credits"] == [] and result["has_more"]["commits"] is False
+                      and result["has_more"]["credits"] is False and commit["type"] == "PREPAID")
+        if Decimal(str(commit["balance"])) * 100000000 != cents * 1000000 - total:
+            raise Wait("trial grant debit pending")
+        return self.evidence.reflected(dict(self.pin), box, rid, grant, reflected, total) is True
+
+
+class TrialWallet:
+    """One isolated grant. No live wallet, subscriptions or shared credit.
+
+    The installed authority owns the immutable pins, private durable DB,
+    independent provider reads, teardown job and metering reconciliation.
+    None may come from an order, a candidate checkout or its environment.
+    The expiry worker uses a separate connection to the same ledger.
+    """
+
+    def __init__(self, authority, root, *, readers=None):
+        self.readers = TrialReaders(authority.api, authority.pin) if readers is None else readers
+        self.auth, self.catalogue_root = authority, root
+        self.pin = dict(authority.pin)
+        p = self.pin
+        self.binding = {k: p[k] for k in ("order_id", "account_id", "buyer_uid", "sku", "candidate")}
+        trial_require(p["account_id"] == "cmanat" and p["sku"] == "personal"
+                      and all(UUID.fullmatch(p[k]) for k in ("order_id", "buyer_uid", "hold"))
+                      and len({p["order_id"], p["buyer_uid"], p["hold"]}) == 3
+                      and re.fullmatch("[0-9a-f]{40}", p["candidate"])
+                      and re.fullmatch("price_[A-Za-z0-9]+", p["price"])
+                      and re.fullmatch("acct_[A-Za-z0-9]+", p["stripe_account"])
+                      and all(type(p[k]) is int and p[k] > 0 for k in
+                              ("start", "expires", "hold_e8"))
+                      and 0 < p["expires"] - p["start"] <= 3600
+                      and p["hold_e8"] <= 1818000000)
+        self.key = json.dumps(p, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        self.db = authority.db
+
+    def arm(self):
+        """Called only during reviewed preparation. Never recreate state on admission."""
+        trial_require(self.auth.cleanup_ready(dict(self.pin)) is True and time.time() < self.pin["expires"])
+        with self.db:
+            self.prepare_slot()
+
+    def prepare_slot(self):
+        self.db.execute("""CREATE TABLE IF NOT EXISTS trial(
+                slot INTEGER PRIMARY KEY CHECK(slot=1), pin TEXT NOT NULL,
+                grant_key TEXT, box TEXT, stop TEXT, settled INTEGER, watched INTEGER, failed INTEGER)""")
+        self.db.execute("INSERT INTO trial(slot,pin) VALUES(1,?) ON CONFLICT DO NOTHING", (self.key,))
+        self._row()
+
+    def _row(self):
+        row = self.db.execute("SELECT grant_key,box,stop,settled FROM trial WHERE slot=1 AND pin=?",
+                              (self.key,)).fetchone()
+        trial_require(row is not None)
+        return tuple(row)
+
+    def watching(self):
+        # A setup receipt cannot substitute for a running independent watcher.
+        row = self.db.execute("SELECT watched FROM trial WHERE slot=1 AND pin=? AND stop IS NULL AND failed IS NULL",
+                              (self.key,)).fetchone()
+        trial_require(row and type(row[0]) is int and 0 <= time.time() - row[0] < 30)
+
+    def failed_build(self, order_id, hold, box):
+        # A terminal halt accelerates this trial's deadline. A transient Wait
+        # never calls this. The independent expiry still covers process death.
+        trial_require(order_id == self.pin["order_id"] and hold == self.pin["hold"] and BOX_ID.fullmatch(box))
+        with self.db:
+            self.db.execute("""UPDATE trial SET failed=1 WHERE slot=1 AND pin=? AND box=?
+                AND grant_key IS NOT NULL AND settled IS NULL""", (self.key, box))
+
+    def due(self):
+        row = self.db.execute("SELECT failed FROM trial WHERE slot=1 AND pin=?", (self.key,)).fetchone()
+        trial_require(row is not None)
+        return row[0] == 1 or time.time() >= self.pin["expires"]
+
+    def _funds(self):
+        from decimal import Decimal
+        p = self.pin
+        topup = self.readers.topup(p["order_id"])
+        sid = topup["session_id"]
+        trial_require(topup["id"] == p["order_id"] and re.fullmatch("cs_test_[A-Za-z0-9]+", sid)
+                      and topup["account_id"] == p["account_id"] and topup["created_by"] == p["buyer_uid"]
+                      and topup["price_id"] == p["price"] and topup["failed_at"] is None
+                      and type(topup["paid_at"]) is int and p["start"] * 1000 <= topup["paid_at"] < p["expires"] * 1000)
+        stripe = self.readers.stripe
+        trial_require(stripe("/v1/account")["id"] == p["stripe_account"])
+        session = stripe("/v1/checkout/sessions/" + sid + "?expand[]=line_items&expand[]=payment_intent.latest_charge")
+        pi = session["payment_intent"]
+        charge = pi["latest_charge"]
+        item, = session["line_items"]["data"]
+        tax = session["total_details"]["amount_tax"]
+        trial_require(session["id"] == sid and session["client_reference_id"] == p["order_id"]
+                      and session["mode"] == "payment" and session["payment_status"] == "paid"
+                      and session["status"] == "complete" and not session.get("subscription")
+                      and all(r["livemode"] is False and r["currency"] == "aud" for r in (session, pi, charge))
+                      and all(r["metadata"]["account_id"] == p["account_id"]
+                              and r["metadata"]["topup_id"] == p["order_id"] for r in (session, pi))
+                      and session["line_items"]["has_more"] is False and item["quantity"] == 1
+                      and item["price"]["id"] == p["price"] and item["price"]["tax_behavior"] == "inclusive"
+                      and session["automatic_tax"]["status"] == "complete"
+                      and session["amount_total"] == item["amount_total"] == pi["amount_received"]
+                      == charge["amount_captured"] == 2000 and type(tax) is int and 0 <= tax < 2000
+                      and item["amount_tax"] == tax and topup["commit_cents"] == 2000 - tax
+                      and pi["status"] == "succeeded" and charge["payment_intent"] == pi["id"]
+                      and charge["paid"] is True and charge["captured"] is True
+                      and charge["refunded"] is False and charge["amount_refunded"] == 0
+                      and charge["disputed"] is False)
+        customer, contract, grant = (topup[k] for k in ("customer_id", "contract_id", "commit_id"))
+        trial_require(all(UUID.fullmatch(i) for i in (customer, contract, grant)))
+        data = self.readers.metronome("/v2/contracts/get", dict(customer_id=customer, contract_id=contract,
+                                                             include_balance=True))["data"]
+        commit, = data["commits"]
+        schedule = commit["access_schedule"]
+        line, = schedule["schedule_items"]
+        cents = 2000 - tax
+        trial_require(data["id"] == contract and data["customer_id"] == customer
+                      and data["rate_card_id"] == "cdf72c4a-ffd1-436c-8450-280717703301"
+                      and data["has_more"]["commits"] is False and data["has_more"]["credits"] is False
+                      and data["credits"] == [] and data.get("archived_at") is None
+                      and commit["id"] == grant and commit["type"] == "PREPAID"
+                      and commit["name"] == "Top-up " + p["order_id"]
+                      and commit["product"]["id"] == "b846d824-874b-4071-93c5-d276fc168314"
+                      and schedule["credit_type_id"] == "876f700e-bb2a-48d4-85e6-aa30f23fa150"
+                      and Decimal(str(line["amount"])) * 100 == cents
+                      and p["hold_e8"] <= Decimal(str(commit["balance"])) * 100000000 <= cents * 1000000
+                      and self.auth.exclusive(dict(p), data) is True)
+        return json.dumps([sid, pi["id"], charge["id"], cents, customer, contract, grant])
+
+    def reserve_or_read(self, binding, box):
+        p = self.pin
+        trial_require(binding == self.binding and (box is None or BOX_ID.fullmatch(box))
+                      and p["start"] <= time.time() < p["expires"])
+        self.watching()
+        grant = self._funds()
+        trial_require(self.auth.cleanup_ready(dict(p)) is True)
+        with self.db:
+            changed = self.db.execute("""UPDATE trial SET grant_key=?,box=coalesce(box,?)
+                WHERE slot=1 AND pin=? AND stop IS NULL AND settled IS NULL
+                AND (grant_key IS NULL OR grant_key=?) AND (? IS NULL OR box IS NULL OR box=?)""",
+                                       (grant, box, self.key, grant, box, box))
+            self.watching()
+            trial_require(changed.rowcount == 1 and p["start"] <= time.time() < p["expires"])
+        return dict(binding=dict(binding), box=box, paid=True, reserved=True, livemode=False,
+                    hold=p["hold"], expires=p["expires"], watching=True, cleanup_armed=True)
+
+    def check_active(self, hold, box):
+        self.watching()
+        grant, target, stop, settled = self._row()
+        trial_require(grant and target == box and hold == self.pin["hold"] and stop is None
+                      and settled is None and self.pin["start"] <= time.time() < self.pin["expires"])
+
+    def private_route(self, hold, box, phase):
+        grant, target, stop, settled = self._row()
+        trial_require(phase in ("prepared", "installed", "retired") and target == box == "cmanat"
+                      and hold == self.pin["hold"] and grant)
+        if phase == "retired":
+            trial_require(stop and UUID.fullmatch(stop) and settled in (None, 1))
+            if settled == 1:
+                # A lost Console response after confirmed retirement and
+                # settlement does not need a second live observer.
+                return
+        else:
+            self.check_active(hold, box)
+        self.auth.route(phase, json.loads(grant)[-1], stop)
+
+    def expiry_owner(self, row):
+        # Resolve the real buyer only from the private, already stopped wallet.
+        grant, box, stop, settled = self._row()
+        p = self.pin
+        trial_require(grant and box == row["box_id"] and stop == p["hold"] == row["removal_id"]
+                      and row["order_id"] == p["order_id"] and row["account_id"] == p["account_id"] == "cmanat"
+                      and row["requested_by"] == "target2-expiry" and time.time() >= p["expires"]
+                      and type(row["requested_at"]) is int and row["requested_at"] >= p["expires"] * 1000)
+        self.auth.approved()
+        return p["buyer_uid"]
+
+    def verify_stop(self, binding, hold, box, rid):
+        trial_require(binding == self.binding and hold == self.pin["hold"] and UUID.fullmatch(rid)
+                      and BOX_ID.fullmatch(box))
+        if rid == hold:
+            self.auth.approved()
+        if rid != hold and self._row()[2] == hold:
+            # A confirmed owner ask may win the unique Console insertion
+            # before the deadline fence is visible. Re-read under the lease.
+            matches = [r for r in self.auth.api.removals() if r.get("box_id") == box]
+            trial_require(len(matches) == 1)
+            winner = matches[0]
+            trial_require(winner.get("requested_by") == self.pin["buyer_uid"]
+                          and winner.get("removal_id") == rid and winner.get("order_id") == self.pin["order_id"]
+                          and winner.get("account_id") == "cmanat" and winner.get("funding") == "prepaid"
+                          and winner.get("sandbox") is True and winner.get("state") in ("requested", "removing")
+                          and winner.get("sku") == "personal" and "subscription_id" not in winner
+                          and time.time() >= self.pin["expires"])
+            with self.db:
+                changed = self.db.execute("""UPDATE trial SET stop=? WHERE slot=1 AND pin=? AND box=?
+                    AND grant_key IS NOT NULL AND stop=? AND settled IS NULL""", (rid, self.key, box, hold))
+                trial_require(changed.rowcount == 1)
+        with self.db:
+            changed = self.db.execute("""UPDATE trial SET stop=? WHERE slot=1 AND pin=? AND box=?
+                AND grant_key IS NOT NULL AND (stop IS NULL OR stop=?)""", (rid, self.key, box, rid))
+            trial_require(changed.rowcount == 1)
+        return True
+
+    def settle_stop(self, order, box, rid):
+        grant, target, stop, settled = self._row()
+        trial_require(order == self.pin["order_id"] and stop == rid and target == box and grant
+                      and UUID.fullmatch(rid) and BOX_ID.fullmatch(box))
+        if settled is None:
+            # The authority verifies absence, final usage and the same grant's debit.
+            # Reconcile the original settlement by ID after a missing response.
+            trial_require(self.auth.reconciled(dict(self.pin), json.loads(grant), box, rid) is True)
+            with self.db:
+                self.db.execute("UPDATE trial SET settled=1 WHERE slot=1 AND pin=? AND stop=?", (self.key, rid))
+        return self._row()[3] == 1
+
+    def expire(self):
+        """Independent of build status, Stripe, the runner halt and the buyer session.
+        Fence first. The only allowed effect is a durable scoped removal request.
+        The removal authority must reconcile by ID including an in-flight create.
+        """
+        p = self.pin
+        if not self.due():
+            return
+        with self.db:
+            self.db.execute("UPDATE trial SET stop=coalesce(stop,?) WHERE slot=1 AND pin=?",
+                            (p["hold"], self.key))
+        grant, box, rid, settled = self._row()
+        if box is not None and settled is None:
+            trial_require(grant and BOX_ID.fullmatch(box) and UUID.fullmatch(rid))
+            trial_require(self.auth.ensure_removal(dict(self.binding), box, rid) is True)
+
+
+def prepaid_binding(row, deps, *, removal=False):
+    """Only the installed test candidate plus an independent server reader.
+
+    The installed reader opens only for the reserved prepaid test account.
+    Never deserialize an authorization, expiry or paid flag from Console.
+    """
+    if "trial_for" in deps and row.get("account_id") == "cmanat" and row.get("funding") == "prepaid":
+        deps["trial_for"](row.get("order_id"))
+    reader = deps.get("prepaid_trial")
+    uid = row.get("requested_by" if removal else "buyer_uid")
+    if removal and uid == "target2-expiry":
+        trial_require(isinstance(reader, TrialWallet))
+        uid = reader.expiry_owner(row)
+    if (reader is None or row.get("sandbox") is not True or row.get("funding") != "prepaid"
+            or "subscription_id" in row or row.get("sku") != "personal"
+            or not isinstance(uid, str) or not UUID.fullmatch(uid)
+            or not isinstance(row.get("order_id"), str) or not UUID.fullmatch(row["order_id"])
+            or not isinstance(row.get("account_id"), str) or not ACCOUNT_ID.fullmatch(row["account_id"])):
+        raise Refused("prepaid sandbox scope unavailable")
+    candidate = deps["candidate"]({**row, "livemode": False})
+    if not isinstance(candidate, str) or not re.fullmatch("[a-f0-9]{40}", candidate):
+        raise Refused("prepaid order has no installed candidate")
+    binding = {"order_id": row["order_id"], "account_id": row["account_id"], "buyer_uid": uid,
+               "sku": row["sku"], "candidate": candidate}
+    if deps["owner"](row["account_id"], uid) is not True:
+        raise Refused("prepaid buyer is no longer an Owner")
+    return binding
+
+
+def prepaid_order(row, deps, catalogue, test_accounts, *, box=None):
+    """The reader verifies Stripe, Metronome, the exclusive wallet hold,
+    single standard box and durable teardown deadline together on every admission."""
+    binding = prepaid_binding(row, deps)
+    if (binding["account_id"] not in test_accounts or binding["sku"] not in catalogue
+            or build_of(binding["sku"], catalogue) != STANDARD
+            or not isinstance(row.get("agent_name"), str) or not AGENT_NAME.fullmatch(row["agent_name"])):
+        raise Refused("prepaid purchase needs a valid standard test order")
+    receipt = deps["prepaid_trial"].reserve_or_read(dict(binding), box)
+    if (not isinstance(receipt, dict) or receipt.get("binding") != binding
+            or receipt.get("box") != box or "box" not in receipt
+            or receipt.get("livemode") is not False or receipt.get("paid") is not True
+            or receipt.get("reserved") is not True or receipt.get("cleanup_armed") is not True
+            or type(receipt.get("expires")) is not int or receipt["expires"] <= time.time()
+            or receipt.get("watching") is not True
+            or not isinstance(receipt.get("hold"), str) or not UUID.fullmatch(receipt["hold"])):
+        raise Refused("prepaid funding or cleanup is not verified")
+    order = {k: row.get(k) for k in ("order_id", "account_id", "buyer_uid", "sku", "agent_name")}
+    order.update(paid=receipt["paid"], livemode=receipt["livemode"], free=False)
+    return check_order(order, catalogue, test_accounts), binding["candidate"], receipt["hold"]
+
+
 def order_provider(row, deps, removing=False):
+    if "funding" in row:
+        raise Refused("unsupported funding on a subscription")
     """No provider fallback. Only the installed order may use test credentials."""
     if "sandbox_reader" not in deps:
         return deps["stripe"], None
@@ -1869,12 +2436,19 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     """
     api, gh = deps["api"], deps["gh"]
     catalogue, test_accounts, promotions = load_catalogue(root)
-    reader, selected = order_provider(row, deps)
-    order = verify_order(row, reader, deps["owner"], catalogue, test_accounts, promotions)
+    prepaid = row.get("funding") == "prepaid"
+    if prepaid:
+        order, selected, hold = prepaid_order(row, deps, catalogue, test_accounts)
+    else:
+        reader, selected = order_provider(row, deps)
+        order = verify_order(row, reader, deps["owner"], catalogue, test_accounts, promotions)
     if selected and (order["livemode"] is not False or not order["buyer_uid"]):
         raise Refused("sandbox purchase requires the authenticated owner")
     api.report(order["order_id"], "building", 1)
     state = load_state(deps, order["order_id"])
+    if state and (("trial_hold" in state) != prepaid or
+                  prepaid and (state["trial_hold"] != hold or state.get("test_candidate") != selected)):
+        raise Refused("the order funding changed")
     path = f"{CUSTOMERS}/{order['account_id']}.yaml"
     existing = None
     try:
@@ -1898,7 +2472,12 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
                                          deps["choose"], build, plan_of(order["sku"], catalogue))
         state = {"order": order, "box": box, "build": box_build(rendered, order["account_id"], box),
                  "rendered": rendered, "on_main": not new}
-        if selected:
+        if prepaid:
+            if state["build"] != STANDARD:
+                raise Refused("prepaid order cannot adopt a different build")
+            state["trial_hold"] = hold
+            state["test_candidate"] = selected
+        elif selected:
             state["test_subscription"] = row["subscription_id"]
             state["test_candidate"] = selected
         elif "candidate" in deps:
@@ -1923,7 +2502,12 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
             save_state(deps, order["order_id"], state)
         else:
             raise Refused("the order changed since the runner started it")
+    if prepaid and state["build"] != STANDARD:
+        raise Refused("prepaid order requires the standard build")
     box = state["box"]
+    # The fresh account's first box is its account ID. The normal router
+    # meter reserves exactly this pair, even after a gateway replacement.
+    verify_trial_box(order["account_id"], box, prepaid)
     state["stage"] = 2
     if "record" not in state:
         state["record"] = open_record(gh, order, box)
@@ -2010,7 +2594,7 @@ def task_times(text: str, limit: int = 12) -> list:
     return TASK_TIME.findall(text)[:limit]
 
 
-def gateway_run(argv: list, env: dict, mode: str, keep: list | None = None) -> int:
+def gateway_run(argv: list, env: dict, mode: str, keep: list | None = None, *, handoff=None) -> int:
     """One platform-customer-gateway run: 0, or Refused with its failed tasks.
 
     Both streams go on to the journal in full. On a failure the stop carries
@@ -2018,7 +2602,14 @@ def gateway_run(argv: list, env: dict, mode: str, keep: list | None = None) -> i
     keep, when given, gets the slowest-task lines (task_times).
     """
     import subprocess
-    result = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+    options = {"stdin": subprocess.DEVNULL}
+    if handoff is not None:
+        trial_require(mode == "restore-test" and argv[:3] == [GATEWAY_JOB, mode, "cmanat"]
+                      and handoff["pin"]["candidate"] == argv[3])
+        wire = json.dumps(dict(scope=env["PLATFORM_TARGET2_SCOPE"], lease=handoff)).encode("ascii")
+        trial_require(len(wire) <= 4096)
+        options = {"input": wire}
+    result = subprocess.run(argv, env=env, capture_output=True, **options)
     said = (result.stdout or b"").decode("utf-8", "replace")
     err = (result.stderr or b"").decode("utf-8", "replace")
     sys.stdout.write(said)
@@ -2290,6 +2881,20 @@ def build_box(state: dict, deps: dict) -> dict:
         save_state(deps, oid, state)
 
     repin(state, deps, save)
+
+    def check_funding():
+        if "trial_hold" in state:
+            if (build != STANDARD or not deps.get("prepaid_trial") or state.get("cut") != state.get("test_candidate")
+                    or "test_subscription" in state):
+                raise Refused("prepaid build cut changed")
+            catalogue, accounts, _ = load_catalogue(deps["prepaid_trial"].catalogue_root())
+            checked, candidate, hold = prepaid_order(
+                {**order, "sandbox": True, "funding": "prepaid"}, deps, catalogue, accounts, box=box)
+            if checked != order or candidate != state["cut"] or hold != state["trial_hold"]:
+                raise Refused("prepaid build no longer matches its reservation")
+
+    verify_trial_box(account, box, "trial_hold" in state)
+    check_funding()
     done = set(state.get("done", []))
     cut = state.get("cut")
     data = state["merge"] if cut else None
@@ -2301,7 +2906,12 @@ def build_box(state: dict, deps: dict) -> dict:
             comment(gh, state["record"], f"Stage 4 builds at {sha}, the newest main: `{CUSTOMERS}/{account}.yaml` "
                     f"there is still the file merged at {state['merge']}.")
 
+    def check_deadline():
+        if "trial_hold" in state:
+            deps["prepaid_trial"].check_active(state["trial_hold"], box)
+
     def begin(stage):
+        check_deadline()
         state["stage"] = stage
         save()
 
@@ -2334,8 +2944,13 @@ def build_box(state: dict, deps: dict) -> dict:
             check_pair(dest, state.get("rendered"))
         if 4 not in done:
             begin(4)
+            def verified_plan(plan):
+                result = check_customers_plan(plan, box, build)
+                check_funding()
+                return result
+
             made = apply_stack(deps["tofu"], dest, box_state(box), oid,
-                               lambda plan: check_customers_plan(plan, box, build), state, "customers_plan", save, state_dir)
+                               verified_plan, state, "customers_plan", save, state_dir)
             done.add(4)
             state["done"] = sorted(done)
             mark(state, "4", deps)
@@ -2376,7 +2991,12 @@ def build_box(state: dict, deps: dict) -> dict:
             begin(8)
             # The box's router policy, budget and key before its role run
             # (platform-clawrouter ensure-box). Off until its own activation.
-            note = deps["router"](box, account, order["sku"], dest) if "router" in deps else None
+            if "trial_hold" in state:
+                # Never mint a shared router policy, including on resume.
+                deps["prepaid_trial"].private_route(state["trial_hold"], box, "prepared")
+                note = None
+            else:
+                note = deps["router"](box, account, order["sku"], dest) if "router" in deps else None
             if note and not state.get("router_noted"):
                 state["router_noted"] = True
                 save()
@@ -2402,7 +3022,10 @@ def build_box(state: dict, deps: dict) -> dict:
             # restore-test is apply plus the restore gate (platform-customer-gateway),
             # so one run does every apply task once. Before 24 November 2026 the
             # runner ran apply and then restore-test: the whole role two times.
-            code = (deps["gateway"]("restore-test", box, role_sha, data) if cut
+            # The pool holds both a catalogue job and this build job. Only
+            # this exact checkout is bound to the Stage 8 candidate and data.
+            lease_args = {"target2_checkout": dest} if "trial_hold" in state else {}
+            code = (deps["gateway"]("restore-test", box, role_sha, data, **lease_args) if cut
                     else deps["gateway"]("restore-test", box, role_sha))
             if code:
                 raise Refused(f"platform-customer-gateway restore-test exited {code}")
@@ -2431,6 +3054,9 @@ def build_box(state: dict, deps: dict) -> dict:
                 state["monitoring_noted"] = True
                 save()
             raise Wait("waiting for the first successful Grafana gateway check after installation")
+    if "trial_hold" in state:
+        deps["prepaid_trial"].private_route(state["trial_hold"], box, "installed")
+    check_deadline()
     state["stage"] = 9
     state["done"] = sorted(done | {9})
     mark(state, "9", deps)
@@ -2446,6 +3072,7 @@ def build_box(state: dict, deps: dict) -> dict:
         *timing_lines(state.get("times", {})),
     ]))
     gh("PATCH", f"/repos/{TRACKER}/issues/{state['record']}", {"state": "closed", "state_reason": "completed"})
+    check_deadline()
     api.report(oid, "built", 9, box)
     return state
 
@@ -2589,6 +3216,12 @@ def halt_order(deps: dict, order_id: str, state: dict) -> None:
     """
     if state:
         state["halted"] = True
+        if ("trial_hold" in state and deps.get("prepaid_trial") is not None
+                and state.get("stage") != 9 and 9 not in state.get("done", [])):
+            try:
+                deps["prepaid_trial"].failed_build(order_id, state["trial_hold"], state["box"])
+            except Exception as error:
+                print("prepaid early stop pending:", type(error).__name__)
         # A resume line lets it go on; repin then takes the promoted cut of that time.
         state["stopped"] = True
         try:
@@ -2640,6 +3273,8 @@ def resume(deps: dict, target: str) -> str:
         state = deps["progress"].load(target, trust=True)
         note = (f"; took progress that failed its signature check (stage {state.get('stage')}, "
                 f"box {state.get('box')}, journal {state.get('record')})")
+    if "trial_dispatch" in state:
+        raise Refused("a claimed trial removal cannot resume a build")
     state.pop("halted", None)
     if "order" in state:
         state["stopped"] = True
@@ -2983,15 +3618,19 @@ def stripe_writer(key: str, call=https):
     return cancel
 
 
-def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, sandbox=False) -> dict:
+def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, sandbox=False, prepaid_deps=None) -> dict:
     """Stage 1: the ask from the console row, checked again. Returns
     {removal_id, account, box, order_id, sub, build, moved}."""
     if not isinstance(row, dict):
         raise Refused("the console gave a box delete that is not an object")
-    # openRemovals currently projects dedicated subscription boxes only.
-    # Never silently discard a future agent, generation or PAYG scope.
+    prepaid = prepaid_deps is not None
     fields = {"removal_id", "account_id", "box_id", "order_id", "sku", "subscription_id",
               "requested_by", "requested_at", "state", "stage"}
+    if prepaid:
+        if not sandbox:
+            raise Refused("prepaid removal requires sandbox isolation")
+        fields.remove("subscription_id")
+        fields.add("funding")
     if sandbox:
         fields.add("sandbox")
         if row.get("sandbox") is not True:
@@ -3002,11 +3641,13 @@ def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, san
         raise Refused("unsupported removal scope or progress")
     rid, account, box = row.get("removal_id"), row.get("account_id"), row.get("box_id")
     order_id, uid, sub_id = row.get("order_id"), row.get("requested_by"), row.get("subscription_id")
+    if prepaid and uid == "target2-expiry":
+        uid = prepaid_binding(row, prepaid_deps, removal=True)["buyer_uid"]
     def ok(value, pattern):
         return isinstance(value, str) and pattern.fullmatch(value) is not None
 
     if not (ok(rid, UUID) and ok(account, ACCOUNT_ID) and ok(box, BOX_ID) and ok(order_id, UUID)
-            and ok(uid, KEYCLOAK_UID) and ok(sub_id, SUBSCRIPTION)):
+            and ok(uid, KEYCLOAK_UID) and (prepaid or ok(sub_id, SUBSCRIPTION))):
         raise Refused("the console gave a box delete with an invalid field")
     if existing is None:
         raise Refused("the account has no customer file on main")
@@ -3023,6 +3664,19 @@ def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, san
         raise Refused("removal progress conflicts with the customer file")
     if is_owner(account, uid) is not True:
         raise Refused("Keycloak does not have the asker as an Owner of the account")
+    if prepaid:
+        binding = prepaid_binding(row, prepaid_deps, removal=True)
+        state = load_state(prepaid_deps, order_id)
+        if (not state or state.get("box") != box or state.get("build") != build or build != STANDARD
+                or state.get("cut") != binding["candidate"] or state.get("test_candidate") != state["cut"]
+                or "test_subscription" in state or 9 not in state.get("done", [])
+                or state["order"].get("livemode") is not False
+                or any(state["order"].get(k) != v for k, v in binding.items() if k != "candidate")
+                or not isinstance(state.get("trial_hold"), str) or not UUID.fullmatch(state["trial_hold"])
+                or prepaid_deps["prepaid_trial"].verify_stop(binding, state["trial_hold"], box, rid) is not True):
+            raise Refused("prepaid removal lacks matching ownership and stop evidence")
+        return {"removal_id": rid, "account": account, "box": box, "order_id": order_id,
+                "status": "prepaid", "build": build, "moved": moved, "candidate": state["cut"]}
     sub = stripe_get(f"/v1/subscriptions/{sub_id}")
     metadata = sub.get("metadata") if isinstance(sub, dict) and isinstance(sub.get("metadata"), dict) else {}
     if metadata.get("order_id") != order_id or sub.get("id") != sub_id:
@@ -3033,16 +3687,20 @@ def verify_removal(row: dict, existing: str | None, stripe_get, is_owner, *, san
             "status": sub.get("status"), "build": build, "moved": moved}
 
 
-def open_removal_record(gh, ask: dict) -> int:
+def open_removal_record(gh, ask: dict, *, expired=False) -> int:
     number = find_record(gh, f"removal-{ask['removal_id']}")
     if number is not None:
         return number
     made = gh("POST", f"/repos/{TRACKER}/issues", {
         "title": f"Deploy: order runner — delete box {ask['box']} of account {ask['account']}",
         "body": removal_marker(ask["removal_id"]) + "\n"
-                + f"The account Owner deleted box `{ask['box']}` in the console (typed its ID, fresh sign-in). "
-                "Samuel's rule (26 November 2026): the Owner's confirmed delete is the order for that box. "
-                "Stages: last backup, cancel the subscription now (no refund), the one-file pull request, "
+                + ("The Target 2 timer requested removal at the approved trial deadline. " if expired else
+                   f"The account Owner deleted box `{ask['box']}` in the console (typed its ID, fresh sign-in). "
+                "Samuel's rule (26 November 2026): the Owner's confirmed delete is the order for that box. ")
+                + ("Backup review follows after 30 full days. Separate approval is required for deletion. "
+                   "Stages: last backup, verify prepaid stop, the one-file pull request, "
+                   if ask.get("status") == "prepaid" else
+                   "Stages: last backup, cancel the subscription now (no refund), the one-file pull request, ") +
                 "delete the box's own resources (the backup bucket stays), the console list. "
                 "Kept: the backups (30 days or more), the backup passphrase, the Keycloak groups.",
         "labels": LABELS,
@@ -3157,6 +3815,8 @@ def provider_witness(ask, identity, *, gone, get=removal_get, reader=removal_tok
 def removal_receipt(ask, provider_id):
     receipt = {k: ask[k] for k in ("account", "box", "build", "order_id", "removal_id")}
     receipt["provider_id"] = provider_id
+    if "trial_retirement" in ask:
+        receipt["trial_retirement"] = ask["trial_retirement"]
     return receipt
 
 
@@ -3180,6 +3840,7 @@ def verify_removed_host(folder, ask, witness):
         receipt["witness"] = witness(ask, identity, gone=True)
         if not hmac.compare_digest(dispatch, json.dumps(receipt, sort_keys=True).encode()):
             raise Refused("provider reader or removal dispatch changed")
+        return identity
     except (OSError, ValueError, KeyError, TypeError):
         raise Refused("missing or invalid removal receipts") from None
 
@@ -3229,6 +3890,993 @@ def removal_fence(folder, ask, provider_id, *, dispatch=False, resume=False, wit
         os.close(directory)
 
 
+TRIAL_DIR = "/var/lib/platform-operator-journal/samuel-direct-target2"
+TRIAL_ARM = TRIAL_DIR + "/watch.json"
+
+
+def trial_configuration(offer, source, hold, key_id):
+    """Derive the single runner pin from exactly the reviewed Console object."""
+    trial_require(type(offer) is dict and set(offer) == {
+        "account", "uid", "order", "candidate", "start", "expires", "stripeAccount",
+        "price", "usageProduct", "hourlyE8", "holdE8", "database"})
+    trial_require(all(type(offer[k]) is int and offer[k] > 0 and offer[k] % 1000 == 0
+                      for k in ("start", "expires"))
+                  and 2760000 <= offer["expires"] - offer["start"] <= 3600000
+                  and UUID.fullmatch(offer["database"]))
+    return dict(account_id=offer["account"], buyer_uid=offer["uid"], order_id=offer["order"],
+                candidate=offer["candidate"], start=offer["start"] // 1000, expires=offer["expires"] // 1000,
+                stripe_account=offer["stripeAccount"], price=offer["price"], database=offer["database"],
+                usage_product=offer["usageProduct"], hourly_e8=offer["hourlyE8"], hold_e8=offer["holdE8"],
+                metric="78f6a7d5-1f23-4650-a768-9d2ed8c506e4", sku="personal", hold=hold,
+                ai_project="proj_1b1wJsNyXWbtiw1oTSPvnDE8", ai_key_id=key_id, approval_source=source)
+
+
+def prepare_trial_watch(config, *, folder=TRIAL_DIR, trusted_uid=0, candidate=ORDER_CANDIDATE):
+    """Only the full role can request this. No order, API request or payment."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+    trial_require(set(config) == {"offer", "source", "hold", "key_id"})
+    pin = trial_configuration(**config)
+    directory = Path(folder)
+    ledger = directory / "trial.sqlite"
+    watch = directory / "watch.json"
+    info = directory.lstat()
+    trial_require(stat.S_ISDIR(info.st_mode) and info.st_uid == trusted_uid and stat.S_IMODE(info.st_mode) == 0o700)
+    for path in (ledger, Path(candidate)):
+        info = path.lstat()
+        trial_require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == trusted_uid
+                      and stat.S_IMODE(info.st_mode) == 0o600)
+    trial_require(Path(candidate).read_bytes() == (
+        pin["order_id"] + " cmanat " + pin["candidate"] + "\n").encode("ascii"))
+    with contextlib.closing(sqlite3.connect(ledger.as_uri() + "?mode=rw", uri=True, timeout=3)) as db:
+        db.execute("PRAGMA synchronous=FULL")
+        row, = db.execute("SELECT order_id,buyer,phase,store_id,orders_db FROM target2_store WHERE slot=1")
+        trial_require(row[:4] == (pin["order_id"], pin["buyer_uid"], "ready", pin["database"])
+                      and UUID.fullmatch(row[4]) and row[4] != row[3])
+        runtime = InstalledTrial({"api": None}, None, db, pin)
+        runtime.approved()
+        if os.path.lexists(watch):
+            existing, saved = trial_database(folder, trusted_uid=trusted_uid)
+            with contextlib.closing(existing):
+                trial_require(saved == pin)
+            return False
+        trial_require(time.time() < pin["expires"])
+        runtime.prepare(db)
+        # Preparing a clock never admits a payment. The runner separately
+        # requires a fresh heartbeat and every live readiness observation.
+        with db:
+            runtime.wallet.prepare_slot()
+            trial_require(runtime.wallet._row() == (None, None, None, None))
+            trial_require(db.execute("SELECT watched,failed FROM trial WHERE slot=1").fetchone() == (None, None))
+        # Publish one name atomically. A crash cannot leave the active
+        # watch with two hard links or overwrite a competing decision.
+        import ctypes
+        with tempfile.TemporaryDirectory(dir=directory) as staging:
+            staged = Path(staging) / "pin"
+            with staged.open("xb") as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(runtime.wallet.key.encode("ascii"))
+                stream.flush()
+                os.fsync(stream.fileno())
+            rename = ctypes.CDLL(None, use_errno=True).renameat2
+            trial_require(rename(-100, os.fsencode(staged), -100, os.fsencode(watch), 1) == 0)
+        fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return True
+
+
+def trial_database(folder=TRIAL_DIR, *, trusted_uid=0, readonly=False):
+    """Existing private journal only. A lost database never starts another trial."""
+    import sqlite3
+    from pathlib import Path
+    directory = Path(folder)
+    info = directory.lstat()
+    trial_require(stat.S_ISDIR(info.st_mode) and info.st_uid == trusted_uid and stat.S_IMODE(info.st_mode) == 0o700)
+    for path in (directory / "trial.sqlite", directory / "watch.json"):
+        info = path.lstat()
+        trial_require(stat.S_ISREG(info.st_mode) and info.st_uid == trusted_uid
+                      and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600)
+    with open(directory / "watch.json", encoding="ascii") as stream:
+        pin = json.loads(stream.read(4097))
+        trial_require(stream.tell() <= 4096 and isinstance(pin, dict))
+    access = "?mode=ro" if readonly else "?mode=rw"
+    db = sqlite3.connect((directory / "trial.sqlite").as_uri() + access, uri=True, timeout=3)
+    if readonly:
+        db.execute("PRAGMA query_only=ON")
+    try:
+        db.execute("PRAGMA synchronous=FULL")
+        identity, = db.execute("SELECT order_id,buyer,phase,store_id FROM target2_store WHERE slot=1")
+        trial_require(identity == (pin["order_id"], pin["buyer_uid"], "ready", pin["database"])
+                      and UUID.fullmatch(pin["database"]) and pin["account_id"] == "cmanat")
+        key = json.dumps(pin, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        trial_require(db.execute("SELECT count(*) FROM trial WHERE slot=1 AND pin=?", (key,)).fetchone() == (1,))
+        return db, pin
+    except BaseException:
+        db.close()
+        raise
+
+
+def partial_snapshot(runtime, ask):
+    """Read the signed unfinished order under the existing order and account leases."""
+    p, api, deps = runtime.pin, runtime.api, runtime.deps
+    oid = p["order_id"]
+    runtime.approved()
+    grant, box, stop, settled = runtime.wallet._row()
+    trial_require(grant and box == p["account_id"] == "cmanat" and stop == p["hold"] and settled is None
+                  and ask == dict(order_id=oid, account=box, box=box, removal_id=stop, build=STANDARD)
+                  and runtime.wallet.due() and not os.path.lexists(deps["halt"])
+                  and not os.path.lexists("/var/lib/platform-customer-gateway/cmanat/archive-hold"))
+    api.orders()
+    trial_require(api.latch is None and not any(row.get("box_id") == box or row.get("order_id") == oid
+                                              for row in api.removals()))
+    row = api.order(oid)
+    runner = row["runner"]
+    state = unseal(deps["progress"].key, oid, row["progress"])
+    trial_require(row["order_id"] == oid and runner["box_id"] == state["box"] == box
+                  and runner["state"] in ("halted", "building") and 3 <= runner["stage"] < 9
+                  and 4 <= state["stage"] < 9 and 9 not in state.get("done", [])
+                  and (time.time() >= p["expires"] or (state.get("halted") is True and runner["state"] == "halted"))
+                  and state["trial_hold"] == stop and state["build"] == STANDARD
+                  and state["cut"] == state["test_candidate"] == p["candidate"]
+                  and state["order"]["livemode"] is False and "test_subscription" not in state
+                  and all(state["order"][k] == v for k, v in runtime.wallet.binding.items() if k != "candidate"))
+    return state
+
+
+def prepare_partial(runtime, ask, expected, held):
+    """Retire through the existing reviewed customer-file path. Never create or apply here."""
+    from hashlib import sha256
+    db, deps, p = runtime.db, runtime.deps, runtime.pin
+    state = partial_snapshot(runtime, ask)
+    trial_require(state == expected)
+    progress = dict(state)
+    claim = progress.pop("trial_dispatch", None)
+    stamp = sha256(seal(deps["progress"].key, p["order_id"], progress).encode()).hexdigest()
+    path, gh = CUSTOMERS + "/cmanat.yaml", deps["gh"]
+    current = deps["main"]()
+    original = blob_at(gh, path, state["merge"]).decode()
+    rendered, changed = render_removal(original, "cmanat", "cmanat", p["order_id"], p["hold"])
+    trial_require(changed and state.get("rendered") == original)
+    saved = db.execute("SELECT scope,progress,provider,base,retired FROM trial_retirement WHERE slot=1").fetchone()
+    if not saved:
+        trial_require(claim is None and blob_at(gh, path, current) == original.encode())
+        with deps["checkout"](p["candidate"], data=current) as dest:
+            identity = deps["removal_server"](dest, dict(account_id="cmanat", box_id="cmanat"), STANDARD)
+        trial_require(re.fullmatch("[1-9][0-9]{0,19}", identity)
+                      and deps["provider_witness"](ask, identity, gone=False))
+        # Stage 8 is the first possible agent install. After entry even an
+        # interrupted restore requires the same verified final copy.
+        if state["stage"] == 8 or 8 in state.get("done", []):
+            trial_require(deps["gateway"]("backup-now", "cmanat", p["candidate"], current) == 0)
+        trial_require(partial_snapshot(runtime, ask) == state)
+        with db:
+            db.execute("INSERT INTO trial_retirement VALUES(1,?,?,?,?,NULL)",
+                       (runtime.digest, stamp, identity, current))
+        saved = (runtime.digest, stamp, identity, current, None)
+    # backup-now takes this lock itself. From this point no other
+    # customer job may install a hold or change the unassigned host.
+    handle = deps["lease"]("customer-cmanat")
+    if handle is None:
+        raise Wait("Target 2 customer job still active")
+    held.append(handle)
+    trial_require(partial_snapshot(runtime, ask) == state)
+    scope, previous, identity, base, retired = saved
+    trial_require(scope == runtime.digest and previous == stamp)
+    if not retired:
+        trial_require(claim is None and partial_snapshot(runtime, ask) == state
+                      and blob_at(gh, path, current) in (original.encode(), rendered.encode())
+                      and deps["provider_witness"](ask, identity, gone=False))
+        retired = pull_request(gh, dict(order_id="removal-" + p["hold"], account_id="cmanat"),
+                               "cmanat", path, rendered, base,
+                               title="feat(customers): retire unassigned Target 2 trial (order runner)")
+        trial_require(re.fullmatch("[0-9a-f]{40}", retired)
+                      and blob_at(gh, path, retired) == rendered.encode())
+        with db:
+            updated = db.execute("UPDATE trial_retirement SET retired=? WHERE slot=1 AND scope=? AND retired IS NULL",
+                                 (retired, scope))
+            trial_require(updated.rowcount == 1)
+    runtime.retirement = (dict(ask), progress, identity, retired)
+
+
+def partial_observation(runtime, ask):
+    bound, expected, identity, retired = runtime.retirement
+    trial_require(bound == ask)
+    state = partial_snapshot(runtime, ask)
+    claim = state.pop("trial_dispatch", None)
+    trial_require(state == expected)
+    if claim is not None:
+        trial_require(claim == dict(provider_id=identity, retired_commit=retired, removal_id=ask["removal_id"]))
+    return dict(target=dict(ask), provider_id=identity, retired_commit=retired)
+
+
+def target2_placements(slots=("stripe", "meter", "ingest", "inference")):
+    """Private file identities only. Never read a credential into an approval job."""
+    from pathlib import Path
+    folder = Path(SECRETS) / "billing"
+    for parent in (folder, *folder.parents):
+        info = parent.lstat()
+        trial_require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    result = {}
+    for slot in slots:
+        trial_require(slot in ("stripe", "meter", "ingest", "inference"))
+        info = (folder / ("payg-test-" + slot)).lstat()
+        trial_require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+                      and stat.S_IMODE(info.st_mode) == 0o600 and 16 <= info.st_size <= 513)
+        result[slot] = [info.st_dev, info.st_ino, info.st_ctime_ns]
+    return result
+
+
+def verified_trial_route(runtime, phase, grant, stop):
+    """Use the sealed build and live clock. Never infer installation from a reservation."""
+    p, deps, wallet = runtime.pin, runtime.deps, runtime.wallet
+    runtime.approved()
+    encoded, box, current, settled = wallet._row()
+    trial_require(phase in ("prepared", "installed", "retired") and box == "cmanat" and UUID.fullmatch(grant)
+                  and json.loads(encoded)[-1] == grant and current == stop and settled is None)
+    if phase == "retired":
+        # A committed stop prevents every new turn. An in-flight provider
+        # call keeps this lock through its last private ledger write.
+        trial_require(stop and UUID.fullmatch(stop))
+        handle = deps["lease"]("target2-exchange")
+        if handle is None:
+            raise Wait("Target 2 dispatch still active")
+        try:
+            trial_require(wallet._row() == (encoded, box, stop, None))
+        finally:
+            deps["release"](handle)
+        return
+    wallet.check_active(p["hold"], box)
+    trial_require(stop is None and not os.path.lexists(deps["halt"])
+                  and not os.path.lexists("/etc/arcforge/secrets/customers/cmanat-router.env"))
+    runtime.owner_eligibility()
+    runtime.verify_placements()
+    runtime.db.execute("SELECT request_id,provider_request FROM target2_call WHERE slot=1").fetchone()
+    runtime.db.execute("SELECT source FROM target2_day WHERE slot=1").fetchone()
+    if phase == "installed":
+        oid = p["order_id"]
+        record = unseal(deps["progress"].key, oid, runtime.api.order(oid)["progress"])
+        trial_require(record["box"] == box and record["stage"] in (8, 9) and 8 in record["done"]
+                      and record["trial_hold"] == p["hold"] and record["build"] == STANDARD
+                      and record["cut"] == record["test_candidate"] == record["gateway_sha"] == p["candidate"]
+                      and record["order"]["livemode"] is False and "test_subscription" not in record
+                      and all(record["order"][k] == v for k, v in wallet.binding.items() if k != "candidate"))
+    wallet.check_active(p["hold"], box)
+
+
+class InstalledTrial:
+    """Root-pinned, isolated trial. No credentials or grants in evidence.
+
+    Staff authorizes only the specified trial before checkout. The
+    sandbox and retirement readers must independently observe the facts.
+    """
+
+    def __init__(self, deps, root, db, pin):
+        import hashlib
+        self.deps, self.api, self.db, self.pin = deps, deps["api"], db, dict(pin)
+        self.wallet = TrialWallet(self, root)
+        self.digest = hashlib.sha256(self.wallet.key.encode("ascii")).hexdigest()
+        trial_require(re.fullmatch("[0-9a-f]{40}", pin["approval_source"])
+                      and pin["ai_project"] == "proj_1b1wJsNyXWbtiw1oTSPvnDE8"
+                      and re.fullmatch("(?!sk-)[A-Za-z0-9_-]{6,128}", pin["ai_key_id"])
+                      and self.pin["usage_product"] == "eb4743f0-04e1-4d47-ad7b-97faa1aa9281"
+                      and self.pin["metric"] == "78f6a7d5-1f23-4650-a768-9d2ed8c506e4"
+                      and type(pin["hourly_e8"]) is int and 0 < pin["hourly_e8"] <= pin["hold_e8"])
+
+    @staticmethod
+    def prepare(db):
+        TrialUsage.prepare(db)
+        with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS trial_retirement(
+                slot INTEGER PRIMARY KEY CHECK(slot=1), scope TEXT NOT NULL, progress TEXT NOT NULL,
+                provider TEXT NOT NULL, base TEXT NOT NULL, retired TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS trial_compute(
+                slot INTEGER PRIMARY KEY CHECK(slot=1), scope TEXT NOT NULL, provider TEXT NOT NULL,
+                removal TEXT NOT NULL, started INTEGER NOT NULL, last_seen INTEGER NOT NULL)""")
+
+    def approved(self):
+        import hashlib
+        p = self.pin
+        op = "payg-trial-cleanup"
+        args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest))
+        command = op + " " + p["approval_source"] + " " + hashlib.sha256(args.encode("ascii")).hexdigest()
+        self.check_decision(trial_cleanup_entries(), op, command)
+
+    def owner_eligibility(self, *, historical=False):
+        import hashlib
+        entries = trial_cleanup_entries("owner")
+        trial_require(entries and len(entries) % 2 == 0)
+        expiry = entries[0].get("key_expiry")
+        p = self.pin
+        trial_require(type(expiry) is int and p["expires"] <= expiry == entries[1].get("key_expiry")
+                      and (historical or time.time() < p["expires"]))
+        op = "payg-trial-owner"
+        args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest, str(expiry)))
+        suffix = hashlib.sha256(args.encode("ascii")).hexdigest()
+        jobs = set()
+        for offset in range(0, len(entries), 2):
+            pair = entries[offset:offset + 2]
+            trial_require(all(row.get("key_expiry") == expiry for row in pair)
+                          and pair[0]["job"] not in jobs)
+            jobs.add(pair[0]["job"])
+            source = pair[0]["source"]
+            trial_require(re.fullmatch("[0-9a-f]{40}", source))
+            # Only the direct owner job can publish this pair. It checks
+            # ancestry before authorization. The digest still pins cleanup.
+            command = op + " " + source + " " + suffix
+            self.check_decision(pair, op, command, failed=offset + 2 < len(entries), current_source=source)
+        return expiry
+
+    def verify_placements(self, *, settlement=False):
+        first, last = trial_cleanup_entries("owner")[-2:]
+        saved = first["placements"]
+        trial_require(first["event"] == "start" and last["event"] == "end"
+                      and last["result"] == "done" and saved == last["placements"]
+                      and set(saved) == {"stripe", "meter", "ingest", "inference"})
+        slots = ("meter", "ingest") if settlement else tuple(sorted(saved))
+        trial_require(target2_placements(slots) == {slot: saved[slot] for slot in slots})
+
+    def matched_day(self):
+        import hashlib
+        p = self.pin
+        encoded, box, stop, settled = self.wallet._row()
+        trial_require(encoded and box == "cmanat" and stop and UUID.fullmatch(stop) and settled is None
+                      and time.time() >= (p["start"] // 86400 + 1) * 86400)
+        day, = self.db.execute("SELECT scope,source,evidence,nanos,amount_e8 FROM target2_day WHERE slot=1")
+        call, = self.db.execute("""SELECT scope,grant_id,request_id,reservation,allocated_e8,submitted,project,key_id,
+                 model,provider_request,generation,input_tokens,output_tokens,cached FROM target2_call WHERE slot=1""")
+        trial_require(day[0] == self.digest == call[0] and call[1] == json.loads(encoded)[-1]
+                      and all(re.fullmatch("[0-9a-f]{64}", value) for value in day[1:3])
+                      and 0 < day[3] <= 100000000 and 0 <= day[4] <= call[4] <= p["hold_e8"] - p["hourly_e8"]
+                      and p["start"] <= call[5] < p["expires"]
+                      and call[6:9] == (p["ai_project"], p["ai_key_id"], "gpt-6-luna")
+                      and call[9] and call[10] and call[12] > 0)
+        digest = hashlib.sha256(json.dumps([day, call, encoded, stop], separators=(",", ":")).encode()).hexdigest()
+        return digest, dict(source=day[1], at=call[5], amount_e8=day[4])
+
+    def verified_day(self):
+        import hashlib
+        p = self.pin
+        self.approved()
+        self.owner_eligibility(historical=True)
+        self.verify_placements(settlement=True)
+        try:
+            entries = trial_cleanup_entries("day")
+        except FileNotFoundError:
+            raise Wait("Target 2 attended supplier reconciliation pending") from None
+        if not entries or len(entries) % 2 or entries[-1].get("result") != "done":
+            raise Wait("Target 2 attended supplier reconciliation pending")
+        args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest))
+        suffix = hashlib.sha256(args.encode("ascii")).hexdigest()
+        for index in range(0, len(entries), 2):
+            pair = entries[index:index + 2]
+            sha = pair[0]["source"]
+            trial_require(re.fullmatch("[0-9a-f]{40}", sha))
+            self.check_decision(pair, "payg-trial-day", f"payg-trial-day {sha} {suffix}",
+                                failed=index + 2 < len(entries), current_source=sha)
+        stamp, amount = self.matched_day()
+        trial_require(entries[-1]["day_sha256"] == stamp)
+        return amount
+
+    def check_decision(self, entries, op, command, *, failed=False, current_source=None):
+        p = self.pin
+        trial_require(len(entries) == 2)
+        first, last = entries
+        trial_require(first["event"] == "start" and first["operation"] == op
+                      and first["journal"] == op + "-814" and first["command"] == command
+                      and first["target"] == "prod-forge-gateway"
+                      and first["source"] == (current_source or p["approval_source"])
+                      and first["staff_subject"] and first["job"] and re.fullmatch("[0-9a-f]{64}", first["proof_sha256"])
+                      and last["event"] == "end" and last["result"] == ("evidence-unconfirmed" if failed else "done")
+                      and type(last["exit"]) is int and last["exit"] == int(failed)
+                      and all(first[k] == last[k] for k in ("operation", "journal", "target", "source",
+                                                            "job", "staff_subject", "proof_sha256")))
+
+    def proof(self, kind):
+        trial_require(kind in ("ready", "partial", "ai", "prepared", "installed", "retired"))
+        self.approved()
+        # Only installed readers. Do not accept a file of caller-supplied
+        # flags, a second signing service or a shared project aggregate.
+        reader = self.deps.get("trial_observer")
+        if reader is None:
+            raise Wait("Target 2 private observer unavailable")
+        record = reader(kind, dict(self.pin))
+        trial_require(record["scope"] == self.digest and record["kind"] == kind
+                      and type(record["issued"]) is int and type(record["until"]) is int
+                      and record["issued"] <= time.time() < record["until"]
+                      and record["until"] - record["issued"] <= 3600)
+        return record["data"]
+
+    def route(self, phase, grant, stop):
+        p = self.pin
+        if "trial_observer" not in self.deps:
+            return verified_trial_route(self, phase, grant, stop)
+        route = self.proof(phase)
+        trial_require(phase in ("prepared", "installed", "retired") and UUID.fullmatch(grant)
+                      and route["grant"] == grant and route["order"] == p["order_id"]
+                      and route["box"] == route["account"] == "cmanat"
+                      and route["project"] == p["ai_project"] and route["key_id"] == p["ai_key_id"]
+                      and route["candidate"] == p["candidate"] and route["hold"] == p["hold"]
+                      and route["fallback"] is False and route["shared"] is False
+                      and route["stop"] == stop)
+        if phase == "retired":
+            trial_require(stop and route["dispatch_disabled"] is True and route["drained"] is True)
+        else:
+            trial_require(stop is None and route["responses_only"] is True
+                          and route["usage_recording"] is True and route["expires"] == p["expires"]
+                          and p["start"] <= time.time() < p["expires"])
+            if phase == "installed":
+                trial_require(route["runtime_verified"] is True and route["credential_on_box"] is False)
+
+    def installed_ready(self, pin):
+        # Admission is reached only after the independent Stripe, grant,
+        # rate-card, contract and exact balance checks in TrialWallet._funds.
+        self.approved()
+        self.owner_eligibility()
+        self.wallet.watching()
+        self.verify_placements()
+        trial_require(pin == self.pin and pin["start"] <= time.time() < pin["expires"]
+                      and not os.path.lexists(self.deps["halt"])
+                      and not os.path.lexists("/var/lib/platform-customer-gateway/cmanat/archive-hold")
+                      and not os.path.lexists("/etc/arcforge/secrets/customers/cmanat-router.env")
+                      and self.deps["candidate"](dict(self.wallet.binding, livemode=False)) == pin["candidate"]
+                      and self.deps["owner"]("cmanat", pin["buyer_uid"]) is True)
+        for name in ("lease", "release", "checkout", "provider_witness", "removal_server", "gateway", "tofu"):
+            trial_require(callable(self.deps[name]))
+        for table in ("trial_usage", "trial_compute", "trial_retirement", "target2_call", "target2_day"):
+            trial_require(self.db.execute("SELECT 1 FROM " + table + " LIMIT 1").fetchone() is None)
+        _, billing = trial_client()
+        rate = billing.daily_fx.lookup(self.db, int(time.time()) * 1000)
+        trial_require(billing.daily_fx.aud_e8(billing.MAX_NANOS, rate, ceiling=True)
+                      <= pin["hold_e8"] - pin["hourly_e8"])
+        trial_require(self.wallet.readers._key("meter") != self.wallet.readers._key("ingest"))
+        self.api.orders()
+        trial_require(self.api.latch is None)
+        self.wallet.watching()
+        return True
+
+    def cleanup_ready(self, pin):
+        if "trial_observer" not in self.deps:
+            return self.installed_ready(pin)
+        self.owner_eligibility()
+        ready = self.proof("ready")
+        trial_require(pin == self.pin and ready["until"] >= pin["expires"]
+                      and all(ready[k] is True for k in ("partial_authorized", "expiry_enabled",
+                          "exclusive_grant", "exclusive_sender", "isolated_sandbox", "receipts_enabled"))
+                      and ready["box"] == "cmanat" and not os.path.exists(self.deps["halt"]))
+        for table in ("trial_usage", "trial_compute"):
+            self.db.execute("SELECT 1 FROM " + table + " LIMIT 1").fetchone()
+        return True
+
+    def exclusive(self, pin, data):
+        from decimal import Decimal
+        commit, = data["commits"]
+        item, = commit["access_schedule"]["schedule_items"]
+        trial_require(pin == self.pin and Decimal(str(commit["balance"])) == Decimal(str(item["amount"])))
+        if "trial_observer" not in self.deps:
+            # _funds already requires the one exact test grant and no other credits.
+            return self.installed_ready(pin)
+        trial_require(self.proof("ready")["exclusive_grant"] is True)
+        return True
+
+    def ensure_removal(self, binding, box, rid):
+        # The stop column is the clock's durable queue. The sweep decides
+        # between the signed partial path and Console's completed order path.
+        grant, target, stop, settled = self.wallet._row()
+        trial_require(grant and target == box == "cmanat" and stop == rid and settled is None
+                      and binding == self.wallet.binding)
+        return True
+
+    def partial(self, ask):
+        p = self.pin
+        trial_require(ask == dict(account="cmanat", box="cmanat", build=STANDARD,
+                                  order_id=p["order_id"], removal_id=p["hold"])
+                      and self.wallet.due() and not os.path.exists(self.deps["halt"]))
+        result = (self.proof("partial") if "trial_observer" in self.deps
+                  else partial_observation(self, ask))
+        retired, current, gh = result["retired_commit"], self.deps["main"](), self.deps["gh"]
+        trial_require(result["target"] == ask and re.fullmatch("[a-f0-9]{40}", retired)
+                      and re.fullmatch("[a-f0-9]{40}", current))
+        path = CUSTOMERS + "/cmanat.yaml"
+        existing = blob_at(gh, path, retired)
+        if current != retired:
+            comparison = gh("GET", f"/repos/{REPO}/compare/{retired}...{current}?per_page=1")
+            trial_require(comparison["status"] == "ahead" and blob_at(gh, path, current) == existing)
+        trial_require(render_removal(existing.decode(), "cmanat", "cmanat", p["order_id"], p["hold"])[1] is False)
+        self.api.orders()
+        trial_require(self.api.latch is None and not os.path.lexists(self.deps["halt"]))
+        return result
+
+    def finish_partial(self, ask, identity, data):
+        self.api.orders()
+        trial_require(self.api.latch is None and not os.path.lexists(self.deps["halt"]))
+        self.wallet.private_route(self.pin["hold"], ask["box"], "retired")
+        return True
+
+    def capture_compute(self, identity, rid, *, get=removal_get, reader=removal_token):
+        """Use the plan reader. No billing key and no estimate from the build journal."""
+        from datetime import datetime, timezone
+        grant, box, stop, settled = self.wallet._row()
+        trial_require(grant and box == "cmanat" and stop == rid and settled is None
+                      and UUID.fullmatch(rid) and re.fullmatch("[1-9][0-9]{0,19}", identity))
+        seen = int(time.time())
+        status, row = get("api.linode.com", "/v4/linode/instances/" + identity, reader(STANDARD))
+        trial_require(status == 200 and type(row["id"]) is int and str(row["id"]) == identity
+                      and row["label"] == "prod-gw-cmanat-01"
+                      and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z?", row["created"]))
+        start = int(datetime.fromisoformat(row["created"].rstrip("Z")).replace(tzinfo=timezone.utc).timestamp())
+        trial_require(self.pin["start"] <= start <= seen and start < self.pin["expires"])
+        with self.db:
+            self.db.execute("INSERT INTO trial_compute VALUES(1,?,?,?,?,?) ON CONFLICT(slot) DO NOTHING",
+                            (self.digest, identity, rid, start, seen))
+            saved = self.db.execute("SELECT scope,provider,removal,started FROM trial_compute WHERE slot=1").fetchone()
+            trial_require(tuple(saved) == (self.digest, identity, rid, start))
+
+    def final(self, pin, box, rid, service):
+        import hashlib
+        trial_require(service in ("compute", "ai") and pin == self.pin and box == "cmanat")
+        grant, target, stop, settled = self.wallet._row()
+        trial_require(grant and target == box and stop == rid and settled is None)
+        if service == "compute":
+            # Only the interval witnessed before deletion, bounded by the
+            # quote. Never bill for time spent reconciling a lost response.
+            row = self.db.execute("SELECT scope,provider,removal,started,last_seen FROM trial_compute WHERE slot=1").fetchone()
+            if row is None:
+                raise Wait("trial compute observation pending")
+            scope, provider, removal, at, end = row
+            trial_require((scope, provider, removal) == (self.digest, self.removed, rid)
+                          and type(at) is int and type(end) is int and pin["start"] <= at <= end <= time.time()
+                          and at < pin["expires"])
+            amount = (min(end, pin["expires"]) - at) * pin["hourly_e8"] // 3600
+            source = hashlib.sha256(json.dumps(tuple(row), separators=(",", ":")).encode()).hexdigest()
+            return dict(source=source, at=at, amount_e8=amount)
+        if "trial_observer" not in self.deps:
+            return self.verified_day()
+        raw = self.proof("ai")
+        trial_require(raw["grant"] == json.loads(grant)[-1] and raw["box"] == box
+                      and raw["removal"] == rid and raw["final"] is True
+                      and raw["reconciled"] is True and re.fullmatch("[0-9a-f]{64}", raw["source"]))
+        at = raw["at"]
+        trial_require(type(at) is int and pin["start"] <= at < pin["expires"] and at <= time.time()
+                      and raw["project"] == pin["ai_project"] and raw["key_id"] == pin["ai_key_id"]
+                      and raw["policy"] == "box_cmanat" and raw["drained"] is True
+                      and raw["currency"] == "AUD" and raw["exclusive"] is True
+                      and type(raw["requests"]) is int and raw["requests"] >= 0)
+        amount = raw["final_aud_e8"]
+        trial_require(type(amount) is int and amount >= 0 and (raw["requests"] > 0 or amount == 0))
+        return dict(source=raw["source"], at=at, amount_e8=amount)
+
+    def authorized(self, pin, box, rid, service, source, properties, stamp, grant, fingerprints):
+        from datetime import datetime, timezone
+        receipt = self.final(pin, box, rid, service)
+        if "trial_observer" not in self.deps:
+            import hashlib
+            # A matched report is never enough to send. Recheck independent
+            # host removal, the stopped grant, and both original sandbox roles.
+            encoded, target, stop, settled = self.wallet._row()
+            trial_require(target == box and stop == rid and settled is None and json.loads(encoded)[-1] == grant)
+            self.final(pin, box, rid, "compute")
+            day = self.verified_day()
+            keys = [self.wallet.readers._key(slot) for slot in ("ingest", "meter")]
+            self.verify_placements(settlement=True)
+            trial_require(keys[0] != keys[1])
+            evidence = dict(source=day["source"], grant=json.loads(encoded)[-1],
+                            sender_reader=[hashlib.sha256(key.encode("ascii")).hexdigest() for key in keys])
+        else:
+            evidence = self.proof("ai")
+        trial_require(receipt["source"] == source and evidence["grant"] == grant
+                      and (service == "compute" or evidence["source"] == source)
+                      and tuple(evidence["sender_reader"]) == fingerprints
+                      and properties == dict(service=service, amount_aud_1e8=str(receipt["amount_e8"]))
+                      and stamp == datetime.fromtimestamp(receipt["at"], timezone.utc).isoformat().replace("+00:00", "Z"))
+        return True
+
+    def reflected(self, pin, box, rid, grant, transactions, total):
+        # settle() already read both individual events and the resulting
+        # grant balance via the separately scoped Metronome reader.
+        encoded, target, stop, settled = self.wallet._row()
+        trial_require(pin == self.pin and box == target == "cmanat" and stop == rid and settled is None
+                      and json.loads(encoded)[-1] == grant)
+        observed, amount = [], 0
+        rows = self.db.execute("SELECT service,txn,body,confirmed FROM trial_usage ORDER BY service DESC").fetchall()
+        trial_require([r[0] for r in rows] == ["compute", "ai"])
+        for service, tx, body, confirmed in rows:
+            event = json.loads(body)
+            value = int(event["properties"]["amount_aud_1e8"])
+            trial_require(confirmed and event["transaction_id"] == tx and event["properties"]["service"] == service
+                          and value >= 0 and (confirmed == "zero-" + service) == (value == 0))
+            if value:
+                observed.append(tx)
+            amount += value
+        trial_require(observed == transactions and amount == total)
+        return True
+
+    def reconciled(self, pin, grant, box, rid):
+        trial_require(pin == self.pin and box == "cmanat" and json.loads(self.wallet._row()[0]) == grant)
+        ask = dict(box=box, account="cmanat", order_id=pin["order_id"], removal_id=rid, build=STANDARD)
+        progress = self.deps["progress"]
+        progress.forget(pin["order_id"])
+        state = progress.load(pin["order_id"])
+        if "trial_dispatch" in state:
+            ask["trial_retirement"] = state["trial_dispatch"]["retired_commit"]
+        observed = verify_removed_host(self.deps["state"], ask, self.deps["provider_witness"])
+        self.removed = observed
+        return TrialUsage(self.wallet, self).settle(box, rid)
+
+
+def observe_trial_compute(wallet, identity, rid):
+    # An unavailable billing observation must not strand a paid host.
+    # Its debit stays blocked until independent reconciliation.
+    try:
+        wallet.auth.capture_compute(identity, rid)
+    except Exception as error:
+        print("Target 2 compute settlement on hold:", type(error).__name__)
+
+
+def trial_cleanup_entries(kind="cleanup"):
+    from pathlib import Path
+    trial_require(kind in ("cleanup", "owner", "day"))
+    directory = Path(TRIAL_DIR).parent / ("samuel-direct-target2-" + kind)
+    for path in (directory, *directory.parents):
+        info = path.lstat()
+        trial_require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    trial_require(not directory.stat().st_mode & 0o077)
+    path = directory / "journal.jsonl"
+    info = path.lstat()
+    trial_require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+                  and not info.st_mode & 0o077 and info.st_size <= 16384)
+    with path.open("rb") as stream:
+        lines = stream.readlines()
+    trial_require(all(line.endswith(b"\n") for line in lines))
+    return [json.loads(line) for line in lines]
+
+
+def installed_trial(stack, deps, root, order_id):
+    if "prepaid_trial" not in deps:
+        db, pin = trial_database()
+        stack.callback(db.close)
+        trial_require(pin["order_id"] == order_id)
+        runtime = InstalledTrial(deps, root, db, pin)
+        runtime.wallet._row()
+        deps["prepaid_trial"] = runtime.wallet
+    trial_require(deps["prepaid_trial"].pin["order_id"] == order_id)
+    return deps["prepaid_trial"]
+
+
+def trial_checkout(jobs, dest, candidate):
+    job = jobs.get(dest)
+    trial_require(dest and job is not None and job.source == dest and job.sha == candidate)
+    return job
+
+
+def trial_box_lease(scope, candidate, fetch):
+    """Reopen only the installed trial. No caller supplies a token, path, buyer or endpoint."""
+    import hmac
+    db, pin = trial_database()
+    try:
+        runtime = InstalledTrial({"api": None}, None, db, pin)
+        trial_require(scope == runtime.digest and candidate == pin["candidate"])
+        runtime.approved()
+        runtime.wallet.check_active(pin["hold"], "cmanat")
+        raw = fetch()
+        trial_require(set(raw) == {"order", "candidate", "hold", "client_id", "client_secret"}
+                      and raw["order"] == pin["order_id"] and raw["candidate"] == candidate
+                      and raw["hold"] == pin["hold"])
+        access = {k: raw[k] for k in ("client_id", "client_secret")}
+        trial_require(all(re.fullmatch(r"[a-zA-Z0-9._-]{12,256}", v) for v in access.values())
+                      and access["client_id"].endswith(".access") and len(access["client_secret"]) >= 32)
+        # Stable per lease for interrupted setup. OpenClaw gets only this
+        # domain-separated local bearer. The service token stays with systemd.
+        bearer = hmac.digest(access["client_secret"].encode("ascii"),
+                             b"arc-target2-loopback-v1:" + scope.encode("ascii"), "sha256").hex()
+        runtime.wallet.check_active(pin["hold"], "cmanat")
+        runtime.approved()
+        return dict(access=access, bearer=bearer, pin={k: pin[k] for k in
+                    ("account_id", "sku", "order_id", "hold", "candidate", "start", "expires")})
+    finally:
+        db.close()
+
+
+def trial_client():
+    """Import only fixed root-installed paths, never from the customer checkout."""
+    from pathlib import Path
+    folder = Path(TOOLS) / "libexec/platform-runner"
+    loaded = {}
+    try:
+        for name, suffix in (("daily_fx", "fx"), ("target2_pair", "pair"), ("target2_day", "day")):
+            path = folder / ("platform-target2-" + suffix)
+            info = path.lstat()
+            trial_require(name not in sys.modules and stat.S_ISREG(info.st_mode) and info.st_uid == 0
+                          and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600)
+            loaded[name] = sys.modules[name] = load_module(name, str(path))
+        return loaded["target2_pair"], loaded["target2_day"]
+    finally:
+        for name in loaded:
+            sys.modules.pop(name, None)
+
+
+def prepare_exchange():
+    import websocket
+    db, p = trial_database()
+    with contextlib.closing(db):
+        runtime = InstalledTrial({"api": None}, None, db, p)
+        runtime.approved()
+        pair, day = trial_client()
+        pair.prepare(db)
+        day.prepare(runtime)
+
+
+def exchange_ready(runtime):
+    p, deps, api = runtime.pin, runtime.deps, runtime.api
+    hold, box, oid = p["hold"], "cmanat", p["order_id"]
+    runtime.wallet.check_active(hold, box)
+    trial_require(not os.path.lexists(deps["halt"]))
+    api.orders()
+    trial_require(api.latch is None)
+    row = api.order(oid)
+    trial_require(row["order_id"] == oid and row["runner"] == dict(state="built", stage=9, box_id=box)
+                  and isinstance(row["progress"], str))
+    record = unseal(deps["progress"].key, oid, row["progress"])
+    trial_require(record["box"] == box and record["stage"] == 9 and 9 in record["done"]
+                  and record["trial_hold"] == hold and record["build"] == STANDARD
+                  and record["cut"] == record["test_candidate"] == record["gateway_sha"] == p["candidate"]
+                  and record["order"]["livemode"] is False and "test_subscription" not in record
+                  and all(record["order"][k] == v for k, v in runtime.wallet.binding.items() if k != "candidate")
+                  and deps["candidate"](dict(runtime.wallet.binding, livemode=False)) == p["candidate"]
+                  and deps["owner"]("cmanat", p["buyer_uid"]) is True)
+    runtime.wallet.private_route(hold, box, "installed")
+
+
+def trial_exchange(deps, token, rs):
+    # After normal work releases its order leases. At most one pool worker
+    # waits for a turn. Neither expiry nor teardown takes this peer lock.
+    if not os.path.exists(TRIAL_ARM):
+        return
+    try:
+        with contextlib.ExitStack() as stack:
+            stack.callback(os.close, rs.host_lock("target2-exchange", wait=0))
+            db, p = trial_database()
+            stack.callback(db.close)
+            runtime = InstalledTrial(deps, None, db, p)
+            grant, target, stop, settled = runtime.wallet._row()
+            if not grant or target != "cmanat" or stop or settled is not None or time.time() >= p["expires"]:
+                return
+            if db.execute("SELECT 1 FROM target2_call").fetchone():
+                return  # Includes an ambiguous dispatch.
+            exchange_ready(runtime)
+            pair, day = trial_client()
+            def checked_key(current, project, key_id):
+                # The peer may have waited for an interactive challenge.
+                exchange_ready(current)
+                return pair.custody(current, project, key_id)
+            pair.gateway(runtime, token, day.quote, checked_key)
+    except Exception:
+        # Suppress upstream details. No operation is replayed after a claim.
+        print("Target 2 exchange unavailable")
+
+
+def partial_receipt(key, grant, box, stop, provider, retired):
+    import hashlib
+    trial_require(box == "cmanat" and grant and UUID.fullmatch(stop)
+                  and re.fullmatch("[1-9][0-9]{0,19}", provider) and re.fullmatch("[0-9a-f]{40}", retired))
+    return hashlib.sha256(json.dumps([key, grant, box, stop, provider, retired],
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def record_partial_removal(wallet, grant, box, stop, identity, retired):
+    # Called only after matching the durable Console claim, private dispatch,
+    # provider absence and drained exchange. No inference about final charges.
+    db = wallet.db
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        trial_require(wallet._row() == (grant, box, stop, None) and stop == wallet.pin["hold"])
+        claim = db.execute("SELECT scope,provider,retired FROM trial_retirement WHERE slot=1").fetchone()
+        trial_require(claim == (wallet.auth.digest, identity, retired))
+        stamp = partial_receipt(wallet.key, grant, box, stop, identity, retired)
+        db.execute("CREATE TABLE IF NOT EXISTS trial_removed(slot INTEGER PRIMARY KEY CHECK(slot=1), receipt TEXT NOT NULL)")
+        db.execute("INSERT INTO trial_removed VALUES(1,?) ON CONFLICT(slot) DO NOTHING", (stamp,))
+        trial_require(db.execute("SELECT receipt FROM trial_removed WHERE slot=1").fetchone() == (stamp,))
+
+
+def trial_clock_tick(db, pin):
+    """Fence a failed/expired order before network access, role locks or API calls."""
+    key = json.dumps(pin, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    now = int(time.time())
+    trial_require(pin["account_id"] == "cmanat" and pin["sku"] == "personal"
+                  and UUID.fullmatch(pin["hold"]) and UUID.fullmatch(pin["order_id"])
+                  and UUID.fullmatch(pin["buyer_uid"]) and type(pin["expires"]) is int
+                  and type(pin["start"]) is int and 0 < pin["expires"] - pin["start"] <= 3600)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        grant, box, stop, settled, failed = db.execute(
+            "SELECT grant_key,box,stop,settled,failed FROM trial WHERE slot=1 AND pin=?", (key,)).fetchone()
+        if settled == 1:
+            return "done", None
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_removed'").fetchone():
+            provider, retired = db.execute("SELECT provider,retired FROM trial_retirement WHERE slot=1").fetchone()
+            stamp = partial_receipt(key, grant, box, stop, provider, retired)
+            trial_require(stop == pin["hold"] and
+                          db.execute("SELECT receipt FROM trial_removed WHERE slot=1").fetchone() == (stamp,))
+            return "removed-pending-reconciliation", box
+        if stop is None and failed is None and now < pin["expires"]:
+            db.execute("UPDATE trial SET watched=? WHERE slot=1 AND pin=?", (now, key))
+            return "watch", None
+        # Never replace a removal ID chosen through the normal Owner path.
+        db.execute("UPDATE trial SET stop=coalesce(stop,?),watched=NULL WHERE slot=1 AND pin=?",
+                   (pin["hold"], key))
+    if box is None:
+        return "done", None
+    trial_require(grant and BOX_ID.fullmatch(box))
+    if stop is not None and stop != pin["hold"]:
+        return "owner", box
+    return "due", box
+
+
+def run_trial_clock():
+    """Fence first, then invoke only the exact-order cleanup path outside the clock leases."""
+    try:
+        db, pin = trial_database()
+        with contextlib.closing(db):
+            while True:
+                phase, box = trial_clock_tick(db, pin)
+                if phase == "removed-pending-reconciliation":
+                    print("Target 2 partial host removal verified. Payment reconciliation pending.")
+                    return 0
+                if phase == "done":
+                    return 0
+                if phase == "due":
+                    partial = time.time() < pin["expires"]
+                    # The independent partial-build executor handles an earlier
+                    # failure. Console will only queue a confirmed built order.
+                    if not partial:
+                        rs = load_module("platform_role_self", ROLE_SELF)
+                        with contextlib.ExitStack() as stack:
+                            def locked(name, shared=False):
+                                fd = rs.host_lock(name, wait=0, shared=shared)
+                                stack.callback(os.close, fd)
+                                return fd
+                            locked(rs.ROLE_LOCK, shared=True)
+                            trial_require(not tools_moved())
+                            held = leases({"lease": locked, "release": lambda fd: None},
+                                          pin, pin["order_id"])
+                            trial_require(held is not None)
+                            with open(RUNNER_API_TOKEN) as stream:
+                                api = RunnerAPI(json.load(stream))
+                            phase, box = trial_clock_tick(db, pin)
+                            if phase == "due":
+                                InstalledTrial({"api": api}, None, db, pin).approved()
+                                partial = api.trial_expiry(pin, box, pin["hold"]) == "not-built"
+                    # Never retain the clock's host or account leases here.
+                    if partial:
+                        run_once(sweep_order=pin["order_id"])
+                time.sleep(10)
+    except Exception as error:
+        print("Target 2 clock needs reconciliation:", type(error).__name__, file=sys.stderr)
+        return 1
+
+
+def watch_prepaid_trial(wallet, deps, sleep=time.sleep):
+    """Run outside the build pool, with a separately opened ledger connection.
+    The service manager must restart on error. No payment API is needed here.
+    """
+    while True:
+        if wallet.due():
+            sweep_prepaid_trial(wallet, deps)
+            _, box, _, settled = wallet._row()
+            if box is None or settled == 1:
+                return
+        else:
+            with wallet.db:
+                wallet.db.execute("UPDATE trial SET watched=? WHERE slot=1 AND pin=?",
+                                  (int(time.time()), wallet.key))
+        sleep(10)
+
+
+def sweep_prepaid_trial(wallet, deps):
+    """An independent expiry worker. No new orders or normal runner tick here.
+
+    The first durable write fences the order even if the build holds its leases.
+    Take the same leases before inspecting a partial build. The ordinary Owner
+    removal path retains all completed orders and all existing removal IDs.
+    """
+    wallet.expire()
+    p = wallet.pin
+    grant, box, rid, settled = wallet._row()
+    if settled is not None or box is None or rid != p["hold"] or not wallet.due():
+        return
+    trial_require(grant and BOX_ID.fullmatch(box) and "lease" in deps and "release" in deps)
+    held = leases(deps, wallet.binding, p["order_id"])
+    if held is None:
+        raise Wait("trial build is still in progress")
+    try:
+        ask = dict(box=box, account=p["account_id"], build=STANDARD, order_id=p["order_id"], removal_id=rid)
+        deps["progress"].forget(p["order_id"])
+        state = load_state(deps, p["order_id"])
+        trial_require(state and state["box"] == box and state.get("trial_hold") == rid
+                      and state.get("cut") == state.get("test_candidate") == p["candidate"]
+                      and state["build"] == STANDARD and "test_subscription" not in state
+                      and state["order"]["livemode"] is False
+                      and all(state["order"][k] == v for k, v in wallet.binding.items() if k != "candidate"))
+        if 9 in state.get("done", []) or state.get("stage") == 9:
+            # A lost stage 9 response is never a partial build. Only the
+            # Console's own committed built record permits the timer ask.
+            if time.time() >= p["expires"]:
+                wallet.auth.approved()
+                if deps["api"].trial_expiry(p, box, rid) not in ("recorded", "owner-requested"):
+                    raise Wait("trial assignment receipt pending")
+            return
+        # Only an independent signed preauthorization can retire the data
+        # entry. Never synthesize a stage 9, a buyer request or a paid row.
+        from copy import deepcopy
+        installed = isinstance(wallet.auth, InstalledTrial) and "trial_observer" not in deps
+        if installed:
+            prepare_partial(wallet.auth, ask, state, held)
+        approval = deepcopy(wallet.auth.partial(dict(ask)))
+        identity, data = approval["provider_id"], approval["retired_commit"]
+        trial_require(approval["target"] == ask and re.fullmatch("[1-9][0-9]{0,19}", identity)
+                      and re.fullmatch("[0-9a-f]{40}", data))
+
+        receipt_ask = dict(ask, trial_retirement=data)
+
+        def recheck():
+            trial_require(wallet._row() == (grant, box, rid, None) and wallet.due()
+                          and wallet.auth.partial(dict(ask)) == approval)
+            if not installed:
+                trial_require(all(approval[k] is True for k in (
+                    "authorized", "retired", "writer_fenced", "create_reconciled", "backup_preserved",
+                    "no_assignment", "no_hold", "halt_clear", "provider_bound", "exclusive")))
+
+        recheck()
+        tofu, stack, folder = deps["tofu"], box_state(box), deps["state"]
+        with deps["checkout"](p["candidate"], data=data) as dest:
+            tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+
+            def saved():
+                return saved_plan(tofu, dest, stack, "trial-" + rid, folder)
+
+            path, plan = saved()
+            if removal_host_id(plan, box, STANDARD) is not None:
+                trial_require(removal_host_id(plan, box, STANDARD) == identity)
+                removal_fence(folder, receipt_ask, identity)
+                witness = deps["provider_witness"](ask, identity, gone=False)
+                observe_trial_compute(wallet, identity, rid)
+                if bucket_in_plan(plan, box, STANDARD):
+                    bucket = bucket_address(box, STANDARD)
+                    entry, = [c for c in plan["resource_changes"] if c["address"] == bucket]
+                    trial_require(entry["type"] == BUCKET and entry["change"]["actions"] == ["delete"]
+                                  and entry["change"]["before"]["name"] == box + "-gw-backups")
+                    check_removal_plan({**plan, "resource_changes": [
+                        c for c in plan["resource_changes"] if c["address"] != bucket]}, box, STANDARD)
+                    recheck()
+                    tofu(dest, stack, "state", "rm", bucket)
+                    path, plan = saved()
+                trial_require(removal_host_id(plan, box, STANDARD) == identity and not bucket_in_plan(plan, box, STANDARD))
+                check_removal_plan(plan, box, STANDARD)
+                recheck()
+                trial_require(deps["provider_witness"](ask, identity, gone=False) == witness)
+                # External single-writer claim survives replacement. A missing
+                # response blocks replay until the same dispatch is reconciled.
+                trial_require(deps["progress"].trial_claim(dict(ask), identity, data, state, dispatch=True) is True)
+                recheck()
+                removal_fence(folder, receipt_ask, identity, dispatch=True, witness=witness)
+                tofu(dest, stack, "apply", "-input=false", "-no-color", path)
+                trial_require(removal_host_id(saved()[1], box, STANDARD) is None)
+            trial_require(verify_removed_host(folder, receipt_ask, deps["provider_witness"]) == identity)
+            trial_require(deps["progress"].trial_claim(dict(ask), identity, data, state, dispatch=False) is True)
+        recheck()
+        trial_require(wallet.auth.finish_partial(dict(ask), identity, data) is True)
+        if installed:
+            record_partial_removal(wallet, grant, box, rid, identity, data)
+            return
+        trial_require(wallet.settle_stop(p["order_id"], box, rid))
+    finally:
+        for handle in held:
+            deps["release"](handle)
+
+
 def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     """Resume verified stages. Never repeat an uncertain destructive apply."""
     api, gh = deps["api"], deps["gh"]
@@ -3241,11 +4889,23 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     if "main" in deps:
         main_sha = deps["main"]()
     existing = blob_at(gh, path, main_sha).decode("utf-8", "replace") or None
-    reader, sandbox = order_provider(row, deps, removing=True)
-    ask = verify_removal(row, existing, reader, deps["owner"], sandbox=bool(sandbox))
+    prepaid = row.get("funding") == "prepaid"
+    if prepaid:
+        reader, sandbox = None, prepaid_binding(row, deps, removal=True)["candidate"]
+    else:
+        reader, sandbox = order_provider(row, deps, removing=True)
+
+    def verified(content):
+        result = verify_removal(row, content, reader, deps["owner"], sandbox=bool(sandbox),
+                                prepaid_deps=deps if prepaid else None)
+        if prepaid and result["candidate"] != sandbox:
+            raise Refused("prepaid removal candidate changed")
+        return result
+
+    ask = verified(existing)
     box, account, build = ask["box"], ask["account"], ask["build"]
     seen = int(row.get("stage") or 0) if isinstance(row.get("stage"), int) else 0
-    record = open_removal_record(gh, ask)
+    record = open_removal_record(gh, ask, expired=prepaid and row["requested_by"] == "target2-expiry")
 
     def step(stage, text=None):
         nonlocal seen
@@ -3258,9 +4918,9 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     def recheck(*, moved, canceled=True):
         if "main" in deps:
             current = blob_at(gh, path, deps["main"]()).decode("utf-8")
-            latest = verify_removal(row, current, reader, deps["owner"], sandbox=bool(sandbox))
+            latest = verified(current)
             if (latest["moved"] != moved or latest["build"] != build
-                    or (canceled and latest["status"] != "canceled")):
+                    or (canceled and not prepaid and latest["status"] != "canceled")):
                 raise Refused("the current removal is no longer confirmed")
         if "lease" in deps:
             api.orders()
@@ -3279,7 +4939,11 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
         else:
             deps["gateway"]("backup-now", box, main_sha)
         step(3, f"Stage 3: a last verified backup of `{box}` is in `{box}-gw-backups`.")
-    if ask["status"] != "canceled":
+    if prepaid:
+        if seen < 4:
+            recheck(moved=False)
+            step(4, "Stage 4: verified prepaid stop for this box. No subscription to cancel.")
+    elif ask["status"] != "canceled":
         recheck(moved=False, canceled=False)
         if sandbox:
             result = deps["sandbox_cancel"](ask["sub"])
@@ -3314,6 +4978,8 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
         if original is not None:
             removal_fence(deps["state"], ask, original)
             witness = deps["provider_witness"](ask, original, gone=False)
+            if prepaid:
+                observe_trial_compute(deps["prepaid_trial"], original, rid)
         if bucket_in_plan(plan, box, build):
             bucket = bucket_address(box, build)
             check_removal_plan({**plan, "resource_changes": [
@@ -3337,7 +5003,11 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     # Also repeat on stage 6/7 recovery. Never repeat the destructive apply.
     verify_removed_host(deps["state"], ask, deps["provider_witness"])
     recheck(moved=True)
-    deps["retire_router"](box, account)
+    if prepaid:
+        wallet = deps["prepaid_trial"]
+        wallet.private_route(wallet.pin["hold"], box, "retired")
+    else:
+        deps["retire_router"](box, account)
     with deps["console_lock"]() if "console_lock" in deps else contextlib.nullcontext():
         # The live console code with the newest customer files (stage 5 of
         # an order does the same), or this commit for one worker in tests.
@@ -3354,9 +5024,68 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
                 if check_console_unlist(after, box, account):
                     raise Refused("tofu/console still lists the box after the apply")
             step(7, f"Stage 7: the console no longer lists `{box}`.")
+    if prepaid:
+        if deps["prepaid_trial"].settle_stop(ask["order_id"], box, rid) is not True:
+            raise Wait("prepaid removal settlement pending")
     api.report_removal(rid, "removed", 8)
     comment(gh, record, f"Stage 8: box `{box}` deleted. Its backups stay in `{box}-gw-backups`. Closing.")
     gh("PATCH", f"/repos/{TRACKER}/issues/{record}", {"state": "closed", "state_reason": "completed"})
+
+
+# Review only. Console stores the verified completion time across gateway
+# replacements. Neither side accepts a duration from a user or test order.
+PREPAID_RETENTION_MS = 30 * 86400 * 1000
+
+
+def retention_tick(deps):
+    api = deps["api"]
+    for row in getattr(api, "retention_reviews", []):
+        handle = None
+        try:
+            rid, oid, account, box, removed = (row[k] for k in
+                ("removal_id", "order_id", "account_id", "box_id", "removed_at"))
+            if (not UUID.fullmatch(rid) or not UUID.fullmatch(oid) or account != "cmanat"
+                    or not BOX_ID.fullmatch(box) or type(removed) is not int or removed <= 0
+                    or removed + PREPAID_RETENTION_MS > time.time_ns() // 1000000):
+                continue
+            if "lease" in deps:
+                handle = deps["lease"](f"removal-{rid}")
+                if handle is None:
+                    continue
+            gh = deps["gh"]
+            journal = find_record(gh, f"removal-{rid}")
+            if type(journal) is not int or journal <= 0:
+                raise Refused("missing retention review journal")
+            path = f"/repos/{TRACKER}/issues/{journal}"
+            original = f"Deploy: order runner — delete box {box} of account {account}"
+            review = f"Review retained backup for {box} of account {account} (order {oid})"
+
+            def read():
+                issue = gh("GET", path)
+                if (issue.get("number") != journal or "pull_request" in issue
+                        or not issue.get("body", "").startswith(removal_marker(rid))
+                        or issue.get("state") not in ("open", "closed")
+                        or issue.get("title") not in (original, review)):
+                    raise Refused("retention review journal changed")
+                return issue
+
+            issue = read()
+            if issue["title"] == original:
+                # Title + state in one update. Never edit the body or comments.
+                gh("PATCH", path, {"state": "open", "title": review})
+                issue = read()
+                if issue["state"] != "open":
+                    raise Wait("retention review not open")
+            if issue["title"] != review:
+                raise Wait("retention review not confirmed")
+            # A replay after a lost reply sees the review title and only
+            # acknowledges delivery. Do not reopen a completed human review.
+            api.report_removal(rid, "removed", 9)
+        except Exception as error:
+            print("prepaid retention review pending:", type(error).__name__)
+        finally:
+            if handle is not None:
+                deps["release"](handle)
 
 
 def removal_tick(deps: dict, main_sha: str) -> int | None:
@@ -3421,6 +5150,7 @@ def removal_tick(deps: dict, main_sha: str) -> int | None:
         finally:
             for h in held:
                 deps["release"](h)
+    retention_tick(deps)
     return None
 
 
@@ -3833,6 +5563,7 @@ def archive_plan_gate(argv):
     point = read_archive_receipt(box, f"archive-{ident}", server)
     if point != (row["backup_key"], row["backup_sha256"]):
         raise Refused("the operator plan names a different recovery point")
+    require_archive_recovery(row, server, source, *point)
     binding = archive_plan_offered(planfile, source, reviewing=action != "check")
     approval = archive_approval_path(STATE, ident)
     if action == "check":
@@ -3846,6 +5577,48 @@ def archive_plan_gate(argv):
         if preview_nonce != binding["nonce"]:
             raise Refused("the Archive plan changed after the operator reviewed it")
         record_archive_approval(approval, binding, planfile)
+
+
+def archive_recovery_record(row, kind):
+    # Only the trusted recovery controller may write these records. Never use
+    # the source host's capture directory for the independent restore.
+    path = os.path.join(STATE, f'archive-{row["id"]}-{kind}.json')
+    try:
+        with open(path, "rb", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+            item = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(item.st_mode) or item.st_uid != os.geteuid()
+                    or item.st_mode & 0o077 or item.st_nlink != 1 or item.st_size > 4096):
+                raise Refused("archive recovery evidence is not private")
+            record = json.loads(stream.read(4097))
+    except (OSError, ValueError, RecursionError):
+        raise Refused("missing or invalid independent archive recovery evidence") from None
+    if not isinstance(record, dict):
+        raise Refused("invalid independent archive recovery evidence")
+    return record
+
+
+def archive_recovery_target(row, server, code):
+    plan = archive_recovery_record(row, "target")
+    target = plan.get("target_server_id")
+    expires = plan.get("expires")
+    if (plan.get("namespace") != "archive-" + row["id"] or plan.get("box_id") != row["box_id"]
+            or plan.get("account_id") != row["account_id"] or plan.get("source_server_id") != server
+            or plan.get("source") != code or type(expires) is not int or expires <= time.time()
+            or not isinstance(target, str) or not SERVER_ID.fullmatch(target) or target == server
+            or not isinstance(plan.get("job"), str) or not UUID.fullmatch(plan["job"])):
+        raise Refused("the archive needs a current independent recovery target")
+    return plan
+
+
+def require_archive_recovery(row, server, code, point, digest):
+    plan = archive_recovery_target(row, server, code)
+    proof = archive_recovery_record(row, "restored")
+    if (proof.get("plan") != plan or proof.get("point") != point or proof.get("sha256") != digest
+            or proof.get("observed_server_id") != plan["target_server_id"]
+            or proof.get("result") != "ok" or proof.get("inspection") != "independent-restore"
+            or any(proof.get(check) is not True for check in
+                   ("files_verified", "worktrees_restored", "isolated", "private_reply"))):
+        raise Refused("the exact archive has no matching independent restore proof")
 
 
 def read_archive_receipt(box, namespace, server):
@@ -3954,6 +5727,8 @@ def archive_step(row, deps, main_sha, at_phase=lambda phase: None):
             deps["archive_ready"](box)
             at_phase("source-plan")
             _, _, server, _ = archive_cut_plan(deps, dest, row, label, "capture")
+            at_phase("recovery-target")
+            archive_recovery_target(row, server, code)
             at_phase("capture")
             deps["archive_gateway"]("archive-capture", box, code, main_sha, namespace)
             at_phase("backup-check")
@@ -3967,6 +5742,10 @@ def archive_step(row, deps, main_sha, at_phase=lambda phase: None):
         at_phase("result")
         report(archive_id, state, "restoring", point=point)
         return
+
+    if not restoring and not cancelling:
+        at_phase("independent-restore")
+        require_archive_recovery(row, server, code, point, digest)
 
     data_sha = main_sha
     if rendered != existing:
@@ -3995,6 +5774,7 @@ def archive_step(row, deps, main_sha, at_phase=lambda phase: None):
         deps["archive_gateway"]("archive-capture", box, code, data_sha, namespace)
         if read_archive_receipt(box, namespace, server) != (point, digest):
             raise Refused("the final recovery point changed while compute removal was pending")
+        require_archive_recovery(row, server, code, point, digest)
         at_phase("provider")
 
     at_phase("provider")
@@ -4638,7 +6418,7 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
     return result
 
 
-def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff_cloud=False) -> int:
+def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff_cloud=False, sweep_order=None) -> int:
     """One worker's tick on prod-forge-gateway, once every gate holds (main)."""
     import secrets
     import subprocess
@@ -4741,10 +6521,11 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
                 token = json.load(f)
             api = RunnerAPI(token)
             progress = Progress(api, progress_key(token), STATE)
-            with open(STRIPE_KEY) as f:
-                key = f.read().strip()
-            stripe, cancel, resize = stripe_reader(key), stripe_writer(key), stripe_resizer(key)
-            del key
+            if sweep_order is None:
+                with open(STRIPE_KEY) as f:
+                    key = f.read().strip()
+                stripe, cancel, resize = stripe_reader(key), stripe_writer(key), stripe_resizer(key)
+                del key
 
         def owner(account, uid):
             try:
@@ -4779,10 +6560,31 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
 
         slowest = []
 
-        def gateway(mode, box, sha, data=None):
+        def gateway(mode, box, sha, data=None, *, target2_checkout=None):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            handoff = None
+            if mode == "restore-test" and box == "cmanat":
+                wallet = deps["prepaid_trial"]
+                trial_require(sha == wallet.pin["candidate"])
+                wallet.private_route(wallet.pin["hold"], box, "prepared")
+                env["PLATFORM_TARGET2_SCOPE"] = wallet.auth.digest
+                job = trial_checkout(jobs, target2_checkout, sha)
+                def fetch():
+                    out = job.run([pcg.PLATFORM_TOFU, "output", "tofu/console"], cwd=target2_checkout,
+                                         env=dict(env), stdin=subprocess.DEVNULL, capture_output=True)
+                    trial_require(out.returncode == 0)
+                    item = json.loads(out.stdout)["target2_box_access"]
+                    trial_require(item["sensitive"] is True)
+                    return item["value"]
+                try:
+                    handoff = trial_box_lease(wallet.auth.digest, sha, fetch)
+                except Exception:
+                    handoff = None
+                if handoff is None:
+                    raise Refused("Target 2 lease unavailable")
+                wallet.private_route(wallet.pin["hold"], box, "prepared")
             more = ["--data", data] if data and data != sha else []
-            return gateway_run([GATEWAY_JOB, mode, box, sha, *more], env, mode, slowest)
+            return gateway_run([GATEWAY_JOB, mode, box, sha, *more], env, mode, slowest, handoff=handoff)
 
         def archive_gateway(mode, box, code, data, point):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
@@ -4910,9 +6712,19 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
             if archive_only:
                 return archive_tick(deps, main_sha)
             deps["candidate"] = lambda order: test_order_cut(order, approved, root)
+            deps["trial_for"] = lambda oid: installed_trial(stack, deps, root, oid)
+            if sweep_order is not None:
+                wallet = deps["trial_for"](sweep_order)
+                trial_require(wallet.due() and not os.path.exists(HALT))
+                trial_require(deps["candidate"](dict(wallet.binding, livemode=False)) == wallet.pin["candidate"])
+                sweep_prepaid_trial(wallet, deps)
+                return 0
             deps["sandbox_reader"] = lambda path: stripe_reader(sandbox_key("read"))(path)
             deps["sandbox_cancel"] = lambda sid: stripe_writer(sandbox_key("cancel"))(sid)
-            return tick(deps, root, main_sha, pool=True)
+            result = tick(deps, root, main_sha, pool=True)
+            if result == 0:
+                trial_exchange(deps, token, rs)
+            return result
     except Exception as error:
         # Before any order started: GitHub, the lock, a key file. No halt;
         # the next tick tries again. Type only: errors can carry secrets.
@@ -4953,6 +6765,17 @@ def preflight(root: str = "/", *, grant=False) -> list:
 
 
 def main(argv: list) -> int:
+    if argv[1:] == ["target2-digest"]:
+        # Offline review only. No ledger access and no credential inputs.
+        try:
+            raw = sys.stdin.buffer.read(4097)
+            trial_require(len(raw) <= 4096)
+            pin = trial_configuration(**json.loads(raw))
+            print(InstalledTrial({"api": None}, None, None, pin).digest)
+            return 0
+        except Exception:
+            print("Invalid Target 2 configuration", file=sys.stderr)
+            return 1
     if (len(argv) == 7 and argv[1] == "archive-plan" and os.geteuid() == 0
             and argv[2] in ("pending", "approve", "preview", "check", "reject")):
         try:
@@ -4968,13 +6791,34 @@ def main(argv: list) -> int:
     grant = len(argv) == 4 and argv[1] in ("grant", "staff-cloud") and UUID.fullmatch(argv[2]) and BOX_ID.fullmatch(argv[3])
     claimed_grant = len(argv) == 2 and argv[1] == "claim-grant"
     resuming = len(argv) == 3 and argv[1] == "resume" and (argv[2] in HALT_TAGS or UUID.fullmatch(argv[2]))
-    if not grant and not claimed_grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "archive", "status", "halt")):
+    if not grant and not claimed_grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "archive", "status", "halt", "target2-clock", "target2-prepare")):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     if os.geteuid() != 0:
         print("platform-order-runner: root only", file=sys.stderr)
         return 2
     mode = argv[1]
+    if mode == "target2-prepare":
+        try:
+            raw = sys.stdin.buffer.read(4097)
+            trial_require(len(raw) <= 4096)
+            changed = prepare_trial_watch(json.loads(raw))
+            if changed:
+                prepare_exchange()
+            else:
+                # An interrupted first preparation may need to finish pinning
+                # before admission. Never backfill a rate for a running trial.
+                db, p = trial_database()
+                with contextlib.closing(db):
+                    if db.execute("SELECT grant_key FROM trial WHERE slot=1").fetchone() == (None,) and time.time() < p["expires"]:
+                        prepare_exchange()
+            print("prepared" if changed else "unchanged")
+            return 0
+        except Exception as error:
+            print("Target 2 preparation refused:", type(error).__name__, file=sys.stderr)
+            return 1
+    if mode == "target2-clock":
+        return run_trial_clock()
     if mode in ("halt", "status", "resume"):
         try:
             with open(RUNNER_API_TOKEN) as f:

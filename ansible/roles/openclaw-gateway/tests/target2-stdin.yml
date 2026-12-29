@@ -1,0 +1,19 @@
+---
+- hosts: localhost
+  gather_facts: false
+  vars:
+    openclaw_gateway_target2: true
+    openclaw_gateway_backup_prefix: fixture
+    openclaw_gateway_provider_secrets:
+      target2:
+        bearer: synthetic
+        access: {client_secret: excluded}
+        pin: {account_id: cmanat}
+  tasks:
+    - name: Check the exact rendered input without running the secret writer
+      ansible.builtin.assert:
+        that:
+          - (rendered | from_json).target2 == {'bearer':'synthetic'}
+          - "'excluded' not in rendered"
+      vars:
+        rendered: "{{ lookup('ansible.builtin.template', playbook_dir + '/../templates/secret-input.json.j2') }}"

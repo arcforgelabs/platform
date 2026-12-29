@@ -2755,5 +2755,56 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
             self.assertNotIn("platform-job-context", path.read_text())
 
 
+class GrafanaFloor(unittest.TestCase):
+    def test_locked_default_preview_only(self):
+        source = (FILES / "platform-tofu").read_text()
+        body = source.split("\napply() {", 1)[1].split("\n}", 1)[0]
+        self.assertEqual(source.count("\n      report_grafana_floor\n"), 1)
+        pos = 0
+        for step in ('lock "$name"', 'main_source "$sha" "$stack"',
+                     'if [ "$stack" = tofu/grafana ] && [ -z "$check" ]',
+                     'ordinary Grafana plan refused',
+                     'if [ -z "$workspace" ] && [ "${#target[@]}" -eq 0 ]',
+                     'report_grafana_floor', 'Apply this plan to'):
+            pos = body.index(step, pos) + len(step)
+
+    def test_only_exact_commit_leaves_the_reader(self):
+        source = (FILES / "platform-tofu").read_text()
+        fn = source[source.index("report_grafana_floor() {"):source.index("\napply() {")]
+        # In unprivileged CI the fixture is owned by the test user.
+        self.assertIn("info.st_uid == 0", fn)
+        fn = fn.replace("info.st_uid == 0", "info.st_uid == os.getuid()")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "grafana")
+
+            def check(expected="unavailable"):
+                result = subprocess.run(["bash", "-ec", fn + "\nreport_grafana_floor"],
+                                        env={"PATH": os.environ["PATH"], "APPLIED_DIR": tmp},
+                                        capture_output=True, text=True, timeout=5, check=True)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr, "platform-tofu: Grafana runner floor "
+                                 "(not an apply receipt): " + expected + "\n")
+
+            check()
+            for value in (SHA, SHA + "\n", SHA.upper(), SHA + "\nextra", SHA + "\0", "x" * 100):
+                path.write_text(value)
+                path.chmod(0o600)
+                check(SHA if value in (SHA, SHA + "\n") else "unavailable")
+                self.assertEqual(path.read_text(), value)
+            path.write_text(SHA)
+            path.chmod(0o666)
+            check()
+            path.chmod(0o600)
+            other = Path(tmp, "other")
+            os.link(path, other)
+            check()
+            path.unlink()
+            path.symlink_to(other)
+            check()
+            path.unlink()
+            os.mkfifo(path)
+            check()
+
+
 if __name__ == "__main__":
     unittest.main()

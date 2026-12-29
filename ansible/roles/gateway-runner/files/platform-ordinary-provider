@@ -212,19 +212,31 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         expected_forms = ((digest + "|status|archive-migrate-status|console-d1-004[123]-status", journal),
                           ("first-reply-handoff", digest, "first-reply-2819-delivery"),
                           ("console-plan-2766(?:-status)?", digest, "console-2766-release"),
+                          ("access-plan-2377(?:-status)?", digest, "clawrouter-2377-groups-plan-01"),
                           ("console-d1-0055(?:-reconcile)?", digest, "console-2766-d1"),
                           ("console-d1-0055-status", "console-2766-d1"),
                           ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile|console-d1-004[123](?:-reconcile)?", digest, journal),
                           ("reef-support-apply|reef-support-approval-check", digest, journal, r"[0-9a-f]{64}"),
-                          ("stage-restore", digest, "stage-2835-restore"),
+                          ("stage-restore", digest, "stage-2835-part[12]"),
+                          ("stage-launch", digest, "stage-2835-launch"),
                           ("reef-preserve", digest, "reef-2779-preserve"),
                           ("reef-inspect", digest, "reef-2779-state"),
                           ("reef-compare", digest, "reef-2779-compare"),
                           ("reef-start", digest, "reef-2779-start"),
+                          ("reef-engine", digest, "reef-2779-runtime"),
+                          ("reef-move", digest, "reef-2779-move"),
+                          ("reef-snapshot", digest, "reef-2779-snapshot"),
+                          ("reef-forward", digest, "reef-2779-forward"),
+                          ("reef-forward", digest, "reef-2779-forward-recheck"),
                           ("reef-final", digest, "reef-2779-final"),
                           ("reef-copy", digest, "reef-2779-copy"),
                           ("reef-prepare", digest, "reef-2779-prepare"),
                           ("roboforge-recovery", digest, "roboforge-drill-a7d43421", r"[0-9a-f]{64}"),
+                          ("payg-store-prepare", digest, "payg-store-prepare-814", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}"),
+                          ("payg-trial-cleanup", digest, "payg-trial-cleanup-814", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}", r"[a-f0-9]{64}"),
+                          ("payg-trial-owner", digest, "payg-trial-owner-814", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}", r"[a-f0-9]{64}", r"[1-9][0-9]{9}"),
+                          ("payg-trial-day", digest, "payg-trial-day-814", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}", r"[a-f0-9]{64}"),
+                          ("payg-store-retire", digest, "payg-store-retire-814", r"[a-f0-9-]{36}", r"[a-f0-9-]{36}"),
                           ("arc-recovery", digest, "arc-drill-cb30197b", r"[0-9a-f]{64}"),
                           ("recover", digest, journal, journal))
         if fergus or replacement or org_actions or not any(
@@ -431,8 +443,13 @@ def main(argv):
                 if admitted != "samuel":
                     raise ValueError("Reef staging requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted
-            if link_apply(argv) and hashlib.sha256(Path(dest, "tofu/tailscale/policy.hujson").read_bytes()).hexdigest() == (
-                    "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f"):
+            link_hash = (hashlib.sha256(Path(dest, "tofu/tailscale/policy.hujson").read_bytes()).hexdigest()
+                         if link_apply(argv) else None)
+            if link_hash in ("42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f",
+                             "90f79b992c3a41f632e6998e097eb496a568320c53699ac9517a1dfbc691c9a6"):
+                raise ValueError("retired witness policy")
+            if link_hash == (
+                    "149ee4057ced6f57e9d6fed56ac93de018b3255db54129f78a9d672479bc4e43"):
                 if admitted != "samuel":
                     raise ValueError("network release requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted

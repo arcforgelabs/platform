@@ -1010,6 +1010,35 @@ class VerifyOrder(unittest.TestCase):
 
 
 class RunnerAPIClient(unittest.TestCase):
+    def test_trial_references_do_not_authorize_changed_pins_or_other_provider_routes(self):
+        api = r.RunnerAPI(dict(client_id="runner", client_secret="synthetic"), call=mock.Mock())
+        pin = dict(account_id="cmanat", order_id=ORDER_A, buyer_uid=BUYER, candidate=LATER_CUT, usage_product=ORDER_B,
+                   price="price_test", hourly_e8=5000000, hold_e8=10000000, expires=1200)
+        row = dict(id=ORDER_A, account_id="cmanat", created_by=BUYER, candidate=LATER_CUT, usage_product=ORDER_B,
+                   price_id="price_test", hourly_e8=5000000, hold_e8=10000000, expires_ms=1200000)
+        api.call.return_value = row
+        call = mock.Mock()
+        readers = r.TrialReaders(api, pin, call)
+        self.assertRaises(Refused, readers.topup, ORDER_B)
+        api.call.assert_not_called()
+        self.assertEqual(readers.topup(ORDER_A), row)
+        api.call.assert_called_once_with("GET", r.CONSOLE + "/api/runner/orders/" + ORDER_A + "/funding", api.headers)
+        for name in row:
+            with mock.patch.dict(row, {name: None}):
+                self.assertRaises(Refused, readers.topup, ORDER_A)
+        with mock.patch.object(readers, "_key", return_value="synthetic"):
+            self.assertRaises(Refused, readers.stripe, "/v1/subscriptions")
+            self.assertRaises(Refused, readers.stripe, "/v1/checkout/sessions/cs_live_one")
+            self.assertRaises(Refused, readers.metronome, "/v2/contracts/edit", {})
+            call.assert_not_called()
+            query = dict(customer_id=ORDER_A, contract_id=ORDER_B, include_balance=True)
+            self.assertRaises(Refused, readers.metronome, "/v2/contracts/get", query, reader_fingerprint="wrong")
+            call.return_value = dict(data=dict(id="other"))
+            self.assertRaises(Refused, readers.metronome, "/v2/contracts/get", query)
+            self.assertEqual(call.call_count, 1)
+            call.side_effect = [dict(data=dict(id=readers.CARD)), {"data": "verified"}]
+            self.assertRaises(Refused, readers.metronome, "/v2/contracts/get", query)
+
     def test_token_headers_and_report_body(self):
         calls = []
         api = r.RunnerAPI({"client_id": "id.access", "client_secret": "s"},
@@ -2089,6 +2118,18 @@ class StopErrorLines(unittest.TestCase):
                          ["RUNNING HANDLER [openclaw-gateway : Restart ssh.socket]",
                           "fatal: [prod-gw-c235hc-01]: FAILED! Unable to start service ssh.socket: Job failed."])
 
+    def test_trial_pipe_excludes_lease_from_environment_and_arguments(self):
+        handoff = dict(pin=dict(candidate=MAIN), access=dict(client_secret="only-in-pipe"))
+        args = [r.GATEWAY_JOB,"restore-test","cmanat",MAIN]
+        env = {"PLATFORM_TARGET2_SCOPE":"b"*64}
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0,stdout=b"",stderr=b"")) as run:
+            self.assertEqual(r.gateway_run(args,env,"restore-test",handoff=handoff),0)
+            sent = run.call_args.kwargs
+            self.assertNotIn("only-in-pipe",str((run.call_args.args,sent["env"])))
+            self.assertEqual(json.loads(sent["input"])["lease"],handoff)
+            self.assertRaises(Refused,r.gateway_run,args,env,"apply",handoff=handoff)
+            run.assert_called_once()
+
     def test_a_failed_gateway_run_stops_with_its_lines_and_the_journal_keeps_all(self):
         import subprocess as sp
         failed = sp.CompletedProcess([], 2, stdout=self.ANSIBLE_OUT.encode(), stderr=b"")
@@ -2699,7 +2740,7 @@ class PromotedCut(unittest.TestCase):
     from its merge commit, and stage 5 at the live console code."""
     BOX = "bx4k9t"
 
-    def run_build(self, d, tofu, state=None, cut=CUT, live=LIVE, live_after=None, main=NEWEST, candidate=None):
+    def run_build(self, d, tofu, state=None, cut=CUT, live=LIVE, live_after=None, main=NEWEST, candidate=None, prepaid=None):
         gh, api = FakeGitHub(), FakeAPI()
         state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
                           "rendered": valid_customer()}
@@ -2720,7 +2761,9 @@ class PromotedCut(unittest.TestCase):
 
         deps = {"api": api, "progress": r.Progress(api, KEY), "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
                 "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: self.keys.append(sha),
-                "gateway": lambda mode, box, sha, data=None: self.ran.append((mode, sha, data)) or 0,
+                "gateway": lambda mode, box, sha, data=None, **kw: (
+                    setattr(self, "trial_source", kw.get("target2_checkout"))
+                    or self.ran.append((mode, sha, data)) or 0),
                 "main": lambda: main, "console_lock": contextlib.nullcontext,
                 "cut": lambda: cut, "console_applied": applied}
         if candidate:
@@ -2729,6 +2772,11 @@ class PromotedCut(unittest.TestCase):
             deps.update(Tick().deps(d, api, stripe=lambda path: subscription(livemode=False, latest_invoice=invoice), gh=gh))
             deps["candidate"] = candidate
             api.rows = [row(sandbox=True)]
+            if prepaid:
+                api.rows[0].pop("subscription_id")
+                api.rows[0]["funding"] = "prepaid"
+                deps["prepaid_trial"] = prepaid
+                deps["router"] = lambda *args: self.fail("prepaid order used the shared router")
             deps["stripe"] = lambda path: self.fail("sandbox read reached live Stripe")
             deps["sandbox_reader"] = lambda path: subscription(id=SUB, livemode=False, latest_invoice=invoice)
             self.assertEqual(r.tick(deps, d, MAIN), 0)
@@ -2758,6 +2806,58 @@ class PromotedCut(unittest.TestCase):
         with self.assertRaises(r.Refused):
             r.order_provider(ask, deps)
         deps["stripe"].assert_not_called()
+
+    def test_prepaid_uses_one_hold_through_restore_and_never_reads_a_subscription(self):
+        with tempfile.TemporaryDirectory() as d:
+            checkout(d, files={"c7k2mq.yaml": r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_B}})})
+            Path(d, r.TEST_ACCOUNTS).write_text(json.dumps(["c7k2mq"]))
+            trial = mock.Mock()
+            trial.catalogue_root.return_value = d
+            trial.reserve_or_read.side_effect = lambda binding, box: {
+                "binding": binding, "box": box, "paid": True, "livemode": False, "hold": ORDER_B,
+                "reserved": True, "cleanup_armed": True, "watching": True, "expires": int(time.time()) + 120}
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            result, _ = self.run_build(d, tofu, candidate=lambda o: LATER_CUT, prepaid=trial)
+            self.assertEqual(result["trial_hold"], ORDER_B)
+            self.assertEqual(trial.private_route.call_args_list,
+                             [mock.call(ORDER_B, self.BOX, phase) for phase in ("prepared", "installed")])
+            self.assertNotIn("test_subscription", result)
+            self.assertEqual(result["cut"], LATER_CUT)
+            self.assertEqual([c.args[1] for c in trial.reserve_or_read.call_args_list], [None, self.BOX, self.BOX])
+            self.assertEqual(self.trial_source, os.path.join(d, LATER_CUT[:1] + MERGE[:1]))
+            self.assertEqual(self.ran, [("restore-test", LATER_CUT, MERGE)])
+
+    def test_prepaid_rejects_nonstandard_saved_machine_before_apply(self):
+        state = {"order": order(livemode=False), "box": self.BOX, "build": "team-cloud",
+                 "merge": MERGE, "record": 901, "trial_hold": ORDER_B, "cut": LATER_CUT,
+                 "test_candidate": LATER_CUT}
+        with tempfile.TemporaryDirectory() as d:
+            deps = {"api": FakeAPI(), "gh": FakeGitHub(), "state": d, "prepaid_trial": mock.Mock(),
+                    "candidate": lambda o: LATER_CUT, "cut": lambda: LATER_CUT}
+            self.assertRaises(Refused, r.build_box, state, deps)
+            deps["prepaid_trial"].reserve_or_read.assert_not_called()
+
+    def test_prepaid_refuses_unbound_unfunded_or_uncapped_orders(self):
+        pending = row(funding="prepaid", sandbox=True)
+        del pending["subscription_id"]
+        trial = mock.Mock()
+        deps = {"candidate": lambda o: LATER_CUT, "owner": OWNER}
+        def verify(ask):
+            return r.prepaid_order(ask, deps, CATALOGUE, {"c7k2mq"})
+        self.assertRaises(Refused, verify, pending)
+        deps["prepaid_trial"] = trial
+        for bad in ({"sandbox": False}, {"subscription_id": SUB}, {"buyer_uid": OWNER_UID}):
+            self.assertRaises(Refused, verify, {**pending, **bad})
+        self.assertRaises(Refused, verify, {**pending, "agent_name": ""})
+        self.assertRaises(Refused, r.prepaid_order, pending, deps, CATALOGUE, set())
+        self.assertRaises(Refused, r.prepaid_order, pending, deps, {"personal": {"build": "team-cloud"}}, {"c7k2mq"})
+        trial.reserve_or_read.assert_not_called()
+        for bad in ({"binding": {}}, {"box": "c7k2mq"}, {"reserved": False}, {"expires": 1}, {"paid": 1},
+                    {"livemode": True}, {"cleanup_armed": False}, {"watching": False}, {"hold": None}):
+            trial.reserve_or_read.side_effect = lambda binding, box: {
+                "binding": binding, "box": box, "paid": True, "livemode": False, "hold": ORDER_B,
+                "reserved": True, "cleanup_armed": True, "watching": True, "expires": int(time.time()) + 120, **bad}
+            self.assertRaises(Refused, verify, pending)
 
     def test_one_non_live_order_uses_verified_candidate_through_restore(self):
         with tempfile.TemporaryDirectory() as d:
@@ -3209,7 +3309,12 @@ class ArchiveLifecycle(unittest.TestCase):
                   mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, False)),
                   mock.patch.object(r, "read_archive_receipt", return_value=(self.POINT, self.DIGEST)),
                   mock.patch.object(r, "comment")):
-                r.archive_step(self.row("requested"), deps, INSTALLED_SHA)
+                with tempfile.TemporaryDirectory() as state, mock.patch.object(r, "STATE", state):
+                    with self.assertRaisesRegex(Refused, "independent"):
+                        r.archive_step(self.row("requested"), deps, INSTALLED_SHA)
+                    deps["archive_gateway"].assert_not_called()
+                    self.recovery_evidence(state)
+                    r.archive_step(self.row("requested"), deps, INSTALLED_SHA)
             deps["archive_gateway"].assert_called_once_with(
                 "archive-capture", self.BOX, INSTALLED_SHA, INSTALLED_SHA, f"archive-{ORDER_B}")
             deps["api"].report_archive.assert_called_once_with(
@@ -3406,6 +3511,48 @@ class ArchiveLifecycle(unittest.TestCase):
             with self.assertRaisesRegex(Refused, "approved Platform archive"):
                 r.archive_plan_gate(["reject", f"box-{self.BOX}", "/root/tfplan", "", ""])
 
+    def recovery_evidence(self, state, source=INSTALLED_SHA):
+        plan = dict(namespace=f"archive-{ORDER_B}", account_id=self.ACCOUNT, box_id=self.BOX,
+                    source_server_id=self.OLD, target_server_id=self.NEW, source=source,
+                    job=ORDER_A, expires=int(time.time()) + 300)
+        proof = dict(plan=plan, point=self.POINT, sha256=self.DIGEST, observed_server_id=self.NEW,
+                     result="ok", inspection="independent-restore", files_verified=True,
+                     worktrees_restored=True, isolated=True, private_reply=True)
+        for kind, record in (("target", plan), ("restored", proof)):
+            r.archive_write_json(os.path.join(state, f"archive-{ORDER_B}-{kind}.json"), record)
+        return plan, proof
+
+    def test_archive_recovery_requires_independent_exact_and_current_evidence(self):
+        with tempfile.TemporaryDirectory() as state, mock.patch.object(r, "STATE", state):
+            def check():
+                r.require_archive_recovery(self.row("verified"), self.OLD, INSTALLED_SHA, self.POINT, self.DIGEST)
+
+            with self.assertRaises(Refused):
+                check()
+            plan, proof = self.recovery_evidence(state)
+            check()
+            for field, value in (("source_server_id", self.NEW), ("target_server_id", self.OLD),
+                                 ("expires", 0), ("account_id", "other"), ("source", "f" * 40)):
+                with self.subTest(field=field), self.assertRaises(Refused):
+                    bad = {**plan, field: value}
+                    r.archive_write_json(os.path.join(state, f"archive-{ORDER_B}-target.json"), bad)
+                    r.archive_write_json(os.path.join(state, f"archive-{ORDER_B}-restored.json"),
+                                         dict(proof, plan=bad, observed_server_id=bad["target_server_id"]))
+                    check()
+            self.recovery_evidence(state)
+            path = os.path.join(state, f"archive-{ORDER_B}-restored.json")
+            for field, value in (("plan", dict(plan, job=ORDER_B)), ("point", "other"), ("sha256", "b" * 64),
+                                 ("inspection", "storage"), ("observed_server_id", self.OLD),
+                                 ("files_verified", 1), ("worktrees_restored", False),
+                                 ("isolated", False), ("private_reply", False)):
+                with self.subTest(field=field), self.assertRaises(Refused):
+                    r.archive_write_json(path, {**proof, field: value})
+                    check()
+            self.recovery_evidence(state)
+            os.chmod(path, 0o644)
+            with self.assertRaises(Refused):
+                check()
+
     def test_only_the_runners_saved_plan_can_be_approved(self):
         plan = {"resource_changes": [self.host_change("delete")], "planned_values": {
             "outputs": {"gateways": {"value": {self.BOX: {"server_id": None}}}}}}
@@ -3428,9 +3575,15 @@ class ArchiveLifecycle(unittest.TestCase):
                     with self.assertRaisesRegex(Refused, "approval window ended"):
                         r.archive_plan_offered(saved, INSTALLED_SHA, reviewing=True)
                 r.sys.stdin.seek(0)
+                for action in ("preview", "approve", "check"):
+                    with self.assertRaisesRegex(Refused, "independent"):
+                        r.archive_plan_gate([action, stack, saved, INSTALLED_SHA, first["nonce"]])
+                    r.sys.stdin.seek(0)
+                self.recovery_evidence(state, "a" * 40)
                 with self.assertRaisesRegex(Refused, "installed source differ"):
                     r.archive_plan_gate(["approve", stack, saved, "a" * 40, first["nonce"]])
                 r.sys.stdin.seek(0)
+                self.recovery_evidence(state)
                 with self.assertRaisesRegex(Refused, "changed after the operator reviewed"):
                     r.archive_plan_gate(["approve", stack, saved, INSTALLED_SHA, "b" * 32])
                 r.sys.stdin.seek(0)
@@ -3538,6 +3691,1049 @@ class RemovalAPI(FakeAPI):
         self.removal_reports.append((state, stage))
 
 
+class SandboxWallet(unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.clock = mock.patch.object(time, "time", return_value=1100)
+        self.now = self.clock.start()
+        self.addCleanup(self.clock.stop)
+        self.auth = a = mock.Mock()
+        a.pin = dict(account_id="cmanat", order_id=ORDER_A, buyer_uid=BUYER, sku="personal", candidate=LATER_CUT,
+                     price="price_20", stripe_account="acct_test", start=1000, expires=1200,
+                     hold=ORDER_B, hold_e8=90000000, metric=REMOVAL, usage_product=BUYER)
+        def restart():
+            a.db = sqlite3.connect(Path(self.dir.name, "trial.db"))
+            self.addCleanup(a.db.close)
+            return r.TrialWallet(a, lambda: self.dir.name, readers=a)
+        self.restart = restart
+        self.w = restart()
+        self.ask = row(account_id="cmanat", funding="prepaid", sandbox=True)
+        del self.ask["subscription_id"]
+        self.box = "b4x9tz"
+        metadata = dict(topup_id=ORDER_A, account_id="cmanat")
+        money = dict(currency="aud", livemode=False)
+        self.charge = dict(**money, id="ch_test", payment_intent="pi_test", paid=True, captured=True,
+                           refunded=False, disputed=False, amount_refunded=0, amount_captured=2000)
+        pi = dict(**money, metadata=metadata, id="pi_test", status="succeeded", latest_charge=self.charge,
+                  amount_received=2000)
+        item = dict(quantity=1, amount_total=2000, amount_tax=182, price=dict(id="price_20", tax_behavior="inclusive"))
+        self.session = dict(**money, metadata=metadata, client_reference_id=ORDER_A,
+                            mode="payment", payment_status="paid", status="complete", payment_intent=pi,
+                            id="cs_test_trial", amount_total=2000, line_items=dict(has_more=False, data=[item]),
+                            total_details=dict(amount_tax=182), automatic_tax=dict(status="complete"))
+        a.stripe.side_effect = lambda path: {"id": "acct_test"} if path == "/v1/account" else self.session
+        a.topup.return_value = dict(id=ORDER_A, account_id="cmanat", created_by=BUYER, price_id="price_20", paid_at=1050000,
+                                   failed_at=None, session_id="cs_test_trial", customer_id=ORDER_B, contract_id=BUYER,
+                                   commit_id=ORDER_A)
+        a.topup.return_value["commit_cents"] = 1818
+        self.commit = dict(id=ORDER_A, name="Top-up " + ORDER_A, type="PREPAID", balance="18.18",
+                           product=dict(id="b846d824-874b-4071-93c5-d276fc168314"),
+                           access_schedule=dict(credit_type_id="876f700e-bb2a-48d4-85e6-aa30f23fa150",
+                                                schedule_items=[dict(amount=18.18)]))
+        a.metronome.return_value = dict(data=dict(customer_id=ORDER_B, id=BUYER, commits=[self.commit],
+            rate_card_id="cdf72c4a-ffd1-436c-8450-280717703301", has_more=dict(commits=False, credits=False), credits=[]))
+        a.cleanup_ready.return_value = a.exclusive.return_value = True
+        self.w.arm()
+        self.assertRaises(Refused, self.admit, self.w)
+        with self.assertRaises(InterruptedError):
+            r.watch_prepaid_trial(self.restart(), {}, sleep=mock.Mock(side_effect=InterruptedError))
+
+    def usage(self):
+        self.admit(self.w, self.box)
+        self.w.verify_stop(self.w.binding, ORDER_B, self.box, REMOVAL)
+        self.auth._key.side_effect = lambda slot: slot
+        self.events = {}
+        self.attempts = []
+        self.lost = False
+        def post(method, url, headers, payload):
+            if url.endswith("/search"):
+                self.assertEqual(headers["Authorization"], "Bearer meter")
+                return self.events.get(payload["transactionIds"][0], [])
+            self.assertEqual(url, "https://api.metronome.com/v1/ingest")
+            self.assertEqual(headers["Authorization"], "Bearer ingest")
+            event, = payload
+            tx = event["transaction_id"]
+            self.attempts.append(tx)
+            self.events[tx] = [dict(event, is_duplicate=False, id=tx, matched_customer={"id": ORDER_B},
+                                    processed_at=event["timestamp"], matched_billable_metrics=[{"id": REMOVAL}])]
+            if self.lost:
+                self.lost = False
+                raise TimeoutError
+            return {}
+        self.auth.call.side_effect = post
+        self.evidence = mock.Mock()
+        self.evidence.final.side_effect = lambda p, box, rid, service: dict(
+            amount_e8=1000000, at=1080, source=("a" if service == "ai" else "b") * 64)
+        self.evidence.authorized.return_value = self.evidence.reflected.return_value = True
+        r.TrialUsage.prepare(self.w.db)
+        return r.TrialUsage(self.w, self.evidence)
+
+    def test_lost_ingest_verified_without_reissue_and_debit_must_match(self):
+        meter = self.usage()
+        self.lost = True
+        self.assertRaises(TimeoutError, meter.settle, self.box, REMOVAL)
+        self.assertEqual(len(self.attempts), 1)
+        meter = r.TrialUsage(self.restart(), self.evidence)
+        self.assertRaises(r.Wait, meter.settle, self.box, REMOVAL)
+        self.assertEqual(len(self.attempts), 2)
+        self.commit["balance"] = "18.16"
+        self.assertTrue(meter.settle(self.box, REMOVAL))
+        self.evidence.reflected.return_value = False
+        self.assertFalse(meter.settle(self.box, REMOVAL))
+        self.assertEqual(len(self.attempts), 2)
+
+    def test_no_send_without_final_evidence_or_when_sender_reuses_reader(self):
+        meter = self.usage()
+        self.evidence.authorized.return_value = False
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        self.evidence.authorized.return_value = True
+        self.auth._key.side_effect = lambda slot: "meter"
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        self.assertFalse(self.attempts)
+
+    def test_attested_zero_has_no_ingestion_and_cannot_be_changed(self):
+        meter = self.usage()
+        before = self.evidence.final.side_effect
+        self.evidence.final.side_effect = lambda *args: dict(before(*args), amount_e8=0)
+        self.assertTrue(meter.settle(self.box, REMOVAL))
+        self.assertEqual(self.evidence.reflected.call_args.args[-2:], ([], 0))
+        self.assertFalse(self.attempts)
+        self.evidence.final.side_effect = before
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        self.assertFalse(self.attempts)
+
+    def test_unverified_metric_and_sender_fail_before_ingest(self):
+        meter = self.usage()
+        self.evidence.authorized.side_effect = lambda *args: args[-1] == ("other", "workspace")
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        meter.pin["metric"] = "invalid"
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        self.auth.call.assert_not_called()
+
+    def test_missing_or_foreign_receipt_never_reposts(self):
+        meter = self.usage()
+        self.lost = True
+        self.assertRaises(TimeoutError, meter.settle, self.box, REMOVAL)
+        tx, = self.attempts
+        receipt = self.events.pop(tx)
+        self.assertRaises(r.Wait, meter.settle, self.box, REMOVAL)
+        receipt[0]["matched_customer"]["id"] = BUYER
+        self.events[tx] = receipt
+        self.assertRaises(Refused, meter.settle, self.box, REMOVAL)
+        self.assertEqual(self.attempts, [tx])
+
+    def test_dead_watcher_blocks_before_provider_and_after_slow_read(self):
+        self.now.return_value = 1130
+        self.assertRaises(Refused, self.admit, self.w)
+        self.auth.stripe.assert_not_called()
+        self.now.return_value = 1101
+        def slow(*args):
+            self.now.return_value = 1131
+            return True
+        self.auth.exclusive.side_effect = slow
+        self.assertRaises(Refused, self.admit, self.w)
+        self.assertEqual(self.w._row(), (None, None, None, None))
+
+    def test_lost_completion_ack_does_not_accelerate_expiry(self):
+        self.partial()
+        self.now.return_value = 1101
+        for completed in (dict(stage=9), dict(done=[4, 5, 6, 7, 8, 9])):
+            r.halt_order(dict(api=FakeAPI(), prepaid_trial=self.w), ORDER_A,
+                         {**self.progress.load.return_value, **completed})
+            self.w.expire()
+            self.assertFalse(self.w.due())
+            self.auth.ensure_removal.assert_not_called()
+
+    def test_watch_detects_terminal_failure_on_another_connection(self):
+        self.partial()
+        self.now.return_value = 1101
+        def step(seconds):
+            self.assertEqual(seconds, 10)
+            self.now.return_value += seconds
+            self.assertLess(self.now.return_value, 1120)
+            r.halt_order(dict(api=FakeAPI(), prepaid_trial=self.w), ORDER_A, self.progress.load.return_value)
+        r.watch_prepaid_trial(self.restart(), self.deps, sleep=step)
+        self.assertEqual(self.tofu.calls.count((self.stack, "apply")), 1)
+        self.assertEqual(self.w._row()[3], 1)
+
+    def admit(self, wallet, box=None):
+        deps = dict(owner=lambda account, uid: True, candidate=lambda row: LATER_CUT, prepaid_trial=wallet)
+        return r.prepaid_order(self.ask, deps, CATALOGUE, {"cmanat"}, box=box)
+
+    def test_deadline_service_uses_only_stopped_buyer_and_original_removal(self):
+        self.admit(self.w, self.box)
+        row = dict(order_id=ORDER_A, account_id="cmanat", box_id=self.box, removal_id=ORDER_B,
+                   requested_by="target2-expiry", requested_at=1200000)
+        api = mock.Mock(base="https://platform.example")
+        api.call.return_value = {"state": "recorded"}
+        self.assertRaises(Refused, r.RunnerAPI.trial_expiry, api, self.auth.pin, self.box, ORDER_B)
+        self.now.return_value = 1200
+        self.assertRaises(Refused, self.w.expiry_owner, row)
+        self.auth.ensure_removal.return_value = True
+        self.w.expire()
+        self.assertEqual(self.restart().expiry_owner(row), BUYER)
+        for change in (dict(box_id="b11111"), dict(removal_id=REMOVAL), dict(requested_at=1199999),
+                       dict(order_id=ORDER_B), dict(account_id="c235hc")):
+            self.assertRaises(Refused, self.w.expiry_owner, {**row, **change})
+        self.assertEqual(r.RunnerAPI.trial_expiry(api, self.auth.pin, self.box, ORDER_B), "recorded")
+        api.call.assert_called_once_with("POST", api.base + "/api/runner/orders/" + ORDER_A + "/trial-expiry",
+                                         api.headers, dict(box=self.box, removal=ORDER_B, candidate=LATER_CUT, expires=1200000))
+
+    def test_claim_clock_stops_before_network_and_keeps_existing_owner(self):
+        self.admit(self.w, self.box)
+        self.assertEqual(r.trial_clock_tick(self.w.db, self.w.pin), ("watch", None))
+        self.now.return_value = 1200
+        self.assertEqual(r.trial_clock_tick(self.restart().db, self.w.pin), ("due", self.box))
+        self.assertEqual(self.restart()._row()[2], ORDER_B)
+        self.assertRaises(Refused, self.w.check_active, ORDER_B, self.box)
+        self.auth.api.assert_not_called()
+        self.auth.ensure_removal.assert_not_called()
+
+    def test_clock_service_commits_before_locks_and_dispatches_same_hold(self):
+        self.admit(self.w, self.box)
+        self.now.return_value = 1200
+        rs, api = mock.Mock(), mock.Mock()
+        held = []
+        def lock(name, **kwargs):
+            self.assertEqual(self.restart()._row()[2], ORDER_B)
+            fd = os.open(os.devnull, os.O_RDONLY)
+            held.append(fd)
+            return fd
+        rs.host_lock.side_effect = lock
+        rs.ROLE_LOCK = "role"
+        def finish(seconds):
+            for fd in held:
+                self.assertRaises(OSError, os.fstat, fd)
+            with self.w.db:
+                self.w.db.execute("UPDATE trial SET settled=1")
+        token = Path(self.dir.name, "auth.json")
+        token.write_text("{}")
+        with (mock.patch.object(r, "trial_database", return_value=(self.restart().db, self.w.pin)),
+              mock.patch.object(r, "load_module", return_value=rs),
+              mock.patch.object(r, "tools_moved", return_value=False),
+              mock.patch.object(r, "RUNNER_API_TOKEN", str(token)),
+              mock.patch.object(r, "RunnerAPI", return_value=api),
+              mock.patch.object(r, "InstalledTrial") as runtime,
+              mock.patch.object(time, "sleep", side_effect=finish)):
+            self.assertEqual(r.run_trial_clock(), 0)
+        self.assertEqual([call.args[0] for call in rs.host_lock.call_args_list],
+                         ["role", "order-" + ORDER_A, "order-account-cmanat"])
+        runtime.return_value.approved.assert_called_once_with()
+        api.trial_expiry.assert_called_once_with(self.w.pin, self.box, ORDER_B)
+
+    def test_clock_early_failure_only_dispatches_the_private_order_after_fence(self):
+        self.admit(self.w, self.box)
+        self.w.failed_build(ORDER_A, ORDER_B, self.box)
+        def run(*, sweep_order):
+            self.assertEqual(sweep_order, ORDER_A)
+            self.assertEqual(self.restart()._row()[2], ORDER_B)
+            with self.w.db:
+                self.w.db.execute("UPDATE trial SET settled=1")
+        with (mock.patch.object(r, "trial_database", return_value=(self.restart().db, self.w.pin)),
+              mock.patch.object(r, "run_once", side_effect=run) as dispatch,
+              mock.patch.object(r, "RunnerAPI") as api, mock.patch.object(time, "sleep")):
+            self.assertEqual(r.run_trial_clock(), 0)
+        dispatch.assert_called_once_with(sweep_order=ORDER_A)
+        api.assert_not_called()
+
+    def test_clock_failed_build_and_idle_deadline(self):
+        self.admit(self.w, self.box)
+        self.w.failed_build(ORDER_A, ORDER_B, self.box)
+        self.assertEqual(r.trial_clock_tick(self.restart().db, self.w.pin), ("due", self.box))
+        self.assertEqual(self.w._row()[2], ORDER_B)
+
+    def test_clock_owner_wins(self):
+        self.admit(self.w, self.box)
+        self.w.verify_stop(self.w.binding, ORDER_B, self.box, REMOVAL)
+        self.now.return_value = 1200
+        self.assertEqual(r.trial_clock_tick(self.restart().db, self.w.pin), ("owner", self.box))
+        self.assertEqual(self.restart()._row()[2], REMOVAL)
+
+    def test_clock_closes_unused_slot(self):
+        self.now.return_value = 1200
+        self.assertEqual(r.trial_clock_tick(self.restart().db, self.w.pin), ("done", None))
+        self.now.return_value = 1100
+        self.assertRaises(Refused, self.admit, self.restart(), self.box)
+
+    def runtime(self):
+        import sqlite3
+        work = Path(self.dir.name)
+        db = sqlite3.connect(work / "private.sqlite")
+        self.addCleanup(db.close)
+        import hashlib
+        pin = dict(self.w.pin, approval_source=MAIN, ai_project="proj_1b1wJsNyXWbtiw1oTSPvnDE8", ai_key_id="key_fixture", hourly_e8=3600000,
+                   usage_product="eb4743f0-04e1-4d47-ad7b-97faa1aa9281", metric="78f6a7d5-1f23-4650-a768-9d2ed8c506e4")
+        deps = dict(api=mock.Mock(), halt=str(work / "halt"))
+        auth = r.InstalledTrial(deps, lambda: self.dir.name, db, pin)
+        auth.prepare(db)
+
+        digest = hashlib.sha256(" ".join([ORDER_A, BUYER, ORDER_B, auth.digest]).encode()).hexdigest()
+        who = dict(operation="payg-trial-cleanup", journal="payg-trial-cleanup-814", target="prod-forge-gateway",
+                   source=MAIN, job="fixture", staff_subject="staff", proof_sha256="a"*64)
+        self.entries = [dict(who, event="start", command="payg-trial-cleanup " + MAIN + " " + digest),
+                        dict(who, event="end", result="done", exit=0)]
+        who.update(operation="payg-trial-owner", journal="payg-trial-owner-814", job="owner", key_expiry=1900000000)
+        digest = hashlib.sha256(" ".join([ORDER_A, BUYER, ORDER_B, auth.digest, "1900000000"]).encode()).hexdigest()
+        self.owner = [dict(who, event="start", command="payg-trial-owner " + MAIN + " " + digest),
+                      dict(who, event="end", result="done", exit=0)]
+        patch = mock.patch.object(r, "trial_cleanup_entries", side_effect=lambda *args: self.owner if args else self.entries)
+        patch.start()
+        self.addCleanup(patch.stop)
+        observations = {}
+        deps["trial_observer"] = lambda kind, pin: observations[kind]
+        def observe(kind, values, **options):
+            record = dict(kind=kind, scope=auth.digest, issued=1000, until=1300, data=values)
+            record.update(options)
+            observations[kind] = record
+        self.observe = observe
+        self.ready = dict(box="cmanat", until=1200, partial_authorized=True, expiry_enabled=True, exclusive_grant=True,
+                          exclusive_sender=True, isolated_sandbox=True, receipts_enabled=True)
+        observe("ready", self.ready)
+        auth.wallet.arm()
+        return auth
+
+    def test_owner_requires_own_completed_receipt(self):
+        auth = self.runtime()
+        self.assertEqual(auth.owner_eligibility(), 1900000000)
+        failed = [dict(self.owner[0], job="prior"), dict(self.owner[1], job="prior", result="evidence-unconfirmed", exit=1)]
+        passed = self.owner
+        newer = "f"*40
+        self.owner = [dict(passed[0], source=newer, command=passed[0]["command"].replace(MAIN, newer)),
+                      dict(passed[1], source=newer)]
+        self.assertEqual(auth.owner_eligibility(), 1900000000)
+        self.owner = failed + passed
+        self.assertEqual(auth.owner_eligibility(), 1900000000)
+        self.owner = passed
+        for entries in (self.entries, self.owner[:1], failed, passed + passed,
+                        [dict(failed[0], command="wrong"), failed[1]] + passed, [dict(row, key_expiry=1900000001) for row in self.owner],
+                        [self.owner[0], dict(self.owner[1], job="different")]):
+            self.owner = entries
+            self.assertRaises(Refused, auth.owner_eligibility)
+
+    def test_installed_reader_is_lazy_bound_and_requires_separate_proofs(self):
+        a = self.runtime()
+        with contextlib.ExitStack() as stack, mock.patch.object(r, "trial_database", return_value=(a.db, a.pin)) as load:
+            self.assertRaises(Refused, r.installed_trial, stack, a.deps, None, ORDER_B)
+            wallet = r.installed_trial(stack, a.deps, lambda: self.dir.name, ORDER_A)
+            self.assertEqual(wallet.key, a.wallet.key)
+            self.assertTrue(wallet.auth.cleanup_ready(a.pin))
+            self.assertRaises(Refused, r.installed_trial, stack, a.deps, None, ORDER_B)
+            self.assertEqual(load.call_count, 2)
+            end = self.entries.pop()
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.entries.append(dict(end, job="different"))
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.entries[-1] = end
+            command = self.entries[0]["command"]
+            self.entries[0]["command"] = command + "other"
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.entries[0]["command"] = command
+            with mock.patch.dict(a.deps, trial_observer=None):
+                self.assertRaises(r.Wait, a.cleanup_ready, a.pin)
+            self.observe("ready", self.ready, until=1000)
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.observe("ready", self.ready, scope="foreign")
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.observe("ready", self.ready, until=1100)
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.observe("ready", dict(self.ready, exclusive_sender=False))
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+
+    def test_two_registered_jobs_choose_only_the_bound_build(self):
+        jobs = {name: mock.Mock(source=name,sha=LATER_CUT) for name in ("catalogue","build")}
+        self.assertIs(r.trial_checkout(jobs,"build",LATER_CUT), jobs["build"])
+        self.assertRaises(Refused,r.trial_checkout,jobs,None,LATER_CUT)
+        self.assertRaises(Refused,r.trial_checkout,jobs,"build","b"*40)
+        jobs["build"].source = "catalogue"
+        self.assertRaises(Refused,r.trial_checkout,jobs,"build",LATER_CUT)
+
+    def test_delivery_rechecks_scope_and_never_copies_wallet_or_model_identity(self):
+        a = self.runtime()
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',watched=1100,grant_key=?", (json.dumps([BUYER]),))
+        token = dict(order=ORDER_A, candidate=LATER_CUT, hold=ORDER_B,
+                     client_id="fixture-client.access", client_secret="x"*48)
+        def issue(digest=a.digest, **overrides):
+            import sqlite3
+            with mock.patch.object(r, "trial_database", side_effect=lambda:
+                    (sqlite3.connect(Path(self.dir.name)/"private.sqlite"), a.pin)):
+                return r.trial_box_lease(digest, LATER_CUT, lambda: dict(token, **overrides))
+        first = issue()
+        self.assertEqual(first,issue())
+        self.assertNotEqual(first["bearer"],token["client_secret"])
+        self.assertNotIn(a.pin["ai_key_id"], json.dumps(first))
+        self.assertNotIn(BUYER, json.dumps(first))
+        for change in (dict(order=ORDER_B), dict(hold=ORDER_A), dict(candidate="b"*40),
+                       dict(digest="f"*64), dict(client_secret="short"), dict(extra=True)):
+            self.assertRaises(Refused, issue, **change)
+        self.entries.pop()
+        self.assertRaises(Refused, issue)
+
+    def test_client_modules_are_fixed_from_the_same_private_shelf(self):
+        import sys
+        import shutil
+        import types
+        dest=Path(self.dir.name)/"libexec/platform-runner"
+        dest.mkdir(parents=True)
+        for suffix, name in (("fx", "daily_fx"),("pair", "target2_pair"),("day", "target2_day")):
+            path=dest/("platform-target2-"+suffix)
+            shutil.copyfile(FILES.parents[3]/"scripts/billing"/(name+".py"),path)
+            path.chmod(0o600)
+        real=Path.lstat
+        def owner(path):
+            info = real(path)
+            return types.SimpleNamespace(st_uid=0,st_nlink=info.st_nlink,st_mode=info.st_mode)
+        with mock.patch.object(r,"TOOLS",self.dir.name), mock.patch.object(Path,"lstat",owner):
+            pair, day = r.trial_client()
+            self.assertEqual(pair.MODEL,day.MODEL)
+            self.assertNotIn("target2_pair",sys.modules)
+            self.assertNotIn("supplier_reader",sys.modules)
+            path.chmod(0o644)
+            self.assertRaises(Refused,r.trial_client)
+
+    def test_exchange_requires_the_signed_completed_order_and_live_owner(self):
+        a = self.runtime()
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',watched=1100,grant_key=?", (json.dumps([BUYER]),))
+        self.observe("installed", dict(account="cmanat", box="cmanat", grant=BUYER, order=ORDER_A, hold=ORDER_B,
+                     project=a.pin["ai_project"], key_id=a.pin["ai_key_id"], candidate=LATER_CUT,
+                     expires=1200, fallback=False, shared=False, responses_only=True, usage_recording=True,
+                     runtime_verified=True, credential_on_box=False, stop=None))
+        a.api.latch = None
+        a.deps.update(progress=mock.Mock(key=KEY), candidate=lambda order:LATER_CUT, owner=lambda *args:True)
+        record = dict(order=dict(a.wallet.binding,livemode=False), trial_hold=ORDER_B, box="cmanat",
+                      stage=9,done=list(range(1,10)),build=r.STANDARD,cut=LATER_CUT,
+                      test_candidate=LATER_CUT,gateway_sha=LATER_CUT)
+        row = dict(order_id=ORDER_A,runner=dict(state="built",stage=9,box_id="cmanat"),
+                   progress=r.seal(KEY,ORDER_A,record))
+        a.api.order.return_value = row
+        r.exchange_ready(a)
+        for change in (dict(trial_hold=BUYER),dict(gateway_sha="b"*40),dict(box="c0test"),dict(stage=8)):
+            with mock.patch.dict(row,progress=r.seal(KEY,ORDER_A,dict(record,**change))):
+                self.assertRaises(Refused,r.exchange_ready,a)
+        with mock.patch.dict(row,progress=r.seal(b"z"*32,ORDER_A,record)):
+            self.assertRaises(Refused,r.exchange_ready,a)
+        with mock.patch.dict(a.deps,owner=lambda *args:False):
+            self.assertRaises(Refused,r.exchange_ready,a)
+        with mock.patch.dict(row["runner"],stage=8):
+            self.assertRaises(Refused,r.exchange_ready,a)
+        a.api.latch = "manual"
+        self.assertRaises(Refused,r.exchange_ready,a)
+
+    def test_no_exchange_without_explicit_watch_or_after_dispatch(self):
+        rs = mock.Mock()
+        with mock.patch.object(r,"TRIAL_ARM",self.dir.name+"/absent"):
+            r.trial_exchange({},None,rs)
+        rs.host_lock.assert_not_called()
+        a = self.runtime()
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',watched=1100,grant_key=?", (json.dumps([BUYER]),))
+            a.db.execute("CREATE TABLE target2_call(slot INTEGER PRIMARY KEY)")
+            a.db.execute("INSERT INTO target2_call VALUES(1)")
+        rs.host_lock.return_value=os.open(os.devnull,os.O_RDONLY)
+        with mock.patch.object(r,"TRIAL_ARM",self.dir.name), mock.patch.object(r,"trial_client") as client, \
+                mock.patch.object(r,"trial_database",return_value=(a.db,a.pin)):
+            r.trial_exchange(a.deps,{},rs)
+            rs.host_lock.assert_called_once_with("target2-exchange",wait=0)
+            client.assert_not_called()
+            a.api.order.assert_not_called()
+
+    def test_closed_day_still_needs_its_receipt_and_exact_grant_and_dispatch(self):
+        import hashlib
+        a = self.runtime()
+        del a.deps["trial_observer"]
+        self.now.return_value = 86401
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',stop=?,grant_key=?", (ORDER_B,json.dumps([BUYER])))
+            a.db.execute("CREATE TABLE target2_day(slot,scope,source,evidence,nanos,amount_e8)")
+            a.db.execute("INSERT INTO target2_day VALUES(1,?,?,?,?,?)", (a.digest,"a"*64,"b"*64,10000,1500))
+            a.db.execute("""CREATE TABLE target2_call(slot,scope,grant_id,request_id,reservation,allocated_e8,
+                       submitted,project,key_id,model,provider_request,generation,input_tokens,output_tokens,cached)""")
+            a.db.execute("INSERT INTO target2_call VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (a.digest,BUYER,ORDER_A,REMOVAL,10000,1100,a.pin["ai_project"],a.pin["ai_key_id"],
+                          "gpt-6-luna","req","resp",38,12,4))
+        placements = {s:[2,i,4] for i,s in enumerate(("stripe","meter","ingest","inference"))}
+        for row in self.owner:
+            row["placements"] = placements
+        suffix = hashlib.sha256(" ".join([ORDER_A,BUYER,ORDER_B,a.digest]).encode()).hexdigest()
+        who = dict(operation="payg-trial-day",journal="payg-trial-day-814",target="prod-forge-gateway",
+                   source=MAIN,job="day",staff_subject="staff",proof_sha256="a"*64)
+        day = [dict(who,event="start",command=f"payg-trial-day {MAIN} {suffix}")]
+        def read(kind="cleanup"):
+            return {"owner":self.owner,"cleanup":self.entries,"day":day}[kind]
+        with mock.patch.object(r,"trial_cleanup_entries",side_effect=read), mock.patch.object(
+                r,"target2_placements",side_effect=lambda slots:{s:placements[s] for s in slots}):
+            self.assertRaises(r.Wait,a.verified_day)
+            day.append(dict(who,event="end",result="done",exit=0,day_sha256=a.matched_day()[0]))
+            self.assertEqual(a.final(a.pin,"cmanat",ORDER_B,"ai"),dict(at=1100,amount_e8=1500,source="a"*64))
+            self.assertRaises(r.Wait,a.final,a.pin,"cmanat",ORDER_B,"compute")
+            for sql in ("UPDATE target2_day SET amount_e8=1501","UPDATE target2_call SET provider_request='other'",
+                        "UPDATE trial SET stop=?", "UPDATE target2_call SET key_id='other'"):
+                a.db.execute(sql, (REMOVAL,) if "?" in sql else ())
+                self.assertRaises(Refused,a.verified_day)
+                a.db.rollback()
+
+    def test_real_route_requires_owner_placements_and_sealed_restore_then_drains(self):
+        a = self.runtime()
+        del a.deps["trial_observer"]
+        a.deps.update(progress=mock.Mock(key=KEY), lease=mock.Mock(return_value=None), release=mock.Mock())
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',watched=1100,grant_key=?", (json.dumps([BUYER]),))
+            a.db.execute("CREATE TABLE target2_call(slot, request_id, provider_request)")
+            a.db.execute("CREATE TABLE target2_day(slot, source)")
+        record = dict(order=dict(a.wallet.binding,livemode=False), trial_hold=ORDER_B, box="cmanat",
+                      stage=8,done=list(range(1,9)),build=r.STANDARD,cut=LATER_CUT,
+                      test_candidate=LATER_CUT,gateway_sha=LATER_CUT)
+        for row in self.owner:
+            row["placements"] = {s: [2,i,4] for i,s in enumerate(("stripe","ingest","meter","inference"))}
+        def route(phase):
+            a.wallet.private_route(ORDER_B, "cmanat", phase)
+        with mock.patch.object(r, "target2_placements", return_value=self.owner[-1]["placements"]) as slots:
+            route("prepared")
+            a.api.order.return_value = dict(progress=r.seal(KEY,ORDER_A,record))
+            route("installed")
+            for change in (dict(done=list(range(1,8))), dict(gateway_sha="b"*40), dict(trial_hold=BUYER)):
+                a.api.order.return_value = dict(progress=r.seal(KEY,ORDER_A,dict(record,**change)))
+                self.assertRaises(Refused,route,"installed")
+            slots.return_value = {"inference":[2,3,5]}
+            self.assertRaises(Refused,route,"prepared")
+        with a.db:
+            a.db.execute("UPDATE trial SET stop=?", (ORDER_B,))
+        self.assertRaises(r.Wait,route,"retired")
+        a.deps["lease"].return_value = 17
+        route("retired")
+        a.deps["lease"].assert_called_with("target2-exchange")
+        a.deps["release"].assert_called_once_with(17)
+        self.assertRaises(Refused,route,"installed")
+
+    def test_route_binds_project_key_wallet_and_installed_runtime(self):
+        a = self.runtime()
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',watched=1100,grant_key=?", (json.dumps([BUYER]),))
+        data = dict(account="cmanat", box="cmanat", grant=BUYER, order=ORDER_A, hold=ORDER_B,
+                    project=a.pin["ai_project"], key_id=a.pin["ai_key_id"], candidate=LATER_CUT,
+                    expires=1200, fallback=False, shared=False, responses_only=True, usage_recording=True,
+                    runtime_verified=True, credential_on_box=False, stop=None)
+        args = (ORDER_B, "cmanat", "installed")
+        self.observe("installed", data)
+        a.wallet.private_route(*args)
+        for change in (dict(grant=ORDER_B), dict(key_id="key_other"), dict(project="proj_other"),
+                       dict(runtime_verified=False), dict(credential_on_box=True), dict(fallback=True),
+                       dict(shared=True), dict(responses_only=False), dict(usage_recording=False)):
+            self.observe("installed", {**data, **change})
+            self.assertRaises(Refused, a.wallet.private_route, *args)
+        with a.db:
+            a.db.execute("UPDATE trial SET stop=?", (REMOVAL,))
+        self.observe("retired", dict(data, stop=REMOVAL, dispatch_disabled=True, drained=True))
+        a.wallet.private_route(ORDER_B, "cmanat", "retired")
+        self.assertRaises(Refused, a.wallet.private_route, *args)
+        with a.db:
+            a.db.execute("UPDATE trial SET settled=1")
+        with mock.patch.dict(a.deps, trial_observer=None):
+            a.wallet.private_route(ORDER_B, "cmanat", "retired")
+
+    def test_expiry_refuses_lost_staff_receipt_after_local_stop(self):
+        a = self.runtime()
+        self.now.return_value = 1200
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',stop=?,grant_key=?", (ORDER_B, json.dumps([ORDER_A])))
+        row = dict(order_id=ORDER_A, account_id="cmanat", box_id="cmanat", removal_id=ORDER_B,
+                   requested_by="target2-expiry", requested_at=1200000)
+        self.assertEqual(a.wallet.expiry_owner(row), BUYER)
+        self.entries.pop()
+        self.assertRaises(Refused, a.wallet.expiry_owner, row)
+        self.assertRaises(Refused, a.wallet.verify_stop, a.wallet.binding, ORDER_B, "cmanat", ORDER_B)
+        self.assertEqual(a.wallet._row()[2], ORDER_B)
+
+    def test_installed_partial_uses_signed_failed_order_and_one_reviewed_retirement(self):
+        a = self.runtime()
+        del a.deps["trial_observer"]
+        oid, box, hold = ORDER_A, "cmanat", ORDER_B
+        ask = dict(order_id=oid,account=box,box=box,build=r.STANDARD,removal_id=hold)
+        body = r.emit(box,{box:dict(agent_name="Test",order=oid)})
+        retired, _ = r.render_removal(body,box,box,oid,hold)
+        state = dict(order=dict(a.wallet.binding,livemode=False),trial_hold=hold,box=box,
+                     stage=8,done=[4,5,6,7],build=r.STANDARD,cut=LATER_CUT,halted=True,
+                     test_candidate=LATER_CUT,gateway_sha=LATER_CUT,merge=MAIN,rendered=body)
+        row = dict(order_id=oid,runner=dict(box_id=box,state="halted",stage=8),progress=r.seal(KEY,oid,state))
+        a.api.order.return_value = row
+        a.api.latch = None
+        a.api.removals.return_value = []
+        held = []
+        a.deps.update(progress=mock.Mock(key=KEY),main=mock.Mock(return_value=MAIN),gh=mock.Mock(),
+                      lease=mock.Mock(return_value=42),
+                      removal_server=mock.Mock(return_value="123"),provider_witness=mock.Mock(return_value="seen"),
+                      checkout=mock.MagicMock(),gateway=mock.Mock(return_value=1))
+        with a.db:
+            a.db.execute("UPDATE trial SET grant_key=?,box=?,stop=?,failed=1",(json.dumps([BUYER]),box,hold))
+        def blob(gh,path,ref):
+            return (body if ref == MAIN else retired).encode()
+        with mock.patch.object(r,"blob_at",side_effect=blob), mock.patch.object(
+                r,"pull_request",side_effect=[r.Soon("ci"), MERGE]) as pr:
+            with mock.patch.dict(row["runner"],state="built"):
+                self.assertRaises(Refused,r.prepare_partial,a,ask,state,held)
+            with mock.patch.dict(row,progress=r.seal(b"x"*32,oid,state)):
+                self.assertRaises(Refused,r.prepare_partial,a,ask,state,held)
+            a.api.latch = "stop"
+            self.assertRaises(Refused,r.prepare_partial,a,ask,state,held)
+            a.api.latch = None
+            a.deps["gateway"].assert_not_called()
+            self.assertRaises(Refused,r.prepare_partial,a,ask,state,held)
+            pr.assert_not_called()
+            a.deps["gateway"].return_value = 0
+            a.deps["lease"].return_value = None
+            self.assertRaises(r.Wait,r.prepare_partial,a,ask,state,held)
+            a.deps["lease"].assert_called_with("customer-cmanat")
+            pr.assert_not_called()
+            a.deps["lease"].return_value = 42
+            self.assertRaises(r.Soon,r.prepare_partial,a,ask,state,held)
+            self.assertEqual(held,[42])
+            r.prepare_partial(a,ask,state,held)
+            a.deps["main"].return_value = MERGE
+            r.prepare_partial(a,ask,state,held)
+            self.assertEqual(pr.call_count,2)
+            self.assertEqual(a.deps["gateway"].call_count,2)
+            self.assertEqual(pr.call_args.args[4],retired)
+            self.assertEqual(a.partial(ask)["provider_id"],"123")
+            claim = dict(provider_id="123",removal_id=hold,retired_commit=MERGE)
+            row["progress"] = r.TRIAL_CLAIM_PREFIX + r.seal(KEY,oid,dict(state,trial_dispatch=claim))
+            self.assertEqual(a.partial(ask)["retired_commit"],MERGE)
+            r.record_partial_removal(a.wallet,json.dumps([BUYER]),box,hold,"123",MERGE)
+            self.assertEqual(r.trial_clock_tick(a.db,a.pin),("removed-pending-reconciliation",box))
+            self.assertIsNone(a.wallet._row()[3])
+            with a.db:
+                a.db.execute("UPDATE trial_retirement SET provider='124'")
+            self.assertRaises(Refused,r.trial_clock_tick,a.db,a.pin)
+            claim["provider_id"] = "124"
+            row["progress"] = r.TRIAL_CLAIM_PREFIX + r.seal(KEY,oid,dict(state,trial_dispatch=claim))
+            self.assertRaises(Refused,a.partial,ask)
+
+    def test_installed_admission_needs_private_placements_watcher_and_isolated_meter(self):
+        a = self.runtime()
+        del a.deps["trial_observer"]
+        a.api.latch = None
+        a.deps.update({k:mock.Mock() for k in ("lease","release","checkout","removal_server","provider_witness","tofu","gateway")})
+        a.deps.update(candidate=lambda row:LATER_CUT,owner=lambda *args:True)
+        slots = {s:[3,i,7] for i,s in enumerate(("stripe","meter","ingest","inference"))}
+        for entry in self.owner:
+            entry["placements"] = slots
+        with a.db:
+            a.db.execute("CREATE TABLE target2_day(slot)")
+            a.db.execute("CREATE TABLE target2_call(slot)")
+            a.db.execute("UPDATE trial SET watched=1100")
+        billing = mock.Mock()
+        billing.daily_fx.aud_e8.return_value = 10000
+        with mock.patch.object(r,"trial_client",return_value=(None,billing)), mock.patch.object(
+                r,"target2_placements",return_value=slots), mock.patch.object(a.wallet.readers,"_key",side_effect=lambda k:k) as key:
+            self.assertTrue(a.cleanup_ready(a.pin))
+            key.side_effect = lambda k:"same"
+            self.assertRaises(Refused,a.cleanup_ready,a.pin)
+            key.side_effect = lambda k:k
+            a.api.latch = "halt"
+            self.assertRaises(Refused,a.cleanup_ready,a.pin)
+            a.api.latch = None
+            self.now.return_value = 1131
+            self.assertRaises(Refused,a.cleanup_ready,a.pin)
+
+    def test_partial_requires_unchanged_retirement_and_fresh_halt_status(self):
+        a = self.runtime()
+        a.deps.update(main=lambda: MAIN, gh=mock.Mock(return_value=dict(status="ahead")), retire_router=mock.Mock())
+        a.api.latch = None
+        self.now.return_value = 1200
+        ask = dict(account="cmanat", box="cmanat", build=r.STANDARD, order_id=ORDER_A, removal_id=ORDER_B)
+        proof = dict(target=ask, retired_commit=MERGE)
+        self.observe("partial", proof)
+        tombstone = r.emit("cmanat", {}, removed={"cmanat": dict(order=ORDER_A, removal=ORDER_B)}).encode()
+        with mock.patch.object(r, "blob_at", return_value=tombstone) as read:
+            self.assertEqual(a.partial(ask), proof)
+            read.side_effect = [tombstone, b"changed"]
+            self.assertRaises(Refused, a.partial, ask)
+            read.side_effect = None
+            a.deps["gh"].return_value = dict(status="diverged")
+            self.assertRaises(Refused, a.partial, ask)
+            a.deps["gh"].return_value = dict(status="ahead")
+            a.api.latch = "manual"
+            self.assertRaises(Refused, a.partial, ask)
+            self.assertRaises(Refused, a.finish_partial, ask, "123", MERGE)
+            a.deps["retire_router"].assert_not_called()
+
+    def test_installed_compute_and_model_receipts_match_provider_assignment_and_stop(self):
+        a = self.runtime()
+        a.removed = "123"
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',stop=?,grant_key=?", (REMOVAL, json.dumps([ORDER_A])))
+        common = dict(box="cmanat", removal=REMOVAL, grant=ORDER_A, final=True, reconciled=True, at=1010,
+                      sender_reader=["sender", "reader"])
+        vm = dict(id=123, label="prod-gw-cmanat-01", created="1970-01-01T00:16:50")
+        get = mock.Mock(return_value=(200, vm))
+        reader = mock.Mock(return_value="fixture")
+        self.assertRaises(r.Wait, a.final, a.pin, "cmanat", REMOVAL, "compute")
+        self.assertRaises(Refused, a.capture_compute, "124", REMOVAL, get=get, reader=reader)
+        self.now.return_value = 1070
+        a.capture_compute("123", REMOVAL, get=get, reader=reader)
+        get.assert_called_with("api.linode.com", "/v4/linode/instances/123", "fixture")
+        self.now.return_value = 1100
+        a.capture_compute("123", REMOVAL, get=get, reader=reader)
+        a.removed = "456"
+        self.assertRaises(Refused, a.final, a.pin, "cmanat", REMOVAL, "compute")
+        a.removed = "123"
+        ai = dict(common, project=a.pin["ai_project"], key_id=a.pin["ai_key_id"], source="b"*64, policy="box_cmanat", drained=True, requests=1, currency="AUD",
+                  exclusive=True, final_aud_e8=300)
+        self.observe("ai", ai)
+        scope = (a.pin, "cmanat", REMOVAL)
+        self.assertEqual(a.final(*scope, "compute")["amount_e8"], 60000)
+        self.assertEqual(a.final(*scope, "ai")["amount_e8"], 300)
+        self.assertRaises(Refused, a.final, a.pin, "b12345", REMOVAL, "ai")
+        for kind, row in [("ai", dict(ai, project="proj_foreign")), ("ai", dict(ai, grant=ORDER_B)), ("ai", dict(ai, policy="box_b12345")),
+                          ("ai", dict(ai, requests=0)), ("ai", dict(ai, drained=False)),
+                          ("ai", dict(ai, currency="USD"))]:
+            self.observe(kind, row)
+            self.assertRaises(Refused, a.final, *scope, kind)
+        self.assertRaises(Refused, a.reflected, *scope, ORDER_A, ["vm", "ai"], 60300)
+        with a.db:
+            for service, tx, value in [("compute", "vm", "60000"), ("ai", "ai", "300")]:
+                body = json.dumps(dict(transaction_id=tx, properties=dict(service=service, amount_aud_1e8=value)))
+                a.db.execute("INSERT INTO trial_usage VALUES(?,?,?,?,?)", (service, tx, body, tx, tx))
+        self.assertTrue(a.reflected(*scope, ORDER_A, ["vm", "ai"], 60300))
+        self.assertRaises(Refused, a.reflected, *scope, ORDER_A, ["vm", "ai"], 60301)
+        self.assertRaises(Refused, a.reflected, *scope, ORDER_A, ["vm"], 60300)
+
+    def test_watch_matches_console_and_never_resets_a_started_trial(self):
+        import sqlite3
+        folder = Path(self.dir.name)
+        ledger = folder / "trial.sqlite"
+        candidate = folder / "candidate"
+        candidate.write_text(ORDER_A + " cmanat " + LATER_CUT + "\n")
+        candidate.chmod(0o600)
+        p = self.w.pin
+        offer = dict(account="cmanat", uid=BUYER, order=ORDER_A, candidate=LATER_CUT,
+                     start=1000000, expires=4600000, stripeAccount=p["stripe_account"], price=p["price"],
+                     usageProduct="eb4743f0-04e1-4d47-ad7b-97faa1aa9281", hourlyE8=3600000,
+                     holdE8=p["hold_e8"], database=REMOVAL)
+        config = dict(offer=offer, source=MAIN, hold=ORDER_B, key_id="key_fixture")
+        pin = r.trial_configuration(**config)
+        self.assertEqual((pin["start"], pin["expires"]), (1000, 4600))
+        import hashlib
+        import sys
+        result = subprocess.run([sys.executable, "-I", r.__file__, "target2-digest"],
+                                input=json.dumps(config), text=True, capture_output=True, check=True)
+        expected = hashlib.sha256(json.dumps(pin, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(result.stdout, expected + "\n")
+        for invalid in (dict(start=1000001), dict(expires=4601000), dict(extra=True)):
+            self.assertRaises(Refused, r.trial_configuration, **dict(config, offer={**offer, **invalid}))
+        def prepare(c=config):
+            return r.prepare_trial_watch(c, folder=folder, trusted_uid=os.getuid(), candidate=candidate)
+        with contextlib.closing(sqlite3.connect(ledger)) as db:
+            ledger.chmod(0o600)
+            db.execute("CREATE TABLE target2_store(slot,order_id,buyer,phase,store_id,orders_db)")
+            db.execute("INSERT INTO target2_store VALUES(1,?,?,?,?,?)", (ORDER_A, BUYER, "ready", REMOVAL, ORDER_A))
+            db.commit()
+            with mock.patch.object(r, "trial_cleanup_entries", return_value=[]):
+                self.assertRaises(Refused, prepare)
+                self.assertFalse((folder / "watch.json").exists())
+            with mock.patch.object(r.InstalledTrial, "approved"):
+                self.assertTrue(prepare())
+                db.execute("UPDATE trial SET watched=1100")
+                db.commit()
+                self.assertFalse(prepare())
+                self.assertRaises(Refused, prepare, dict(config, key_id="key_changed"))
+                self.assertEqual(db.execute("SELECT watched FROM trial").fetchone(), (1100,))
+                (folder / "watch.json").unlink()
+                self.assertRaises(Refused, prepare)
+
+    def test_clock_opens_exact_existing_private_store_only(self):
+        folder = Path(self.dir.name)
+        path = folder / "trial.sqlite"
+        pin = dict(self.w.pin, database=REMOVAL)
+        watch = folder / "watch.json"
+        text = json.dumps(pin, sort_keys=True, separators=(",", ":"))
+        watch.write_text(text)
+        watch.chmod(0o600)
+        self.assertRaises(FileNotFoundError, r.trial_database, folder, trusted_uid=os.getuid())
+        self.assertFalse(path.exists())
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            self.w.db.backup(db)
+            with db:
+                db.execute("CREATE TABLE target2_store(slot,order_id,buyer,phase,store_id)")
+                db.execute("INSERT INTO target2_store VALUES(1,?,?,'ready',?)", (ORDER_A, BUYER, REMOVAL))
+                db.execute("UPDATE trial SET pin=?", (text,))
+        path.chmod(0o600)
+        readonly, _ = r.trial_database(folder, trusted_uid=os.getuid(), readonly=True)
+        with contextlib.closing(readonly):
+            self.assertRaises(sqlite3.OperationalError, readonly.execute, "UPDATE trial SET watched=0")
+        db, opened = r.trial_database(folder, trusted_uid=os.getuid())
+        db.close()
+        self.assertEqual(opened, pin)
+        watch.write_text(json.dumps(dict(pin, hold=ORDER_A)))
+        self.assertRaises(Refused, r.trial_database, folder, trusted_uid=os.getuid())
+        watch.write_text(text)
+        path.chmod(0o644)
+        self.assertRaises(Refused, r.trial_database, folder, trusted_uid=os.getuid())
+        self.assertEqual(r.main(["runner", "target2-clock", "other"]), 2)
+
+    def test_independent_effective_contract_before_build(self):
+        product = "eb4743f0-04e1-4d47-ad7b-97faa1aa9281"
+        pin = dict(self.w.pin, usage_product=product, metric="78f6a7d5-1f23-4650-a768-9d2ed8c506e4")
+        call = mock.Mock()
+        reader = r.TrialReaders(self.auth.api, pin, call)
+        query = dict(customer_id=ORDER_B, contract_id=BUYER, include_balance=True)
+        data = self.auth.metronome.return_value["data"]
+        start = "1970-01-01T00:00:00Z"
+        data.update(starting_at=start, scheduled_charges=[], transitions=[], usage_filter=[],
+                    usage_statement_schedule=dict(frequency="MONTHLY", billing_anchor_date=start))
+        rate = dict(rate_type="FLAT", price=1,
+                    credit_type=dict(name="AUD", id="876f700e-bb2a-48d4-85e6-aa30f23fa150"))
+        active = dict(product_id=product, rate_card_id=reader.CARD, entitled=True, starting_at=start, list_rate=rate)
+        response = dict(data=[active])
+        def read():
+            call.side_effect = [dict(data=dict(id=reader.CARD)), dict(data=data), response]
+            with mock.patch.object(reader, "_key", return_value="synthetic"):
+                return reader.metronome("/v2/contracts/get", query)
+        self.assertEqual(read()["data"], data)
+        self.assertEqual(call.call_args.args[-1]["selectors"], [{"product_id": product}])
+        with mock.patch.dict(query, customer_id=BUYER), mock.patch.dict(data, customer_id=BUYER):
+            self.assertRaises(Refused, read)
+        for obj, change in [(data["usage_statement_schedule"], dict(frequency="Monthly")),
+                            (data["usage_statement_schedule"], dict(billing_anchor_date="2026-13-01T00:00:00Z")),
+                            (reader.pin, dict(metric=BUYER)), (data, dict(customer_id=BUYER)),
+                            (data, dict(recurring_credits=[{}])), (data, dict(usage_filter=[{}])),
+                            (self.commit, dict(invoice_contract=BUYER)), (rate, dict(price=True)),
+                            (rate, dict(price=2)), (active, dict(entitled=False)), (response, dict(cursor="more")),
+                            (active, dict(override_rate=dict(rate, price=2))),
+                            (active, dict(ending_before="1970-01-01T00:19:59Z"))]:
+            with self.subTest(field=list(change)), mock.patch.dict(obj, change):
+                self.assertRaises(Refused, read)
+
+    def test_meter_reservation_is_exact(self):
+        r.verify_trial_box("cmanat", "cmanat", True)
+        r.verify_trial_box("cmanat", "b12345", False)
+        self.assertRaises(Refused, r.verify_trial_box, "cmanat", "b12345", True)
+        self.assertRaises(Refused, r.verify_trial_box, "cmanat", "cmanat", False)
+        self.assertRaises(Refused, r.verify_trial_box, "c235hc", "cmanat", True)
+
+    def test_same_hold_after_restart_and_no_rebinding(self):
+        self.assertEqual(self.admit(self.w)[2], ORDER_B)
+        self.assertEqual(self.admit(self.restart(), self.box)[2], ORDER_B)
+        self.assertRaises(Refused, self.admit, self.w, "b11111")
+        self.charge["id"] = "ch_other"
+        self.assertRaises(Refused, self.admit, self.w, self.box)
+        self.auth.pin["hold_e8"] = 1818000001
+        self.assertRaises(Refused, self.restart)
+
+    def test_no_grant_on_unverified_or_insufficient_receipt(self):
+        for obj, key, bad in ((self.charge, "disputed", True), (self.charge, "refunded", True),
+                              (self.session, "livemode", True), (self.commit, "balance", "0.89"),
+                              (self.commit, "name", "other"), (self.commit, "type", "POSTPAID")):
+            with mock.patch.dict(obj, {key: bad}):
+                self.assertRaises(Refused, self.admit, self.w, self.box)
+        self.auth.cleanup_ready.return_value = False
+        self.assertRaises(Refused, self.admit, self.w, self.box)
+        self.assertEqual(self.w._row(), (None, None, None, None))
+
+    def test_unfinished_build_expires_without_order_progress_or_billing_apis(self):
+        self.admit(self.w, self.box)
+        self.auth.stripe.side_effect = TimeoutError
+        self.w.expire()
+        self.auth.ensure_removal.assert_not_called()
+        self.now.return_value = 1200
+        self.auth.ensure_removal.side_effect = [TimeoutError(), False, True]
+        self.assertRaises(TimeoutError, self.restart().expire)
+        self.assertRaises(Refused, self.restart().expire)
+        self.restart().expire()
+        self.assertEqual(self.auth.ensure_removal.call_args_list, [mock.call(self.w.binding, self.box, ORDER_B)] * 3)
+        self.now.return_value = 1199
+        self.assertRaises(Refused, self.w.check_active, ORDER_B, self.box)
+
+    def test_owner_removal_wins_unique_row_before_deadline_fence(self):
+        self.admit(self.w, self.box)
+        self.now.return_value = 1200
+        self.auth.ensure_removal.return_value = True
+        self.w.expire()
+        winner = dict(removal_id=REMOVAL, account_id="cmanat", order_id=ORDER_A, requested_by=BUYER,
+                      box_id=self.box, sku="personal", sandbox=True, funding="prepaid", state="requested")
+        for bad in ([], [winner, winner], [{**winner, "requested_by": "target2-expiry"}],
+                    [{**winner, "account_id": "c235hc"}], [{**winner, "order_id": ORDER_B}]):
+            self.auth.api.removals.return_value = bad
+            self.assertRaises(Refused, self.w.verify_stop, self.w.binding, ORDER_B, self.box, REMOVAL)
+            self.assertEqual(self.w._row()[2], ORDER_B)
+        self.auth.api.removals.return_value = [winner]
+        self.assertTrue(self.w.verify_stop(self.w.binding, ORDER_B, self.box, REMOVAL))
+        self.assertEqual(self.restart()._row()[2], REMOVAL)
+        self.assertRaises(Refused, self.w.verify_stop, self.w.binding, ORDER_B, self.box, ORDER_B)
+
+    def test_no_second_removal_after_owner_stop_or_uncertain_settlement(self):
+        self.admit(self.w, self.box)
+        self.assertTrue(self.w.verify_stop(self.w.binding, ORDER_B, self.box, REMOVAL))
+        self.assertRaises(Refused, self.admit, self.w, self.box)
+        self.now.return_value = 1200
+        self.auth.ensure_removal.return_value = True
+        self.w.expire()
+        self.auth.ensure_removal.assert_called_once_with(self.w.binding, self.box, REMOVAL)
+        self.auth.reconciled.side_effect = [False, True]
+        self.assertRaises(Refused, self.w.settle_stop, ORDER_A, self.box, REMOVAL)
+        self.assertTrue(self.restart().settle_stop(ORDER_A, self.box, REMOVAL))
+        self.restart().expire()
+        self.assertEqual(self.auth.ensure_removal.call_count, 1)
+
+
+    def partial(self):
+        self.admit(self.w, self.box)
+        self.now.return_value = 1200
+        a = self.auth
+        a.ensure_removal.return_value = True
+        a.finish_partial.return_value = a.reconciled.return_value = True
+        self.ask_delete = dict(account="cmanat", order_id=ORDER_A, removal_id=ORDER_B, build=r.STANDARD, box=self.box)
+        self.approval = dict(target=self.ask_delete, provider_id="123", retired_commit=MERGE, authorized=True,
+                             retired=True, writer_fenced=True, create_reconciled=True, backup_preserved=True,
+                             no_assignment=True, no_hold=True, halt_clear=True, provider_bound=True, exclusive=True)
+        a.partial.return_value = self.approval
+        prefix = 'module.gateway["b4x9tz"].'
+        target = {**change(prefix + "module.host.linode_instance.gateway", ["delete"], "linode_instance",
+                           {"id": "123", "label": "prod-gw-b4x9tz-01"}), "mode": "managed"}
+        bucket = change(r.bucket_address(self.box, r.STANDARD), ["delete"], r.BUCKET, {"name": "b4x9tz-gw-backups"})
+        self.stack = r.box_state(self.box)
+        self.tofu = FakeTofu({self.stack: [{"resource_changes": [target, bucket]}, {"resource_changes": [target]}]})
+        self.progress = mock.Mock()
+        self.progress.trial_claim.return_value = True
+        self.progress.load.return_value = dict(order=order(livemode=False, account_id="cmanat"), build=r.STANDARD,
+            box=self.box, cut=LATER_CUT, test_candidate=LATER_CUT, trial_hold=ORDER_B, stage=6, done=[4, 5])
+        self.deps = dict(state=self.dir.name, progress=self.progress, lease=lambda name: name,
+                         release=mock.Mock(), provider_witness=mock.Mock(return_value="verified"),
+                         checkout=lambda sha, data: contextlib.nullcontext(self.dir.name), tofu=self.tofu)
+
+    def test_single_remote_dispatch_survives_lost_ack_and_fresh_runner(self):
+        self.partial()
+        ask = dict(self.ask_delete, box="cmanat")
+        state = dict(self.progress.load.return_value, box="cmanat", halted=True)
+        row = dict(order_id=ORDER_A, runner=dict(box_id="cmanat", stage=6, state="halted"),
+                   progress=r.seal(KEY, ORDER_A, state))
+        api = mock.Mock(base="https://platform.example")
+        api.order.return_value = row
+        def commit(method, url, headers, payload):
+            self.assertEqual(payload["previous"], row["progress"])
+            row["progress"] = r.TRIAL_CLAIM_PREFIX + payload["next"]
+            raise TimeoutError
+        api.call.side_effect = commit
+        def claim(dispatch=True, provider="123"):
+            return r.Progress(api, KEY).trial_claim(ask, provider, MERGE, state, dispatch=dispatch)
+        self.assertRaises(TimeoutError, claim)
+        self.assertRaises(Refused, claim)
+        self.assertTrue(claim(False))
+        self.assertRaises(Refused, claim, False, "456")
+        api.call.assert_called_once()
+        sealed = row["progress"]
+        self.assertRaises(Refused, r.unseal, KEY, ORDER_A, sealed[len(r.TRIAL_CLAIM_PREFIX):], True)
+        self.assertRaises(Refused, r.unseal, KEY, ORDER_A, sealed.replace('"123"', '"456"'), True)
+
+    def test_missing_built_receipt_never_falls_through_to_partial_removal(self):
+        self.partial()
+        self.progress.load.return_value.update(stage=9)
+        api = self.deps["api"] = mock.Mock()
+        api.trial_expiry.side_effect = ["not-built", "recorded"]
+        self.assertRaises(r.Wait, r.sweep_prepaid_trial, self.restart(), self.deps)
+        r.sweep_prepaid_trial(self.restart(), self.deps)
+        self.assertEqual(api.trial_expiry.call_args_list, [mock.call(self.auth.pin, self.box, ORDER_B)] * 2)
+        self.auth.partial.assert_not_called()
+        self.progress.trial_claim.assert_not_called()
+
+    def test_partial_expiry_retains_bucket_and_confirms_absence_before_settlement(self):
+        self.partial()
+        r.sweep_prepaid_trial(self.restart(), self.deps)
+        r.sweep_prepaid_trial(self.restart(), self.deps)
+        self.assertEqual(self.tofu.calls.count((self.stack, "state")), 1)
+        self.assertEqual(self.tofu.calls.count((self.stack, "apply")), 1)
+        self.assertEqual(self.progress.trial_claim.call_args_list, [
+            mock.call(self.ask_delete, "123", MERGE, self.progress.load.return_value, dispatch=dispatch)
+            for dispatch in (True, False)])
+        self.deps["provider_witness"].assert_called_with(dict(self.ask_delete, trial_retirement=MERGE), "123", gone=True)
+        self.assertEqual(self.w._row()[3], 1)
+
+    def test_expiry_fences_before_waiting_for_build_and_excludes_completed_orders(self):
+        self.partial()
+        self.assertRaises(r.Wait, r.sweep_prepaid_trial, self.w, dict(self.deps, lease=lambda key: None))
+        self.assertEqual(self.w._row()[2], ORDER_B)
+        self.progress.load.return_value["done"].append(9)
+        self.deps["api"] = mock.Mock()
+        self.deps["api"].trial_expiry.return_value = "recorded"
+        r.sweep_prepaid_trial(self.w, self.deps)
+        self.assertFalse(self.tofu.calls)
+
+    def test_expiry_rejects_changed_host_and_unverified_partial_state(self):
+        self.partial()
+        for k in ("authorized", "retired", "writer_fenced", "create_reconciled", "backup_preserved",
+                  "no_assignment", "no_hold", "halt_clear", "provider_bound", "exclusive"):
+            with mock.patch.dict(self.approval, {k: False}):
+                self.assertRaises(Refused, r.sweep_prepaid_trial, self.w, self.deps)
+        self.approval["provider_id"] = "456"
+        self.assertRaises(Refused, r.sweep_prepaid_trial, self.w, self.deps)
+        self.assertNotIn((self.stack, "state"), self.tofu.calls)
+        self.assertNotIn((self.stack, "apply"), self.tofu.calls)
+
+    def test_uncertain_partial_apply_requires_absence_without_reapply(self):
+        self.partial()
+        def lost(*args, **kw):
+            result = self.tofu(*args, **kw)
+            if args[2] == "apply":
+                raise TimeoutError
+            return result
+        self.assertRaises(TimeoutError, r.sweep_prepaid_trial, self.w, dict(self.deps, tofu=lost))
+        self.auth.reconciled.assert_not_called()
+        for field, changed in (("provider_id", "456"), ("retired_commit", LATER_CUT)):
+            with mock.patch.dict(self.approval, {field: changed}):
+                self.assertRaises(Refused, r.sweep_prepaid_trial, self.restart(), self.deps)
+                self.auth.finish_partial.assert_not_called()
+        self.deps["provider_witness"].side_effect = Refused()
+        self.assertRaises(Refused, r.sweep_prepaid_trial, self.restart(), self.deps)
+        self.auth.reconciled.assert_not_called()
+        self.deps["provider_witness"].side_effect = None
+        r.sweep_prepaid_trial(self.restart(), self.deps)
+        self.assertEqual(self.tofu.calls.count((self.stack, "apply")), 1)
+        self.assertEqual(self.w._row()[3], 1)
+
+
+class RetentionReview(unittest.TestCase):
+    def test_gateway_replacement_and_failed_journal_do_not_lose_review(self):
+        self.assertEqual(r.PREPAID_RETENTION_MS, 2592000000)
+        row = dict(removal_id=REMOVAL, order_id=ORDER_A, account_id="cmanat", box_id="b4x9tz", removed_at=1000)
+        issue = dict(number=17, title="Deploy: order runner — delete box b4x9tz of account cmanat",
+                     body=r.removal_marker(REMOVAL), state="open")
+        broken = dict(number=18, title="unrelated", body=r.removal_marker(ORDER_B), state="closed")
+        writes = []
+
+        def gh(method, path, payload=None):
+            if "labels=" in path:
+                return [broken, issue]
+            if method == "GET":
+                return dict(issue if path.endswith("/17") else broken)
+            self.assertEqual((method, path), ("PATCH", f"/repos/{r.TRACKER}/issues/17"))
+            writes.append(payload)
+            issue.update(payload)
+            raise TimeoutError("lost reply")
+
+        api = mock.Mock(retention_reviews=[{**row, "removal_id": ORDER_B}, row])
+        due = (1000 + 2592000000) * 1000000
+        with mock.patch.object(time, "time_ns", return_value=due - 1):
+            r.retention_tick({"gh": gh, "api": api})
+            self.assertEqual(writes, [])
+        with mock.patch.object(time, "time_ns", return_value=due):
+            r.retention_tick({"gh": gh, "api": api})
+            api.report_removal.assert_not_called()
+            self.assertEqual(len(writes), 1)
+            self.assertTrue(issue["title"].startswith("Review retained backup"))
+            self.assertEqual(issue["state"], "open")
+        # A replacement gateway starts with no local files and finds the same durable receipt.
+        issue["state"] = "closed"
+        other = mock.Mock(retention_reviews=[row])
+        with mock.patch.object(time, "time_ns", return_value=due + 86400000000000):
+            r.retention_tick({"gh": gh, "api": other})
+        other.report_removal.assert_called_once_with(REMOVAL, "removed", 9)
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(issue["state"], "closed")
+
+
 class RemoveBox(unittest.TestCase):
     def test_require_provider_404_and_complete_inventory(self):
         for build, identity, field in [(r.STANDARD, "42", "data"), ("team-cloud", ORDER_B, "instances"),
@@ -3581,6 +4777,45 @@ class RemoveBox(unittest.TestCase):
                 "cancel": cancel,
                 "gateway": lambda mode, box, sha: self.ran.append((mode, box, sha)),
                 "checkout": checkout}
+
+    def test_prepaid_removal_rechecks_scope_and_never_cancels_a_subscription(self):
+        gh = FakeGitHub()
+        box = "c7k2mq"
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = r.emit(box, {box: {"agent_name": "Acme", "order": ORDER_A}})
+        console = {"resource_changes": [change(r.CLAWS_KV, ["update"], "cloudflare_workers_kv",
+                    {"value": json.dumps([{"name": box, "account": box}])}, {"value": "[]"})]}
+        host = {**change('module.gateway["c7k2mq"].module.host.linode_instance.gateway', ["delete"],
+                         "linode_instance", {"id": "12345", "label": "prod-gw-c7k2mq-01"}), "mode": "managed"}
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": [{"resource_changes": [host]}], "tofu/console": [console]})
+        deps = self.deps(gh, tofu, RemovalAPI())
+        trial = mock.Mock()
+        trial.pin = dict(hold=ORDER_B)
+        deps["retire_router"] = lambda *args: self.fail("retired the shared router")
+        trial.verify_stop.return_value = trial.settle_stop.return_value = True
+        original = deps["checkout"]
+        deps.update(prepaid_trial=trial, candidate=lambda o: LATER_CUT, progress=mock.Mock(), gateway=mock.Mock(),
+                    main=lambda: MERGE if gh.merged else MAIN, removal_server=lambda *args: "12345",
+                    stripe=mock.Mock(side_effect=AssertionError), sandbox_cancel=mock.Mock(side_effect=AssertionError),
+                    checkout=mock.Mock(side_effect=lambda code, data=None: original(code)))
+        state = {"order": order(livemode=False, buyer_uid=OWNER_UID), "test_candidate": LATER_CUT, "cut": LATER_CUT,
+                 "trial_hold": ORDER_B, "box": box, "build": "standard", "done": [9]}
+        pending = removal_row(sandbox=True, sku="personal", funding="prepaid")
+        del pending["subscription_id"]
+        for bad in ({"box": "b4x9tz"}, {"done": [4]}, {"cut": CUT}, {"test_subscription": SUB}):
+            deps["progress"].load.return_value = {**state, **bad}
+            self.assertRaises(Refused, r.remove_box, dict(pending), deps, MAIN)
+        deps["progress"].load.return_value = state
+        trial.verify_stop.return_value = False
+        self.assertRaises(Refused, r.remove_box, dict(pending), deps, MAIN)
+        deps["gateway"].assert_not_called()
+        trial.verify_stop.return_value = True
+        r.remove_box(pending, deps, MAIN)
+        deps["gateway"].assert_called_once_with("backup-now", box, LATER_CUT, MAIN)
+        trial.settle_stop.assert_called_once_with(ORDER_A, box, REMOVAL)
+        trial.private_route.assert_called_once_with(ORDER_B, box, "retired")
+        deps["sandbox_cancel"].assert_not_called()
+        deps["stripe"].assert_not_called()
+        self.assertEqual(self.cancelled, [])
 
     def test_sandbox_delete_retries_use_the_build_cut_and_never_live_billing(self):
         for status in ("active", "canceled"):

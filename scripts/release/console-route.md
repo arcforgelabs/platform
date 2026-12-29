@@ -197,3 +197,117 @@ challenge and proof in the same transaction as the Staff receipt and start.
 Repeated logins cannot start another order with those identifiers. A unique
 constraint failure blocks the attempt and requires reconciliation. This
 does not install the verifier or make an OpenBao login single-use.
+
+## Prepare the private executor
+
+[console_executor.py](console_executor.py) is an in-process Linux adapter for
+the reviewed dev cut. It has no command line, listener, installed owner or
+production grant. Do not run it from a workflow checkout. It requires the
+following components from the trusted installation.
+
+1. Pin the entire engine, Git objects, approval package and OpenTofu binary.
+   Load the shared service as a package from the trusted scripts directory.
+   Keep release and runner-canary on the trusted import path. The approval
+   object supplies console, service, a pinned public key, the authenticated
+   client and an attended review that issues and confirms exactly one job.
+   No portable approval or automatic signature is accepted. Issue 2059
+   accepts a first GitHub attempt only. A new run needs another touch.
+2. Provision the dispatch authority and Console schema only on an empty,
+   independently enrolled installation. Existing schemas require a separate
+   reviewed upgrade. Only the private supervisor can supply the pin, current
+   authority, immutable request and authenticated owner and observer objects.
+   Request fields are deploy, source, workflow, run, prior, baseline_version
+   and recovery_of. Obtain prior artifacts and traffic from independent
+   production evidence. Never accept a caller's inventory or gate decisions.
+3. The owner's session must exclude the gateway and all other Console writers
+   before planning. Pin a read-only source tree containing tofu/console,
+   catalogue and customers, separate private HOME and initialized data
+   directory HOME/data. Admit no unrelated plugins, CLI configuration,
+   redirected backend or writable source. Preflight verifies the actual
+   backend settings, provider binaries, default workspace, stack isolation,
+   private encrypted storage, swap protection and monitored process group.
+   Workspace returns those attested paths on every call. The executor
+   compares all source files with the selected Git archive and pins the
+   reviewed backend configuration and provider lock. The owner must verify
+   the customer snapshot is still current. Refuse drift before review.
+4. The owner supplies scoped credential contexts for plan and apply only.
+   Bind the configuration digest, including variable identities and versions,
+   to the current runner generation. Verify gates using authenticated records.
+   Supply delivery only after independent proof publication and verification
+   of the exact protected job. Review the full private plan locally. The
+   apply context must be bound to this start and serialized with revocation.
+   Session exit must retire access on every path and attest process exit
+   before readback. Supervise cleanup independently on crash or timeout.
+5. The observer uses independent read authority and a separate signing
+   identity. On readback the observer records the exact outcome, cleanup and
+   receipt with the shared service. Require a fresh signed verified result
+   matching the local receipt as well as the Console postchecks before the
+   local auditor releases the hold. A missing or ambiguous exit stays held.
+
+For recovery, reconstruct only the original authority, journal, attempt and
+order from trusted storage. Use lookup with the original key for a fresh
+signed status. If there is no local start, keep the reservation and reconcile
+with the independent owner. Never reconstruct a start from status. If a
+start exists, use route.reconcile with Reader. This path has no write client
+for the provider. Preserve evidence and follow the signed forward repair
+procedure for failure. To withdraw the installation, stop admission first,
+resolve all holds, retire access and verify denial. Preserve journals and
+the previous healthy version. Never restore an old database over a spend.
+
+Run python3 -I -B scripts/release/test-console-executor.py with the journal
+test dependencies. The fixtures simulate OpenTofu and approval inputs.
+They do not qualify a production installation.
+
+## Compute for one Console order
+
+The disabled Console private executor workflow takes a reviewed main commit
+for the runner, a provider and a ticket digest. The separate release confirmation
+still pins the payload. The proof-only workflow cannot authorize this runner.
+The executor job itself needs production-release approval, authenticated job
+provenance, Staff approval and a fresh explicit decision for the exact order. Preserve
+all currently required hardware prompts. A repeated sign-in never counts as
+a second decision.
+
+Before dispatch the scheduling owner calls console_compute.dispatch under the
+shared budget and order controls. The source is the runner commit. The request
+digest covers the complete immutable release request. Use one durable lock
+across providers, count all outstanding reservations and recheck the current
+allowance at reservation. An explicit capacity refusal or an insufficient
+or unknown GitHub estimate selects Blacksmith before dispatch. No selector job
+or workstation is required. The estimate is informational only. A separate
+reservation must cover the full 35 minutes at the current provider rate under
+the same approved allowance, including outstanding jobs. No allowance means
+hold. Neither a CI setting nor a qualification run authorizes spending.
+
+Run Runner canary compute on reviewed main with compute set to blacksmith.
+Check the exact first attempt from the trusted owner with
+`python3 -I -B scripts/release/console_blacksmith.py RUN_ID MAIN_SHA`.
+This reads GitHub and Blacksmith independently. It verifies the synthetic
+tests, pinned scale set, installation, machine record and price. It does not
+enable execution. CONSOLE_BLACKSMITH_QUALIFIED must match the reviewed runner
+commit. The owner must independently verify that record before scheduling.
+
+At assignment, before private access and again before approval spend and apply,
+the owner must authenticate the protected job, verify isolation, and compare
+the live machine digest with the original assignment. Missing live proof holds
+the order. A completed job record cannot substitute for live evidence. Keep
+all provider inspection credentials outside the runner. Require independent
+teardown and denial checks. No shared workspace, persistent cache or gateway.
+The previous isolated local route is never selected automatically. Pin the
+ticket and provider before sending exactly once. Keep the workflow disabled
+until reviewed enrollment. The CONSOLE_EXECUTOR_ENABLED, CONSOLE_EXECUTOR_TICKET
+and CONSOLE_EXECUTOR_PROVIDER variables are scheduling filters only.
+
+The separately installed approval.transport must authenticate the caller,
+verify the exact protected run, job, environment decision and slot independently,
+and bind the ticket and request to that session before releasing private input.
+The digest alone grants nothing. Keep the common fence, journal, approval
+signing keys, owner and independent reader outside both runners. The service
+must commit the start before replying to the fresh spend query. Independently
+read the committed start and matching receipt before apply. Require independent
+readback and removal of temporary access even after runner loss.
+
+Neither scheduler nor authenticated transport is provisioned here. A timeout,
+lost response, expired ticket or interrupted job holds the original reservation
+for reconciliation. Never retry on another machine. A later attempt needs a new
+reservation, new protected run and fresh approvals. Status cannot restart work.

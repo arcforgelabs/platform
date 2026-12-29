@@ -34,10 +34,37 @@ FAKE = textwrap.dedent("""\
     namespace = a[a.index("--namespace") + 1] if "--namespace" in a else "other"
     worktree_name = f".arcforge-{namespace}-worktrees.tar"
     offsite_worktrees = os.path.join(seen, worktree_name)
+    supplement = namespace + ".state.tar"
+    stopped = os.path.join(home, ".openclaw", supplement)
+    saved = os.path.join(seen, supplement)
     def log(*x):
         with open(seen + "/calls", "a") as f: f.write(" ".join(x) + "\\n")
+    if a == ["backup", "disable", "--offsite"] and "OPENCLAW_CONFIG_PATH" in os.environ:
+        config = json.load(open(os.environ["OPENCLAW_CONFIG_PATH"]))
+        assert os.environ["OPENCLAW_STATE_DIR"] != home + "/.openclaw"
+        assert config["gateway"]["port"] == int(os.environ["OPENCLAW_GATEWAY_PORT"])
+        assert os.environ.get("OPENCLAW_SKIP_CRON") == "1"
+        assert "OPENCLAW_GATEWAY_URL" not in os.environ
+        log(*a)
+        sys.exit(int(os.environ.get("FAKE_DISABLE_RC", "0")))
     if a[:2] == ["backup", "create"]:
         log(*a)
+        if "--output" in a:
+            import io, tarfile
+            source = home + "/.openclaw"
+            state = "point/payload/posix/" + source.lstrip("/")
+            raw = json.dumps({"archiveRoot": "point", "createdAt": "2026-11-17T06:00:00Z",
+                              "assets": [{"kind": "state", "archivePath": state}],
+                              "postgresSnapshots": [], "sqliteSnapshots": [{"role": "global"},
+                                                                            {"role": "agent"}]}).encode()
+            with tarfile.open(a[a.index("--output")+1], "w:gz") as tar:
+                item = tarfile.TarInfo("point/manifest.json")
+                item.size = len(raw)
+                tar.addfile(item, io.BytesIO(raw))
+                tar.add(source + "/openclaw.json", arcname=state + "/openclaw.json")
+                tar.add(os.environ["FAKE_HISTORY"], arcname=state + "/agents/acme/agent/openclaw-agent.sqlite")
+        if os.path.isfile(stopped):
+            shutil.copyfile(stopped, saved)
         worktrees = os.path.join(home, ".openclaw", worktree_name)
         if os.path.isfile(worktrees) and not os.environ.get("FAKE_OMIT_WORKTREES"):
             shutil.copyfile(worktrees, offsite_worktrees)
@@ -45,7 +72,7 @@ FAKE = textwrap.dedent("""\
             if os.environ.get("FAKE_BAD_RECEIPT"):
                 print(os.environ["FAKE_BAD_RECEIPT"])
                 sys.exit(0)
-            print(json.dumps({"verified": True, "location": {
+            print(json.dumps({"verified": True, "skipped": [], "location": {
                 "namespace": a[a.index("--namespace") + 1], "name": "offsite",
                 "key": "20261117T060000Z-a1b2c3d4.tar.gz", "storedBytes": 500,
             }}))
@@ -66,6 +93,8 @@ FAKE = textwrap.dedent("""\
         root = "2026-11-04T12-00-00.000Z-openclaw-backup"
         state = os.path.join(root, "payload", "posix", source.lstrip("/"))
         os.makedirs(os.path.join(target, state, "workspace"))
+        if os.path.isfile(saved):
+            shutil.copyfile(saved, os.path.join(target, state, supplement))
         if os.path.isfile(offsite_worktrees):
             shutil.copyfile(offsite_worktrees, os.path.join(target, state, worktree_name))
         agents = json.loads(os.environ.get("FAKE_AGENTS", '{"acme": {}}'))
@@ -135,7 +164,9 @@ FAKE = textwrap.dedent("""\
                   {"kind": "workspace", "sourcePath": source + "/workspace", "archivePath": state + "/workspace"}]
         if os.environ.get("FAKE_OUTSIDE"):
             assets.append({"kind": "workspace", "sourcePath": "/srv/work", "archivePath": root + "/payload/posix/srv/work"})
-        json.dump({"archiveRoot": root, "createdAt": "2026-11-17T06:00:00Z", "assets": assets}, open(os.path.join(target, root, "manifest.json"), "w"))
+        manifest = {"archiveRoot": root, "createdAt": "2026-11-17T06:00:00Z", "assets": assets,
+                    "postgresSnapshots": [], "sqliteSnapshots": [{"role": "global"}, {"role": "agent"}]}
+        json.dump(manifest, open(os.path.join(target, root, "manifest.json"), "w"))
         sys.exit(0)
     if a[:2] == ["gateway", "--port"]:
         cfg = json.load(open(os.environ["OPENCLAW_CONFIG_PATH"]))
@@ -203,6 +234,23 @@ class Fixture(unittest.TestCase):
 
 
 
+def seed_history(path):
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            CREATE TABLE session_nodes(session_key,current_session_id);
+            INSERT INTO session_nodes VALUES ('chat','s');
+            CREATE TABLE transcript_events(session_id,seq,event_json,event_zstd,message_role,created_at);
+            INSERT INTO transcript_events VALUES ('s',1,'private fixture',NULL,'user',1);
+            CREATE TABLE transcript_event_identities(session_id,seq,event_id,event_type,parent_id);
+            INSERT INTO transcript_event_identities VALUES ('s',1,'m','message',NULL);
+            CREATE TABLE session_transcript_active_events(
+                session_id,active_position,event_seq,message_position,context_eligible);
+            INSERT INTO session_transcript_active_events VALUES ('s',0,1,0,1);
+            CREATE TABLE session_transcript_archives(session_id);
+            CREATE TABLE session_transcript_cold_archives(session_id);
+        """)
+
+
 class HistoryChecks(Fixture):
     POINT = "20261117T060000Z-a1b2c3d4.tar.gz"
     NS = "prod-gw-c0test-01"
@@ -212,20 +260,7 @@ class HistoryChecks(Fixture):
         agent = rt.Path(rt.LIVE) / "agents/acme/agent"
         agent.mkdir(parents=True)
         self.db = agent / "openclaw-agent.sqlite"
-        with closing(sqlite3.connect(self.db)) as db:
-            db.executescript("""
-                CREATE TABLE session_nodes(session_key,current_session_id);
-                INSERT INTO session_nodes VALUES ('chat','s');
-                CREATE TABLE transcript_events(session_id,seq,event_json,event_zstd,message_role,created_at);
-                INSERT INTO transcript_events VALUES ('s',1,'private fixture',NULL,'user',1);
-                CREATE TABLE transcript_event_identities(session_id,seq,event_id,event_type,parent_id);
-                INSERT INTO transcript_event_identities VALUES ('s',1,'m','message',NULL);
-                CREATE TABLE session_transcript_active_events(
-                    session_id,active_position,event_seq,message_position,context_eligible);
-                INSERT INTO session_transcript_active_events VALUES ('s',0,1,0,1);
-                CREATE TABLE session_transcript_archives(session_id);
-                CREATE TABLE session_transcript_cold_archives(session_id);
-            """)
+        seed_history(self.db)
         self.copy = rt.Path(self.seen) / "history.sqlite"
         shutil.copyfile(self.db, self.copy)
         os.environ["FAKE_HISTORY"] = str(self.copy)
@@ -236,6 +271,34 @@ class HistoryChecks(Fixture):
         line = output.call_args.args[0]
         self.assertNotIn("private fixture", line)
         return rc, json.loads(line)
+
+    def test_schedule_captures_the_upload_without_restore_or_pruning(self):
+        self.assertEqual(self.audit("capture"), (0, {"result": "captured", "point": self.POINT,
+                                                    "history": {"status": "matched", "stores": 1, "messages": 1}}))
+        receipt = rt.history_receipt(self.NS, self.POINT).with_suffix(".capture")
+        saved = json.loads(receipt.read_text())
+        self.assertEqual(saved["creation"]["point"], self.POINT)
+        self.assertEqual(saved["creation"]["stored_bytes"], 500)
+        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(list(rt.Path(self.home).glob(".capture-*")))
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("backup create --verify --to offsite", self.calls()[0])
+        self.assertNotIn("--keep", self.calls()[0])
+
+    def test_schedule_rejects_a_changed_transcript_even_when_no_skips_reported(self):
+        with closing(sqlite3.connect(self.copy)) as db, db:
+            db.execute("UPDATE transcript_events SET event_json='changed'")
+        self.assertEqual(self.audit("capture")[0], 1)
+        self.assertFalse(rt.history_receipt(self.NS, self.POINT).with_suffix(".capture").exists())
+
+    def test_schedule_rejects_omitted_chats(self):
+        os.environ["FAKE_BAD_RECEIPT"] = json.dumps({
+            "verified": True, "location": {"key": self.POINT, "name": "offsite", "namespace": self.NS,
+                                            "storedBytes": 10},
+            "skipped": [{"sourcePath": "agent/sessions/private fixture.jsonl", "reason": "volatile"}]})
+        self.assertEqual(self.audit("capture")[0], 1)
+        self.assertFalse(rt.history_receipt(self.NS, self.POINT).with_suffix(".capture").exists())
+        self.assertFalse(list(rt.Path(self.home).glob(".capture-*")))
 
     def test_timer_restores_exactly_once_without_upload_or_gateway(self):
         rc, result = self.audit()
@@ -249,12 +312,24 @@ class HistoryChecks(Fixture):
     def test_manual_backup_reads_its_own_upload_and_detects_later_tampering(self):
         self.assertEqual(self.audit("now")[0], 0)
         self.assertIn(self.POINT, self.calls()[1])
+        inventory = json.loads(rt.history_receipt(self.NS, self.POINT).with_suffix(".capture").read_text())
+        self.assertEqual(inventory["point"], self.POINT)
+        self.assertEqual(inventory["postgresSnapshots"], [])
+        self.assertNotIn(self.home, str(inventory))
         with closing(sqlite3.connect(self.copy)) as db, db:
             db.execute("UPDATE transcript_events SET event_json='changed'")
         rc, result = self.restore(self.POINT)
         self.assertEqual(rc, 1)
         self.assertIn("recorded backup", result["reason"])
         self.assertFalse((rt.Path(self.seen) / "gateway.json").exists())
+
+    def test_creation_result_must_rule_out_omitted_transcripts(self):
+        upload = dict(verified=True, location=dict(namespace=self.NS, key=self.POINT, storedBytes=500, name="offsite"))
+        for skipped in (None, [{"sourcePath": "/agent/sessions/chat.jsonl", "reason": "volatile"}],
+                        [{"sourcePath": "/workspace/notes", "reason": "vanished"}]):
+            with self.subTest(skipped=skipped):
+                self.assertIsNone(rt.creation_evidence(dict(upload, skipped=skipped), self.NS, self.POINT))
+        self.assertIsNone(rt.creation_evidence(dict(upload, skipped=[]), self.NS, "other"))
 
     def test_later_appends_do_not_invalidate_the_captured_prefix(self):
         with closing(sqlite3.connect(self.db)) as db, db:
@@ -423,6 +498,190 @@ class RecoveryInspectionTests(Fixture):
         self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
 
 
+class NewMachineTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.stage = rt.Path(self.home) / ".arcforge-recovery"
+        self.job = dict(job="11111111-1111-4111-8111-111111111111",
+                        source_id="22222222-2222-4222-8222-222222222222",
+                        target_id="33333333-3333-4333-8333-333333333333",
+                        target="prod-gw-b4x9tz-01", namespace="prod-gw-c0test-01",
+                        point=RecoveryInspectionTests.POINT, account="a" * 32, prefix="saved",
+                        expires=int(time.time()) + 600,
+                        reader={k: "private-fixture-" + k for k in
+                                ("accessKeyId", "secretAccessKey", "sessionToken", "passphrase")})
+        with tempfile.TemporaryDirectory(dir=self.home) as target:
+            rt.fetch_point(self.job["namespace"], self.job["point"], rt.CLI, target)
+            self.job["capture"] = rt.recovery_inventory(target, self.job["namespace"], self.job["point"])
+        os.unlink(os.path.join(self.seen, "calls"))
+        self.job["capture"]["creation"] = dict(namespace=self.job["namespace"], point=self.job["point"],
+                                               stored_bytes=500, skipped_transcripts=0)
+        self.job["capture"]["binding"] = {k: self.job[k] for k in
+                                          ("source_id", "namespace", "point", "account", "prefix")}
+        shutil.rmtree(rt.LIVE)
+        identity = mock.patch.object(rt, "destination_identity",
+                                     return_value=(self.job["target"], self.job["target_id"]))
+        self.identity = identity.start()
+        self.addCleanup(identity.stop)
+        # Exercise the subprocess boundary with only the CLI stub and its own private environment.
+        self.binary = rt.Path(self.seen) / "openclaw"
+        self.binary.write_text(f"#!{sys.executable}\nimport os\n"
+                               f"os.environ.update(FAKE_HOME={self.home!r}, FAKE_SEEN={self.seen!r})\n"
+                               "assert 'ARC_RESTORE_SESSIONTOKEN' in os.environ\n"
+                               "assert 'UNRELATED_SECRET' not in os.environ\n" + FAKE)
+        self.binary.chmod(0o700)
+        self.env_patch = mock.patch.dict(os.environ, PATH=self.seen, UNRELATED_SECRET="private-fixture")
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+
+    def invoke(self, transform=None, **changes):
+        import io
+        job = dict(self.job, **changes)
+        order = {k: v for k, v in job.items() if k != "reader"}
+
+        def exchange(recipient):
+            request = dict(job=job, recipient=recipient,
+                           pin=rt.hashlib.sha256(recipient["certificate"].encode()).hexdigest())
+            if transform:
+                return transform(request)
+            return rt.seal_delivery(request)
+
+        stream = io.BytesIO(json.dumps(order).encode())
+        with (mock.patch.object(rt.sys, "stdin", mock.Mock(buffer=stream)),
+              mock.patch.object(rt, "exchange_recipient", side_effect=exchange),
+              mock.patch.object(rt.os, "geteuid", return_value=1001),
+              mock.patch("builtins.print") as output):
+            rc = rt.main(["--restore-new-machine"])
+        self.assertNotIn("private-fixture", str(output.call_args))
+        return rc, json.loads(output.call_args.args[0])
+
+    def test_refuse_unpinned_changed_and_damaged_delivery(self):
+        for transform in (lambda r: rt.seal_delivery(dict(r, pin="a" * 64)),
+                          lambda r: rt.seal_delivery(dict(r, job=dict(r["job"], expires=r["job"]["expires"]+1))),
+                          lambda r: dict(rt.seal_delivery(r), sha256="0" * 64)):
+            self.assertEqual(self.invoke(transform)[0], 1)
+        self.assertFalse(self.stage.exists())
+
+    def test_private_start_requires_closed_reader_isolation_and_unchanged_stage(self):
+        self.assertEqual(self.invoke()[0], 0)
+        receipt = json.loads((self.stage / "staged.json").read_text())
+        request = dict(receipt, reader_closed=True, expires=self.job["expires"])
+        self.binary.write_text(self.binary.read_text().replace("assert 'ARC_RESTORE_SESSIONTOKEN' in",
+                                                              "assert 'ARC_RESTORE_SESSIONTOKEN' not in"))
+        with (mock.patch.object(rt.os, "geteuid", return_value=1001),
+              mock.patch.object(rt.socket, "if_nameindex", return_value=[(1, "lo")]) as interfaces):
+            with self.assertRaises(rt.Failed):
+                rt.private_boot(dict(request, reader_closed=False))
+            interfaces.return_value.append((2, "eth0"))
+            with self.assertRaises(rt.Failed):
+                rt.private_boot(request)
+            interfaces.return_value.pop()
+            with self.assertRaises(rt.Failed):
+                rt.private_boot(dict(request, sha256="0" * 64))
+            self.assertFalse((self.stage / "boot-attempt").exists())
+            self.assertEqual(rt.private_boot(request)["result"], "rpc-checked")
+            with self.assertRaises(FileExistsError):
+                rt.private_boot(request)
+        gateway = json.loads((rt.Path(self.seen) / "gateway.json").read_text())
+        self.assertFalse(gateway["config"]["plugins"]["enabled"])
+        self.assertNotIn("secrets", gateway["config"])
+        self.assertFalse(os.path.exists(gateway["env"]["OPENCLAW_STATE_DIR"]))
+        self.assertFalse(os.path.lexists(rt.LIVE))
+
+    def test_exact_read_only_restore_leaves_private_copy_without_activation(self):
+        self.assertEqual(self.invoke(), (0, {"result": "staged", "assets": 2, "history": "unverified"}))
+        self.assertFalse(os.path.lexists(rt.LIVE))
+        self.assertEqual({p.name for p in self.stage.iterdir()}, {"state", "staged.json", "attempt.json"})
+        receipt = (self.stage / "staged.json").read_text()
+        self.assertNotIn("private-fixture", receipt)
+        self.assertEqual(json.loads(receipt)["point"], self.job["point"])
+        self.assertEqual(self.stage.stat().st_mode & 0o777, 0o700)
+        self.assertTrue((self.stage / "state/workspace").is_dir())
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertEqual(self.calls(), ["backup restore --from offsite --namespace prod-gw-c0test-01 "
+                                        "20261117T060000Z-a1b2c3d4.tar.gz"])
+
+    def test_refuse_before_fetch(self):
+        for change in (dict(target=self.job["namespace"]), dict(point="latest"), dict(namespace="../other"),
+                       dict(target_id=self.job["source_id"]), dict(source_id=self.job["target_id"]),
+                       dict(reader={}), dict(expires=0), dict(prefix="../other"),
+                       dict(target="prod-gw-c7k2mq-01")):
+            with self.subTest(fields=list(change)):
+                self.assertEqual(self.invoke(**change)[0], 1)
+        rt.Path(rt.LIVE).mkdir()
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertFalse(self.stage.exists())
+        self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
+
+    def test_no_native_restore_for_unknown_mixed_or_other_capture(self):
+        record = self.job["capture"]
+        for capture in ({}, dict(record, creation=dict(record["creation"], skipped_transcripts=1)),
+                        dict(record, postgresSnapshots=[{"archivePath": "db.postgres"}]),
+                        dict(record, postgresAnchors=[{}]), dict(record, profile="local-companion"),
+                        dict(record, sqliteSnapshots=[]), dict(record, binding=dict(record["binding"], point="other")),
+                        {k: v for k, v in record.items() if k != "postgresSnapshots"}):
+            with self.subTest(keys=list(capture)):
+                self.assertEqual(self.invoke(capture=capture)[0], 1)
+        self.assertFalse(self.identity.called)
+        self.assertFalse(self.stage.exists())
+        self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
+
+    def test_failed_download_never_falls_back_or_publishes(self):
+        self.binary.write_text(f"#!{sys.executable}\nimport sys\nprint('private-fixture', file=sys.stderr)\nsys.exit(1)\n")
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertEqual([p.name for p in self.stage.iterdir()], ["attempt.json"])
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertFalse(os.path.lexists(rt.LIVE))
+
+    def test_exact_history_survives_sealed_restore(self):
+        root = rt.Path(self.seen)
+        db = root / "agents/acme/agent/openclaw-agent.sqlite"
+        db.parent.mkdir(parents=True)
+        seed_history(db)
+        (root / "openclaw.json").write_text(json.dumps(self.LIVE_CONFIG))
+        self.job["capture"]["history"] = rt.history_snapshot(root)
+        self.binary.write_text(self.binary.read_text().replace("import os\n", f"import os\nos.environ['FAKE_HISTORY']={str(db)!r}\n", 1))
+        self.assertEqual(self.invoke(), (0, {"result": "staged", "assets": 2, "history": "matched"}))
+        self.assertNotIn("private fixture", (self.stage / "staged.json").read_text())
+
+    def test_missing_captured_history_blocks_new_machine(self):
+        self.job["capture"]["history"] = dict(stores=1, messages=1, digest="f" * 64)
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertFalse((self.stage / "staged.json").exists())
+
+    def test_different_manifest_cannot_be_published(self):
+        self.job["capture"]["manifest_sha256"] = "e" * 64
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertFalse((self.stage / "state").exists())
+
+    def test_missing_workspace_blocks_publication(self):
+        self.binary.write_text(self.binary.read_text().replace('os.makedirs(os.path.join(target, state, "workspace"))',
+                                                              'os.makedirs(os.path.join(target, state))'))
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertFalse((self.stage / "state").exists())
+        self.assertFalse((self.stage / "staged.json").exists())
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_expiry_during_fetch_blocks_publication(self):
+        def identity():
+            if os.path.exists(os.path.join(self.seen, "calls")):
+                clock.return_value = self.job["expires"]
+            return self.job["target"], self.job["target_id"]
+        self.identity.side_effect = identity
+        with mock.patch.object(rt.time, "time", return_value=time.time()) as clock:
+            self.assertEqual(self.invoke()[0], 1)
+        self.assertFalse((self.stage / "state").exists())
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_identity_change_blocks_publication(self):
+        self.identity.side_effect = [(self.job["target"], self.job["target_id"])] * 2 + [("other", self.job["source_id"])]
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertEqual([p.name for p in self.stage.iterdir()], ["attempt.json"])
+        self.assertEqual(len(self.calls()), 1)
+
+
+
 class ArchiveCaptureAndStageTests(Fixture):
     NAMESPACE = "archive-11111111-1111-4111-8111-111111111111"
     POINT = RecoveryInspectionTests.POINT
@@ -456,6 +715,37 @@ class ArchiveCaptureAndStageTests(Fixture):
             self.source = rt.Path(self.home) / ".openclaw"
             shutil.copytree(state, self.source, dirs_exist_ok=True)
         os.unlink(os.path.join(self.seen, "calls"))
+
+    def test_reef_move_preserves_latest_hidden_files_and_empty_folders(self):
+        folder = self.source / ".notes"
+        folder.mkdir()
+        (folder / "empty").mkdir()
+        (folder / "latest").write_text("newer than private boot")
+        (folder / "alias").symlink_to("latest")
+        os.link(folder / "latest", folder / "other")
+        with rt.stopped_state(rt.REEF_MOVE):
+            restored = rt.unpack_stopped(self.source)
+        self.assertFalse((self.source / rt.MOVE_FILE).exists())
+        self.assertEqual(rt.fingerprint(restored, [restored]), rt.fingerprint(self.source, [self.source]))
+        self.assertEqual((restored / ".notes/alias").read_text(), "newer than private boot")
+
+    def test_reef_handover_catches_external_links_before_stop(self):
+        (self.source / "outside").symlink_to(self.source.parent / "other")
+        with self.assertRaisesRegex(rt.Failed, "nonportable stopped link"):
+            rt.prepare_archive(rt.REEF_HANDOVER)
+        self.assertNotIn(("disable", "--now"), self.service_calls)
+        self.assertFalse((self.source / (rt.REEF_HANDOVER + ".state.tar")).exists())
+
+    def test_reef_move_refuses_escape_and_never_overwrites(self):
+        path = self.source / rt.MOVE_FILE
+        path.write_text("existing")
+        with self.assertRaises(FileExistsError), rt.stopped_state(rt.REEF_MOVE):
+            self.fail()
+        self.assertEqual(path.read_text(), "existing")
+        with rt.tarfile.open(path, "w") as tar:
+            tar.addfile(rt.tarfile.TarInfo("../escape"))
+        with self.assertRaises(rt.Failed):
+            rt.unpack_stopped(self.source)
 
     def service(self, *args):
         self.service_calls.append(args)
@@ -511,6 +801,93 @@ class ArchiveCaptureAndStageTests(Fixture):
         with self.assertRaisesRegex(rt.Failed, "missing the worktree payload"):
             self.capture()
 
+    def test_reef_saves_only_idle_unmarked_folder_without_replacement(self):
+        folder = self.source.parent / ".arcforge-reef-2779-before-recheck"
+        root = self.source
+        root.rename(root.with_name("retained"))
+        root.mkdir()
+        (root / ".cache").write_text("keep")
+        unit = mock.Mock(returncode=0, stdout="LoadState=not-found\nActiveState=inactive\nMainPID=0\n")
+        with mock.patch.object(rt.socket, "gethostname", return_value="prod-gw-cw42km-02"), \
+                mock.patch.object(rt, "gateway_service", return_value=unit):
+            before = rt.reef_idle_folder(root)
+            folder.mkdir()
+            with self.assertRaises(rt.Failed):
+                rt.reef_save_folder(root, before)
+            folder.rmdir()
+            for name in ("agents", ".arcforge-unarchive.json", "openclaw.json"):
+                (root / name).touch()
+                with self.assertRaises(rt.Failed):
+                    rt.reef_idle_folder(root)
+                (root / name).unlink()
+            with mock.patch.object(unit, "stdout", "ActiveState=active\nMainPID=22"):
+                with self.assertRaises(rt.Failed):
+                    rt.reef_idle_folder(root)
+            rt.reef_save_folder(root, rt.reef_idle_folder(root))
+            self.assertFalse(root.exists())
+            self.assertEqual((folder / ".cache").read_text(), "keep")
+
+    def test_reef_snapshot_restores_handover_without_upload_or_later_writes(self):
+        self.NAMESPACE = rt.REEF_SNAPSHOT
+        key = "20261229T044450Z-01234567.tar.gz"
+        (self.source / "note").write_text("saved")
+        (self.worktrees / "repo").mkdir()
+        (self.worktrees / "repo/head").write_text("saved work")
+        with rt.capture_worktree_payload(rt.REEF_HANDOVER), rt.stopped_state(rt.REEF_HANDOVER):
+            for path in (self.source / (rt.REEF_HANDOVER + ".state.tar"),
+                         rt.worktree_payload_path(self.source, rt.REEF_HANDOVER)):
+                shutil.copyfile(path, rt.Path(self.seen) / path.name)
+        (self.source / "note").write_text("after cutoff")
+        listing = dict(namespace=rt.REEF_HANDOVER, backups=[dict(key=key, storedBytes=500)])
+        real = rt.run
+        def existing(args, **kwargs):
+            self.assertNotEqual(args[1], "create")
+            self.assertIn(rt.REEF_HANDOVER, args)
+            if args[1] == "list":
+                return json.dumps(listing)
+            self.assertIn(key, args)
+            return real(args, **kwargs)
+        with mock.patch.object(rt, "run", side_effect=existing):
+            archive = self.capture()
+            self.assertEqual(archive["recovery_namespace"], rt.REEF_HANDOVER)
+            self.assertEqual(archive["point"], key)
+            self.source.rename(self.source.with_name("retained"))
+            (self.worktrees / "repo").rename(self.source.with_name("retained-work"))
+            self.assertTrue(self.stage(archive["sha256"], "storage.json", key)["staged"])
+        self.assertEqual((self.source / "note").read_text(), "saved")
+        self.assertEqual((self.worktrees / "repo/head").read_text(), "saved work")
+
+    def test_reef_snapshot_refuses_wrong_or_ambiguous_point_before_stop(self):
+        for items in ([], [dict(key=self.POINT, storedBytes=1)], [{}, {}]):
+            response = dict(namespace=rt.REEF_HANDOVER, backups=items)
+            with mock.patch.object(rt, "run", return_value=json.dumps(response)), self.assertRaises(rt.Failed):
+                rt.prepare_archive(rt.REEF_SNAPSHOT)
+            self.assertNotIn(("disable", "--now"), self.service_calls)
+
+    def test_reef_move_round_trip_with_latest_files_on_both_disks(self):
+        self.NAMESPACE = rt.REEF_HANDOVER
+        (self.source / "pointer").symlink_to(self.source / ".latest")
+        (self.source / ".latest").write_bytes(b"updated")
+        with closing(sqlite3.connect(self.source / "extra.sqlite")) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE records (value text)")
+            db.execute("INSERT INTO records VALUES ('recent')")
+            db.commit()
+        folder = self.worktrees / "repo"
+        folder.mkdir()
+        (folder / ".git").write_bytes(b"work")
+        archive = self.capture()
+        self.source.rename(self.source.with_name("old"))
+        folder.rename(self.source.with_name("old-work"))
+        self.assertTrue(self.stage(archive["sha256"], os.path.join(self.home, "storage.json"))["staged"])
+        self.assertEqual((self.source / ".latest").read_bytes(), b"updated")
+        self.assertEqual((self.source / "pointer").read_bytes(), b"updated")
+        self.assertEqual(os.readlink(self.source / "pointer"), ".latest")
+        with closing(sqlite3.connect(self.source / "extra.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT value FROM records").fetchone(), ("recent",))
+        self.assertEqual((folder / ".git").read_bytes(), b"work")
+        self.assertFalse((self.source / rt.MOVE_FILE).exists())
+
     def test_exact_offsite_point_restores_worktrees_with_agent_state(self):
         worktree = self.worktrees / "git tree"
         worktree.mkdir()
@@ -559,7 +936,7 @@ class ArchiveCaptureAndStageTests(Fixture):
 
     def test_drills_all_three_components_without_the_source_server(self):
         (self.worktrees / "notes").write_text("must survive the restore")
-        self.capture()
+        receipt = self.capture()
         shutil.rmtree(self.source)
         shutil.rmtree(self.worktrees)
         self.service_calls.clear()
@@ -574,6 +951,7 @@ class ArchiveCaptureAndStageTests(Fixture):
         self.assertEqual(out[0]["knowledge_stores"], 1)
         self.assertEqual(out[0]["lossless"]["files"], 1)
         self.assertEqual(out[0]["worktree_entries"], 1)
+        self.assertEqual(out[0]["sha256"], receipt["sha256"])
         self.assertEqual(out[1]["reason"], "the offsite copy is missing the worktree payload")
         self.assertEqual(self.service_calls, [])
         self.assertFalse(self.source.exists())
@@ -843,7 +1221,8 @@ class RestoreSwitchTests(Fixture):
         # The safety backup first, then the named key, never latest.
         self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01 --json")
         self.assertEqual(calls[1], "backup restore --from offsite --namespace prod-gw-c0test-01 20261116T060000Z-d4c3b2a1.tar.gz")
-        self.assertEqual(calls[2:], ["gateway stop", "doctor --fix --non-interactive", "gateway start"])
+        self.assertEqual(calls[2:], ["backup disable --offsite", "gateway stop", "doctor --fix --non-interactive", "gateway start"])
+        self.assertTrue((rt.Path(rt.LIVE) / ".arcforge-backup-off").is_file())
         live = self.live()
         # The live config has the live paths back, and the widget port it was built with.
         self.assertEqual(live["agents"]["defaults"]["workspace"], self.home + "/.openclaw/workspace")
@@ -861,6 +1240,13 @@ class RestoreSwitchTests(Fixture):
         self.assertEqual(self.calls()[-2:], ["gateway stop", "gateway start"])
         self.assertFalse(os.path.exists(os.path.join(self.home, ".openclaw-before-restore")))
         self.assertEqual(self.leftovers(), [])
+
+    def test_cannot_remove_inherited_schedule_keeps_live_state(self):
+        os.environ["FAKE_DISABLE_RC"] = "1"
+        rc, _ = self.restore()
+        self.assertEqual(rc, 1)
+        self.assertNotIn("gateway stop", self.calls())
+        self.assertEqual(self.live(), self.LIVE_CONFIG)
 
     def test_an_older_backup_with_other_agents_may_go_live(self):
         os.environ["FAKE_AGENTS"] = '{"other": {}}'
@@ -911,7 +1297,8 @@ class ImportTests(Fixture):
         self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01 --json")
         self.assertEqual(calls[1], f"backup verify {self.archive}")
         self.assertTrue(calls[2].startswith(f"backup restore {self.archive} --target {self.home}/.openclaw-restore-"))
-        self.assertEqual(calls[3:], ["gateway stop", "doctor --fix --non-interactive", "gateway start"])
+        self.assertEqual(calls[3:], ["backup disable --offsite", "gateway stop", "doctor --fix --non-interactive", "gateway start"])
+        self.assertTrue((rt.Path(rt.LIVE) / ".arcforge-backup-off").is_file())
         with open(os.path.join(self.seen, "gateway.json")) as f:
             throwaway = json.load(f)
         state = throwaway["env"]["OPENCLAW_STATE_DIR"]

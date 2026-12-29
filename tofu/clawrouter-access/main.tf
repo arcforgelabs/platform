@@ -57,6 +57,10 @@ resource "cloudflare_zero_trust_access_application" "console" {
 
   lifecycle {
     precondition {
+      condition     = !var.attach_workspace_console || (var.prepare_workspace_console && local.staff_console)
+      error_message = "Keep Staff and the separate Workspace status route during migration."
+    }
+    precondition {
       condition     = !local.staff_console || local.staff_email_matches
       error_message = "Supply the exact approved Staff account."
     }
@@ -72,10 +76,11 @@ resource "cloudflare_zero_trust_access_application" "console" {
     }
   }
 
-  allowed_idps = local.staff_console ? [var.clawrouter_staff_idp] : null
+  allowed_idps = local.staff_console ? concat([var.clawrouter_staff_idp], var.attach_workspace_console ? [local.workspace_console_idp] : []) : null
   policies = concat([
     { id = cloudflare_zero_trust_access_policy.gateway.id, precedence = 1 },
-  ], local.staff_console ? [{ id = cloudflare_zero_trust_access_policy.samuel[0].id, precedence = 2 }] : [])
+    ], local.staff_console ? [{ id = cloudflare_zero_trust_access_policy.samuel[0].id, precedence = 2 }] : [],
+  var.attach_workspace_console && var.prepare_workspace_console ? [{ id = cloudflare_zero_trust_access_policy.workspace_console["admin"].id, precedence = 3 }] : [])
 }
 
 # Read only: every Access app on the router's host, so that the plan itself

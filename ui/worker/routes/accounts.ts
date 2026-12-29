@@ -16,8 +16,12 @@
 // ConflictError and KeycloakError. With no directory every route is 404.
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
+import { devCredit, devAccount } from '../billing/dev-credit'
+import { trialOnly } from '../billing/payg-bindings'
+import type { prepaidOrder } from '../billing/prepaid-order'
 import {
   Rejection,
+  trialFrom,
   accountOrderStatus,
   accountProducts,
   createAccountOrder,
@@ -55,6 +59,12 @@ export function accountName(raw: unknown): string | null {
 // checkout.ts, behind one seam so the route tests need no Stripe or D1.
 // Each throws a Rejection (status and message) that the route passes on.
 export interface OrdersPort {
+  prepaid?: ReturnType<typeof prepaidOrder>
+  creditPilot?: (
+    uid: string,
+    input?: Record<string, unknown>
+  ) => Promise<Response>
+  prepaidOnly?: string
   products(accountId: string | null): Promise<Offer[]>
   create(input: {
     accountId: string | null
@@ -79,6 +89,17 @@ export interface OrdersPort {
 
 export function ordersFrom(env: CheckoutEnv, email = ''): OrdersPort {
   return {
+    creditPilot:
+      env.DEV_CREDIT_DB !== undefined || env.DEV_CREDIT_SETTINGS !== undefined
+        ? async (uid, input) => {
+            const pilot = devCredit(env)
+            return pilot
+              ? pilot.owner(uid, input)
+              : json({ error: 'Credit order unavailable' }, 409)
+          }
+        : undefined,
+    prepaid: trialFrom(env),
+    prepaidOnly: trialOnly(env),
     products: async (accountId) => {
       const offers = await accountProducts(env, accountId)
       if (await permittedTest(env, accountId ?? null, email))
@@ -144,9 +165,10 @@ export function accountsRoute(orders: (ctx: RouteContext) => OrdersPort) {
           if (!ACCOUNT_ID.test(order[1])) throw new HttpError(404, 'not found')
           await authorize(ctx.dir, ctx.identity, order[1], 'boxes.buy')
         }
-        return json(
-          await orders(ctx).resume(ctx.identity.uid, orderId, order?.[1])
-        )
+        const port = orders(ctx)
+        if (order && port.prepaidOnly === order[1])
+          return json({ error: 'Resume through the prepaid offer' }, 409)
+        return json(await port.resume(ctx.identity.uid, orderId, order?.[1]))
       }
       if (order)
         return await orderRoute(request, ctx, orders(ctx), order[1], order[2])
@@ -341,6 +363,23 @@ async function orderRoute(
     return json({ error: 'method not allowed' }, 405)
   // Buying is the Owner's alone (the role table, authz.ts).
   await authorize(dir, ctx.identity, accountId, 'boxes.buy')
+  if (accountId === devAccount && orders.creditPilot) {
+    const result = await orders.creditPilot(
+      ctx.identity.uid,
+      request.method === 'GET' ? undefined : await body(request)
+    )
+    if (result.status === 201) {
+      const { order_id } = await result.clone().json<{ order_id: string }>()
+      await audit(ctx, accountId, 'order.create', order_id)
+    }
+    return result
+  }
+  const actor = { account: accountId, uid: ctx.identity.uid }
+  const prepaid = orders.prepaid?.belongs(actor) ? orders.prepaid : undefined
+  if (orders.prepaidOnly === accountId && !prepaid)
+    return json({ error: 'Test offer unavailable' }, 409)
+  if (request.method === 'GET' && prepaid)
+    return json({ products: [], prepaid: await prepaid.status(actor) })
   if (request.method === 'GET')
     return json({ products: await orders.products(accountId) })
   const input = await body(request)
@@ -356,6 +395,13 @@ async function orderRoute(
     return json({ error: 'Select an available product' }, 400)
   const agentName = agent(input)
   if (!agentName) return json({ error: AGENT_ERROR }, 400)
+  if (prepaid || input.sku === 'prepaid-sandbox') {
+    if (!prepaid || input.sku !== 'prepaid-sandbox')
+      return json({ error: 'Offer unavailable' }, 409)
+    const started = await prepaid.start(actor, input.request_id, agentName)
+    await audit(ctx, accountId, 'order.create', started.order_id)
+    return json(started, 201)
+  }
   const made = await orders.create({
     accountId,
     uid: ctx.identity.uid,

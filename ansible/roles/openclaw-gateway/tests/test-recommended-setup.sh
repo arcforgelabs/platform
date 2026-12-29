@@ -294,4 +294,18 @@ else
   grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
   fail=1
 fi
+# Render the exact stdin handed to the OpenClaw user with a synthetic lease.
+ansible-playbook -i localhost, -c local "$role/tests/target2-stdin.yml"
+home="$work/home-target2"
+mkdir -p "$home/.openclaw"
+ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
+  -m ansible.builtin.copy \
+  -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
+  -e "@$role/tests/recommended-setup-vars.yml" -e openclaw_gateway_target2=true -e ansible_python_interpreter=auto_silent >/dev/null
+with_plugins "$home"
+if ! HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
+  echo "FAIL Target 2 isolated provider"
+  cat "$work/out"
+  fail=1
+fi
 exit "$fail"

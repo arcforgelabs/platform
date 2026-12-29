@@ -1210,6 +1210,38 @@ tofu() {
             with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
                 self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1, backup)
 
+    def test_trial_pipe_is_required_before_any_child(self):
+        with mock.patch.dict(os.environ, PLATFORM_TARGET2_SCOPE="a"*64), \
+                mock.patch.object(pcg.subprocess, "run") as run, mock.patch.object(pcg.sys, "stdin", io.StringIO()):
+            self.assertRaises(ValueError,pcg.run_gateway,"restore-test","cmanat",SHA)
+            run.assert_not_called()
+
+    def test_trial_lease_uses_only_the_runner_pipe(self):
+        import sys
+        import time
+        scope = "a"*64
+        pin = dict(account_id="cmanat", sku="personal", order_id="order", hold="hold", candidate=SHA,
+                   start=int(time.time())-1, expires=int(time.time())+600)
+        lease = dict(pin=pin, bearer="a"*64, access=dict(client_id="fixture.access", client_secret="fixture"))
+        def receive(mode="restore-test", client="cmanat", sha=SHA, credentials=None, expected=scope):
+            read, write = os.pipe()
+            with os.fdopen(write,"wb") as stream:
+                stream.write(json.dumps(dict(scope=expected, lease=lease)).encode())
+            with os.fdopen(read,"r") as stream, mock.patch.object(sys,"stdin",stream):
+                result = pcg.trial_delivery(mode,client,client,sha,credentials or {})
+                if result:
+                    self.assertEqual(os.read(stream.fileno(), 1), b"")
+                return result
+        with mock.patch.dict(os.environ, PLATFORM_TARGET2_SCOPE=scope):
+            self.assertEqual(receive(), {"target2":lease})
+            for bad in (dict(mode="check"), dict(client="c0test"), dict(sha="b"*40),
+                        dict(credentials={"clawrouter_api_key":"fixture"}), dict(expected="f"*64)):
+                self.assertRaises(ValueError,receive,**bad)
+            pin["expires"]=0
+            self.assertRaises(ValueError,receive)
+        self.assertRaises(ValueError,receive)
+        self.assertEqual(receive(client="c0test"),{})
+
     def test_the_box_router_key_goes_to_the_secrets_file_only_when_the_router_made_one(self):
         for router, expect in ((None, None), ("CLAWROUTER_API_KEY=cr_synthetic-box-key\n", "cr_synthetic-box-key"),
                                ("CLAWROUTER_API_KEY=\n", "refused"), ("OTHER=x\n", "refused")):
@@ -2666,14 +2698,109 @@ def load_tests(loader, tests, pattern):
 
 
 class ReefBuild(unittest.TestCase):
+    def test_forward_checks_both_hosts_and_preserves_active_generation(self):
+        from unittest.mock import patch
+        pair = {"old": {"server_id": "one"}, "new": {"server_id": "two"}}
+        for old, new, after, valid in (
+                ("fenced", "empty", False, True), ("fenced", "staged", False, True),
+                ("fenced", "unmarked", False, True), ("fenced", "unmarked", True, False),
+                ("fenced", "generation", False, False), ("fenced", "writer", False, False),
+                ("fenced", "active", False, True), ("fenced", "conflict", False, False),
+                ("unknown", "verified", True, False), ("fenced", "empty", True, False),
+                ("fenced", "active", True, False), ("fenced", "verified", True, True)):
+            evidence = [f"prod-gw-cw42km-01\none\n{old}\n".encode(), f"prod-gw-cw42km-02\ntwo\n{new}\n".encode()]
+            with patch.object(pcg, "bounded_observation", side_effect=evidence):
+                if valid:
+                    pcg.reef_forward_state(pair, {}, "ns", "point", "sha", after=after)
+                else:
+                    with self.assertRaises(ValueError):
+                        pcg.reef_forward_state(pair, {}, "ns", "point", "sha", after=after)
+        compile(pcg.REEF_FORWARD_OBSERVE, "probe", "exec")
+
     def test_private_restore_keeps_service_checks_and_avoids_production_connector_and_telemetry(self):
         hosts = {"new": {"server_id": "replacement"}, "old": {"server_id": "source"}}
         restore = pcg.reef_build_options("archive-restore", hosts)
-        self.assertEqual(restore[:3], ["--skip-tags", "tunnel,box-status", "--extra-vars"])
+        self.assertEqual(restore[:3], ["--skip-tags", "tunnel,box-status,backups", "--extra-vars"])
         self.assertEqual(json.loads(restore[-1]), {"reef_build": True, "roboforge_server_id": "replacement"})
         self.assertEqual(pcg.reef_build_options("reef-prepare", hosts)[:2], ["--tags", "preflight,base"])
         with self.assertRaises(ValueError):
             pcg.reef_build_options("archive-capture", hosts)
+
+    def test_reef_engine_missing_host_or_bound_but_never_redirected(self):
+        ns = {"__name__": "test"}
+        exec(pcg.REEF_ENGINE_PROBE, ns)
+        home = Path("/home/openclaw")
+        fields = {b"HOME": bytes(home), b"PATH": b"/usr/bin"}
+        endpoint = "unix:///run/user/1001/docker.sock"
+        with mock.patch("shutil.which", return_value="/usr/bin/docker"), mock.patch("os.path.samefile", return_value=True):
+            self.assertEqual(ns["service_binding"](fields, home, endpoint), "missing")
+            fields[b"DOCKER_HOST"] = endpoint.encode()
+            self.assertEqual(ns["service_binding"](fields, home, endpoint), "bound")
+            for key in (b"HOME", b"DOCKER_HOST", b"DOCKER_CONTEXT", b"DOCKER_CONFIG"):
+                with mock.patch.dict(fields, {key: b"unexpected"}), self.assertRaises(SystemExit):
+                    ns["service_binding"](fields, home, endpoint)
+            with mock.patch("shutil.which", return_value=None), self.assertRaises(SystemExit):
+                ns["service_binding"](fields, home, endpoint)
+
+    def test_reef_ordinary_target_requires_promoted_build_ssh_and_id(self):
+        built = dict(account="cw42km", host="prod-gw-cw42km-02", server_id="12345678-1234-1234-1234-123456789012",
+                     ssh_hostname="cw42km-02-build.arcforge.space")
+        self.assertEqual(pcg.reef_active_target(built), built["server_id"])
+        for delta in (dict(host="prod-gw-cw42km-01"), dict(ssh_hostname="cw42km-ssh.arcforge.space"),
+                      dict(server_id=None), dict(account="other")):
+            with self.assertRaises(ValueError):
+                pcg.reef_active_target(dict(built, **delta))
+
+    def test_reef_engine_fixed_destination_and_result(self):
+        built = dict(server_id="one", host="prod-gw-cw42km-01")
+        server = "12345678-1234-1234-1234-123456789abc"
+        pair = dict(old=dict(server_id="one"), new=dict(server_id=server))
+        with mock.patch.object(pcg, "bounded_exchange", return_value=(0, b"missing-corrected\n")) as call:
+            self.assertEqual(pcg.reef_engine_02(built, pair, {}), 0)
+            command = call.call_args.args[0]
+            self.assertEqual(command[-2], "arcforge@cw42km-02-build.arcforge.space")
+            self.assertTrue(command[-1].endswith(" - " + server))
+            self.assertNotIn("cw42km-01", str(command))
+            call.return_value = (0, b"unexpected\n")
+            with self.assertRaises(ValueError):
+                pcg.reef_engine_02(built, pair, {})
+            with self.assertRaises(ValueError):
+                pcg.reef_engine_02(dict(built, server_id=server), pair, {})
+            self.assertEqual(call.call_count, 2)
+
+    def test_reef_engine_trial_activation_and_rollback(self):
+        ns = {"__name__": "test"}
+        exec(pcg.REEF_ENGINE_PROBE, ns)
+        endpoint = "unix:///run/user/1001/docker.sock"
+        def cli(env, *args):
+            root = Path(env["DOCKER_CONFIG"])
+            name = args[3]
+            if args[2] == "create":
+                meta = root/"contexts/meta"/hashlib.sha256(name.encode()).hexdigest()/"meta.json"
+                meta.parent.mkdir(parents=True)
+                meta.write_text(json.dumps({"Endpoints": {"docker": {"Host": endpoint}}}))
+            else:
+                (root/"config.json").write_text(json.dumps({"currentContext": name}))
+            return types.SimpleNamespace(returncode=0)
+        ns["run"] = cli
+        for success in (True, False):
+            with tempfile.TemporaryDirectory() as directory:
+                home = Path(directory)
+                config = home/".docker/config.json"
+                ns["engine"] = mock.Mock(side_effect=["rootless", "denied", "rootless" if success else "failed", "denied"])
+                if success:
+                    self.assertEqual(ns["activate"](home, {}, endpoint, lambda: True), "corrected")
+                    self.assertEqual(json.loads(config.read_text())["currentContext"], "reef-2779-rootless")
+                else:
+                    with self.assertRaises(SystemExit):
+                        ns["activate"](home, {}, endpoint, lambda: True)
+                    self.assertFalse(config.exists())
+                    self.assertFalse(list(home.rglob("meta.json")))
+                    config.write_text("keep")
+                original = config.read_bytes()
+                with self.assertRaises(SystemExit):
+                    ns["activate"](home, {}, endpoint, lambda: True)
+                self.assertEqual(config.read_bytes(), original)
 
     def test_reef_preserve_is_atomic_and_refuses_existing_or_customer_state(self):
         scope = {"__name__": "offline"}

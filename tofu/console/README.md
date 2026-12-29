@@ -684,3 +684,28 @@ Order: the grafana apply makes the token and the boxes' push tokens; then
 it. Then a role run on each box (`platform-customer-gateway users <box id>`,
 the `config` tag) installs Alloy. Without the token, or for a box with no
 series, the console shows status unknown, never a false offline.
+
+## Target 2 temporary peer connection
+
+Omit `target2_pair` outside the approved trial. No route is active by default.
+Before activation verify both reviewed outbound clients, the private gateway
+reservation and stop checks, the exact Worker export, and the absence of a
+prior class or migration on this script. The first migration assumes no prior
+migration tag. Stop on drift. Use a reviewed plan for each phase and the same
+order, hold and candidate throughout.
+
+1. Use `connect` only with the matching prepaid settings and timer. Verify the
+   dedicated one-hour box policy, audience, four bindings and single active
+   Worker version. Only the gateway may deliver the sensitive output to the
+   specific test client. Never print it. Test that a browser and unrelated
+   service cannot join. The gateway must check its own funded grant and
+   identity before every request.
+2. On completion or failure stop dispatch and both clients, then remove only
+   the test host through Platform. Preserve the final archive. Reconcile usage.
+   Set `payg_test` to null and use `disconnect`. Confirm no trial bindings or
+   box Access policy, token, output or connected peers remain. Never remove
+   the runner Access application.
+3. Only after reviewed removal authority and confirmation the ephemeral
+   namespace has no stored data, use `retire` to delete just `Target2Pair`.
+   Verify the retired migration and no other change. Return the option to
+   null after reconciliation. Never replay a migration after a lost receipt.

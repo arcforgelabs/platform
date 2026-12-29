@@ -112,7 +112,7 @@ def current_connection(store, redirect):
     return payload
 
 
-def connect(store, client, email, redirect, *, reports=False, attachments=False, level="basic", upgrade=False):
+def connect(store, client, email, redirect, *, reports=False, attachments=False, level="basic", upgrade=False, auto_connect=False):
     if level not in LEVELS:
         raise SetupError("input")
     scopes = LEVELS[level]
@@ -160,10 +160,15 @@ def connect(store, client, email, redirect, *, reports=False, attachments=False,
         raise SetupError("organisation")
     name = check_organisation(tokens, tenant)
     granted = access_level(tokens)
-    confirmation = core.create_state()
-    emit(state="confirm", organisation=name, confirmation=confirmation, level=granted)
-    if sys.stdin.readline().strip() != confirmation:
-        raise SetupError("denied")
+    if auto_connect:
+        if granted != level:
+            raise SetupError("scope")
+    else:
+        # Older clients still promise a separate confirmation before saving.
+        confirmation = core.create_state()
+        emit(state="confirm", organisation=name, confirmation=confirmation, level=granted)
+        if sys.stdin.readline().strip() != confirmation:
+            raise SetupError("denied")
     tokens.update(xero_user_email=email, tenants=tenants, active_tenant_id=tenant)
     with core.xero_operation_lock.state_guard(store.path):
         if upgrade:
@@ -237,10 +242,12 @@ def main():
             return
         emit(state="ready", organisation=name, level=level)
     elif request["action"] == "upgrade":
-        connect(store, None, None, request["redirect"], level=request["level"], upgrade=True)
+        connect(store, None, None, request["redirect"], level=request["level"], upgrade=True,
+                auto_connect=request.get("autoConnect") is True)
     elif request["action"] == "start":
         connect(store, request["client"], request["email"].strip().casefold(), request["redirect"],
-                reports=request.get("reports"), attachments=request.get("attachments"), level=request.get("level", "basic"))
+                reports=request.get("reports"), attachments=request.get("attachments"), level=request.get("level", "basic"),
+                auto_connect=request.get("autoConnect") is True)
 
 
 if __name__ == "__main__":

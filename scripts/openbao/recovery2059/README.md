@@ -301,11 +301,7 @@ The full requester lifecycle exceeds this bounded certificate-only source subset
 [SIGNER.md](SIGNER.md) defines the implemented signing/withdrawal cut and its missing bootstrap authority.
 No installed invocation, requester enrollment or secret read follows from this source.
 
-1. This certificate signer accepts an existing, finite nonroot delegation only.
-   If the response to an emergency issuance is lost, a non-expiring credential may remain active.
-   Do not call generate-root, staff-setup.sh or configure-staff.sh for this recovery cut.
-   A separately admitted bootstrap owner must supply the finite nonroot signer delegation in SIGNER.md.
-   No existing token or permission is assumed. The helper installs and creates none of this authority.
+1. The certificate signer requires a separate, time-limited nonroot grant from the bootstrap owner.
 2. The source owner must bind one fixed trusted host reservation before signing.
    Bind exact source, Deploy, target, CSR digest, nonce, expiry and live signed placement challenge.
    Bind its later approval to one exact pending accessor and Samuel's verified existing native entity.

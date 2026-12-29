@@ -33,7 +33,7 @@ export function setupHandler(root, env, launch = spawn) {
           !/^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/xero\/oauth\/callback$/i.test(params.redirect)) {
         return respond(true, { state: "error", reason: "input" });
       }
-      Object.assign(request, { level, redirect: params.redirect });
+      Object.assign(request, { level, redirect: params.redirect, autoConnect: params.autoConnect === true });
     }
     if (action === "start") {
       const { client, email, redirect } = params;

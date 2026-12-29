@@ -1,12 +1,15 @@
 # Xero for OpenClaw
 
-Unofficial OpenClaw integration maintained by Arc Forge Labs; not affiliated
-with or endorsed by Xero Limited.
+Give your AI agent access to your Xero organisation and choose how much it can do.
 
-This package bundles the reusable Xero connector and a thin native OpenClaw
-adapter. It supports cashflow, profit and loss, aged receivables/payables,
-tenant checks, and dry-run finance workflows. Writes require a matching
-command preview and operator confirmation.
+- Track cash flow, income and expenses.
+- Review invoices, bills, payments and receipts.
+- Generate financial reports and compare budgets.
+- Identify overdue accounts and missing documents.
+- Prepare and update accounting records with your approval.
+- Get step-by-step guidance for bank reconciliation.
+
+Choose between **Basic**, **Full read** and **Full access**. Review proposed changes before they are posted to Xero.
 
 ## Upgrading to 2026.12.4
 
@@ -41,8 +44,9 @@ upgrade. If you configured an external connector, update it too.
    role and each agent’s tools still limit access. Require a matching preview and
    operator confirmation before posting changes.
 5. Choose **Connect to Xero** and **Continue to Xero**. Sign in, select one
-   organisation and review the permissions. Return within ten minutes and
-   confirm the organisation and level. The connection check reads organisation
+   organisation and review the permissions. Approve within ten minutes. OpenClaw
+   automatically connects the verified organisation. If the sign-in tab stays
+   open, return to **Pages → Xero** to see the result. The connection check reads organisation
    details. Reports require permission in Xero. Never paste a password, code
    or token into chat.
 
@@ -50,7 +54,7 @@ upgrade. If you configured an external connector, update it too.
 
 Open **Pages → Xero → Manage permissions** to increase access on an existing
 connection. Use the same Xero account, registered callback and organisation.
-The Gateway checks the grant and asks for confirmation before saving it.
+The Gateway checks the login, organisation and selected access before saving automatically.
 [Xero adds permissions](https://developer.xero.com/documentation/guides/oauth2/scopes)
 on repeat sign-in. To reduce access, disconnect this app in Xero Connected Apps
 and have the operator reset the local connection before signing in again.

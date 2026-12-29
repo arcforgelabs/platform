@@ -5,6 +5,8 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("migrate", ROOT / "scripts/console/migrate.py")
@@ -15,6 +17,7 @@ spec.loader.exec_module(m)
 class Migrations(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row
         self.entries = m.migrations(ROOT / m.FOLDER)
 
@@ -203,6 +206,281 @@ class Outputs(unittest.TestCase):
     def test_a_redirect_never_carries_the_token(self):
         with self.assertRaises(ValueError):
             m.NoRedirect().redirect_request(None, None, 302, "redirect", {}, "https://other.example/")
+
+
+store_spec = importlib.util.spec_from_file_location("payg_store", ROOT / "scripts/console/payg_store.py")
+store = importlib.util.module_from_spec(store_spec)
+store_spec.loader.exec_module(store)
+TrialStore = store.TrialStore
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        self.owner = Mock()
+        self.owner.request.side_effect = self.transport
+        self.owner.created.return_value = None
+        self.owner.retirement_claimed.return_value = False
+        self.owner.claim_create.side_effect = [True, False]
+        self.owner.record_created.side_effect = self.record
+        self.owner.claim_reconciled_unbound_retirement.return_value = True
+        self.owner.verified_absent.return_value = True
+        self.store = TrialStore(self.owner, *(str(uuid4()) for _ in range(3)))
+        self.id = str(uuid4())
+        self.actions = []
+
+    def record(self, key, db):
+        self.assertEqual(key, self.store.key)
+        self.owner.created.return_value = db
+
+    def transport(self, method, path, body):
+        self.actions.append(method)
+        if path == "/d1/database":
+            self.assertEqual(body["name"], self.store.name)
+        elif path.endswith("/query"):
+            self.assertEqual(path, "/d1/database/" + self.id + "/query")
+            sql = body["sql"]
+            if sql.startswith("--"):
+                self.db.executescript(sql)
+                rows = []
+            else:
+                rows = [dict(r) for r in self.db.execute(sql, body.get("params", []))]
+            return {"success": True, "result": [{"success": True, "results": rows}]}
+        else:
+            self.assertEqual(path, "/d1/database/" + self.id)
+        return {"success": True, "result": {"name": self.store.name, "uuid": self.id}}
+
+    def test_prepare_resume_and_remove(self):
+        self.assertEqual(self.store.prepare(), self.id)
+        self.assertEqual(self.store.prepare(), self.id)
+        self.owner.claim_create.assert_called_once()
+        self.store.retire()
+        self.assertEqual(self.actions.count("DELETE"), 1)
+        self.owner.record_absent.assert_called_once_with(self.store.key, self.id)
+
+    def test_lost_create(self):
+        self.owner.record_created.side_effect = TimeoutError
+        self.assertRaises(TimeoutError, self.store.prepare)
+        self.assertRaises(ValueError, self.store.prepare)
+        self.assertEqual(self.actions, ["POST"])
+
+    def test_production_alias(self):
+        self.id = self.store.orders
+        self.assertRaises(ValueError, self.store.prepare)
+        self.assertEqual(self.actions, ["POST"])
+
+    def test_preexisting(self):
+        self.db.execute("CREATE TABLE unrelated(id)")
+        self.assertRaises(ValueError, self.store.prepare)
+        self.assertEqual(self.actions, ["POST", "GET", "POST"])
+
+    def test_foreign_record(self):
+        self.store.prepare()
+        self.db.execute("INSERT INTO credit_accounts VALUES ('other','id',NULL)")
+        self.assertRaises(ValueError, self.store.prepare)
+        self.assertRaises(ValueError, self.store.retire)
+        self.assertNotIn("DELETE", self.actions)
+
+    def test_no_release(self):
+        self.store.prepare()
+        self.owner.claim_reconciled_unbound_retirement.return_value = False
+        self.assertRaises(ValueError, self.store.retire)
+        self.assertNotIn("DELETE", self.actions)
+
+    def test_no_absence_receipt(self):
+        self.store.prepare()
+        self.owner.verified_absent.return_value = False
+        self.assertRaises(ValueError, self.store.retire)
+        self.owner.record_absent.assert_not_called()
+
+    def test_foreign_internal_name(self):
+        self.db.execute("CREATE TABLE _cf_other(id)")
+        self.assertRaises(ValueError, self.store.prepare)
+
+    def test_lost_delete_reconciles_only(self):
+        self.store.prepare()
+
+        def lost(method, path, body):
+            result = self.transport(method, path, body)
+            if method == "DELETE":
+                self.owner.retirement_claimed.return_value = True
+                raise TimeoutError
+            return result
+
+        self.owner.request.side_effect = lost
+        self.assertRaises(TimeoutError, self.store.retire)
+        self.assertRaises(ValueError, self.store.prepare)
+        TrialStore(self.owner, *self.store.key[1:]).retire()
+        self.assertEqual(self.actions.count("DELETE"), 1)
+        self.owner.record_absent.assert_called_once_with(self.store.key, self.id)
+
+
+    def durable(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "private.db"
+        ledger = sqlite3.connect(self.path)
+        store.StoreOwner.provision(ledger, *self.store.key[1:])
+        ledger.close()
+        self.approval = Mock(return_value=True)
+        return self.restart()
+
+    def restart(self):
+        ledger = sqlite3.connect(self.path)
+        self.addCleanup(ledger.close)
+        owner = store.StoreOwner(ledger, self.approval, None)
+        owner._send = self.transport
+        return owner
+
+    def test_real_journal(self):
+        owner = self.durable()
+        self.assertEqual(owner.store.prepare(), self.id)
+        resumed = self.restart()
+        self.assertEqual(resumed.store.prepare(), self.id)
+        original = self.transport
+
+        def dispatch(method, path, body):
+            if method == "DELETE":
+                original(method, path, body)
+                raise TimeoutError
+            return original(method, path, body)
+
+        resumed._send = dispatch
+        self.assertRaises(TimeoutError, resumed.store.retire)
+        check = self.restart()
+        check._send = Mock(return_value={"result": [{"uuid": self.store.orders, "name": "orders"}],
+                                         "result_info": {"page": 1, "total_count": 2, "count": 1}})
+        self.assertRaises(ValueError, check.store.retire)
+        check._send.return_value["result_info"]["total_count"] = 1
+        check.store.retire()
+        self.assertEqual(check.state(self.store.key), ("absent", self.id))
+        self.assertEqual(self.actions.count("DELETE"), 1)
+        self.assertRaises(ValueError, check.store.prepare)
+
+    def test_no_replay_or_adoption(self):
+        owner = self.durable()
+        owner._send = Mock(side_effect=TimeoutError)
+        self.assertRaises(TimeoutError, owner.store.prepare)
+        resumed = self.restart()
+        self.assertRaises(ValueError, resumed.store.prepare)
+        self.assertRaises(ValueError, resumed.request, "POST", "/d1/database",
+                          {"name": self.store.name, "primary_location_hint": "oc"})
+        self.assertFalse(self.actions)
+
+    def test_journal_approval_and_path(self):
+        owner = self.durable()
+        self.approval.return_value = False
+        self.assertRaises(ValueError, owner.store.prepare)
+        self.assertFalse(self.actions)
+        self.approval.return_value = True
+        owner.store.prepare()
+        self.assertRaises(ValueError, owner.request, "GET", "/d1/database/" + self.store.orders, None)
+        self.assertRaises(ValueError, owner.request, "POST", "/d1/database/" + self.id + "/query",
+                          {"sql": "SELECT 1"})
+        self.approval.return_value = False
+        self.assertRaises(ValueError, owner.store.retire)
+        self.assertNotIn("DELETE", self.actions)
+
+
+    @patch("http.client.HTTPSConnection")
+    def test_transport(self, connect):
+        owner = self.durable()
+        del owner._send
+        owner.token = lambda: "fixture"
+        response = connect.return_value.getresponse.return_value
+        response.status = 302
+        self.assertRaises(ValueError, owner.store.prepare)
+        connect.assert_called_once_with("api.cloudflare.com", timeout=30)
+        client = connect.return_value
+        self.assertEqual(client.request.call_args.args[:2],
+                         ("POST", "/client/v4/accounts/" + m.ACCOUNT + "/d1/database"))
+        client.close.assert_called_once()
+        self.assertRaises(ValueError, owner.store.prepare)
+        client.request.assert_called_once()
+
+    def test_schema_approval_separate(self):
+        owner = self.durable()
+        self.approval.side_effect = lambda action, *unused: action == "create"
+        self.assertRaises(ValueError, owner.store.prepare)
+        self.assertEqual(self.actions, ["POST", "GET", "POST"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM sqlite_schema").fetchone()[0], 0)
+
+
+    def test_unbinding_must_be_stable_and_complete(self):
+        import hashlib
+        console = Mock()
+        bindings = {"CHECKOUT_DB": {"type": "d1", "target_sha256": hashlib.sha256(self.store.orders.encode()).hexdigest()}}
+        console.binding_summary.return_value = dict(bindings=bindings, billing_pilot_absent=True)
+        current = [{"percentages": {"version": 100}}]
+        console.deployment_rows.return_value = current
+        store.unbound(console, self.store.orders, self.id)
+        for name in ("PAYG_TEST_DB", "SANDBOX_ORDER", "ALIAS"):
+            bindings[name] = dict(type="d1", target_sha256=hashlib.sha256(self.id.encode()).hexdigest())
+            self.assertRaises(ValueError, store.unbound, console, self.store.orders, self.id)
+            del bindings[name]
+        console.deployment_rows.side_effect = [current, [{"percentages": {"other": 100}}]]
+        self.assertRaises(ValueError, store.unbound, console, self.store.orders, self.id)
+
+    def test_unsettled_grant_blocks_removal(self):
+        import json
+        owner = self.durable()
+        db = owner.db
+        db.execute("CREATE TABLE trial(slot,pin,grant_key,box,stop,settled)")
+        pin = dict(account_id="cmanat", order_id=self.store.order, buyer_uid=self.store.buyer)
+        db.execute("INSERT INTO trial VALUES(1,?,?,'box','stop',NULL)", (json.dumps(pin), '["grant"]'))
+        self.assertRaises(ValueError, store.settled, db, self.store.order, self.store.buyer)
+        db.execute("UPDATE trial SET settled=1")
+        self.assertRaises(ValueError, store.settled, db, self.store.buyer, self.store.order)
+        self.assertEqual(store.settled(db, self.store.order, self.store.buyer), ["grant"])
+
+
+    def test_gateway_lifecycle_requires_matching_settlement(self):
+        import json
+        ledger = self.durable().db
+        console = Mock()
+        approval = Mock(return_value=True)
+
+        def dispatch(method, path, body):
+            if path == "/d1/database?page=1&per_page=100":
+                return {"result": [{"uuid": self.store.orders, "name": "orders"}],
+                        "result_info": {"page": 1, "total_count": 1, "count": 1}}
+            return self.transport(method, path, body)
+
+        def execute(retiring):
+            return store.execute(ledger, console, self.store.orders, self.store.order, self.store.buyer,
+                                 retiring, approval, None)
+
+        with patch.object(store, "unbound"), patch.object(store.StoreOwner, "_send", side_effect=dispatch):
+            self.assertEqual(execute(False), self.id)
+            self.db.execute("INSERT INTO credit_accounts VALUES('cmanat','cust','contract')")
+            self.db.execute("""INSERT INTO credit_topups(id,account_id,created_by,sku,price_id,price_cents,
+                commit_cents,created_at,session_id,paid_at,commit_id)
+                VALUES(?,'cmanat',?,'payg-sandbox-20','price_trial',2000,1818,1,'session',2,'grant')""",
+                            (self.store.order, self.store.buyer))
+            ledger.execute("CREATE TABLE trial(slot,pin,grant_key,box,stop,settled)")
+            pin = dict(account_id="cmanat", order_id=self.store.order, buyer_uid=self.store.buyer)
+            grant = ["session", "intent", "charge", 1818, "cust", "contract", "different"]
+            with ledger:
+                ledger.execute("INSERT INTO trial VALUES(1,?,?,'box','stop',1)", (json.dumps(pin), json.dumps(grant)))
+            self.assertRaises(ValueError, execute, True)
+            self.assertNotIn("DELETE", self.actions)
+            grant[-1] = "grant"
+            with ledger:
+                ledger.execute("UPDATE trial SET grant_key=?", (json.dumps(grant),))
+            self.assertEqual(execute(True), "absent")
+            self.assertEqual(execute(True), "absent")
+            self.assertEqual(self.actions.count("DELETE"), 1)
+
+
+def load_tests(loader, tests, pattern):
+    # Include the separate Target 2 plan checks in the existing Console CI lane.
+    switch = importlib.util.spec_from_file_location("test_switch", Path(__file__).with_name("test-payg-switch.py"))
+    suite = importlib.util.module_from_spec(switch)
+    switch.loader.exec_module(suite)
+    tests.addTests(loader.loadTestsFromModule(suite))
+    return tests
 
 
 if __name__ == "__main__":

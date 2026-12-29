@@ -1,0 +1,67 @@
+---
+# Run only on activation. Keep inventory, session data and RPC responses private.
+- name: Inspect Maintenance on the running gateway
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  vars:
+    rpc: "{{ openclaw_gateway_cli + ['gateway', 'call', '--admin', '--json', '--timeout', '120000'] }}"
+  tags: [checks]
+  block:
+    - name: Read the runtime plugin list
+      ansible.builtin.command:
+        argv: "{{ rpc + ['plugins.list'] }}"
+      register: maintenance_list
+      changed_when: false
+      no_log: true
+
+    - name: Check the name, icon and version without changing plugin policy
+      ansible.builtin.set_fact:
+        maintenance_enabled: "{{ entry.enabled | bool }}"
+        maintenance_ready: >-
+          {{ entry.name == 'Maintenance' and entry.version == '1.1.0'
+             and entry.hasIcon | bool and (entry.runtime.state | default('')) == 'active' }}
+      vars:
+        entry: >-
+          {{ (maintenance_list.stdout | from_json).plugins
+             | selectattr('id', 'equalto', 'agent-maintenance') | first }}
+      no_log: true
+
+    - name: Verify an enabled plugin after activation
+      when: maintenance_enabled | bool
+      block:
+        - name: Require active Maintenance 1.1.0 with its icon
+          ansible.builtin.assert:
+            that: maintenance_ready | bool
+
+        - name: Read skill eligibility
+          ansible.builtin.command:
+            argv: "{{ rpc + ['skills.status'] }}"
+          register: maintenance_skills
+          changed_when: false
+          no_log: true
+
+        - name: Check updates through the agent tool without submitting a chat message
+          ansible.builtin.command:
+            argv: "{{ rpc + ['tools.invoke', '--params', params | to_json] }}"
+          vars:
+            params:
+              name: agent_maintenance
+              args: {action: check_updates}
+              sessionKey: "agent:{{ openclaw_gateway_agent_id }}:maintenance-check"
+          register: maintenance_check
+          changed_when: false
+          failed_when: false
+          no_log: true
+
+        - name: Report skill and update availability without exposing installed packages
+          ansible.builtin.debug:
+            msg:
+              skill_eligible: >-
+                {{ (maintenance_skills.stdout | from_json).skills | selectattr('name', 'equalto', 'maintenance')
+                   | selectattr('eligible') | list | length > 0 }}
+              check_updates: >-
+                {{ 'verified' if result.ok | default(false) and result.output.details.packages is defined
+                   else 'unavailable' }}
+          vars:
+            result: "{{ (maintenance_check.stdout | from_json) if maintenance_check.rc == 0 else {} }}"

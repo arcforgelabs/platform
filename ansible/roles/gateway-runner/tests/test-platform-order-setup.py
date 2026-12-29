@@ -327,6 +327,56 @@ class OpenAIReport(unittest.TestCase):
             with self.assertRaises(m.Refused):
                 m.reporting_source(*args)
 
+    def test_target2_observes_only_one_exact_key_day(self):
+        p = dict(ai_project="proj_1b1wJsNyXWbtiw1oTSPvnDE8", ai_key_id="key_fixture", start=600, expires=4200)
+        key = dict(project_id=p["ai_project"],api_key_id=p["ai_key_id"])
+        usage = dict(key, object="organization.usage.completions.result", model="gpt-6-luna",
+                     num_model_requests=1,batch=False,input_tokens=50,output_tokens=10,input_cached_tokens=4)
+        costs = dict(key, object="organization.costs.result",amount=dict(currency="usd",value=m.Decimal("0.00001")))
+        values = {"usage":[usage],"costs":[costs]}
+        def read(kind, start, end, *, target):
+            self.assertEqual((start,end,target),(0,86400,(p["ai_project"],p["ai_key_id"])))
+            return dict(object="page",has_more=False,data=[dict(object="bucket",start_time=start,end_time=end,
+                        results=values[kind])])
+        def report(now=86400,dispatch=(50,10,4)):
+            return m.trial_report_values(read,p,now,dispatch)
+        self.assertEqual(report(),dict(start_utc=0,day_closed=True,requests=1,usd="0.00001"))
+        self.assertFalse(report(now=7200)["day_closed"])
+        self.assertRaises(m.Refused,report,dispatch=None)
+        for name in values:
+            with patch.dict(values,{name:[]}):
+                self.assertRaises(m.Refused,report)
+        for field in ("api_key_id","project_id","model"):
+            with patch.dict(usage,{field:"other"}):
+                self.assertRaises(m.Refused,report)
+        for field,value in (("input_cached_text_tokens",3),("output_audio_tokens",False),
+                            ("input_image_tokens",m.Decimal("0"))):
+            with patch.dict(usage,{field:value}):
+                self.assertRaises(m.Refused,report)
+        with patch.dict(values,usage=[],costs=[]):
+            self.assertRaises(m.TrialReportEmpty,report,dispatch=None)
+        self.assertRaises(m.Refused,report,dispatch=(49,10,4))
+        self.assertRaises(m.Refused,report,now=34*86400)
+
+    def test_trial_filters_both_reports_and_forbids_arbitrary_arguments(self):
+        for args in (["openai-report",SHA,"foreign"],["openai-report",SHA,"target2","day"]):
+            self.assertRaises(SystemExit,m.main,args)
+        with patch.dict(os.environ,SUDO_USER="other"):
+            self.assertRaises(m.Refused,m.main,["openai-report",SHA,"target2"])
+        with patch.object(m.http.client,"HTTPSConnection") as connect:
+            result=connect.return_value.getresponse.return_value
+            result.headers.get_content_type.return_value="application/json"
+            result.status=200
+            result.read.return_value=b"{}"
+            target=("proj_1b1wJsNyXWbtiw1oTSPvnDE8","key_fixture")
+            for kind in ("usage","costs"):
+                m.openai_page("fixture",kind,0,86400,target=target)
+                path=connect.return_value.request.call_args.args[1]
+                self.assertIn("&project_ids="+target[0]+"&api_key_ids="+target[1]+"&",path)
+                self.assertIn("start_time=0&end_time=86400",path)
+                self.assertRaises(m.Refused,m.openai_page,"fixture",kind,0,86400,target=("foreign",target[1]))
+            self.assertEqual(connect.call_count,2)
+
     def page(self, kind):
         item = dict(project_id="private-project", api_key_id="private-key")
         if kind == "costs":

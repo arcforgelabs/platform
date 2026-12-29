@@ -12,6 +12,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { COAST_PALETTE, paintCoast, type CoastOption } from './coast-plan-art'
+import { CreditCloud } from './credit-cloud'
+import { PrepaidCloud } from './prepaid-cloud'
 import { readPurchaseIntent, readPurchaseSelection } from './purchase-intent'
 import { AgentCard, PurchaseSteps, StartingPoint } from './purchase-steps'
 
@@ -64,7 +66,29 @@ export function BuyBox({
 
   // Only plans whose buy button works are listed (16 Nov 2026:
   // the console matches the pricing page; other plans are "Notify me" there).
-  const list = (products.data ?? []).filter((p) => p.on_sale !== false)
+  if (account && products.data?.credit) {
+    const offer = products.data.credit
+    return offer.account === account ? (
+      <CreditCloud
+        key={offer.quote}
+        offer={offer}
+        refresh={() => void products.refetch()}
+      />
+    ) : (
+      <p role='alert'>Check your account and refresh.</p>
+    )
+  }
+  if (account && products.data?.prepaid)
+    return (
+      <PrepaidCloud
+        key={account}
+        account={account}
+        offer={products.data.prepaid}
+      />
+    )
+  const list = (products.data?.products ?? []).filter(
+    (p) => p.on_sale !== false
+  )
   // A fresh checkout preselects the sole plan. The buyer explicitly chooses
   // any replacement for a retired plan from a saved checkout.
   const sku = list.some((p) => p.sku === picked)

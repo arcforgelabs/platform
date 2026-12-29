@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ApiError, demo, sendJson } from './api'
 import { type ClawBackups } from './console-api'
 
-// Turn on or off, back up now, restore, delete and export. The Worker
+// Stop a schedule or request an export. The Worker
 // (worker/routes/backups.ts) only records the ask; the gateway's backup
 // runner runs the stock OpenClaw backup command on the claw and reports
 // back. Demo mode changes the cached list instead.
@@ -26,35 +26,16 @@ function live(client: Client) {
   }
 }
 
-const point = (claw: string, kind: 'manual') => {
-  const at = new Date().toISOString()
-  return { id: `${claw}-${kind}-${at}`, at, kind }
-}
-
 const path = (claw: string, rest = '') =>
   `/api/backups/${encodeURIComponent(claw)}${rest}`
 
-// Every plan has backups, on by default. The customer may turn them off.
+// Stopping an existing schedule remains available.
 export function useSetBackups() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async ({ claw, on }: { claw: string; on: boolean }) => {
+    mutationFn: async ({ claw, on }: { claw: string; on: false }) => {
       if (!demo) return sendJson<Asked>('POST', path(claw), { on })
-      update(client, claw, (b) => ({ ...b, state: on ? 'on' : 'off' }))
-    },
-    ...live(client),
-  })
-}
-
-export function useBackUpNow() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: async (claw: string) => {
-      if (!demo) return sendJson<Asked>('POST', path(claw, '/now'))
-      update(client, claw, (b) => ({
-        ...b,
-        points: [point(claw, 'manual'), ...b.points],
-      }))
+      update(client, claw, (b) => ({ ...b, state: 'off' }))
     },
     ...live(client),
   })

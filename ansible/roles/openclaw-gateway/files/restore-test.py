@@ -4,6 +4,7 @@
     restore-test.py --namespace <host> --port <throwaway port> [--point <backup key> --switch]
     restore-test.py --namespace <host> --port <throwaway port> --archive <file> --switch
     restore-test.py --namespace <host> --point <backup key> --inspect-only
+    restore-test.py --restore-new-machine  (private job on stdin, no activation)
     restore-test.py --namespace archive-<request id> --point <backup key> --inspect-only --inspect-worktrees
     restore-test.py --namespace archive-<request id> --capture-archive
 
@@ -53,6 +54,9 @@ The restored data never leaves the restore host. It prints counts only, as one J
 line; no file content, key or log line.
 """
 import argparse
+import base64
+import secrets
+import socket
 from contextlib import closing, contextmanager
 import hashlib
 from datetime import datetime
@@ -297,7 +301,7 @@ def sqlite_contents(path: Path) -> str:
 
 def fingerprint(root: Path, assets: list, *, allow_links: bool = True,
                 durable_only: bool = False, workspaces: tuple = (),
-                excluded_path: Path | None = None) -> str:
+                excluded_path: Path | None = None, map_live_links: bool = False) -> str:
     def raise_walk_error(error):
         raise error
 
@@ -320,7 +324,7 @@ def fingerprint(root: Path, assets: list, *, allow_links: bool = True,
     digest = hashlib.sha256()
     for path in sorted(paths):
         sidecars = ("-shm", "-wal", "-journal") if durable_only else ("-shm",)
-        if path.name.endswith(sidecars):
+        if path.name.endswith(sidecars) and (allow_links or durable_only):
             database_name = path.name.rsplit("-", 1)[0]
             if database_name and sqlite_file(path.with_name(database_name)):
                 continue  # Compare committed rows, omitting only SQLite sidecars.
@@ -331,6 +335,8 @@ def fingerprint(root: Path, assets: list, *, allow_links: bool = True,
             if durable_only and not path.resolve().is_relative_to(root):
                 raise Failed("a recoverable agent path uses a link outside its archived state")
             kind, value = "link", os.readlink(path)
+            if map_live_links:
+                value = portable_link(root, path, value)
         elif path.is_dir():
             kind, value = "directory", None
         elif path.is_file():
@@ -465,6 +471,111 @@ def check_history(root: Path, namespace: str, point: str | None, expected: dict 
     return {"status": status, "stores": actual["stores"], "messages": actual["messages"]}
 
 
+def recovery_inventory(target, namespace, point):
+    # Retain only roles and a manifest fingerprint, never database paths or credentials.
+    manifests = list(Path(target).glob("*/manifest.json"))
+    if len(manifests) != 1:
+        raise Failed("one recovery manifest is required")
+    path = restored_path(Path(target), manifests[0].relative_to(target))
+    return manifest_inventory(path.read_bytes(), namespace, point)
+
+
+def manifest_inventory(raw, namespace, point):
+    manifest = json.loads(raw)
+    snapshots = manifest.get("sqliteSnapshots")
+    if (manifest.get("postgresSnapshots") != [] or manifest.get("postgresAnchors", []) != []
+            or manifest.get("profile") is not None or not isinstance(snapshots, list)):
+        return None
+    roles = {entry.get("role") for entry in snapshots if isinstance(entry, dict)}
+    if not {"global", "agent"}.issubset(roles):
+        return None
+    return {"namespace": namespace, "point": point, "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+            "postgresSnapshots": [], "sqliteSnapshots": [{"role": "global"}, {"role": "agent"}]}
+
+
+def creation_evidence(upload, namespace, point):
+    # Volatile entries are only in the creation result, not necessarily in
+    # manifest.json. Do not retain any skipped path in the transfer receipt.
+    key, size = verified_upload(upload, namespace)
+    skipped = upload.get("skipped")
+    if key != point or not isinstance(skipped, list):
+        return None
+    for item in skipped:
+        if not isinstance(item, dict) or not isinstance(item.get("sourcePath"), str):
+            return None
+        path = Path(item["sourcePath"])
+        if (item.get("reason") == "vanished"
+                or ("sessions" in path.parts and path.suffix == ".jsonl" and item.get("reason") != "covered")):
+            return None
+    return {"namespace": namespace, "point": point, "stored_bytes": size, "skipped_transcripts": 0}
+
+
+def scheduled_history(archive, namespace, point):
+    # Read only the two standard members needed for the existing history
+    # comparison. No archive path is used as a filesystem destination.
+    agents = agent_ids(os.path.join(LIVE, "openclaw.json"))
+    if len(agents) != 1 or not AGENT_ID.fullmatch(agents[0]):
+        raise Failed("scheduled capture requires one agent")
+    root = archive.parent / "comparison"
+    prefix = "payload/posix/" + LIVE.lstrip("/")
+    database = Path("agents") / agents[0] / "agent" / "openclaw-agent.sqlite"
+    members = {prefix + "/openclaw.json": root / "openclaw.json", f"{prefix}/{database}": root / database}
+    roots = set()
+    raw = None
+    with tarfile.open(archive, "r|gz") as stream:
+        for entry in stream:
+            name, _, relative = entry.name.partition("/")
+            if relative == "manifest.json":
+                if raw is not None or not entry.isfile() or not 0 < entry.size <= 16 * 1024 * 1024:
+                    raise Failed("invalid scheduled manifest")
+                raw = stream.extractfile(entry).read()
+                roots.add(name)
+            elif relative in members:
+                if not entry.isfile():
+                    raise Failed("invalid history member")
+                roots.add(name)
+                output = members[relative]
+                output.parent.mkdir(parents=True, exist_ok=True)
+                with output.open("xb") as dest:
+                    shutil.copyfileobj(stream.extractfile(entry), dest)
+    if not raw or len(roots) != 1 or not (root / database).is_file():
+        raise Failed("missing scheduled history or manifest")
+    manifest = json.loads(raw)
+    if (manifest["archiveRoot"] not in roots or agent_ids(str(root / "openclaw.json")) != agents
+            or [a["archivePath"] for a in manifest["assets"] if a["kind"] == "state"]
+            != [manifest["archiveRoot"] + "/" + prefix]):
+        raise Failed("scheduled history layout differs")
+    created = datetime.fromisoformat(manifest["createdAt"].replace("Z", "+00:00"))
+    inventory = manifest_inventory(raw, namespace, point)
+    if inventory is None or created.tzinfo is None:
+        raise Failed("unsupported scheduled inventory")
+    checked = check_history(root, namespace, point, capture=[int(created.timestamp() * 1000)])
+    inventory["history"] = json.loads(history_receipt(namespace, point).read_text())
+    return inventory, checked
+
+
+def scheduled_capture(namespace, cli):
+    # --output keeps the exact verified upload locally just for inspection.
+    # Never unpack a payload, run restore or request retention here.
+    with tempfile.TemporaryDirectory(prefix=".capture-", dir=HOME) as scratch:
+        archive = Path(scratch) / "point.tar.gz"
+        upload = json.loads(run(["backup", "create", "--verify", "--to", "offsite", "--namespace", namespace,
+                                 "--output", str(archive), "--json"], cli=cli, timeout=3600))
+        point, _ = verified_upload(upload, namespace)
+        creation = creation_evidence(upload, namespace, point)
+        if not creation:
+            raise Failed("scheduled save lacks complete creation evidence")
+        inventory, checked = scheduled_history(archive, namespace, point)
+        inventory["creation"] = creation
+        receipt = history_receipt(namespace, point).with_suffix(".capture")
+        receipt.parent.mkdir(mode=0o700, exist_ok=True)
+        if os.path.lexists(receipt):
+            raise Failed("capture already exists")
+        write_archive_record(receipt, inventory)
+        sync_filesystem(receipt.parent)
+        return {"result": "captured", "point": point, "history": checked}
+
+
 def audit_history(namespace: str, cli: list, *, create: bool) -> dict:
     if create:
         upload = json.loads(run(["backup", "create", "--verify", "--to", "offsite", "--namespace", namespace,
@@ -490,18 +601,166 @@ def audit_history(namespace: str, cli: list, *, create: bool) -> dict:
         capture = []
         state, _, _ = state_asset(target, capture=capture)
         root = restored_path(Path(target).resolve(), Path(state).relative_to(target), directory=True)
-        return {"result": "ok", "history": check_history(root, namespace, point, capture=capture)}
+        checked = check_history(root, namespace, point, capture=capture)
+        inventory = recovery_inventory(target, namespace, point) if create else None
+        if inventory is not None and (creation := creation_evidence(upload, namespace, point)):
+            inventory["creation"] = creation
+            path = history_receipt(namespace, point)
+            inventory["history"] = json.loads(path.read_text())
+            write_archive_record(path.with_suffix(".capture"), inventory)
+        return {"result": "ok", "history": checked}
 
 
 def workspace_paths(root: Path) -> tuple:
-    config = json.loads(restored_path(root, Path("openclaw.json")).read_text(encoding="utf-8"))
+    return workspace_paths_from_source(restored_path(root, Path("openclaw.json")), root)
+
+
+def workspace_paths_from_source(config_path: Path, root: Path) -> tuple:
+    config = json.loads(config_path.read_text(encoding="utf-8"))
     agents = config.get("agents") or {}
     entries = [agents.get("defaults") or {}, *(agents.get("entries") or {}).values(),
                *(agents.get("list") or [])]
     return tuple(source_relative(entry["workspace"], root) for entry in entries if entry.get("workspace"))
 
 
-def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | None = None) -> tuple:
+REEF_MOVE = "archive-4ef9c042-3608-4e9f-a460-752646cf75ce"
+MOVE_FILE = REEF_MOVE + ".state.tar"
+REEF_HANDOVER = "archive-0ca4333b-a0a5-4a0c-949c-12f4dd7b7691"
+
+
+# A separate job and fence for an explicit historical restore. It must
+# never claim that the historical point matches the current live files.
+REEF_SNAPSHOT = "archive-33b05f20-8e73-4d46-a0b6-20178775c1dd"
+
+
+def reef_point(key):
+    return (isinstance(key, str) and POINT.fullmatch(key)
+            and "20261229T044330Z" <= key[:16] <= "20261229T044833Z")
+
+
+def reef_saved_snapshot(cli):
+    raw = json.loads(run(["backup", "list", "--from", "offsite", "--namespace", REEF_HANDOVER, "--json"], cli=cli))
+    if raw.get("namespace") != REEF_HANDOVER or len(raw.get("backups", [])) != 1:
+        raise Failed("ambiguous Reef recovery point")
+    item = raw["backups"][0]
+    key, size = item.get("key"), item.get("storedBytes")
+    if not reef_point(key) or type(size) is not int or not 0 < size < shutil.disk_usage(HOME).free:
+        raise Failed("invalid Reef recovery point")
+    with tempfile.TemporaryDirectory(prefix=".reef-verify-", dir=HOME) as target:
+        fetch_point(REEF_HANDOVER, key, cli, target)
+        state, evidence = inspect_archive(target, portable=True, transfer=REEF_HANDOVER)
+        payload = worktree_payload_path(state, REEF_HANDOVER)
+        count = 0
+        if has_worktree_payload(payload):
+            with payload.open("rb") as stream:
+                saved = worktree_members(stream)
+            with tempfile.TemporaryDirectory(dir=HOME, prefix=".reef-work-") as scratch:
+                extract_archive_worktrees(payload, Path(scratch), saved)
+            count = saved[1]
+        elif worktree_names(WORKTREES):
+            raise Failed("the offsite copy is missing the worktree payload")
+        if evidence["knowledge_stores"] < 1 or not evidence["lossless"]:
+            raise Failed("incomplete Reef history")
+        return dict(evidence, result="ok", inspection="storage", point=key, stored_bytes=size,
+                    worktree_entries=count, recovery_namespace=REEF_HANDOVER)
+
+
+def portable_link(root, path, target):
+    if not os.path.isabs(target):
+        return target
+    # Map only canonical, internal links. Never follow an absolute link
+    # into the running home during verification on either host.
+    absolute = Path(target)
+    if (not absolute.is_relative_to(root) or ".." in absolute.parts
+            or str(absolute) != target or not absolute.resolve().is_relative_to(root)):
+        raise Failed("nonportable stopped link")
+    return os.path.relpath(absolute, path.parent)
+
+
+
+@contextmanager
+def stopped_state(namespace, *, trial=False):
+    # Carry the exact stopped tree, including empty directories and workspace
+    # metadata, through the normal encrypted backup. Work disk travels separately.
+    if namespace not in (REEF_MOVE, REEF_HANDOVER):
+        yield
+        return
+    live = Path(LIVE)
+    linked = live / (namespace + ".state.tar")
+    workspaces = workspace_paths(live)
+    payload = worktree_payload_path(live, namespace)
+
+    def include(member):
+        rel = Path(member.name)
+        if live / rel == payload or (regenerable(rel) and not any(
+                rel.is_relative_to(w) or w.is_relative_to(rel) for w in workspaces)):
+            return None
+        if member.issym():
+            if namespace == REEF_HANDOVER:
+                member.linkname = portable_link(live, live / rel, member.linkname)
+            if os.path.isabs(member.linkname) or not (live / rel).resolve().is_relative_to(live):
+                raise Failed("nonportable stopped link")
+        elif not (member.isfile() or member.isdir()):
+            raise Failed("unsupported stopped entry")
+        # Store independent bytes for hard-linked regular files.
+        bundle.inodes.clear()
+        return member
+
+    with tempfile.NamedTemporaryFile(dir=HOME) as scratch:
+        with tarfile.open(fileobj=scratch, mode="w", dereference=False) as bundle:
+            for item in sorted(live.iterdir()):
+                bundle.add(item, arcname=item.name, filter=include)
+        scratch.flush()
+        if trial:
+            with tempfile.TemporaryDirectory(dir=HOME) as probe:
+                root = Path(probe) / "state"
+                root.mkdir()
+                os.link(scratch.name, root / linked.name)
+                unpack_stopped(root, namespace)
+            yield
+            return
+        os.link(scratch.name, linked)
+        try:
+            yield
+        finally:
+            if not linked.is_symlink() and linked.samefile(scratch.name):
+                linked.unlink()
+
+
+def unpack_stopped(root, namespace=REEF_MOVE):
+    bundle = restored_path(root, Path(namespace + ".state.tar"))
+    stage = Path(tempfile.mkdtemp(dir=root.parent))
+    folders = {stage}
+    links = []
+    with tarfile.open(bundle, mode="r:") as stream:
+        for item in stream:
+            rel = Path(item.name)
+            path = stage / rel
+            if (not rel.parts or rel.is_absolute() or ".." in rel.parts or path.parent not in folders
+                    or item.name != rel.as_posix()):
+                raise Failed("unsafe stopped path")
+            if item.isdir():
+                path.mkdir(mode=0o700)
+                folders.add(path)
+            elif item.isfile():
+                with stream.extractfile(item) as source, path.open("xb") as output:
+                    os.fchmod(output.fileno(), item.mode & 0o700)
+                    shutil.copyfileobj(source, output)
+            elif item.issym() and not os.path.isabs(item.linkname):
+                path.symlink_to(item.linkname)
+                links.append(path)
+            else:
+                raise Failed("unsupported stopped member")
+    if any(not link.resolve().is_relative_to(stage) for link in links):
+        raise Failed("unsafe stopped link")
+    payload = worktree_payload_path(root, namespace)
+    if has_worktree_payload(payload):
+        os.link(payload, stage / payload.name)
+    return stage
+
+
+def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | None = None,
+                    transfer: str | None = None) -> tuple:
     source_paths = []
     state, assets, outside = state_asset(target, source_paths)
     source = source_paths[0]
@@ -510,6 +769,12 @@ def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | No
     if portable and (outside or Path(source) != Path(LIVE)):
         raise Failed("the archive has external state or a different service home")
     root = restored_path(Path(target).resolve(), Path(state).relative_to(target), directory=True)
+    # SQLite inspection can create sidecars. Bind both hosts to the same
+    # unmodified extracted bytes before opening any database.
+    supplemented = transfer in (REEF_MOVE, REEF_HANDOVER)
+    if supplemented:
+        root = unpack_stopped(root, transfer)
+        stopped_digest = fingerprint(root, [root])
     restored_assets = []
     evidence = {"assets": assets, **recovery_components(root, Path(source), restored_assets)}
     if worktree_namespace is not None:
@@ -522,17 +787,320 @@ def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | No
         workspaces = workspace_paths(live)
         payload = worktree_payload_path(root, worktree_namespace)
         if fingerprint(root, [root], durable_only=True, workspaces=workspaces, excluded_path=payload) != fingerprint(
-                live, [live], durable_only=True, workspaces=workspaces):
+                live, [live], durable_only=True, workspaces=workspaces, map_live_links=transfer == REEF_HANDOVER):
             raise Failed("the backup omits or changes stopped workspace or other agent state")
         evidence["worktree_entries"] = verify_archive_worktrees(payload)
     if portable:
-        evidence["sha256"] = fingerprint(root, [root])
+        evidence["sha256"] = stopped_digest if supplemented else fingerprint(root, [root])
     return root, evidence
 
 
-def fetch_point(namespace, point, cli, target, env=None):
+def fetch_point(namespace, point, cli, target, env=None, *, timeout=3600):
     run(["backup", "restore", "--from", "offsite", "--namespace", namespace,
-         point, "--target", target], cli=cli, env=env, timeout=3600)
+         point, "--target", target], cli=cli, env=env, timeout=timeout)
+
+
+def destination_identity():
+    instance = subprocess.run(["/usr/bin/cloud-init", "query", "instance_id"], check=True,
+                              capture_output=True, text=True, timeout=15)
+    return socket.gethostname(), instance.stdout.strip()
+
+
+def require_sqlite_capture(job):
+    # The trusted sender checks the captured point, not the source's current
+    # default. Native restore can import PostgreSQL BEFORE returning files.
+    record = job["capture"]
+    creation = record["creation"]
+    if (creation["namespace"] != job["namespace"] or creation["point"] != job["point"]
+            or type(creation["stored_bytes"]) is not int or creation["stored_bytes"] <= 0
+            or type(creation["skipped_transcripts"]) is not int or creation["skipped_transcripts"] != 0):
+        raise Failed("incomplete source capture")
+    binding = {key: job[key] for key in ("source_id", "namespace", "point", "account", "prefix")}
+    if (record.get("binding") != binding or record.get("namespace") != job["namespace"]
+            or record.get("point") != job["point"] or not SHA256.fullmatch(record["manifest_sha256"])
+            or record.get("postgresSnapshots") != []
+            or record.get("postgresAnchors", []) != [] or record.get("profile") is not None
+            or not isinstance(record.get("sqliteSnapshots"), list)
+            or not any(item["role"] == "agent" for item in record["sqliteSnapshots"])
+            or not any(item["role"] == "global" for item in record["sqliteSnapshots"])):
+        raise Failed("an exact SQLite-only capture is required")
+
+
+def validate_delivery(job):
+    import uuid
+
+    source = job["namespace"]
+    match = re.fullmatch(r"prod-gw-([bc][0-9abcdefghjkmnpqrstvwxyz]{5})-[0-9]{2}", source)
+    target = job["target"]
+    point = job["point"]
+    if (os.geteuid() == 0 or not match or not POINT.fullmatch(point) or not point.isascii()
+            or not re.fullmatch(r"prod-gw-[bc][0-9abcdefghjkmnpqrstvwxyz]{5}-[0-9]{2}", target)
+            or target == source or job["source_id"] == job["target_id"]
+            or not re.fullmatch(r"[0-9a-f]{32}", job["account"])
+            or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", job["prefix"])
+            or type(job["expires"]) is not int or job["expires"] <= time.time()):
+        raise Failed("invalid new machine restore")
+    for key in ("job", "source_id", "target_id"):
+        if str(uuid.UUID(job[key])) != job[key]:
+            raise Failed("invalid restore identity")
+    require_sqlite_capture(job)
+    return match
+
+
+def empty_target(job):
+    match = validate_delivery(job)
+    if destination_identity() != (job["target"], job["target_id"]) or job["expires"] <= time.time():
+        raise Failed("wrong restore destination")
+    home = Path(HOME)
+    stage = home / ".arcforge-recovery"
+    if home.resolve() != home or os.path.lexists(LIVE) or os.path.lexists(stage):
+        raise Failed("new machine must be empty")
+    return match, stage
+
+
+def restore_new_machine(job):
+    """Receive an already authorized, temporary reader. Never start or switch a Gateway."""
+    match, stage = empty_target(job)
+    source, target, point = job["namespace"], job["target"], job["point"]
+
+    # Construct only the stock R2 location. Never load the source's plugins,
+    # pass a writer or interpolate credentials into argv or a saved manifest.
+    secrets = {}
+
+    def reference(field):
+        value = job["reader"][field]
+        if not isinstance(value, str) or not value.strip():
+            raise Failed("missing recovery secret")
+        name = "ARC_RESTORE_" + field.upper()
+        secrets[name] = value
+        return {"source": "env", "provider": "default", "id": name}
+
+    location = {"provider": "r2", "settings": {
+        "accountId": job["account"], "bucket": match[1] + "-gw-backups", "prefix": job["prefix"],
+        "accessKeyId": reference("accessKeyId"), "secretAccessKey": reference("secretAccessKey"),
+        "sessionToken": reference("sessionToken")}, "encryption": {"passphrase": reference("passphrase")}}
+    binary = shutil.which("openclaw")
+    if not binary or not os.path.isabs(binary):
+        raise Failed("OpenClaw is unavailable")
+
+    # mkdir reserves a single attempt. On interruption keep the directory
+    # for reconciliation. A partial restore never has a completed receipt.
+    stage.mkdir(mode=0o700)
+    write_archive_record(stage / "attempt.json", {"job": job["job"], "target_id": job["target_id"]})
+    sync_filesystem(stage)
+    with tempfile.TemporaryDirectory(dir=stage) as scratch:
+        config = Path(scratch) / "storage.json"
+        config.write_text(json.dumps({"storage": {"locations": {"offsite": location}}}))
+        env = dict(secrets, HOME=scratch, PATH=os.environ["PATH"], TMPDIR=scratch,
+                   OPENCLAW_CONFIG_PATH=str(config), OPENCLAW_STATE_DIR=str(Path(scratch) / "cli"), **QUIET)
+        extracted = Path(scratch) / "extracted"
+        remaining = job["expires"] - time.time()
+        if remaining <= 0:
+            raise Failed("restore expired")
+        fetch_point(source, point, [binary], str(extracted), env=env, timeout=min(3600, remaining))
+        paths = []
+        state, assets, outside = state_asset(str(extracted), paths, capture=[])
+        inventory = recovery_inventory(extracted, source, point)
+        if inventory is None or inventory != {k: v for k, v in job["capture"].items() if k not in ("binding", "creation", "history")}:
+            raise Failed("restored manifest differs from the selected capture")
+        if outside or paths != [LIVE]:
+            raise Failed("unsupported source layout")
+        root = restored_path(extracted, Path(state).relative_to(extracted), directory=True)
+        history = "unverified"
+        if "history" in job["capture"]:
+            expected = job["capture"]["history"]
+            actual = history_snapshot(root)
+            if order_hash(actual) != order_hash(expected) or actual["stores"] != 1:
+                raise Failed("restored history differs from the selected capture")
+            history = "matched" if actual["messages"] else "empty"
+        digest = fingerprint(root, [root], allow_links=False)
+        config_path = restored_path(root, Path("openclaw.json"))
+        agents = agent_ids(str(config_path))
+        if len(agents) != 1 or not AGENT_ID.fullmatch(agents[0]):
+            raise Failed("one agent is required")
+        for workspace in workspace_paths_from_source(config_path, Path(LIVE)):
+            restored_path(root, workspace, directory=True)
+        if (destination_identity() != (target, job["target_id"]) or os.path.lexists(LIVE)
+                or job["expires"] <= time.time()):
+            raise Failed("restore target or authorization changed")
+        root.rename(stage / "state")
+    receipt = {key: job[key] for key in ("job", "namespace", "point", "source_id", "target", "target_id")}
+    receipt.update(result="staged", sha256=digest, assets=assets, history=history,
+                   account=job["account"], prefix=job["prefix"])
+    sync_filesystem(stage)
+    write_archive_record(stage / "staged.json", receipt)
+    sync_filesystem(stage)
+    return {"result": "staged", "assets": assets, "history": history}
+
+
+def openssl(args, data=b"", fds=()):
+    return subprocess.run(["/usr/bin/openssl", *args], input=data, pass_fds=fds, check=True,
+                          env={"PATH": "/usr/bin:/bin"}, capture_output=True, timeout=30).stdout
+
+
+def order_hash(order):
+    return hashlib.sha256(json.dumps(order, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def seal_delivery(request):
+    # recipient and order come over the authenticated job channel. The sender
+    # independently supplies the approved order and pinned recipient digest.
+    job, recipient = request["job"], request["recipient"]
+    validate_delivery(job)
+    order = {k: v for k, v in job.items() if k != "reader"}
+    cert = recipient["certificate"].encode("ascii")
+    if (recipient["order"] != order_hash(order)
+            or hashlib.sha256(cert).hexdigest() != request["pin"]):
+        raise Failed("wrong recipient")
+    with tempfile.TemporaryFile() as public:
+        public.write(cert)
+        public.seek(0)
+        sealed = openssl(["cms", "-encrypt", "-binary", "-aes-256-gcm", "-outform", "DER",
+                          "-recip", f"/proc/self/fd/{public.fileno()}", "-keyopt", "rsa_padding_mode:oaep"],
+                         json.dumps(job).encode(), (public.fileno(),))
+    return {"sealed": base64.b64encode(sealed).decode(), "sha256": hashlib.sha256(sealed).hexdigest()}
+
+
+def receive_delivery(order, exchange):
+    empty_target(order)
+    if "reader" in order:
+        raise Failed("reader must be sealed")
+    # No persisted key or listener. Only the admitted duplex job can respond.
+    key = os.memfd_create("delivery")
+    try:
+        path = f"/proc/self/fd/{key}"
+        cert = openssl(["req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "1",
+                        "-subj", "/CN=recovery", "-keyout", path], fds=(key,))
+        with delivery_deadline(order["expires"]):
+            envelope = exchange({"certificate": cert.decode("ascii"), "order": order_hash(order)})
+        sealed = base64.b64decode(envelope["sealed"], validate=True)
+        if hashlib.sha256(sealed).hexdigest() != envelope["sha256"]:
+            raise Failed("delivery changed")
+        raw = openssl(["cms", "-decrypt", "-binary", "-inform", "DER", "-inkey", path], sealed, (key,))
+        job = json.loads(raw)
+        if order_hash({k: v for k, v in job.items() if k != "reader"}) != order_hash(order):
+            raise Failed("unexpected recovery order")
+    finally:
+        os.close(key)
+    return restore_new_machine(job)
+
+
+@contextmanager
+def delivery_deadline(expires):
+    def expired(*_):
+        raise Failed("recipient expired")
+
+    remaining = min(300, expires - time.time())
+    if remaining <= 0:
+        raise Failed("delivery expired")
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, remaining)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def private_boot(request):
+    stage = Path(HOME) / ".arcforge-recovery"
+    receipt = json.loads(restored_path(stage, Path("staged.json")).read_text())
+    identity = (receipt["target"], receipt["target_id"])
+    root = restored_path(stage, Path("state"), directory=True)
+
+    def check():
+        if (os.geteuid() == 0 or os.path.lexists(LIVE) or destination_identity() != identity
+                or {name for _, name in socket.if_nameindex()} != {"lo"}
+                or request["reader_closed"] is not True or receipt["result"] != "staged"
+                or request["job"] != receipt["job"] or request["target_id"] != receipt["target_id"]
+                or request["sha256"] != receipt["sha256"] or type(request["expires"]) is not int
+                or request["expires"] <= time.time()
+                or fingerprint(root, [root], allow_links=False) != receipt["sha256"]):
+            raise Failed("private startup refused")
+
+    check()
+    config = restored_path(root, Path("openclaw.json"))
+    agents = agent_ids(str(config))
+    if len(agents) != 1 or not AGENT_ID.fullmatch(agents[0]):
+        raise Failed("unexpected agent")
+    agent = agents[0]
+    settings = json.loads(config.read_text())["agents"]
+    workspace = (settings["entries"][agent].get("workspace")
+                 or settings.get("defaults", {}).get("workspace") or LIVE + "/workspace")
+    relative = source_relative(workspace, Path(LIVE))
+    if relative != Path("workspace"):
+        raise Failed("missing workspace")
+    restored_path(root, relative, directory=True)
+    binary = shutil.which("openclaw")
+    if not binary or not os.path.isabs(binary):
+        raise Failed("missing stock CLI")
+    # The verified state stays untouched. Never run archived config, plugins,
+    # channel credentials, queued work or service hooks in the probe.
+    (stage / "boot-attempt").mkdir(mode=0o700)
+    with tempfile.TemporaryDirectory(dir=stage) as home:
+        state = Path(home) / ".openclaw"
+        state.mkdir(mode=0o700)
+        # Agent SQLite may include credentials. Keep the original databases
+        # offline until separate verification and credential replacement.
+        shutil.copytree(root / relative, state / relative, symlinks=True)
+        if os.path.lexists(root / "knowledge"):
+            shutil.copytree(restored_path(root, Path("knowledge"), directory=True),
+                            state / "knowledge", symlinks=True)
+        cfg = state / "openclaw.json"
+        cfg.write_text(json.dumps({
+            "gateway": {"mode": "local", "bind": "loopback",
+                        "auth": {"mode": "token", "token": secrets.token_urlsafe(32)}},
+            "agents": {"entries": {agent: {}}, "defaults": {"workspace": str(state / relative),
+                                                           "heartbeat": {"every": "0m"}}},
+            "plugins": {"enabled": False}, "hooks": {"enabled": False},
+            "cron": {"enabled": False}, "browser": {"enabled": False}, "tools": {"deny": ["*"]}}))
+        env = dict(HOME=home, PATH=os.environ["PATH"], TMPDIR=home, OPENCLAW_STATE_DIR=str(state),
+                   OPENCLAW_CONFIG_PATH=str(cfg), **QUIET)
+        check()
+        gateway = subprocess.Popen([binary, "gateway", "--port", "19789"], env=env, cwd=home,
+                                   start_new_session=True, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            with delivery_deadline(request["expires"]):
+                wait_ready(env, 19789, gateway, cli=[binary])
+            if agent_ids(str(cfg)) != agents or gateway.poll() is not None:
+                raise Failed("private Gateway changed")
+        finally:
+            stop(gateway)
+    check()
+    result = {"result": "rpc-checked", "reply": "unverified", "history": receipt["history"]}
+    write_archive_record(stage / "private.json", dict(result, job=receipt["job"], sha256=receipt["sha256"]))
+    return result
+
+
+def exchange_recipient(recipient):
+    print(json.dumps(recipient), flush=True)
+    return read_request()
+
+
+def read_request():
+    raw = sys.stdin.buffer.readline(131073)
+    if len(raw) > 131072:
+        raise Failed("oversized recovery request")
+    return json.loads(raw)
+
+
+
+def new_machine_command(action):
+    try:
+        request = read_request()
+        if action == "--seal-recovery":
+            result = seal_delivery(request)
+        elif action == "--private-boot":
+            result = private_boot(request)
+        else:
+            result = receive_delivery(request, exchange_recipient)
+    except (Failed, OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        print(json.dumps({"result": "failed", "reason": "new machine recovery needs review"}))
+        return 1
+    print(json.dumps(result))
+    return 0
+
 
 
 def inspect_point(namespace: str, point: str, cli: list, *, portable: bool = False,
@@ -540,8 +1108,8 @@ def inspect_point(namespace: str, point: str, cli: list, *, portable: bool = Fal
     # Use a separate prefix so another restore job cannot remove an active inspection.
     with tempfile.TemporaryDirectory(prefix=".openclaw-inspect-", dir=HOME) as target:
         fetch_point(namespace, point, cli, target)
-        state, evidence = inspect_archive(target, portable=portable,
-                                          worktree_namespace=namespace if compare_live else None)
+        state, evidence = inspect_archive(target, portable=portable or inspect_worktrees,
+                                          worktree_namespace=namespace if compare_live else None, transfer=namespace)
         if inspect_worktrees:
             payload = worktree_payload_path(state, namespace)
             if not has_worktree_payload(payload):
@@ -554,13 +1122,51 @@ def inspect_point(namespace: str, point: str, cli: list, *, portable: bool = Fal
         return {"result": "ok", "inspection": "storage", "namespace": namespace, "point": point, **evidence}
 
 
+def reef_idle_folder(live: Path):
+    if (socket.gethostname() != "prod-gw-cw42km-02" or live != Path(HOME) / ".openclaw"
+            or live.parent.resolve() != live.parent or live.is_symlink() or not live.is_dir()):
+        raise Failed("Reef folder identity")
+    state = gateway_service("show", "--property=LoadState,ActiveState,UnitFileState,MainPID")
+    fields = dict(line.split("=", 1) for line in state.stdout.splitlines() if "=" in line)
+    if (state.returncode not in (0, 4) or fields.get("LoadState") != "not-found"
+            or fields.get("ActiveState") != "inactive" or fields.get("UnitFileState") or fields.get("MainPID") != "0"
+            or os.path.lexists(live.parent / ".config/systemd/user/openclaw-gateway.service")):
+        raise Failed("Reef replacement service is not idle")
+    check_archive_worktree_mount(writable=True)
+    info = live.lstat()
+    if (info.st_uid != os.geteuid() or info.st_dev != live.parent.stat().st_dev or not stat.S_ISDIR(info.st_mode)
+            or any(WORKTREES.iterdir()) or any(os.path.lexists(live / name) for name in (
+                ".arcforge-unarchive.json", "openclaw.json", "agents", "knowledge", "workspace", "cron"))):
+        raise Failed("Reef replacement has existing state")
+    return info
+
+
+def reef_save_folder(live, expected):
+    import ctypes
+    saved = live.parent / ".arcforge-reef-2779-before-recheck"
+    current = reef_idle_folder(live)
+    if not os.path.samestat(expected, current) or expected.st_ctime_ns != current.st_ctime_ns:
+        raise Failed("Reef folder changed")
+    # Linux RENAME_NOREPLACE keeps both paths intact if the destination exists.
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    if rename(-100, os.fsencode(live), -100, os.fsencode(saved), 1):
+        raise Failed("Reef original folder not saved")
+    sync_filesystem(live.parent)
+    if not os.path.samestat(expected, saved.lstat()) or os.path.lexists(live):
+        raise Failed("Reef folder preservation needs review")
+
+
 def stage_archive(namespace: str, point: str, digest: str, cli: list, storage_config: str) -> dict:
     live = Path(LIVE)
     marker = Path(".arcforge-unarchive.json")
     identity = {"namespace": namespace, "point": point, "sha256": digest}
     if live.is_symlink():
         raise Failed("the replacement service home is a symbolic link")
-    if live.is_dir() and any(live.iterdir()):
+    unmarked = None
+    if (namespace == REEF_SNAPSHOT and live.is_dir() and any(live.iterdir())
+            and not os.path.lexists(live / marker)):
+        unmarked = reef_idle_folder(live)
+    elif live.is_dir() and any(live.iterdir()):
         current = restored_path(live, marker)
         if json.loads(current.read_text(encoding="utf-8")) != identity:
             raise Failed("the replacement already contains different agent state")
@@ -572,10 +1178,23 @@ def stage_archive(namespace: str, point: str, digest: str, cli: list, storage_co
         target = os.path.join(scratch, "restored")
         isolated_cli = {**os.environ, "OPENCLAW_CONFIG_PATH": storage_config,
                         "OPENCLAW_STATE_DIR": os.path.join(scratch, "cli-state")}
-        fetch_point(namespace, point, cli, target, env=isolated_cli)
-        state, evidence = inspect_archive(target, portable=True)
+        origin = namespace
+        if namespace == REEF_SNAPSHOT:
+            if not reef_point(point):
+                raise Failed("invalid Reef recovery point")
+            origin = REEF_HANDOVER
+        fetch_point(origin, point, cli, target, env=isolated_cli)
+        state, evidence = inspect_archive(target, portable=True, transfer=origin)
         if evidence["sha256"] != digest:
             raise Failed("the replacement recovery payload differs from the verified archive")
+        if namespace == REEF_SNAPSHOT:
+            payload = worktree_payload_path(state, origin)
+            if has_worktree_payload(payload):
+                # Keep the custody marker bound to the new job.
+                os.link(payload, worktree_payload_path(state, namespace))
+                payload.unlink()
+        if unmarked is not None:
+            reef_save_folder(live, unmarked)
         restore_archive_worktrees(state, identity)
         receipt = state / marker
         if receipt.is_symlink():
@@ -988,19 +1607,31 @@ def write_archive_record(path: Path, record: dict, *, pending_path: Path | None 
             pending_path.unlink(missing_ok=True)
 
 
-def prepare_archive(namespace: str) -> dict:
+def prepare_archive(namespace: str, cli=None) -> dict:
     custody = Path(HOME) / ".arcforge"
     receipt = custody / f"{namespace}.json"
     intent = custody / f"{namespace}.pending.json"
     check_archive_worktree_mount()
     check_worktree_root()
     worktree_names(WORKTREES)
+    recovery = {}
+    if namespace == REEF_SNAPSHOT:
+        if (os.path.lexists(intent) or os.path.lexists(receipt)
+                or gateway_service("is-active").stdout.strip() != "active"):
+            raise Failed("handover needs running original")
+        check_archive_worktree_mount(writable=True)
+        recovery = reef_saved_snapshot(cli)
     if receipt.is_file():
         saved = json.loads(receipt.read_text(encoding="utf-8"))
         if saved.get("namespace") != namespace:
             raise Failed("the previous archive receipt needs reconciliation")
         return {"result": "ok", "verified": True}
     first = not intent.is_file()
+    if namespace == REEF_HANDOVER:
+        if not first or gateway_service("is-active").stdout.strip() != "active":
+            raise Failed("handover needs running original")
+        with stopped_state(namespace, trial=True):
+            pass
     if not first:
         original = json.loads(intent.read_text(encoding="utf-8"))
         if not valid_archive_intent(original, namespace):
@@ -1012,7 +1643,9 @@ def prepare_archive(namespace: str) -> dict:
         if enabled not in ("enabled", "disabled"):
             raise Failed("the Gateway service is not in a known state")
         active = gateway_service("is-active").stdout.strip() == "active"
-        original = {"namespace": namespace, "was_enabled": enabled == "enabled", "was_active": active}
+        if namespace == REEF_SNAPSHOT and not active:
+            raise Failed("handover needs running original")
+        original = {**recovery, "namespace": namespace, "was_enabled": enabled == "enabled", "was_active": active}
         write_archive_record(intent, original)
         sync_filesystem(custody)
     try:
@@ -1076,7 +1709,15 @@ def capture_archive(namespace: str, cli: list) -> dict:
     epoch = archive_gateway_epoch()
     if not valid_archive_intent(original, namespace) or original.get("service_epoch") != epoch:
         raise Failed("the Gateway stop for this archive needs reconciliation")
-    with capture_worktree_payload(namespace):
+    if namespace == REEF_SNAPSHOT:
+        if (original.get("recovery_namespace") != REEF_HANDOVER or not reef_point(original.get("point"))
+                or not SHA256.fullmatch(original.get("sha256", "")) or original.get("was_active") is not True):
+            raise Failed("invalid Reef recovery point")
+        check_archive_worktree_mount(writable=False)
+        write_archive_record(receipt, original)
+        sync_filesystem(custody)
+        return original
+    with capture_worktree_payload(namespace), stopped_state(namespace):
         backup = json.loads(run(["backup", "create", "--to", "offsite", "--namespace", namespace,
                                  "--verify", "--json"], cli=cli, timeout=3600))
     point, stored = verified_upload(backup, namespace)
@@ -1234,6 +1875,20 @@ def on_signal(signum, frame):
 
 
 def main(argv: list) -> int:
+    if argv == ["--isolated-boot"]:
+        return subprocess.call([
+            "/usr/bin/systemd-run", "--wait", "--pipe", "--quiet", "--collect",
+            "--unit=arcforge-private-boot.service", "--uid=openclaw",
+            "--property=RuntimeMaxSec=300", "--property=PrivateNetwork=yes",
+            "--property=PrivateTmp=yes", "--property=NoNewPrivileges=yes",
+            "--property=ProtectSystem=strict", "--property=UMask=0077",
+            "--property=ReadWritePaths=/home/openclaw/.arcforge-recovery",
+            "--property=InaccessiblePaths=-/run/user -/run/dbus -/run/docker.sock -/run/systemd/private",
+            "--setenv=HOME=/home/openclaw", "/usr/bin/python3", "-I",
+            "/usr/local/bin/openclaw-restore-test", "--private-boot"],
+            env={"PATH": "/usr/bin:/bin"}, stderr=subprocess.DEVNULL)
+    if len(argv) == 1 and argv[0] in ("--restore-new-machine", "--seal-recovery", "--private-boot"):
+        return new_machine_command(argv[0])
     p = argparse.ArgumentParser()
     p.add_argument("--namespace", required=True)
     p.add_argument("--port", type=int)
@@ -1251,7 +1906,7 @@ def main(argv: list) -> int:
     lifecycle.add_argument("--resume-archive", action="store_true")
     lifecycle.add_argument("--stage-archive")
     p.add_argument("--archive")
-    lifecycle.add_argument("--history", choices=["scheduled", "now"])
+    lifecycle.add_argument("--history", choices=["scheduled", "now", "capture"])
     a = p.parse_args(argv)
     cli = a.cli_json
     archive = a.archive
@@ -1259,11 +1914,14 @@ def main(argv: list) -> int:
         if a.switch or archive or a.port or a.point != "latest" or a.inspect_only or a.inspect_worktrees or a.sha256:
             p.error("history verification must run alone")
         try:
-            print(json.dumps(audit_history(a.namespace, cli, create=a.history == "now")))
+            result = (scheduled_capture(a.namespace, cli) if a.history == "capture"
+                      else audit_history(a.namespace, cli, create=a.history == "now"))
+            print(json.dumps(result))
             return 0
         except Failed as exc:
             print(json.dumps({"result": "failed", "reason": str(exc)}))
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.TimeoutExpired):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.TimeoutExpired,
+                tarfile.TarError, EOFError):
             print(json.dumps({"result": "failed", "reason": "backup history verification could not finish"}))
         return 1
     if a.inspect_worktrees and (not a.inspect_only or not ARCHIVE_NAMESPACE.fullmatch(a.namespace)):
@@ -1302,7 +1960,7 @@ def main(argv: list) -> int:
             if a.stage_archive:
                 result = stage_archive(a.namespace, a.point, a.sha256, cli, a.stage_archive)
             elif a.prepare_archive:
-                result = prepare_archive(a.namespace)
+                result = prepare_archive(a.namespace, cli)
             elif a.freeze_archive_worktrees or a.thaw_archive_worktrees:
                 result = set_worktree_freeze(a.namespace, freeze=a.freeze_archive_worktrees)
             elif a.capture_archive:
@@ -1373,6 +2031,10 @@ def main(argv: list) -> int:
         # The live sandboxPort is pinned to the tunnel's port. The throwaway
         # uses its own port plus one, so it never takes the live widget port.
         restored.get("mcp", {}).get("apps", {}).pop("sandboxPort", None)
+        if a.switch:
+            # Pin the stock schedule command to the isolated copy before
+            # replacing any live files. switch() restores the original config.
+            restored.setdefault("gateway", {}).update(mode="local", port=a.port, bind="loopback")
         with open(config, "w") as f:
             json.dump(restored, f, indent=2)
         live_ids, restored_ids = agent_ids(os.path.join(LIVE, "openclaw.json")), agent_ids(config)
@@ -1389,11 +2051,22 @@ def main(argv: list) -> int:
         if not a.switch and live_ids != restored_ids:
             raise Failed(f"restored agents ({len(restored_ids)}) differ from live agents ({len(live_ids)})")
         env = dict(os.environ, OPENCLAW_STATE_DIR=state, OPENCLAW_CONFIG_PATH=config, **QUIET)
+        if a.switch:
+            env["OPENCLAW_GATEWAY_PORT"] = str(a.port)
+            env.pop("OPENCLAW_GATEWAY_URL", None)
         gateway = subprocess.Popen(cli + ["gateway", "--port", str(a.port)], env=env, start_new_session=True,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait_ready(env, a.port, gateway, cli=cli)
         files, size = tree(state)
         if a.switch:
+            # Imported schedules must never get a first run on the live port.
+            # Failure here still leaves the original in place.
+            run(["backup", "disable", "--offsite"], env=env, cli=cli, timeout=120)
+            marker = Path(state) / ".arcforge-backup-off"
+            if os.path.lexists(marker):
+                restored_path(Path(state), Path(marker.name))
+            else:
+                marker.touch(mode=0o600, exist_ok=False)
             stop(gateway)
             gateway = None
             switch(state, original, cli)
