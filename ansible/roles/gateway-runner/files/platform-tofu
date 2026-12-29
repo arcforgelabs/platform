@@ -3608,6 +3608,30 @@ except Exception as exc:
 ' "$TOOLS/sbin/platform-reviewed-apply"
 }
 
+# Under the default Grafana stack lock. The floor is written before apply,
+# so this identifies the runner's input, never proof of a successful apply.
+report_grafana_floor() {
+  python3 -I - "$APPLIED_DIR/grafana" <<'PYTHON'
+import os, re, stat, sys
+
+floor = "unavailable"
+try:
+    if not stat.S_ISREG(os.lstat(sys.argv[1]).st_mode):
+        raise OSError
+    with open(sys.argv[1], "rb", opener=lambda path, flags: os.open(
+            path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+        info = os.fstat(f.fileno())
+        if (stat.S_ISREG(info.st_mode) and info.st_uid == 0
+                and not info.st_mode & 0o022 and info.st_nlink == 1):
+            raw = f.read(42)
+            if re.fullmatch(rb"[0-9a-f]{40}\n?", raw):
+                floor = raw[:40].decode("ascii")
+except OSError:
+    pass
+print("platform-tofu: Grafana runner floor (not an apply receipt):", floor, file=sys.stderr)
+PYTHON
+}
+
 apply() {
   local target=() check= preflight= archive_only=0 peer_state= verified=
   if [ $# -ne 2 ]; then
@@ -3889,6 +3913,9 @@ for row in json.load(sys.stdin)["resource_changes"]:
     if row["address"] == "grafana_dashboard.fleet" and row["change"]["actions"] != ["no-op"]:
         sys.exit("use a dedicated fleet dashboard cut")
 ' || die "ordinary Grafana plan refused"
+    if [ -z "$workspace" ] && [ "${#target[@]}" -eq 0 ]; then
+      report_grafana_floor
+    fi
   fi
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
