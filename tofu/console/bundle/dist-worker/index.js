@@ -42470,6 +42470,8 @@ var SUPPORT_RECEIPT = new RegExp(
 var STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID4}$`);
 var STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID4}$`);
 var ORDER = new RegExp(`^/api/runner/orders/${UUID4}$`);
+var TRIAL_CLAIM = new RegExp(`^/api/runner/orders/${UUID4}/trial-claim$`);
+var TRIAL_PREFIX = "target2-claimed:";
 var TRIAL_EXPIRY = new RegExp(`^/api/runner/orders/${UUID4}/trial-expiry$`);
 var FUNDING = new RegExp(`^/api/runner/orders/${UUID4}/funding$`);
 var HEALTH = new RegExp(`^/api/runner/orders/${UUID4}/health$`);
@@ -42615,6 +42617,19 @@ async function handleRunner(request, env, deps = {}) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       return json({ orders: await openOrders(db), ...await latch(db) });
+    }
+    const claim3 = TRIAL_CLAIM.exec(path2);
+    if (claim3) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      if (url.search || !env.PAYG_TEST_SETTINGS || !trialData(env) || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET)
+        return json({ error: "not found" }, 404);
+      return await claimPartial(
+        db,
+        claim3[1],
+        JSON.parse(env.PAYG_TEST_SETTINGS),
+        await body7(request, 4 * MAX_PROGRESS + MAX_BODY2)
+      );
     }
     const expiry = TRIAL_EXPIRY.exec(path2);
     if (expiry) {
@@ -43076,14 +43091,65 @@ async function oneOrder(db, orderId) {
   });
 }
 __name(oneOrder, "oneOrder");
+async function claimPartial(db, id3, pin, value) {
+  only2(value, ["previous", "next"]);
+  const { previous: previous2, next } = value;
+  if (typeof previous2 !== "string" || typeof next !== "string" || previous2.length > MAX_PROGRESS || next.length + TRIAL_PREFIX.length > MAX_PROGRESS)
+    throw new BadRequest5("invalid claim");
+  const parse3 = /* @__PURE__ */ __name((text6) => {
+    try {
+      return JSON.parse(text6);
+    } catch {
+      throw new BadRequest5("invalid progress");
+    }
+  }, "parse");
+  const before = parse3(previous2), after = parse3(next);
+  const data = before?.data, dispatch = after?.data?.trial_dispatch;
+  const now = Date.now();
+  const uuid3 = new RegExp("^" + UUID4 + "$");
+  const sha = /^[a-f0-9]{40}$/;
+  if (pin.account !== "cmanat" || pin.order !== id3 || typeof pin.uid !== "string" || !uuid3.test(pin.uid) || typeof pin.candidate !== "string" || !sha.test(pin.candidate) || typeof pin.start !== "number" || typeof pin.expires !== "number" || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || pin.start > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5 || data?.order?.order_id !== id3 || data.order.buyer_uid !== pin.uid || data.order.account_id !== pin.account || data.order.livemode !== false || data.order.sku !== "personal" || data.box !== "cmanat" || data.build !== "standard" || data.cut !== pin.candidate || data.test_candidate !== pin.candidate || typeof data.trial_hold !== "string" || !uuid3.test(data.trial_hold) || [id3, pin.uid].includes(data.trial_hold) || "test_subscription" in data || "trial_dispatch" in data || !Number.isInteger(data.stage) || data.stage < 4 || data.stage >= 9 || (data.done === void 0 ? data.stage !== 4 : !Array.isArray(data.done) || data.done.includes(9)) || now < pin.expires && data.halted !== true || !dispatch || typeof dispatch.provider_id !== "string" || !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) || typeof dispatch.retired_commit !== "string" || !sha.test(dispatch.retired_commit) || dispatch.removal_id !== data.trial_hold || !/^[a-f0-9]{64}$/.test(after.mac) || after.v !== before.v || JSON.stringify({ ...after.data, trial_dispatch: void 0 }) !== JSON.stringify(data))
+    return json({ error: "claim mismatch" }, 409);
+  const result = await db.prepare(
+    `UPDATE runner_orders SET state='halted',progress=?1,updated_at=?2
+    WHERE order_id=?3 AND box_id='cmanat' AND progress=?4 AND stage BETWEEN 3 AND 8
+    AND (state='halted' OR (state='building' AND CAST(?2 AS BIGINT)>=CAST(?7 AS BIGINT)))
+    AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
+    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE box_id='cmanat' OR order_id=?3)
+    AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=?3)
+    AND EXISTS(SELECT 1 FROM checkout_orders WHERE id=?3 AND account_id='cmanat'
+      AND created_by=?5 AND sku='personal' AND origin='prepaid-sandbox'
+      AND request_livemode=0 AND paid_at>=?6 AND paid_at<?7 AND selection=?8 AND price_id=?9)`
+  ).bind(
+    TRIAL_PREFIX + next,
+    now,
+    id3,
+    previous2,
+    pin.uid,
+    pin.start,
+    pin.expires,
+    JSON.stringify([
+      pin.candidate,
+      pin.price,
+      pin.usageProduct,
+      pin.stripeAccount,
+      pin.hourlyE8,
+      pin.holdE8,
+      pin.expires
+    ]),
+    pin.price
+  ).run();
+  return result.meta.changes === 1 ? json({ state: "claimed" }) : json({ error: "claim unavailable" }, 409);
+}
+__name(claimPartial, "claimPartial");
 async function saveProgress(db, orderId, value) {
   only2(value, ["progress"]);
   const { progress } = value;
-  if (typeof progress !== "string" || progress.length === 0 || progress.length > MAX_PROGRESS)
+  if (typeof progress !== "string" || progress.length === 0 || progress.startsWith(TRIAL_PREFIX) || progress.length > MAX_PROGRESS)
     throw new BadRequest5("progress is one signed value");
   const done2 = await db.prepare(
     `UPDATE runner_orders SET progress = ?2, updated_at = ?3
-        WHERE order_id = ?1 AND state != 'built'`
+        WHERE order_id = ?1 AND state != 'built' AND substr(coalesce(progress,''),1,16) <> 'target2-claimed:'`
   ).bind(orderId, progress, Date.now()).run();
   if (!done2.meta.changes)
     return json({ error: "no started order that is not built" }, 404);
@@ -43129,7 +43195,8 @@ async function reportOrder(db, orderId, value) {
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
          state = ?2, stage = ?3, box_id = COALESCE(?4, runner_orders.box_id), updated_at = ?5
-       WHERE (runner_orders.state != 'built'
+       WHERE substr(coalesce(runner_orders.progress,''),1,16) <> 'target2-claimed:'
+         AND (runner_orders.state != 'built'
               OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
   ).bind(orderId, state, stage, boxId, now).run();

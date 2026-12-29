@@ -4059,7 +4059,7 @@ class SandboxWallet(unittest.TestCase):
         self.admit(self.w, self.box)
         self.now.return_value = 1200
         a = self.auth
-        a.ensure_removal.return_value = a.claim_once.return_value = a.claim_matches.return_value = True
+        a.ensure_removal.return_value = True
         a.finish_partial.return_value = a.reconciled.return_value = True
         self.ask_delete = dict(account="cmanat", order_id=ORDER_A, removal_id=ORDER_B, build=r.STANDARD, box=self.box)
         self.approval = dict(target=self.ask_delete, provider_id="123", retired_commit=MERGE, authorized=True,
@@ -4073,11 +4073,36 @@ class SandboxWallet(unittest.TestCase):
         self.stack = r.box_state(self.box)
         self.tofu = FakeTofu({self.stack: [{"resource_changes": [target, bucket]}, {"resource_changes": [target]}]})
         self.progress = mock.Mock()
+        self.progress.trial_claim.return_value = True
         self.progress.load.return_value = dict(order=order(livemode=False, account_id="cmanat"), build=r.STANDARD,
             box=self.box, cut=LATER_CUT, test_candidate=LATER_CUT, trial_hold=ORDER_B, stage=6, done=[4, 5])
         self.deps = dict(state=self.dir.name, progress=self.progress, lease=lambda name: name,
                          release=mock.Mock(), provider_witness=mock.Mock(return_value="verified"),
                          checkout=lambda sha, data: contextlib.nullcontext(self.dir.name), tofu=self.tofu)
+
+    def test_single_remote_dispatch_survives_lost_ack_and_fresh_runner(self):
+        self.partial()
+        ask = dict(self.ask_delete, box="cmanat")
+        state = dict(self.progress.load.return_value, box="cmanat", halted=True)
+        row = dict(order_id=ORDER_A, runner=dict(box_id="cmanat", stage=6, state="halted"),
+                   progress=r.seal(KEY, ORDER_A, state))
+        api = mock.Mock(base="https://platform.example")
+        api.order.return_value = row
+        def commit(method, url, headers, payload):
+            self.assertEqual(payload["previous"], row["progress"])
+            row["progress"] = r.TRIAL_CLAIM_PREFIX + payload["next"]
+            raise TimeoutError
+        api.call.side_effect = commit
+        def claim(dispatch=True, provider="123"):
+            return r.Progress(api, KEY).trial_claim(ask, provider, MERGE, state, dispatch=dispatch)
+        self.assertRaises(TimeoutError, claim)
+        self.assertRaises(Refused, claim)
+        self.assertTrue(claim(False))
+        self.assertRaises(Refused, claim, False, "456")
+        api.call.assert_called_once()
+        sealed = row["progress"]
+        self.assertRaises(Refused, r.unseal, KEY, ORDER_A, sealed[len(r.TRIAL_CLAIM_PREFIX):], True)
+        self.assertRaises(Refused, r.unseal, KEY, ORDER_A, sealed.replace('"123"', '"456"'), True)
 
     def test_missing_built_receipt_never_falls_through_to_partial_removal(self):
         self.partial()
@@ -4088,7 +4113,7 @@ class SandboxWallet(unittest.TestCase):
         r.sweep_prepaid_trial(self.restart(), self.deps)
         self.assertEqual(api.trial_expiry.call_args_list, [mock.call(self.auth.pin, self.box, ORDER_B)] * 2)
         self.auth.partial.assert_not_called()
-        self.auth.claim_once.assert_not_called()
+        self.progress.trial_claim.assert_not_called()
 
     def test_partial_expiry_retains_bucket_and_confirms_absence_before_settlement(self):
         self.partial()
@@ -4096,7 +4121,9 @@ class SandboxWallet(unittest.TestCase):
         r.sweep_prepaid_trial(self.restart(), self.deps)
         self.assertEqual(self.tofu.calls.count((self.stack, "state")), 1)
         self.assertEqual(self.tofu.calls.count((self.stack, "apply")), 1)
-        self.auth.claim_once.assert_called_once_with(self.ask_delete, "123", MERGE)
+        self.assertEqual(self.progress.trial_claim.call_args_list, [
+            mock.call(self.ask_delete, "123", MERGE, self.progress.load.return_value, dispatch=dispatch)
+            for dispatch in (True, False)])
         self.deps["provider_witness"].assert_called_with(dict(self.ask_delete, trial_retirement=MERGE), "123", gone=True)
         self.assertEqual(self.w._row()[3], 1)
 
