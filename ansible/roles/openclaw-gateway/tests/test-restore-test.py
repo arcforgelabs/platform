@@ -801,6 +801,32 @@ class ArchiveCaptureAndStageTests(Fixture):
         with self.assertRaisesRegex(rt.Failed, "missing the worktree payload"):
             self.capture()
 
+    def test_reef_saves_only_idle_unmarked_folder_without_replacement(self):
+        folder = self.source.parent / ".arcforge-reef-2779-before-recheck"
+        root = self.source
+        root.rename(root.with_name("retained"))
+        root.mkdir()
+        (root / ".cache").write_text("keep")
+        unit = mock.Mock(returncode=0, stdout="LoadState=not-found\nActiveState=inactive\nMainPID=0\n")
+        with mock.patch.object(rt.socket, "gethostname", return_value="prod-gw-cw42km-02"), \
+                mock.patch.object(rt, "gateway_service", return_value=unit):
+            before = rt.reef_idle_folder(root)
+            folder.mkdir()
+            with self.assertRaises(rt.Failed):
+                rt.reef_save_folder(root, before)
+            folder.rmdir()
+            for name in ("agents", ".arcforge-unarchive.json", "openclaw.json"):
+                (root / name).touch()
+                with self.assertRaises(rt.Failed):
+                    rt.reef_idle_folder(root)
+                (root / name).unlink()
+            with mock.patch.object(unit, "stdout", "ActiveState=active\nMainPID=22"):
+                with self.assertRaises(rt.Failed):
+                    rt.reef_idle_folder(root)
+            rt.reef_save_folder(root, rt.reef_idle_folder(root))
+            self.assertFalse(root.exists())
+            self.assertEqual((folder / ".cache").read_text(), "keep")
+
     def test_reef_snapshot_restores_handover_without_upload_or_later_writes(self):
         self.NAMESPACE = rt.REEF_SNAPSHOT
         key = "20261229T044450Z-01234567.tar.gz"

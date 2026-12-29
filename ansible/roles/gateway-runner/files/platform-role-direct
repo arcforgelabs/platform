@@ -243,7 +243,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
-    REEF_FORWARD: ("Check the original fence and finish only Reef 02 from the pinned receipt. No cancellation", REEF_FORWARD),
+    REEF_FORWARD: ("Check 01 stays stopped. Preserve idle unmarked 02 folder and finish 02 only from pinned receipt", REEF_FORWARD),
     REEF_SNAPSHOT: ("Restore existing Reef 04:43 UTC point to 02 after checking it and stopping 01. Later writes lost", REEF_SNAPSHOT),
     REEF_HANDOVER: ("Check Reef online, fence 01, verify latest state and activate 02 before routing", REEF_HANDOVER),
     REEF_MOVE: ("Stop Reef 01 and private trial, verify latest files and activate 02 before routing", REEF_MOVE),
@@ -793,7 +793,7 @@ class Approval(JournalOwner):
                         Path("/var/lib/platform-customer-gateway/cw42km"), REEF_SNAPSHOT_NAMESPACE)
                     != {"hold": "present", "receipt": "present"}):
                 raise ValueError("Reef recovery requires the original fence")
-            if github("GET", f"/repos/{repo}/compare/{entries[4]['source']}...{self.sha}?per_page=1", token).get("status") != "ahead":
+            if github("GET", f"/repos/{repo}/compare/{pending['source']}...{self.sha}?per_page=1", token).get("status") != "ahead":
                 raise ValueError("Reef recovery requires a newer reviewed source")
         elif self.mode in (REEF_HANDOVER, REEF_SNAPSHOT):
             # Keep every interrupted start intact. Never reuse its namespace.
@@ -2485,8 +2485,9 @@ def reef_forward_history(rows, journal, sha):
         return
     if (journal != REEF_FORWARD_RECHECK or len(rows) != 6 or any(rows[-1].get(k) != v for k, v in {
             "event": "start", "operation": REEF_FORWARD, "journal": REEF_FORWARD_JOB,
-            "source": sha, "target": TARGET}.items())):
-        raise ValueError("require one unfinished Reef recovery on the same source")
+            "source": "a6dc461b61c0562b3c096787ccb90eb547453bf8", "target": TARGET,
+            "at": "2026-12-29T09:50:11Z"}.items())):
+        raise ValueError("require the interrupted Reef 02 observation")
 
 
 def reef_forward(approval, customer, binding):
@@ -2501,7 +2502,7 @@ def reef_forward(approval, customer, binding):
         stage = "admission"
         verified = False
         for raw in iter(lambda: child.stdout.readline(16384), b""):
-            if re.fullmatch(rb"Reef forward (fenced|empty|staged|active|unknown|conflict|verified)", raw.strip()):
+            if re.fullmatch(rb"Reef forward (fenced|empty|staged|active|unknown|conflict|verified|unmarked|mount|folder|writer|marker|generation)", raw.strip()):
                 print(raw.strip().decode("ascii"), flush=True)
                 verified = verified or raw.strip() == b"Reef forward verified"
             elif raw.startswith(b"TASK ["):

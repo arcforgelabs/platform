@@ -2703,6 +2703,8 @@ class ReefBuild(unittest.TestCase):
         pair = {"old": {"server_id": "one"}, "new": {"server_id": "two"}}
         for old, new, after, valid in (
                 ("fenced", "empty", False, True), ("fenced", "staged", False, True),
+                ("fenced", "unmarked", False, True), ("fenced", "unmarked", True, False),
+                ("fenced", "generation", False, False), ("fenced", "writer", False, False),
                 ("fenced", "active", False, True), ("fenced", "conflict", False, False),
                 ("unknown", "verified", True, False), ("fenced", "empty", True, False),
                 ("fenced", "active", True, False), ("fenced", "verified", True, True)):

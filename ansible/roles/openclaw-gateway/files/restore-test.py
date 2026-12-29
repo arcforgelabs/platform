@@ -1122,13 +1122,51 @@ def inspect_point(namespace: str, point: str, cli: list, *, portable: bool = Fal
         return {"result": "ok", "inspection": "storage", "namespace": namespace, "point": point, **evidence}
 
 
+def reef_idle_folder(live: Path):
+    if (socket.gethostname() != "prod-gw-cw42km-02" or live != Path(HOME) / ".openclaw"
+            or live.parent.resolve() != live.parent or live.is_symlink() or not live.is_dir()):
+        raise Failed("Reef folder identity")
+    state = gateway_service("show", "--property=LoadState,ActiveState,UnitFileState,MainPID")
+    fields = dict(line.split("=", 1) for line in state.stdout.splitlines() if "=" in line)
+    if (state.returncode not in (0, 4) or fields.get("LoadState") != "not-found"
+            or fields.get("ActiveState") != "inactive" or fields.get("UnitFileState") or fields.get("MainPID") != "0"
+            or os.path.lexists(live.parent / ".config/systemd/user/openclaw-gateway.service")):
+        raise Failed("Reef replacement service is not idle")
+    check_archive_worktree_mount(writable=True)
+    info = live.lstat()
+    if (info.st_uid != os.geteuid() or info.st_dev != live.parent.stat().st_dev or not stat.S_ISDIR(info.st_mode)
+            or any(WORKTREES.iterdir()) or any(os.path.lexists(live / name) for name in (
+                ".arcforge-unarchive.json", "openclaw.json", "agents", "knowledge", "workspace", "cron"))):
+        raise Failed("Reef replacement has existing state")
+    return info
+
+
+def reef_save_folder(live, expected):
+    import ctypes
+    saved = live.parent / ".arcforge-reef-2779-before-recheck"
+    current = reef_idle_folder(live)
+    if not os.path.samestat(expected, current) or expected.st_ctime_ns != current.st_ctime_ns:
+        raise Failed("Reef folder changed")
+    # Linux RENAME_NOREPLACE keeps both paths intact if the destination exists.
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    if rename(-100, os.fsencode(live), -100, os.fsencode(saved), 1):
+        raise Failed("Reef original folder not saved")
+    sync_filesystem(live.parent)
+    if not os.path.samestat(expected, saved.lstat()) or os.path.lexists(live):
+        raise Failed("Reef folder preservation needs review")
+
+
 def stage_archive(namespace: str, point: str, digest: str, cli: list, storage_config: str) -> dict:
     live = Path(LIVE)
     marker = Path(".arcforge-unarchive.json")
     identity = {"namespace": namespace, "point": point, "sha256": digest}
     if live.is_symlink():
         raise Failed("the replacement service home is a symbolic link")
-    if live.is_dir() and any(live.iterdir()):
+    unmarked = None
+    if (namespace == REEF_SNAPSHOT and live.is_dir() and any(live.iterdir())
+            and not os.path.lexists(live / marker)):
+        unmarked = reef_idle_folder(live)
+    elif live.is_dir() and any(live.iterdir()):
         current = restored_path(live, marker)
         if json.loads(current.read_text(encoding="utf-8")) != identity:
             raise Failed("the replacement already contains different agent state")
@@ -1155,6 +1193,8 @@ def stage_archive(namespace: str, point: str, digest: str, cli: list, storage_co
                 # Keep the custody marker bound to the new job.
                 os.link(payload, worktree_payload_path(state, namespace))
                 payload.unlink()
+        if unmarked is not None:
+            reef_save_folder(live, unmarked)
         restore_archive_worktrees(state, identity)
         receipt = state / marker
         if receipt.is_symlink():

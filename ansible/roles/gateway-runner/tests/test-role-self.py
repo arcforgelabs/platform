@@ -1387,10 +1387,11 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             files.return_value["hold"] = "absent"
             with self.assertRaises(ValueError):
                 direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
-        attempt = dict(snapshot, operation=direct.REEF_FORWARD, journal=direct.REEF_FORWARD_JOB, source=SHA)
+        attempt = dict(snapshot, operation=direct.REEF_FORWARD, journal=direct.REEF_FORWARD_JOB,
+                       source="a6dc461b61c0562b3c096787ccb90eb547453bf8", at="2026-12-29T09:50:11Z")
         direct.reef_forward_history(rows + [move, handover, snapshot, attempt], direct.REEF_FORWARD_RECHECK, SHA)
         with self.assertRaises(ValueError):
-            direct.reef_forward_history(rows + [move, handover, snapshot, attempt], direct.REEF_FORWARD_RECHECK, "0"*40)
+            direct.reef_forward_history(rows + [move, handover, snapshot, dict(attempt, source=SHA)], direct.REEF_FORWARD_RECHECK, SHA)
         with self.assertRaises(ValueError):
             direct.reef_interrupted_snapshot(rows + [move, handover, dict(snapshot, source=SHA)])
         for invalid in ([], rows[:1], rows + [start], [start, dict(rows[1], exit=1)]):
