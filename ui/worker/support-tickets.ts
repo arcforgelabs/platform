@@ -237,12 +237,21 @@ export async function creationReceipt(
   key: string,
   body: string,
   box: string | null,
-  suppliedTitle: string | null
+  suppliedTitle: string | null,
+  image?: string
 ) {
   const bytes = await crypto.subtle.digest(
     'SHA-256',
     new TextEncoder().encode(
-      JSON.stringify([account, uid, key, body, box, suppliedTitle])
+      JSON.stringify([
+        account,
+        uid,
+        key,
+        body,
+        box,
+        suppliedTitle,
+        ...(image ? [image] : []),
+      ])
     )
   )
   const digest = btoa(String.fromCharCode(...new Uint8Array(bytes)))
@@ -278,6 +287,8 @@ export async function createTicket(
     name: string
     kind: 'customer' | 'agent'
     originSession?: TicketSessionOrigin
+    image?: string
+    requestId?: string
     receipt?: { key: string; digest: string }
     provisionInChatwoot?: boolean
   },

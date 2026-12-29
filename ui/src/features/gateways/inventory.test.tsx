@@ -50,6 +50,7 @@ it('switches the device context and limits backups to authorised machines', asyn
     await expect
       .element(s.getByRole('link', { name: 'View backups' }))
       .toBeVisible()
+    await s.getByRole('button', { name: 'Search systems' }).click()
     await s.getByRole('searchbox', { name: 'Search systems' }).fill('Tokyo')
     await expect
       .element(s.getByRole('heading', { name: 'Tokyo' }))
@@ -127,7 +128,7 @@ it('shows only the selected gateway health and its newest saved backup', async (
       document.querySelectorAll(
         '[aria-label="Gateway checks, oldest first"] li'
       )
-    ).toHaveLength(3)
+    ).toHaveLength(24)
     await import('@/styles/index.css')
     await page.viewport(390, 800)
     const health = s.getByRole('region', { name: 'Gateway health' })

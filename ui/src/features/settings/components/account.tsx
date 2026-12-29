@@ -7,6 +7,7 @@ import {
   NeedAccountSignIn,
 } from '@/lib/me-account-api'
 import { Button } from '@/components/ui/button'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { ContentSection } from './content-section'
 
 // The parts of the person's account page that General and Security share.
@@ -47,15 +48,22 @@ export function when(ms: number | null): string {
 
 export function Row({
   title,
+  icon,
   detail,
   children,
 }: {
   title: string
+  icon?: React.ReactNode
   detail?: string
   children?: React.ReactNode
 }) {
   return (
     <div className='flex min-h-16 flex-wrap items-center justify-between gap-3 py-3 text-sm'>
+      {icon && (
+        <span className='grid size-9 shrink-0 place-items-center rounded-xl border bg-background/50 text-muted-foreground [&_svg]:size-4'>
+          {icon}
+        </span>
+      )}
       <div className='min-w-0 flex-1 basis-40 wrap-anywhere'>
         <p className='text-sm font-medium text-strong'>{title}</p>
         {detail && (
@@ -95,8 +103,8 @@ export function Part({
   children: React.ReactNode
 }) {
   return (
-    <section>
-      <div className='border-b pb-3'>
+    <section className='overflow-hidden rounded-2xl border bg-card px-5 pb-1'>
+      <div className='border-b py-4'>
         <h2 className='font-semibold tracking-tight text-strong'>{title}</h2>
         {desc && (
           <p className='mt-1 text-[13px] text-muted-foreground'>{desc}</p>
@@ -160,7 +168,7 @@ export function AccountPage({
           </Button>
         </div>
       ) : isPending ? (
-        <p className='text-sm text-muted-foreground'>Loading…</p>
+        <LoadingItems label='Loading…' />
       ) : (
         <></>
       )}

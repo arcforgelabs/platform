@@ -3,6 +3,8 @@ import { useDrawerLayout } from '@/hooks/use-mobile'
 import type { NavSection } from './types'
 
 export const SectionPanelContext = createContext<{
+  deviceSlot: HTMLDivElement | null
+  setDeviceSlot: (node: HTMLDivElement | null) => void
   section?: NavSection
   open: boolean
   setOpen: (value: boolean) => void

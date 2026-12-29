@@ -321,6 +321,28 @@ describe('support tickets, customer side', () => {
       a.data.ticket.id
     )
   })
+  it('stores an initial image once and rejects a changed attachment on retry', async () => {
+    const image =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+    const input = { body: '[Image]', requestId: 'create-request-image', image }
+    expect(
+      (await call(USER, 'POST', base, { ...input, image: 'bad' })).status
+    ).toBe(400)
+    const first = await call(USER, 'POST', base, input)
+    expect(first.status).toBe(201)
+    expect((await call(USER, 'POST', base, input)).status).toBe(200)
+    expect(
+      (
+        await call(USER, 'POST', base, {
+          body: input.body,
+          requestId: input.requestId,
+        })
+      ).status
+    ).toBe(409)
+    const saved = await call(USER, 'GET', base + '/' + first.data.ticket.id)
+    expect(saved.data.messages).toHaveLength(1)
+    expect(saved.data.messages[0].hasImage).toBe(true)
+  })
   it('persists a safe fallback when a customer supplies only a description', async () => {
     const made = await call(USER, 'POST', base, {
       body: 'Private text stays out of the title',

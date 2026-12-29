@@ -5,6 +5,7 @@ import { useMe } from '@/lib/api'
 import { localGatewayRequest } from '@/lib/local-gateways-api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { CreateAgent } from '../gateways/create-agent'
 
 type Form = ComponentProps<typeof CreateAgent>
@@ -60,7 +61,8 @@ export function HostOrder({
   if (!enabled) return children
   if (catalog.data?.enabled === false) return children
   function renderOrder() {
-    if (catalog.isPending) return <p role='status'>Checking your computers…</p>
+    if (catalog.isPending)
+      return <LoadingItems label='Checking your computers…' />
     if (catalog.isError)
       return (
         <>

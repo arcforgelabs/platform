@@ -1,32 +1,18 @@
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import {
-  ArrowUp,
-  Bot,
-  CircleHelp,
-  LoaderCircle,
-  SquarePen,
-  X,
-} from 'lucide-react'
+import { ArrowUp, LoaderCircle, SquarePen, X } from 'lucide-react'
 import { useClaws } from '@/lib/api'
 import { consolePreview } from '@/lib/console-preview'
 import { useCreateTicket, useTickets } from '@/lib/support-api'
 import { Button } from '@/components/ui/button'
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import {
   Tooltip,
   TooltipTrigger,
   TooltipContent,
 } from '@/components/ui/tooltip'
-import { AgentAvatar } from '@/components/agent-avatar'
 import { localTitle } from '../../../worker/account/local-title'
+import { useAttachment } from './attachment'
 
 export function NewRequest({
   account,
@@ -80,15 +66,18 @@ export function RequestComposer({
   const create = useCreateTicket()
   const tickets = useTickets(account)
   const [body, setBody] = useState('')
-  const [box, setBox] = useState(initialAgent ?? 'none')
-  const [topic, setTopic] = useState('General')
+  const { image, reading, preview, pickerButton, attach } = useAttachment(
+    create.isPending
+  )
+  const [ignored, ignore] = useState<string>()
+  const box = initialAgent && initialAgent !== ignored ? initialAgent : 'none'
+  const missing = box !== 'none' && !agents.some((c) => c.name === box)
   const ready =
-    body.trim() &&
+    !reading &&
+    (body.trim() || image) &&
     !create.isPending &&
     !tickets.isPending &&
-    (box === 'none' || agents.some((c) => c.name === box))
-  const trigger =
-    'h-8 min-w-0 max-w-full gap-1.5 rounded-full border-0 bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-foreground/5 hover:text-foreground dark:bg-transparent'
+    !missing
   return (
     <section className='mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center px-4 pt-8 pb-[10vh] sm:px-6'>
       <h2 className='mb-6 text-center text-2xl font-semibold tracking-tight'>
@@ -100,31 +89,59 @@ export function RequestComposer({
           e.preventDefault()
           if (!ready) return
           const target = agents?.find((c) => c.name === box)
+          const details = body.trim() || '[Image]'
           const message =
             target && !target.account
-              ? body.trim() +
+              ? details +
                 '\n\nAgent: ' +
                 target.name +
-                ' (' +
-                new URL(target.url).host +
-                ')'
-              : body.trim()
+                (URL.canParse(target.url)
+                  ? ' (' + new URL(target.url).host + ')'
+                  : '')
+              : details
           create.mutate(
             {
               body: message,
+              image,
+              ...(consolePreview ? { title: localTitle(details) } : {}),
               account,
-              box: target?.account ? box : null,
-              ...(topic === 'General'
-                ? consolePreview
-                  ? { title: localTitle(body.trim()) }
-                  : {}
-                : { title: topic + ' \u00b7 ' + localTitle(body.trim()) }),
+              box: target?.account ? (target.computerId ?? box) : null,
             },
             { onSuccess: ({ ticket }) => done(ticket.id, ticket.account) }
           )
         }}
       >
+        {box !== 'none' && !missing && (
+          <button
+            type='button'
+            className='mb-2 rounded-full bg-muted px-3 py-1 text-xs'
+            aria-label='Remove agent from request'
+            onClick={() => ignore(box)}
+          >
+            {agents.find((c) => c.name === box)?.label} ×
+          </button>
+        )}
+        {missing && !claws.isPending && (
+          <p role='status' className='p-2 text-sm'>
+            This agent isn’t available.{' '}
+            <button
+              type='button'
+              className='underline'
+              onClick={() => ignore(box)}
+            >
+              Continue without an agent
+            </button>
+          </p>
+        )}
+        {preview}
         <Textarea
+          onPaste={(e) => {
+            const file = e.clipboardData.files[0]
+            if (file) {
+              e.preventDefault()
+              attach(file)
+            }
+          }}
           autoFocus
           aria-label='What went wrong?'
           placeholder='Message Arc Forge support...'
@@ -147,46 +164,7 @@ export function RequestComposer({
         />
         <div className='mt-2 flex items-end gap-2'>
           <div className='flex min-w-0 flex-1 flex-wrap items-center gap-1'>
-            <Select
-              value={topic}
-              onValueChange={setTopic}
-              disabled={create.isPending}
-            >
-              <SelectTrigger aria-label='Topic' className={trigger}>
-                <CircleHelp />
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {['General', 'Technical', 'Billing', 'Account access'].map(
-                  (t) => (
-                    <SelectItem key={t} value={t}>
-                      {t}
-                    </SelectItem>
-                  )
-                )}
-              </SelectContent>
-            </Select>
-            <Select
-              value={box}
-              onValueChange={setBox}
-              disabled={create.isPending}
-            >
-              <SelectTrigger aria-label='Agent' className={trigger}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value='none'>
-                  <Bot />
-                  No agent
-                </SelectItem>
-                {agents.map((c) => (
-                  <SelectItem key={c.name} value={c.name}>
-                    <AgentAvatar claw={c} className='size-5' />
-                    <span className='truncate'>{c.label}</span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {pickerButton}
           </div>
           <Button
             type='submit'

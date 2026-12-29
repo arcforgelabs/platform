@@ -4,6 +4,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { ApiError, getJson } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { SelectGroup, SelectLabel, SelectItem } from '@/components/ui/select'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { ActivitySelect } from './activity-select'
 import { MemberFeed } from './member-activity'
 
@@ -110,7 +111,7 @@ function History({
       </>
     )
   }
-  if (!query.data) return <p role='status'>Loading activity…</p>
+  if (!query.data) return <LoadingItems label='Loading activity…' />
   const first = query.data.pages[0]
   const rows = query.data.pages.flatMap((p) => p.sessions)
 

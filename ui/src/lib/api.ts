@@ -10,6 +10,7 @@ export type Me = {
   // The person's Keycloak ID; absent in the demo.
   uid?: string
   pilotAccount?: string
+  payAsYouGo?: boolean
   arcForgeHost?: boolean
   inventoryAccount?: string
   inventoryAccounts?: string[]

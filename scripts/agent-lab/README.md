@@ -128,3 +128,9 @@ Use the non-demo Console build in ui/dist-local with the installed guest connect
 Start observe.py as a separate supervisor service with access to the lab's pinned guest SSH transport. Provide a root-owned /run/arc-console-observations directory with group read and traverse for the pilot, umask 0027. Only resource counters, installed versions and hashed session identifiers with timestamps leave the guest. An absent session store yields no sessions. Unattributed sessions remain unknown. Stale observations expire after 125 seconds.
 
 To read the installed sandbox, start scripts/support-lab/start-billing and set LOCAL_BILLING_SANDBOX=1 for the Console. The account aliases are local to the private service. Support requests stay in the local database. No external desk delivery, sign-in provider, hosted backup service or team invitations are configured by this mode.
+
+### Local settings and release comparison
+
+The loopback VM console stores member roles, per-computer grants and notification preferences in its private database. New local members start with explicit blocks. Unblocked members inherit Operator. Security settings simulate methods, provider links and sessions in memory until the console restarts. Never enter real credentials. The VM statement adds simulated compute and backup entries to the sandbox view without posting charges. Support requests and images stay in local storage.
+
+To compare installed OpenClaw versions, run `scripts/agent-lab/openclaw-release.py` hourly as a separate unprivileged service with public npm access and a writable `/run/arc-console-release` directory. The console reads only latest.json and ignores results older than a day. Keep the VM observer and console loopback-only. This comparison cannot install packages or authorise updates.

@@ -514,9 +514,17 @@ async function customerRoute(
       return json({ error: 'method not allowed' }, 405)
     const v = await readBody(
       request,
-      ['title', 'body', 'box', 'requestId'],
+      ['title', 'body', 'box', 'requestId', 'image'],
       'send {title?, body, box?, requestId?}'
     )
+    const image = v.image
+    if ('image' in v) {
+      if (typeof image !== 'string' || !('requestId' in v))
+        throw new HttpError(400, 'Invalid attachment.')
+      decodeImage(image)
+      if (!(await acceptsReplyKeys(db)))
+        return json({ error: 'Attachments unavailable' }, 503)
+    }
     const box = await accountBox(ctx, account, v.box)
     if (await hidden(box)) throw new HttpError(400, PICK_BOX)
     const body = text(v.body, BODY_MAX, 'the details')
@@ -537,7 +545,8 @@ async function customerRoute(
         v.requestId,
         body,
         box,
-        supplied
+        supplied,
+        typeof image === 'string' ? image : undefined
       )
     }
     const replay = async () => {
@@ -554,6 +563,9 @@ async function customerRoute(
     try {
       ticket = await createTicket(db, {
         receipt: attempt?.receipt,
+        ...(typeof image === 'string'
+          ? { image, requestId: attempt?.receipt.key }
+          : {}),
         account,
         box,
         originBox: null,

@@ -48,6 +48,7 @@ import {
   PopoverTrigger,
   PopoverContent,
 } from '@/components/ui/popover'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Tooltip,
   TooltipContent,
@@ -325,30 +326,40 @@ export function Claws() {
           Could not load all Local agents.
         </p>
       )}
-      <QueryView query={query} what='The agent list'>
-        {() => (
-          <GalleryStudio>
-            <div className='agent-layout' data-expanded={!!current && !compact}>
-              <div className='min-w-0'>
-                <GalleryTracking>
-                  <Agents
-                    list={list}
-                    pending={selfHosted.pending}
-                    filter={filter}
-                    hosts={hosts}
-                    sort={sort}
-                    selected={current?.id}
-                    select={setSelected}
+      {query.isPending && <GalleryLoading />}
+      {!query.isPending && (
+        <QueryView query={query} what='The agent list'>
+          {() => (
+            <GalleryStudio>
+              <div
+                className='agent-layout'
+                data-expanded={!!current && !compact}
+              >
+                <div className='min-w-0'>
+                  <GalleryTracking>
+                    <Agents
+                      list={list}
+                      pending={selfHosted.pending}
+                      filter={filter}
+                      hosts={hosts}
+                      sort={sort}
+                      selected={current?.id}
+                      select={setSelected}
+                    />
+                  </GalleryTracking>
+                </div>
+                {current && (
+                  <AgentDetails
+                    agent={current}
+                    compact={compact}
+                    close={close}
                   />
-                </GalleryTracking>
+                )}
               </div>
-              {current && (
-                <AgentDetails agent={current} compact={compact} close={close} />
-              )}
-            </div>
-          </GalleryStudio>
-        )}
-      </QueryView>
+            </GalleryStudio>
+          )}
+        </QueryView>
+      )}
     </Page>
   )
 }
@@ -452,6 +463,23 @@ function useAgentList(
   return { empty: agents.length === 0, search, counts, shown }
 }
 
+function GalleryLoading() {
+  return (
+    <div className='portraits' role='status' aria-label='Loading agents'>
+      {Array.from({ length: 3 }, (_, i) => (
+        <div
+          key={i}
+          aria-hidden
+          className='flex h-[240px] flex-col items-center gap-7 rounded-[18px] border bg-card pt-14'
+        >
+          <Skeleton className='size-16 rounded-full' />
+          <Skeleton className='h-5 w-20 rounded-md' />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function Agents({
   hosts,
   list,
@@ -471,12 +499,7 @@ function Agents({
 }) {
   const { empty, shown } = list
 
-  if (empty)
-    return pending ? (
-      <p role='status'>Loading Local agents…</p>
-    ) : (
-      <EmptyAgents />
-    )
+  if (empty) return pending ? <GalleryLoading /> : <EmptyAgents />
 
   function signal(a: Agent) {
     if (a.kind === 'native') {

@@ -8,6 +8,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { Page } from '@/components/page'
 import type { fetchCustomize } from './client'
 import { CustomizeAgentMenu } from './local-workspace'
@@ -55,17 +56,23 @@ export function InventoryWorkspace() {
           residents={residents.map((a) => a.label)}
         />
       ) : (
-        <div className='grid justify-items-start gap-4'>
+        <div className='grid gap-4'>
           <CustomizeAgentMenu />
-          <p role='status'>
-            {loading
-              ? 'Loading plugins and skills…'
-              : error || agent
+          {loading ? (
+            <LoadingItems
+              layout='tools'
+              count={8}
+              label='Loading plugins and skills…'
+            />
+          ) : (
+            <p role='status'>
+              {error || agent
                 ? "This agent's plugins and skills are unavailable right now."
                 : choices.length
                   ? 'That agent is unavailable. Choose another agent.'
                   : 'No agents available to customize.'}
-          </p>
+            </p>
+          )}
         </div>
       )}
     </Page>

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import { Page } from '@/components/page'
@@ -248,7 +249,7 @@ export function TemplateBrowser({ picker }: { picker: React.ReactNode }) {
                     Retry loading release
                   </Button>
                 ) : !release ? (
-                  <p role='status'>Loading release details…</p>
+                  <LoadingItems label='Loading release details…' />
                 ) : (
                   <>
                     {!release.usable && (
@@ -367,7 +368,7 @@ export function TemplateBrowser({ picker }: { picker: React.ReactNode }) {
                 </Button>
               </p>
             ) : catalog.isPending ? (
-              <p role='status'>Loading OpenClaw templates…</p>
+              <LoadingItems label='Loading OpenClaw templates…' />
             ) : !results.length ? (
               <p role='status'>No matching templates.</p>
             ) : (

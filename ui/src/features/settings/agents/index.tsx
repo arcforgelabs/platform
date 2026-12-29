@@ -1,11 +1,9 @@
 import { ContentSection, SettingsCard } from '../components/content-section'
 import { SupportAccess } from './support-access'
 
-// Settings for the Agents product, under its own rail icon and name, as the
-// Blacksmith console does for each product (25 Nov 2026).
 export function SettingsAgents() {
   return (
-    <ContentSection title='Agents'>
+    <ContentSection title='Access grants'>
       <SettingsCard>
         <SupportAccess />
       </SettingsCard>

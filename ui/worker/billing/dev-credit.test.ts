@@ -209,7 +209,7 @@ it.each([false, true])(
         server_label: 'Test server',
         hourly_e8: 5000000,
         backup_hourly_e8: eligible ? 1000000 : null,
-        available_e8: 3000000,
+        available_e8: 1000000000,
         duration_minutes: 30,
         currency: 'AUD',
         issued_ms: now - 100,

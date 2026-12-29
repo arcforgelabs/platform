@@ -18,9 +18,9 @@ const credit = {
   order: crypto.randomUUID(),
   quote: 'a'.repeat(64),
   server: 'Vultr test',
-  hourlyE8: 10000000,
+  hourlyE8: 2000000000,
   backupHourlyE8: 2000000,
-  availableE8: 5000000,
+  availableE8: 1000000000,
   minutes: 30,
   expires: Date.now() + 600000,
   state: 'offered',
@@ -71,4 +71,49 @@ it('starts with backups off and checks the combined credit hold before ordering'
       quote_id: credit.quote,
     },
   ])
+})
+
+it('shows an existing PAYG order without creating another identity', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      products: [],
+      credit: { ...credit, state: 'requested', name: 'Nova' },
+    })
+  )
+  const s = await renderRoute('/create-agent', {
+    me: { ...me, payAsYouGo: true },
+  })
+  await expect
+    .element(s.getByText(/Checking credits for this order/))
+    .toBeVisible()
+  expect(s.getByRole('dialog').elements()).toHaveLength(0)
+})
+it('keeps a new order below A$10 out of checkout and offers a card top-up', async () => {
+  vi.stubGlobal('fetch', async (url: string) =>
+    Response.json(
+      url.endsWith('/topups')
+        ? { packs: [{ sku: 'starter', label: 'Starter', price_cents: 1000 }] }
+        : {
+            products: [],
+            credit: { ...credit, availableE8: 999999999, hourlyE8: 100000 },
+          }
+    )
+  )
+  const s = await renderRoute('/create-agent', {
+    me: { ...me, payAsYouGo: true },
+    claws: [],
+  })
+  await s.getByLabelText('Display name').fill('Scout')
+  await s.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect
+    .element(
+      s.getByRole('button', { name: 'Reserve credits and create agent' })
+    )
+    .toBeDisabled()
+  await expect
+    .element(s.getByRole('button', { name: 'Add credits' }))
+    .toBeVisible()
+  await s.getByRole('button', { name: 'Local', exact: true }).click()
+  await expect.element(s.getByText('Windows PC · x64')).toBeVisible()
+  expect(s.getByRole('radio', { name: 'Linux' }).elements()).toHaveLength(0)
 })

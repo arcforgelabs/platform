@@ -1,16 +1,40 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Bot,
+  DatabaseBackup,
+  MessagesSquare,
+  Wallet,
+  Activity,
+} from 'lucide-react'
 import { ApiError, getJson, sendJson } from '@/lib/api'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Part, Row } from '../components/account'
 import { useAccountFeatures } from '../components/account-features'
 
 const labels = {
-  'agent.ready': 'Agent ready',
-  'backup.failed': 'Backup failed',
-  'support.reply': 'Support reply',
-  billing: 'Billing',
-  incident: 'Service incident',
-}
+  'agent.ready': ['New agents', 'An agent is ready to use.', Bot],
+  'backup.failed': [
+    'Backup problems',
+    'A backup couldn’t finish.',
+    DatabaseBackup,
+  ],
+  'support.reply': [
+    'Support replies',
+    'Support responds to your request.',
+    MessagesSquare,
+  ],
+  billing: [
+    'Billing updates',
+    'There’s news about your payments or invoices.',
+    Wallet,
+  ],
+  incident: [
+    'Service interruptions',
+    'An incident affects your service.',
+    Activity,
+  ],
+} as const
 type Preference = {
   recipientId: string
   accountId: string
@@ -61,6 +85,8 @@ export function NotificationSettings({
         Retry notification settings for {name}
       </button>
     )
+  if (q.isPending)
+    return <LoadingItems label='Loading notifications' count={4} />
   const entries = q.data?.preferences?.filter(
     (p) =>
       p.accountId === account &&
@@ -70,21 +96,37 @@ export function NotificationSettings({
   )
   if (!entries?.length) return null
   return (
-    <Part title={'Notifications · ' + name}>
-      {entries.map((p) => {
-        const label =
-          labels[p.category] +
-          ' · ' +
-          (p.channel === 'email' ? 'Email' : 'Inbox')
+    <>
+      {(['email', 'inbox'] as const).map((channel) => {
+        const rows = entries.filter((p) => p.channel === channel)
+        if (!rows.length) return null
         return (
-          <Row key={p.category + p.channel} title={label}>
-            <Switch
-              aria-label={label + ' · ' + name}
-              checked={p.enabled}
-              disabled={save.isPending || q.isFetching}
-              onCheckedChange={(enabled) => save.mutate({ ...p, enabled })}
-            />
-          </Row>
+          <Part
+            key={channel}
+            title={channel === 'email' ? 'Email alerts' : 'In your inbox'}
+            desc={'For ' + name}
+          >
+            {rows.map((p) => {
+              const [label, description, Icon] = labels[p.category]
+              return (
+                <Row
+                  key={p.category}
+                  title={label}
+                  detail={description}
+                  icon={<Icon />}
+                >
+                  <Switch
+                    aria-label={label + ' by ' + channel + ' for ' + name}
+                    checked={p.enabled}
+                    disabled={save.isPending || q.isFetching}
+                    onCheckedChange={(enabled) =>
+                      save.mutate({ ...p, enabled })
+                    }
+                  />
+                </Row>
+              )
+            })}
+          </Part>
         )
       })}
       {save.isError && (
@@ -94,6 +136,6 @@ export function NotificationSettings({
             : 'Could not save this setting. Try again.'}
         </p>
       )}
-    </Part>
+    </>
   )
 }

@@ -850,7 +850,9 @@ describe('Agents page', () => {
       .getByRole('link', { name: 'Support', exact: true })
       .last()
       .click()
-    const sheet = user.getByRole('combobox', { name: 'Agent' })
+    const sheet = user.getByRole('button', {
+      name: 'Remove agent from request',
+    })
     await expect.element(sheet).toHaveTextContent('Acme assistant')
     vi.stubGlobal('fetch', post)
     await user.getByLabelText('What went wrong?').fill('It does not answer.')

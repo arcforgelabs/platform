@@ -1,7 +1,7 @@
 import { useContext, useState, useRef, useEffect } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { ListFilter, LogOut, PanelLeft, Plug } from 'lucide-react'
-import { useMe } from '@/lib/api'
+import { Server, ListFilter, LogOut, PanelLeft, Plug } from 'lucide-react'
+import { useClaws, useMe } from '@/lib/api'
 import { consolePreview } from '@/lib/console-preview'
 import { usePhoneHeader } from '@/hooks/use-mobile'
 import { useSidebar } from '@/components/ui/sidebar'
@@ -11,6 +11,7 @@ import { accountFeatures } from '@/features/settings/components/account-features
 import { Requests } from '@/features/support'
 import { NewRequest } from '@/features/support/new-request'
 import { ActivityRoster } from '@/features/team/activity-roster'
+import { QueryView } from '../page'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { sidebarData, sectionOf } from './data/sidebar-data'
@@ -20,6 +21,45 @@ import { SectionPanelFrame } from './section-panel-frame'
 import { SignOutDialog } from './sign-out-dialog'
 import { useOrganisation } from './use-organisation'
 
+function SystemsPreview({ close }: { close: () => void }) {
+  const { active } = useOrganisation()
+  const agents = useClaws()
+  const devices = new Map<string, string[]>()
+  for (const agent of agents.data ?? []) {
+    const id = agent.computerId ?? agent.name
+    devices.set(id, [...(devices.get(id) ?? []), agent.label])
+  }
+  return (
+    <QueryView query={agents} what='Devices'>
+      {() => (
+        <>
+          {Array.from(devices, ([id, names]) => (
+            <Link
+              key={id}
+              to='/systems'
+              search={{ account: active?.id, device: id }}
+              onClick={close}
+              className='flex items-center gap-2 rounded-lg p-2 text-sm hover:bg-sidebar-accent'
+            >
+              <Server className='size-4 shrink-0' />
+              <span className='truncate'>
+                {id}
+                <span className='block truncate text-xs text-muted-foreground'>
+                  {names.join(', ')}
+                </span>
+              </span>
+            </Link>
+          ))}
+          {!devices.size && (
+            <Link to='/systems' onClick={close} className='p-2 text-sm'>
+              View systems
+            </Link>
+          )}
+        </>
+      )}
+    </QueryView>
+  )
+}
 function SignOut() {
   const [open, setOpen] = useState(false)
   const { data: me } = useMe()
@@ -93,6 +133,7 @@ export function SectionPanelProvider({
 }: {
   children: React.ReactNode
 }) {
+  const [deviceSlot, setDeviceSlot] = useState<HTMLDivElement | null>(null)
   const current = useSection()
   const navigate = useNavigate()
   const { isMobile } = useSidebar()
@@ -181,6 +222,8 @@ export function SectionPanelProvider({
   return (
     <SectionPanelContext.Provider
       value={{
+        deviceSlot,
+        setDeviceSlot,
         section,
         open,
         setOpen,
@@ -205,9 +248,11 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
   const me = useMe().data
   const staff = me?.staff
   const [filterAccount, setFilterAccount] = useState<string>()
-  const { section, open, setOpen, preview, close } = useSectionPanel()
+  const { setDeviceSlot, section, open, setOpen, preview, close } =
+    useSectionPanel()
   if (isMobile !== drawer || (!drawer && (!section || (!open && !preview))))
     return null
+  const systems = section?.title === 'Systems'
   const customize = section?.title === 'Customize'
   const inventory =
     consolePreview ||
@@ -285,7 +330,16 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
       title={title}
       drawer={drawer}
     >
-      {(!support || !active) && header()}
+      {systems && pathname === '/systems' && !drawer ? (
+        <div className='min-w-0' ref={setDeviceSlot}>
+          <div className='hidden only:block'>{header()}</div>
+        </div>
+      ) : (
+        (!support || !active) && header()
+      )}
+      {systems && (pathname !== '/systems' || drawer) && (
+        <SystemsPreview close={select} />
+      )}
       {customize &&
         (inventory ? (
           <CustomizeNav close={select} readOnly={!consolePreview} />

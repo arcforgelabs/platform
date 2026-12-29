@@ -87,28 +87,17 @@ function Disclosure({
 function Account({ a }: { a: MeAccount }) {
   const signOut = useSignOutDevice()
   const unlink = useUnlink()
-  if (a.localStaging)
-    return (
-      <Part
-        title='Local staging'
-        desc='This console uses your workstation account. Sign-in methods are managed outside this lab.'
-      >
-        {a.sessions.map((session) => (
-          <Row
-            key={session.id}
-            title={session.device}
-            detail={'Started ' + when(session.started)}
-          >
-            <Badge>Current session</Badge>
-          </Row>
-        ))}
-      </Part>
-    )
   const password = a.methods.find((m) => m.type === 'password')
   const recovery = a.methods.find((m) => m.type === 'recovery-authn-codes')
 
   return (
-    <div className='space-y-10'>
+    <div className='space-y-4'>
+      {a.localStaging && (
+        <p className='rounded-xl border border-warn/25 bg-warn/5 px-4 py-3 text-sm'>
+          <strong>Local simulation</strong> · Changes reset when staging
+          restarts. Your real sign-in stays the same.
+        </p>
+      )}
       <Part title='How you log in'>
         <Row
           title={password ? 'Password' : 'No password'}
@@ -263,7 +252,7 @@ function Account({ a }: { a: MeAccount }) {
           ))}
         </Disclosure>
       </Part>
-      <Part title='Support access'>
+      <Part title='Access grants'>
         <Row
           title='Temporary SSH access'
           detail='Review time-limited access for Arc Forge support.'

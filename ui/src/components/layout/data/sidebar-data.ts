@@ -8,6 +8,7 @@ import {
   Bot,
   CreditCard,
   House,
+  KeyRound,
   MonitorCog,
   Palette,
   LifeBuoy,
@@ -71,6 +72,7 @@ export const sidebarData: SidebarData = {
     },
   ],
   sections: [
+    { title: 'Systems', paths: ['/systems'], items: [] },
     { title: 'Customize', paths: ['/customize'], items: [] },
     { title: 'Support', paths: ['/support'], items: [] },
     {
@@ -115,7 +117,7 @@ export const sidebarData: SidebarData = {
         { title: 'Appearance', url: '/settings/appearance', icon: Palette },
         // Each product's settings, under the product's own rail icon and
         // name (25 Nov 2026).
-        { title: 'Agents', url: '/settings/agents', icon: Bot },
+        { title: 'Access grants', url: '/settings/agents', icon: KeyRound },
       ],
     },
   ],

@@ -1,4 +1,5 @@
 import { useRef, useContext, useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   Check,
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react'
 import { useIllustration } from '@/lib/agent-palette'
 import { agentNotice } from '@/lib/agent-status'
-import { demo, useMe, type Claw } from '@/lib/api'
+import { demo, getJson, useMe, type Claw } from '@/lib/api'
 import { useUpdateClaw } from '@/lib/backups-api'
 import { isUpdating, useBackups, type ClawBackups } from '@/lib/console-api'
 import { since } from '@/lib/format'
@@ -33,6 +34,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog'
+import { LoadingValue } from '@/components/ui/skeleton'
 import { AgentAvatar } from '@/components/agent-avatar'
 import { AgentNoticeContent } from '@/components/agent-notice'
 import { useSystemAgents } from '../gateways/system-access'
@@ -219,6 +221,18 @@ function Maintenance({
   updating: boolean
 }) {
   const [confirm, setConfirm] = useState(false)
+  const latest = useQuery({
+    queryKey: ['openclaw-release'],
+    queryFn: () => getJson<{ version: string }>('/api/me/openclaw-release'),
+    enabled: !!claw.version,
+    staleTime: 3600000,
+    retry: false,
+  }).data?.version
+  const newer =
+    latest &&
+    claw.version &&
+    /^\d{4}\.\d{1,2}\.\d{1,2}$/.test(claw.version) &&
+    latest.localeCompare(claw.version, 'en', { numeric: true }) > 0
   const update = useUpdateClaw()
   const job = backup?.update
   const busy = updating
@@ -253,6 +267,9 @@ function Maintenance({
       <p className='text-xs wrap-anywhere text-muted-foreground'>
         {claw.version || 'Version unknown'}
       </p>
+      {newer && !busy && (
+        <p className='text-xs font-medium text-primary'>{latest} available</p>
+      )}
       {state && (
         <p
           role='status'
@@ -272,30 +289,42 @@ function Maintenance({
           {update.error.message}
         </p>
       )}
-      <button
-        type='button'
-        disabled={!canUpdate || busy || !!backup?.job || update.isPending}
-        className={cn(
-          tileAction,
-          busy && 'disabled:opacity-100',
+      {newer && !backup && !busy ? (
+        <a
+          className={tileAction}
+          href={'https://www.npmjs.com/package/openclaw/v/' + latest}
+          target='_blank'
+          rel='noreferrer'
+        >
+          View release
+          <ArrowUpRight size={14} />
+        </a>
+      ) : (
+        <button
+          type='button'
+          disabled={!canUpdate || busy || !!backup?.job || update.isPending}
+          className={cn(
+            tileAction,
+            busy && 'disabled:opacity-100',
 
-          updating && 'text-warn'
-        )}
-        onClick={() => setConfirm(true)}
-      >
-        {updating
-          ? job?.state === 'queued'
-            ? 'Queued'
-            : 'Updating'
-          : update.isPending
-            ? 'Requesting…'
-            : backup?.job
-              ? 'Busy'
-              : job?.state === 'failed'
-                ? 'Retry update'
-                : 'Update'}
-        {!busy && <ChevronRight size={14} aria-hidden />}
-      </button>
+            updating && 'text-warn'
+          )}
+          onClick={() => setConfirm(true)}
+        >
+          {updating
+            ? job?.state === 'queued'
+              ? 'Queued'
+              : 'Updating'
+            : update.isPending
+              ? 'Requesting…'
+              : backup?.job
+                ? 'Busy'
+                : job?.state === 'failed'
+                  ? 'Retry update'
+                  : 'Update'}
+          {!busy && <ChevronRight size={14} aria-hidden />}
+        </button>
+      )}
       <Dialog open={confirm} onOpenChange={setConfirm}>
         <DialogContent className='sm:max-w-sm'>
           <DialogTitle>Update OpenClaw for {claw.label}?</DialogTitle>
@@ -513,13 +542,15 @@ function Overview({
         Backups
       </h3>
       <p className='text-xs text-muted-foreground'>
-        {pending
-          ? 'Loading…'
-          : !backup
-            ? 'Unavailable'
-            : last
-              ? since(last)
-              : 'No backup yet'}
+        {pending ? (
+          <LoadingValue />
+        ) : !backup ? (
+          'Unavailable'
+        ) : last ? (
+          since(last)
+        ) : (
+          'No backup yet'
+        )}
       </p>
       {backup ? (
         <Link

@@ -4770,7 +4770,7 @@ function ledger(db, p) {
         return bad();
       if (input2.backups && q.backup_hourly_e8 === null) return bad();
       const hourly = q.hourly_e8 + (input2.backups ? q.backup_hourly_e8 : 0);
-      if (Math.ceil(hourly * q.duration_minutes / 60) > q.available_e8)
+      if (Math.max(1e9, Math.ceil(hourly * q.duration_minutes / 60)) > q.available_e8)
         return bad();
       const now = Date.now();
       if (!active(q, now) || row.requested_ms !== null) return bad();
@@ -31253,11 +31253,19 @@ function insertMessage(db, ticketId, input2, now) {
   ).bind(ticketId, by, name, kind, body8, now);
 }
 __name(insertMessage, "insertMessage");
-async function creationReceipt(db, account2, uid2, key2, body8, box5, suppliedTitle) {
+async function creationReceipt(db, account2, uid2, key2, body8, box5, suppliedTitle, image) {
   const bytes2 = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(
-      JSON.stringify([account2, uid2, key2, body8, box5, suppliedTitle])
+      JSON.stringify([
+        account2,
+        uid2,
+        key2,
+        body8,
+        box5,
+        suppliedTitle,
+        ...image ? [image] : []
+      ])
     )
   );
   const digest2 = btoa(String.fromCharCode(...new Uint8Array(bytes2)));
@@ -42744,9 +42752,17 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(
       request,
-      ["title", "body", "box", "requestId"],
+      ["title", "body", "box", "requestId", "image"],
       "send {title?, body, box?, requestId?}"
     );
+    const image = v2.image;
+    if ("image" in v2) {
+      if (typeof image !== "string" || !("requestId" in v2))
+        throw new HttpError(400, "Invalid attachment.");
+      decodeImage(image);
+      if (!await acceptsReplyKeys(db))
+        return json({ error: "Attachments unavailable" }, 503);
+    }
     const box5 = await accountBox(ctx, account2, v2.box);
     if (await hidden4(box5)) throw new HttpError(400, PICK_BOX);
     const body8 = text4(v2.body, BODY_MAX, "the details");
@@ -42764,7 +42780,8 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
         v2.requestId,
         body8,
         box5,
-        supplied
+        supplied,
+        typeof image === "string" ? image : void 0
       );
     }
     const replay = /* @__PURE__ */ __name(async () => {
@@ -42781,6 +42798,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     try {
       ticket2 = await createTicket(db, {
         receipt: attempt?.receipt,
+        ...typeof image === "string" ? { image, requestId: attempt?.receipt.key } : {},
         account: account2,
         box: box5,
         originBox: null,
@@ -44971,7 +44989,7 @@ function writeRefused(request, env) {
   }
   if (request.method !== "DELETE" && !type.startsWith("application/json"))
     return json({ error: "unsupported media type" }, 415);
-  const imageReply = request.method === "POST" && /^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}\/messages$/.test(
+  const imageReply = request.method === "POST" && /^\/api\/accounts\/c[a-z0-9]{5}\/tickets(?:\/s[a-z0-9]{9}\/messages)?$/.test(
     path2
   );
   const max = imageReply ? 2e6 : IMPORT_DONE_PATH.test(path2) ? MAX_IMPORT_DONE_BODY : MAX_BODY3;
@@ -45264,6 +45282,7 @@ async function builtIn(url, env, ctx, pilot, inventory) {
         staff,
         staffRole,
         pilotAccount: pilotId,
+        payAsYouGo: true,
         arcForgeHost: env.ARC_FORGE_HOST ? true : void 0,
         inventoryAccount: pilot ? void 0 : inventory ? inventoryAccount(inventory, ctx, accounts) : await boundAccount(env.ARC_FORGE_INVENTORY, ctx, accounts),
         accountFeatures: pilotId && (pilot?.preferences || choices) ? {
@@ -45280,6 +45299,25 @@ async function builtIn(url, env, ctx, pilot, inventory) {
         supportClaims: ctx.syncStatusInChatwoot ? true : void 0,
         supportChat: staff ? null : await supportChat(env, identity3.uid)
       });
+    }
+    case "/api/me/openclaw-release": {
+      try {
+        const release = await fetch(
+          "https://registry.npmjs.org/openclaw/latest",
+          {
+            redirect: "error",
+            signal: AbortSignal.timeout(4e3),
+            cf: { cacheEverything: true, cacheTtl: 3600 }
+          }
+        );
+        if (release.ok) {
+          const { version } = await release.json();
+          if (typeof version === "string" && /^\d{4}\.\d{1,2}\.\d{1,2}$/.test(version))
+            return json({ version });
+        }
+      } catch {
+      }
+      return json({ error: "Release unavailable" }, 503);
     }
     case "/api/me/claws": {
       const { claws: visible2, records } = await visibleAgents2(ctx);

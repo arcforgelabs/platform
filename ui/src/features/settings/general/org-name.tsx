@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Building2, Wallet, ShieldCheck, Pencil } from 'lucide-react'
 import { toast } from 'sonner'
 import { demo, type Me, sendJson } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -71,7 +72,7 @@ function OrgNameRow({ account }: { account: Account }) {
   const billing = account.role === 'owner'
   const canRename = account.role === 'owner' || account.role === 'admin'
   return (
-    <section aria-label={account.name}>
+    <section className='divide-y' aria-label={account.name}>
       {editing ? (
         <form
           className='flex flex-wrap items-center gap-2 py-3'
@@ -109,7 +110,11 @@ function OrgNameRow({ account }: { account: Account }) {
           </Button>
         </form>
       ) : (
-        <Row title={account.name} detail={`Organisation ID ${account.id}`}>
+        <Row
+          icon={<Building2 className='text-primary' />}
+          title={account.name}
+          detail={`Organisation ID ${account.id}`}
+        >
           {canRename && (
             <Button
               size='sm'
@@ -120,18 +125,24 @@ function OrgNameRow({ account }: { account: Account }) {
                 setEditing(true)
               }}
             >
-              Rename
+              <Pencil /> Rename
             </Button>
           )}
         </Row>
       )}
       {(plan || billing) && (
-        <Row title='Plan' detail={plan}>
-          {billing && <Go href='/billing'>Billing</Go>}
+        <Row
+          icon={<Wallet />}
+          title={plan ? 'Plan' : 'Usage and billing'}
+          detail={plan}
+        >
+          {billing && <Go href={'/billing?account=' + account.id}>Billing</Go>}
         </Row>
       )}
-      <Row title='Your role'>
-        <span className='capitalize'>{account.role}</span>
+      <Row icon={<ShieldCheck />} title='Your role'>
+        <span className='rounded-full bg-muted px-3 py-1 text-xs font-medium capitalize'>
+          {account.role}
+        </span>
       </Row>
     </section>
   )

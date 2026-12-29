@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Cpu, Wallet } from 'lucide-react'
-import { getJson, ApiError } from '@/lib/api'
+import { useProducts } from '@/lib/accounts-api'
+import { getJson, useMe, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -12,7 +13,11 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { LoadingValue } from '@/components/ui/skeleton'
+import { CreditPacks } from '../usage/credit-packs'
+import { CreditCloud } from './credit-cloud'
 import type { Identity } from './new-agent'
+import { PrepaidCloud } from './prepaid-cloud'
 
 type Snapshot = {
   state: string
@@ -234,13 +239,15 @@ export function Credits({
             <span>Available credits</span>
           </h2>
           <p className='mt-1 text-2xl font-semibold tabular-nums'>
-            {valid
-              ? exactAud(b.availableE8)
-              : loading
-                ? 'Loading…'
-                : b?.state === 'pending'
-                  ? 'Pending'
-                  : 'Unavailable'}
+            {valid ? (
+              exactAud(b.availableE8)
+            ) : loading ? (
+              <LoadingValue />
+            ) : b?.state === 'pending' ? (
+              'Pending'
+            ) : (
+              'Unavailable'
+            )}
           </p>
           {valid && b.heldE8 > 0 && <p>Reserved {exactAud(b.heldE8)}</p>}
           {valid && b.settledNotPostedE8 > 0 && (
@@ -307,11 +314,13 @@ function Estimate({ account }: { account: string }) {
       <div className='my-4 flex flex-wrap items-baseline justify-between gap-2 border-y py-4 text-sm'>
         <span>Estimated monthly cost</span>
         <span className='text-lg font-medium'>
-          {valid
-            ? aud((r.hourlyE8 * r.monthlyHours) / 1e6)
-            : loading
-              ? 'Loading…'
-              : 'Unavailable'}
+          {valid ? (
+            aud((r.hourlyE8 * r.monthlyHours) / 1e6)
+          ) : loading ? (
+            <LoadingValue />
+          ) : (
+            'Unavailable'
+          )}
         </span>
       </div>
       <p className='text-sm text-muted-foreground'>
@@ -323,7 +332,74 @@ function Estimate({ account }: { account: string }) {
   )
 }
 
+function PaygCloud({ account, draft }: { account: string; draft: Identity }) {
+  const offers = useProducts(account, !useMe().data?.localStaging)
+  const { data: b, loading } = useSnapshot<Funding>(account, 'funding')
+  const offer = offers.data?.credit
+  const prepaid = offers.data?.prepaid
+  if (offer?.account === account)
+    return (
+      <CreditCloud
+        key={offer.quote}
+        offer={offer}
+        initialName={draft.name}
+        refresh={() => void offers.refetch()}
+      />
+    )
+  if (
+    prepaid?.account === account &&
+    ['pending', 'building', 'resume', 'recover'].includes(prepaid.state)
+  )
+    return <PrepaidCloud account={account} offer={prepaid} />
+  const verified =
+    b?.state === 'verified' &&
+    [b.prepaidE8, b.heldE8, b.settledNotPostedE8, b.availableE8].every(
+      (n) => Number.isSafeInteger(n) && n >= 0
+    ) &&
+    b.prepaidE8 - b.heldE8 - b.settledNotPostedE8 === b.availableE8
+  return (
+    <section className='grid gap-4 rounded-2xl border bg-card p-5'>
+      <h2 className='flex items-center gap-2 font-semibold'>
+        <Wallet className='size-5' />
+        Pay as you go
+      </h2>
+      <p className='text-sm text-muted-foreground'>
+        A$10 in available credit is required to start. We’ll flag a low balance
+        at A$5.
+      </p>
+      {loading || offers.isLoading ? (
+        <LoadingValue />
+      ) : verified ? (
+        <>
+          <div className='flex items-center justify-between border-t pt-4 text-sm'>
+            Available credit<strong>{aud(b.availableE8 / 1e6)}</strong>
+          </div>
+          {b.availableE8 < 1e9 ? (
+            <div className='flex flex-wrap items-center justify-between gap-3'>
+              <p className='text-sm'>
+                Add at least {aud(Math.ceil((1e9 - b.availableE8) / 1e6))} by
+                card.
+              </p>
+              <CreditPacks accountId={account} />
+            </div>
+          ) : (
+            <p role='status' className='text-sm'>
+              You have enough credit. Cloud provisioning isn’t available for
+              this account yet.
+            </p>
+          )}
+        </>
+      ) : (
+        <p role='status'>Available credit couldn’t be verified.</p>
+      )}
+      <Link to='/usage' search={{ account }} className='text-sm underline'>
+        View usage and credits
+      </Link>
+    </section>
+  )
+}
 export function CloudAgent({
+  payg,
   templateReview,
   draft,
   edit,
@@ -332,6 +408,7 @@ export function CloudAgent({
 }: {
   account: string
   name?: string
+  payg?: boolean
   templateReview?: React.ReactNode
   draft: Identity
   edit: () => void
@@ -356,28 +433,36 @@ export function CloudAgent({
               {draft.template.name}
             </p>
           )}
+          {payg && draft.avatar && (
+            <p className='text-xs text-muted-foreground'>
+              Avatar preview only. Set the saved portrait in Agents after setup.
+            </p>
+          )}
           <Button variant='outline' onClick={edit}>
             Edit identity
           </Button>
         </div>
       </div>
-      {templateReview ?? (
-        <div className='grid gap-4'>
-          <Estimate account={account} />
-          <Credits key={account} account={account} />
-          <div className='flex flex-wrap items-center justify-between gap-3'>
-            <Link
-              to='/usage'
-              search={{ account }}
-              className='inline-flex w-fit items-center gap-1 text-sm font-medium hover:underline'
-            >
-              View usage and credits
-              <ArrowUpRight className='size-4' />
-            </Link>
-            <Button disabled>Create agent</Button>
+      {templateReview ??
+        (payg ? (
+          <PaygCloud account={account} draft={draft} />
+        ) : (
+          <div className='grid gap-4'>
+            <Estimate account={account} />
+            <Credits key={account} account={account} />
+            <div className='flex flex-wrap items-center justify-between gap-3'>
+              <Link
+                to='/usage'
+                search={{ account }}
+                className='inline-flex w-fit items-center gap-1 text-sm font-medium hover:underline'
+              >
+                View usage and credits
+                <ArrowUpRight className='size-4' />
+              </Link>
+              <Button disabled>Create agent</Button>
+            </div>
           </div>
-        </div>
-      )}
+        ))}
     </div>
   )
 }

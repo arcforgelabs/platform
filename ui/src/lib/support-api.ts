@@ -167,6 +167,7 @@ export function useCreateTicket() {
   return useMutation({
     mutationFn: async (input: {
       title?: string
+      image?: string
       body: string
       box: string | null
       // The box's own account (a card's Contact support); else the page's.
@@ -175,7 +176,13 @@ export function useCreateTicket() {
       if (demo) throw new Error(demoNote)
       const { account, ...body } = input
       const id = account ?? (await accountId(client))
-      const payload = JSON.stringify([id, body.box, body.body, body.title])
+      const payload = JSON.stringify([
+        id,
+        body.box,
+        body.body,
+        body.title,
+        body.image,
+      ])
       if (pending.current?.payload !== payload) {
         const list = client.getQueryData<{
           pages?: { creationKeys?: boolean }[]
@@ -188,7 +195,7 @@ export function useCreateTicket() {
           me?.accountFeatures?.[id]?.creationKeys === true
         pending.current = {
           payload,
-          requestId: enabled ? crypto.randomUUID() : undefined,
+          requestId: enabled || body.image ? crypto.randomUUID() : undefined,
         }
       }
       const attempt = pending.current

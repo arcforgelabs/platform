@@ -8,7 +8,7 @@ import {
   Monitor,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { getJson, sendJson } from '@/lib/api'
+import { getJson, sendJson, useMe } from '@/lib/api'
 import type { Team, TeamMember } from '@/lib/console-api'
 import { initials } from '@/lib/format'
 import {
@@ -34,8 +34,10 @@ import {
   SelectItem,
   SelectTrigger,
 } from '@/components/ui/select'
+import { LoadingItems } from '@/components/ui/skeleton'
 import { type useSystemAgents } from '../gateways/system-access'
 import { AgentGroup } from '../gateways/system-agents'
+import { LayoutPicker, AccessOptions, type Layout } from './access-options'
 import { ComputerGrants, type Edit } from './computer-grants'
 
 type Level = 'operate' | 'administer'
@@ -46,19 +48,21 @@ type Computer = {
   blocked: string[]
 }
 
+type ComputerChange = {
+  kind: 'computer'
+  id: string
+  level: Level | 'none' | 'unblock'
+  blocked: boolean
+}
+
 type Change =
-  | { kind: 'role'; role: 'admin' | 'member' }
+  | { kind: 'role'; role: 'admin' | 'member'; computer?: ComputerChange }
   | { kind: 'remove' }
   | { kind: 'assignment'; edit: Edit }
-  | {
-      kind: 'computer'
-      id: string
-      level: Level | 'none' | 'unblock'
-      blocked: boolean
-    }
+  | ComputerChange
 
-// A single confirmation maps to exactly one authorised Worker operation.
-// Unblocking restores the underlying account defaults.
+class PartialSave extends Error {}
+
 export function ManageAccess({
   onClose,
   inventory,
@@ -72,8 +76,24 @@ export function ManageAccess({
   member: TeamMember
   uid: string
 }) {
+  const local = useMe().data?.localStaging
+  const [layout, setLayout] = useState<Layout>('Profile')
+  const preview = local && !account.staffRoster && !account.versionedGrants
+  const profile = preview && layout === 'Profile'
+  const guide = preview && layout === 'Guide'
   const [change, setChange] = useState<Change>()
   const roleChoice = change?.kind === 'role' ? change.role : member.role
+  const demoting =
+    change?.kind === 'role' &&
+    change.role === 'member' &&
+    !account.staffRoster &&
+    !account.versionedGrants
+  const computer =
+    change?.kind === 'computer'
+      ? change
+      : change?.kind === 'role'
+        ? change.computer
+        : undefined
   const client = useQueryClient()
   const base = '/api/accounts/' + account.id
   const boxes = useQuery({
@@ -100,17 +120,33 @@ export function ManageAccess({
         return saved
       }
       if (action.kind === 'remove') return sendJson('DELETE', path)
-      if (action.kind === 'role')
-        return sendJson('PUT', path + '/role', { role: action.role })
-      const box = base + '/boxes/' + action.id
-      // Removing an override would restore inherited access on customer accounts.
-      if (action.level === 'none' && !account.staffRoster)
-        return sendJson('PUT', box + '/blocked/' + uid)
-      if (action.blocked) return sendJson('DELETE', box + '/blocked/' + uid)
-      const user = box + '/users/' + uid
-      return action.level === 'none'
-        ? sendJson('DELETE', user)
-        : sendJson('PUT', user, { level: action.level })
+      const saveComputer = (action: ComputerChange) => {
+        const box = base + '/boxes/' + action.id
+        // Removing an override would restore inherited access on customer accounts.
+        if (action.level === 'none' && !account.staffRoster)
+          return sendJson('PUT', box + '/blocked/' + uid)
+        if (action.blocked) return sendJson('DELETE', box + '/blocked/' + uid)
+        const user = box + '/users/' + uid
+        return action.level === 'none'
+          ? sendJson('DELETE', user)
+          : sendJson('PUT', user, { level: action.level })
+      }
+      if (action.kind === 'computer') return saveComputer(action)
+      // Admin access is inherited. The Worker must confirm Member before
+      // it can accept an Operator grant for this person.
+      const result = await sendJson<{ reconciliationPending?: boolean }>(
+        'PUT',
+        path + '/role',
+        { role: action.role }
+      )
+      if (action.computer) {
+        try {
+          await saveComputer(action.computer)
+        } catch {
+          throw new PartialSave()
+        }
+      }
+      return result
     },
     onSuccess: (response, action) => {
       if (
@@ -125,13 +161,15 @@ export function ManageAccess({
         return
       }
       toast.success(
-        action.kind === 'assignment'
-          ? 'Computer access updated.'
-          : action.kind === 'computer'
-            ? 'Access saved. Gateway sync pending.'
-            : action.kind === 'remove'
-              ? 'Member removed. Gateway sync pending.'
-              : 'Role updated. Gateway sync pending.'
+        local
+          ? 'Saved to local staging.'
+          : action.kind === 'assignment'
+            ? 'Computer access updated.'
+            : action.kind === 'computer'
+              ? 'Access saved. Gateway sync pending.'
+              : action.kind === 'remove'
+                ? 'Member removed. Gateway sync pending.'
+                : 'Role updated. Gateway sync pending.'
       )
       onClose()
     },
@@ -148,9 +186,22 @@ export function ManageAccess({
     )
   return (
     <>
-      <div className='flex min-w-0 items-center justify-between gap-2'>
-        <MemberProfile member={member} />
-        {!account.staffRoster && !account.versionedGrants && (
+      {preview && <LayoutPicker layout={layout} choose={setLayout} />}
+      <div
+        className={
+          profile
+            ? 'relative isolate flex justify-center overflow-hidden rounded-2xl bg-linear-to-b from-cyan-500/10 to-transparent py-3'
+            : 'flex min-w-0 items-center justify-between gap-2'
+        }
+      >
+        {profile && (
+          <span
+            aria-hidden
+            className='absolute inset-0 -z-10 bg-[radial-gradient(currentColor_0.8px,transparent_1px)] mask-b-from-10% mask-b-to-100% bg-size-[10px_10px] text-cyan-500/20'
+          />
+        )}
+        <MemberProfile member={member} centered={profile} />
+        {!local && !account.staffRoster && !account.versionedGrants && (
           <>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -229,7 +280,11 @@ export function ManageAccess({
           change?.kind === 'assignment'
         }
       >
-        <legend className='mb-2 text-sm font-medium'>Arc Forge role</legend>
+        <legend className='mb-2 text-sm font-medium'>
+          {guide
+            ? '1 · Can they manage the organisation?'
+            : 'Organisation role'}
+        </legend>
         <div className='grid grid-cols-2 gap-1 rounded-xl bg-muted p-1'>
           {(['member', 'admin'] as const).map((role) => {
             const active = roleChoice === role
@@ -240,7 +295,7 @@ export function ManageAccess({
                 className={
                   'flex h-9 items-center justify-center gap-2 rounded-lg text-sm font-medium disabled:cursor-not-allowed ' +
                   (active
-                    ? 'bg-background text-foreground shadow-sm'
+                    ? 'bg-background text-strong shadow-sm ring-1 ring-foreground/20'
                     : 'text-muted-foreground hover:text-foreground')
                 }
                 aria-pressed={active}
@@ -260,6 +315,13 @@ export function ManageAccess({
             )
           })}
         </div>
+        {preview && (
+          <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>
+            {roleChoice === 'admin'
+              ? 'Admins manage the organisation and inherit Admin on every unblocked computer. Choose Member to allow Operator.'
+              : 'Members can’t manage the organisation. Set their access to each computer below.'}
+          </p>
+        )}
         {account.role !== 'owner' && (
           <p className='mt-2 text-xs text-muted-foreground'>
             Only owners can change organisation roles.
@@ -283,18 +345,33 @@ export function ManageAccess({
           }
         />
       ) : (
-        <fieldset disabled={save.isPending || change?.kind === 'role'}>
+        <fieldset
+          disabled={
+            save.isPending ||
+            save.isError ||
+            (change?.kind === 'role' && !demoting)
+          }
+        >
           <legend className='mb-2 w-full text-sm font-medium'>
-            Agent access
+            {guide ? '2 · Choose agent permissions' : 'Agent access'}
           </legend>
           {change?.kind === 'role' && (
             <p role='status' className='mb-2 text-xs text-muted-foreground'>
-              Changing this role can affect inherited agent access. Review
-              access after saving.
+              {demoting
+                ? 'Choose access for one computer now, or save Member to review existing access.'
+                : 'Admins inherit Admin access unless blocked.'}
             </p>
           )}
+          {preview && layout === 'Matrix' && ready && (
+            <div className='grid grid-cols-[minmax(0,1fr)_3rem_4rem_3rem] py-2 text-center text-xs text-muted-foreground'>
+              <span className='text-left'>Agents</span>
+              <span>None</span>
+              <span>Operator</span>
+              <span>Admin</span>
+            </div>
+          )}
           {boxes.isFetching ? (
-            <p role='status'>Loading computers…</p>
+            <LoadingItems label='Loading computers…' />
           ) : !ready ? (
             <Button
               variant='outline'
@@ -315,11 +392,54 @@ export function ManageAccess({
               const blocked = box.blocked.includes(uid)
               const user = box.users.find((u) => u.uid === uid)
               const inherited =
-                member.role === 'admin' ? 'administer' : 'operate'
+                roleChoice === 'admin' ? 'administer' : 'operate'
               const current =
                 blocked || !user ? 'none' : (user.level ?? inherited)
-              const editing =
-                change?.kind === 'computer' && change.id === box.id
+              const editing = computer?.id === box.id
+              const choose = (value: string) => {
+                if (
+                  value !== 'none' &&
+                  value !== 'operate' &&
+                  value !== 'administer' &&
+                  value !== 'unblock'
+                )
+                  return
+                const edit: ComputerChange | undefined =
+                  value === current && (!demoting || blocked)
+                    ? undefined
+                    : {
+                        kind: 'computer',
+                        id: box.id,
+                        level: value,
+                        blocked,
+                      }
+                setChange(demoting ? { ...change, computer: edit } : edit)
+              }
+              if (preview)
+                return (
+                  <AccessOptions
+                    key={box.id}
+                    layout={layout}
+                    agents={agents}
+                    label={label}
+                    admin={roleChoice === 'admin'}
+                    blocked={blocked}
+                    disabled={
+                      (!!computer && !editing) ||
+                      (change?.kind === 'role' && !demoting)
+                    }
+                    value={
+                      editing
+                        ? computer.level
+                        : demoting && !blocked
+                          ? ''
+                          : change?.kind === 'role' && !blocked
+                            ? 'administer'
+                            : current
+                    }
+                    choose={choose}
+                  />
+                )
               return (
                 <div
                   key={box.id}
@@ -337,38 +457,30 @@ export function ManageAccess({
                     <span className='min-w-0 wrap-anywhere'>{label}</span>
                   </span>
                   <Select
-                    disabled={save.isPending || (!!change && !editing)}
-                    value={editing ? change.level : current}
-                    onValueChange={(value) => {
-                      if (
-                        value !== 'none' &&
-                        value !== 'operate' &&
-                        value !== 'administer' &&
-                        value !== 'unblock'
-                      )
-                        return
-                      setChange(
-                        value === current
-                          ? undefined
-                          : {
-                              kind: 'computer',
-                              id: box.id,
-                              level: value,
-                              blocked,
-                            }
-                      )
-                    }}
+                    disabled={
+                      save.isPending ||
+                      (!!computer && !editing) ||
+                      (change?.kind === 'role' && !demoting)
+                    }
+                    value={
+                      editing
+                        ? computer.level
+                        : demoting && !blocked
+                          ? ''
+                          : current
+                    }
+                    onValueChange={choose}
                   >
                     <SelectTrigger
                       aria-label={label + ' access'}
                       size='sm'
                       className='border-0 px-2 shadow-none hover:bg-muted dark:bg-transparent dark:hover:bg-muted'
                     >
-                      <SelectValue />
+                      <SelectValue placeholder='Choose access' />
                     </SelectTrigger>
                     <SelectContent align='end'>
                       <SelectItem value='none'>None</SelectItem>
-                      {(account.staffRoster || member.role === 'member') && (
+                      {(account.staffRoster || roleChoice === 'member') && (
                         <SelectItem
                           value='operate'
                           disabled={blocked && !!account.staffRoster}
@@ -394,9 +506,15 @@ export function ManageAccess({
               )
             })
           )}
-          {change?.kind === 'computer' && (
+          {preview && layout === 'Matrix' && (
+            <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>
+              Operator can use agents. Admin can also manage them. Each row
+              covers one computer.
+            </p>
+          )}
+          {computer && (!preview || (boxes.data?.boxes.length ?? 0) > 1) && (
             <p role='status' className='mt-2 text-xs text-muted-foreground'>
-              {change.level === 'none'
+              {computer.level === 'none'
                 ? 'This removes access to all agents in this group.'
                 : 'Save before editing another computer.'}
             </p>
@@ -405,16 +523,41 @@ export function ManageAccess({
       )}
       {save.isError && !removing && (
         <p role='alert' className='text-sm text-destructive'>
-          Couldn’t confirm the change. Close and reload to check current access.
+          {save.error instanceof PartialSave
+            ? 'Member role saved. Reopen permissions to check agent access and try again.'
+            : 'Couldn’t confirm the change. Close and reload to check current access.'}
         </p>
       )}
       <div className='grid gap-2 border-t pt-4'>
+        {preview && change && (
+          <div className='flex items-center justify-between gap-2 text-xs'>
+            <span className='text-muted-foreground'>
+              {computer
+                ? (change.kind === 'role' ? 'Member · ' : '') +
+                  (boxes.data?.boxes.find((box) => box.id === computer.id)
+                    ?.label ?? 'Computer') +
+                  ' → ' +
+                  (computer.level === 'operate'
+                    ? 'Operator'
+                    : computer.level === 'administer'
+                      ? 'Admin'
+                      : 'None')
+                : roleChoice === 'admin'
+                  ? 'Member → Admin'
+                  : 'Admin → Member'}
+            </span>
+            <button
+              disabled={save.isPending || save.isError}
+              className='underline underline-offset-4'
+              onClick={() => setChange(undefined)}
+            >
+              Discard
+            </button>
+          </div>
+        )}
         <Button
           disabled={
-            !change ||
-            save.isPending ||
-            save.isError ||
-            (change.kind === 'computer' && !ready)
+            !change || save.isPending || save.isError || (!!computer && !ready)
           }
           onClick={() => change && save.mutate(change)}
         >
@@ -425,13 +568,28 @@ export function ManageAccess({
   )
 }
 
-export function MemberProfile({ member }: { member: TeamMember }) {
+export function MemberProfile({
+  member,
+  centered,
+}: {
+  member: TeamMember
+  centered?: boolean
+}) {
   return (
-    <span className='flex min-w-0 items-center gap-3 text-sm text-muted-foreground'>
+    <span
+      className={
+        centered
+          ? 'flex min-w-0 flex-col items-center gap-2 text-center text-lg text-muted-foreground'
+          : 'flex min-w-0 items-center gap-3 text-sm text-muted-foreground'
+      }
+    >
       {' '}
       <span
         aria-hidden
-        className='grid size-10 shrink-0 place-items-center rounded-full bg-linear-to-br from-cyan-700 to-slate-800 text-sm font-medium text-white ring-2 ring-white/10'
+        className={
+          'grid shrink-0 place-items-center rounded-full bg-linear-to-br from-cyan-700 to-slate-800 font-medium text-white ring-2 ring-white/10 ' +
+          (centered ? 'size-16 text-xl' : 'size-10 text-sm')
+        }
       >
         {initials(member.name)}
       </span>
