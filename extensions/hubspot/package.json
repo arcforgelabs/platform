@@ -21,12 +21,12 @@
     "openclaw": ">=2026.9.3"
   },
   "dependencies": {
-    "typebox": "^1.4.6"
+    "typebox": "^1.4.11"
   },
   "devDependencies": {
-    "openclaw": "2026.11.10-beta.1",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "openclaw": "2026.12.17",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   },
   "openclaw": {
     "extensions": [
