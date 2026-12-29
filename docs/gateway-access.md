@@ -1384,7 +1384,7 @@ the current reviewed source. Confirm exclusive use and revocation on the
 owner dashboard. This attended job reads the same private reporting slot as
 `openai-report`, which remains read-only. The only financial record it writes
 is one matched day of evidence. No debit, payment, grant or deletion follows
-from this receipt alone. A late report marked `evidence-unconfirmed` allows
+from this receipt alone. An owner or day check marked `evidence-unconfirmed` allows
 another attended check for the same inputs. Reconcile an interrupted start
 before further action. Never count missing rows as zero.
 

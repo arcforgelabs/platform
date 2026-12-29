@@ -3997,7 +3997,13 @@ class SandboxWallet(unittest.TestCase):
     def test_owner_requires_own_completed_receipt(self):
         auth = self.runtime()
         self.assertEqual(auth.owner_eligibility(), 1900000000)
-        for entries in (self.entries, self.owner[:1], [dict(row, key_expiry=1900000001) for row in self.owner],
+        failed = [dict(self.owner[0], job="prior"), dict(self.owner[1], job="prior", result="evidence-unconfirmed", exit=1)]
+        passed = self.owner
+        self.owner = failed + passed
+        self.assertEqual(auth.owner_eligibility(), 1900000000)
+        self.owner = passed
+        for entries in (self.entries, self.owner[:1], failed, passed + passed,
+                        [dict(failed[0], command="wrong"), failed[1]] + passed, [dict(row, key_expiry=1900000001) for row in self.owner],
                         [self.owner[0], dict(self.owner[1], job="different")]):
             self.owner = entries
             self.assertRaises(Refused, auth.owner_eligibility)

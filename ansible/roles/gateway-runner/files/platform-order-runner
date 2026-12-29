@@ -4038,7 +4038,7 @@ class InstalledTrial:
     def owner_eligibility(self, *, historical=False):
         import hashlib
         entries = trial_cleanup_entries("owner")
-        trial_require(len(entries) == 2)
+        trial_require(entries and len(entries) % 2 == 0)
         expiry = entries[0].get("key_expiry")
         p = self.pin
         trial_require(type(expiry) is int and p["expires"] <= expiry == entries[1].get("key_expiry")
@@ -4046,10 +4046,16 @@ class InstalledTrial:
         op = "payg-trial-owner"
         args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest, str(expiry)))
         command = op + " " + p["approval_source"] + " " + hashlib.sha256(args.encode("ascii")).hexdigest()
-        self.check_decision(entries, op, command)
+        jobs = set()
+        for offset in range(0, len(entries), 2):
+            pair = entries[offset:offset + 2]
+            trial_require(all(row.get("key_expiry") == expiry for row in pair)
+                          and pair[0]["job"] not in jobs)
+            jobs.add(pair[0]["job"])
+            self.check_decision(pair, op, command, failed=offset + 2 < len(entries))
         return expiry
 
-    def check_decision(self, entries, op, command):
+    def check_decision(self, entries, op, command, *, failed=False):
         p = self.pin
         trial_require(len(entries) == 2)
         first, last = entries
@@ -4057,8 +4063,8 @@ class InstalledTrial:
                       and first["journal"] == op + "-814" and first["command"] == command
                       and first["target"] == "prod-forge-gateway" and first["source"] == p["approval_source"]
                       and first["staff_subject"] and first["job"] and re.fullmatch("[0-9a-f]{64}", first["proof_sha256"])
-                      and last["event"] == "end" and last["result"] == "done"
-                      and type(last["exit"]) is int and last["exit"] == 0
+                      and last["event"] == "end" and last["result"] == ("evidence-unconfirmed" if failed else "done")
+                      and type(last["exit"]) is int and last["exit"] == int(failed)
                       and all(first[k] == last[k] for k in ("operation", "journal", "target", "source",
                                                             "job", "staff_subject", "proof_sha256")))
 

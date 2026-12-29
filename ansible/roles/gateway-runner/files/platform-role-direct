@@ -752,15 +752,15 @@ class Approval(JournalOwner):
                         or (self.mode == PAYG_STORE[0] and op == PAYG_STORE[1])):
                     raise ValueError("Target 2 requires the same order and buyer")
             retryable = latest is not None and latest["operation"] == self.mode and latest["job"] not in ended
-        if self.mode == PAYG_DAY and used:
+        if self.mode in PAYG_EVIDENCE and used:
             # A provider report can arrive late. Only a closed, explicitly
             # unsuccessful attestation for these exact inputs can be retried.
             digest = hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
             retryable = len(used) == len(entries) and len(used) % 2 == 0 and all(
                 a["event"] == "start" and b["event"] == "end" and b["result"] == "evidence-unconfirmed"
-                and a["job"] == b["job"] and a["operation"] == b["operation"] == PAYG_DAY
+                and a["job"] == b["job"] and a["operation"] == b["operation"] == self.mode
                 and a["target"] == b["target"] == TARGET and a["source"] == b["source"]
-                and a["command"] == f"{PAYG_DAY} {a['source']} {digest}" and b["exit"] == 1
+                and a["command"] == f"{self.mode} {a['source']} {digest}" and b["exit"] == 1
                 for a, b in zip(used[::2], used[1::2]))
         if used and not retryable:
             raise ValueError("direct journal already used")
@@ -970,10 +970,10 @@ class Approval(JournalOwner):
         return 0 if entries else 1
 
     def finish(self, result, recovery_receipt=None):
-        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode in (REEF_INSPECT, PAYG_DAY)):
+        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode in (REEF_INSPECT, *PAYG_EVIDENCE)):
             journals, who = self.approved
             state = "done" if result == 0 else "rehearsal-failed"
-            if result != 0 and self.mode == PAYG_DAY:
+            if result != 0 and self.mode in PAYG_EVIDENCE:
                 state = "evidence-unconfirmed"
             if result != 0 and self.mode == REEF_INSPECT:
                 state = "inspection-incomplete"
@@ -2827,15 +2827,15 @@ def target2_evidence(job, snapshot, native):
                 "Verify the installed reader separately matches this org, api.usage.read only and unexpired. "
                 "Confirm project eligibility in the owner dashboard. No debit or removal.")
             job.authorize(TARGET, job.sha)
-            if owner:
-                reports.unused()
-            else:
-                try:
+            try:
+                if owner:
+                    reports.unused()
+                else:
                     billing.closed_day(runtime, reports)
-                except Exception:
-                    job.finish(1)
-                    raise ValueError("Target 2 day unconfirmed") from None
-            reports.attended()
+                reports.attended()
+            except Exception:
+                job.finish(1)
+                raise ValueError("Target 2 evidence unconfirmed") from None
             job.finish(0)
             return 0
     finally:
