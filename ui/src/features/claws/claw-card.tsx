@@ -377,7 +377,7 @@ export function AgentCardFrame({
     connection === 'paused'
       ? 'Disconnected'
       : connection === 'disabled'
-        ? 'Disabled'
+        ? 'Paired'
         : 'Offline'
   async function copyIssue() {
     const message = placement
@@ -399,12 +399,14 @@ export function AgentCardFrame({
       ref={indicator}
       data-near={nearOpen}
       onClick={placement.reconnect}
-      aria-label={'Reconnect ' + claw.label}
+      aria-label={
+        (connection === 'disabled' ? 'Connect ' : 'Reconnect ') + claw.label
+      }
       className='connection-control row-open power'
     >
       <Power aria-hidden size={16} />
       <span aria-hidden className='issue-label'>
-        Reconnect
+        {connection === 'disabled' ? 'Connect' : 'Reconnect'}
       </span>
     </button>
   )
