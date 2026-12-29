@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { demo, getJson, sendJson } from '@/lib/api'
+import { demo, getJson, sendJson, useMe, useClaws } from '@/lib/api'
 import { type ClawBackups, useBackups } from '@/lib/console-api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -278,7 +278,39 @@ function AgentSupport({ box }: { box: ClawBackups }) {
 
 // One row per agent the person manages: the Backups list holds only the
 // agents where they are an Owner or Admin.
+function StagingAccess() {
+  const agents = useClaws()
+  return (
+    <div>
+      <SettingRow
+        id='support-access'
+        label='Support access'
+        help='Remote support access is unavailable on local staging machines.'
+      />
+      {agents.data?.map((agent) => (
+        <div
+          className='flex items-center justify-between border-t px-5 py-3'
+          key={agent.name}
+        >
+          <span className='text-sm'>{agent.label}</span>
+          <Button disabled variant='outline' size='sm'>
+            Unavailable
+          </Button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function SupportAccess() {
+  return useMe().data?.localStaging ? (
+    <StagingAccess />
+  ) : (
+    <ManagedSupportAccess />
+  )
+}
+
+function ManagedSupportAccess() {
   const { data, isPending, isError } = useBackups()
   return (
     <div>

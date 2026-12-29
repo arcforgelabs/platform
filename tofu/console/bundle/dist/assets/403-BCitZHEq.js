@@ -1,0 +1,1 @@
+import{t as _}from"./forbidden-kKhwrBz3.js";var $=_;export{$ as component};

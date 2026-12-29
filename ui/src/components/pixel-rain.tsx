@@ -69,11 +69,12 @@ export function PixelRain({
       getComputedStyle(cv).getPropertyValue(v).trim() || '#888'
 
     function spawn(L: number, anywhere: boolean): Drop {
+      const { every } = LAYERS[L]
       return {
         L,
         x: rnd(cols),
         y: anywhere ? rnd(gridRows) : gridRows + rnd(gridRows),
-        k: rnd(LAYERS[L].every),
+        k: rnd(every),
         end:
           Math.random() < FADE_SHARE
             ? Math.floor(gridRows * (0.35 + Math.random() * 0.35))

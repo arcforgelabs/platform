@@ -249,7 +249,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
         all=all.map((a,i)=>({...a,label:live[i].label,status:live[i].status}))
       }
       if (path === '/api/me') return json({
-        uid, name, firstName:first,email, accountsUrl:null, inventoryAccount:accounts[0]?.id,inventoryAccounts:accounts.map(a=>a.id),
+        uid, name, firstName:first,email, accountsUrl:null,localStaging:true, inventoryAccount:accounts[0]?.id,inventoryAccounts:accounts.map(a=>a.id),
         accountFeatures:Object.fromEntries(accounts.map(a=>[a.id,{preferences:true,activity:{agents:all.filter(c=>c.account===a.id).map(c=>({id:c.id,name:c.label||c.id}))}}])),
         accounts: accounts.filter(a => all.some(c => c.account === a.id))
           .map(({id, role,name}) => ({id, role,name})),
@@ -341,7 +341,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
               all.filter(a=>a.id===a.host).map((a) => ({
                 name: a.id,
                 label: a.label,
-                hostname: vmAgents ? a.host : a.id + '.example.test',
+                hostname: vmAgents ? a.host + '.localhost' : a.id + '.example.test',
                 account: a.account,
                 status: a.status,
               }))

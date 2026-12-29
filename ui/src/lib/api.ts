@@ -13,6 +13,7 @@ export type Me = {
   arcForgeHost?: boolean
   inventoryAccount?: string
   inventoryAccounts?: string[]
+  localStaging?: boolean
   accountsUrl: string | null
   // This sign-in used a second step. Null or absent: not known.
   secondStep?: boolean | null
