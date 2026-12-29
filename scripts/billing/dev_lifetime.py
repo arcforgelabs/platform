@@ -27,6 +27,8 @@ class Lifetime:
             removal INTEGER, absent INTEGER, CHECK(removal IS NULL OR instance IS NOT NULL),
             CHECK(absent IS NULL OR removal IS NOT NULL)) STRICT""")
 
+        self.db.execute("""CREATE TABLE IF NOT EXISTS dev_compute_outbox(
+            reservation TEXT PRIMARY KEY, body TEXT) STRICT""")
         self.db.execute("""CREATE TABLE IF NOT EXISTS dev_resources(
             reservation TEXT PRIMARY KEY, instance TEXT UNIQUE NOT NULL,
             disk TEXT UNIQUE NOT NULL, firewall TEXT UNIQUE NOT NULL) STRICT""")
@@ -68,6 +70,7 @@ class Lifetime:
         with self.w.runtime._write():
             self._ticket(deadline, 0)
             require(self._now() < deadline)
+            self.db.execute("INSERT INTO dev_compute_outbox(reservation) VALUES(?)", (reservation,))
             self.db.execute("INSERT INTO dev_lifetime(reservation,box,binding,deadline) VALUES(?,?,?,?)",
                             (reservation, pin.box_id, canonical(asdict(pin)), deadline))
         return self.armed(pin, reservation, deadline)

@@ -106,12 +106,23 @@ class BalanceReceipts:
                     timestamp=stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
                     properties=dict(service="compute", amount_aud_1e8=str(row["outstanding"])))
 
+    def _reported_compute(self, scope, now):
+        event = self._compute(scope, now)
+        if event is None:
+            return None
+        # A settled server can still be waiting for its first send. Do not
+        # include that debit in the sum of already submitted AI usage.
+        claim = self.wallet.db.execute("SELECT body FROM dev_compute_outbox WHERE reservation=?",
+                                       (event["transaction_id"],)).fetchone()
+        require(claim and claim["body"] in (None, canonical(event)))
+        return event if claim["body"] is not None else None
+
     def confirmed_ids(self, pin, credit, now):
         require(not self.wallet.db.in_transaction)
         scope = pin.scope
         require(credit.grant_id == scope.grant_id and type(now) is int)
         journal = prior, rows = self._journal(scope.grant_id)
-        compute = self._compute(scope, now)
+        compute = self._reported_compute(scope, now)
         if compute:
             tx = compute["transaction_id"]
             # A compute receipt has no AI outbox entry. Only an already
@@ -145,5 +156,5 @@ class BalanceReceipts:
                 event = compute if compute and tx == compute["transaction_id"] else self.delivery._event(tx)
                 require(self.delivery._matched(event, token))
                 done.append(tx)
-        require(self._compute(scope, now) == compute and self._journal(scope.grant_id) == journal)
+        require(self._reported_compute(scope, now) == compute and self._journal(scope.grant_id) == journal)
         return tuple(sorted(done))
