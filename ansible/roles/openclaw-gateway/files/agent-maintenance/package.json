@@ -1,1 +1,12 @@
-{"name":"@arcforgelabs/agent-maintenance","private":true,"version":"1.0.0","type":"module","openclaw":{"extensions":["./index.mjs"]}}
+{
+  "name": "@arcforgelabs/agent-maintenance",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "openclaw": {
+    "extensions": [
+      "./index.mjs"
+    ]
+  },
+  "description": "Check for plugin updates and approve them in chat."
+}
