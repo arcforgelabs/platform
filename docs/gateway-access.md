@@ -2020,6 +2020,11 @@ OpenBao-only additions to the existing fixed platform-openbao dispatcher:
 - scripts/openbao/staff-ceremony.sh --revoke-stray-root <commit>: recovery-kit
   PIN/touch; revokes every other root token (one a stopped run left valid),
   then its own.
+- scripts/openbao/staff-ceremony.sh --admin-account <full main commit>:
+  recovery-kit PIN/touch and private Bitwarden password; creates one named
+  userpass administrator, checks its login and admin capability, revokes the
+  test token, then revokes its temporary root token. Use the dedicated
+  one-sitting admission and exact installed source.
 
 These are source interfaces, not installed commands or live approval. Each needs
 reviewed merged main, Samuel's order and a journal that holds them (see
