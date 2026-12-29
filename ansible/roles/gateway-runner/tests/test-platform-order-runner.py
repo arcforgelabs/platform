@@ -2771,7 +2771,7 @@ class PromotedCut(unittest.TestCase):
             trial.catalogue_root.return_value = d
             trial.reserve_or_read.side_effect = lambda binding, box: {
                 "binding": binding, "box": box, "paid": True, "livemode": False, "hold": ORDER_B,
-                "reserved": True, "cleanup_armed": True, "max_usd_cents": 500, "expires": int(time.time()) + 120}
+                "reserved": True, "cleanup_armed": True, "watching": True, "expires": int(time.time()) + 120}
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
             result, _ = self.run_build(d, tofu, candidate=lambda o: LATER_CUT, prepaid=trial)
             self.assertEqual(result["trial_hold"], ORDER_B)
@@ -2806,10 +2806,10 @@ class PromotedCut(unittest.TestCase):
         self.assertRaises(Refused, r.prepaid_order, pending, deps, {"personal": {"build": "team-cloud"}}, {"c7k2mq"})
         trial.reserve_or_read.assert_not_called()
         for bad in ({"binding": {}}, {"box": "c7k2mq"}, {"reserved": False}, {"expires": 1}, {"paid": 1},
-                    {"livemode": True}, {"cleanup_armed": False}, {"max_usd_cents": 501}, {"hold": None}):
+                    {"livemode": True}, {"cleanup_armed": False}, {"watching": False}, {"hold": None}):
             trial.reserve_or_read.side_effect = lambda binding, box: {
                 "binding": binding, "box": box, "paid": True, "livemode": False, "hold": ORDER_B,
-                "reserved": True, "cleanup_armed": True, "max_usd_cents": 500, "expires": int(time.time()) + 120, **bad}
+                "reserved": True, "cleanup_armed": True, "watching": True, "expires": int(time.time()) + 120, **bad}
             self.assertRaises(Refused, verify, pending)
 
     def test_one_non_live_order_uses_verified_candidate_through_restore(self):
@@ -3655,7 +3655,7 @@ class SandboxWallet(unittest.TestCase):
         self.auth = a = mock.Mock()
         a.pin = dict(account_id="cmanat", order_id=ORDER_A, buyer_uid=BUYER, sku="personal", candidate=LATER_CUT,
                      price="price_20", stripe_account="acct_test", start=1000, expires=1200,
-                     hold=ORDER_B, hold_e8=90000000, max_usd_cents=500)
+                     hold=ORDER_B, hold_e8=90000000)
         def restart():
             a.db = sqlite3.connect(Path(self.dir.name, "trial.db"))
             self.addCleanup(a.db.close)
@@ -3687,8 +3687,45 @@ class SandboxWallet(unittest.TestCase):
                                                 schedule_items=[dict(amount=18.18)]))
         a.metronome.return_value = dict(data=dict(customer_id=ORDER_B, id=BUYER, commits=[self.commit],
             rate_card_id="cdf72c4a-ffd1-436c-8450-280717703301", has_more=dict(commits=False, credits=False), credits=[]))
-        a.covered.return_value = a.exclusive.return_value = True
+        a.cleanup_ready.return_value = a.exclusive.return_value = True
         self.w.arm()
+        self.assertRaises(Refused, self.admit, self.w)
+        with self.assertRaises(InterruptedError):
+            r.watch_prepaid_trial(self.restart(), {}, sleep=mock.Mock(side_effect=InterruptedError))
+
+    def test_dead_watcher_blocks_before_provider_and_after_slow_read(self):
+        self.now.return_value = 1130
+        self.assertRaises(Refused, self.admit, self.w)
+        self.auth.stripe.assert_not_called()
+        self.now.return_value = 1101
+        def slow(*args):
+            self.now.return_value = 1131
+            return True
+        self.auth.exclusive.side_effect = slow
+        self.assertRaises(Refused, self.admit, self.w)
+        self.assertEqual(self.w._row(), (None, None, None, None))
+
+    def test_lost_completion_ack_does_not_accelerate_expiry(self):
+        self.partial()
+        self.now.return_value = 1101
+        for completed in (dict(stage=9), dict(done=[4, 5, 6, 7, 8, 9])):
+            r.halt_order(dict(api=FakeAPI(), prepaid_trial=self.w), ORDER_A,
+                         {**self.progress.load.return_value, **completed})
+            self.w.expire()
+            self.assertFalse(self.w.due())
+            self.auth.ensure_removal.assert_not_called()
+
+    def test_watch_detects_terminal_failure_on_another_connection(self):
+        self.partial()
+        self.now.return_value = 1101
+        def step(seconds):
+            self.assertEqual(seconds, 10)
+            self.now.return_value += seconds
+            self.assertLess(self.now.return_value, 1120)
+            r.halt_order(dict(api=FakeAPI(), prepaid_trial=self.w), ORDER_A, self.progress.load.return_value)
+        r.watch_prepaid_trial(self.restart(), self.deps, sleep=step)
+        self.assertEqual(self.tofu.calls.count((self.stack, "apply")), 1)
+        self.assertEqual(self.w._row()[3], 1)
 
     def admit(self, wallet, box=None):
         deps = dict(owner=lambda account, uid: True, candidate=lambda row: LATER_CUT, prepaid_trial=wallet)
@@ -3700,7 +3737,7 @@ class SandboxWallet(unittest.TestCase):
         self.assertRaises(Refused, self.admit, self.w, "b11111")
         self.charge["id"] = "ch_other"
         self.assertRaises(Refused, self.admit, self.w, self.box)
-        self.auth.pin["max_usd_cents"] = 501
+        self.auth.pin["hold_e8"] = 1818000001
         self.assertRaises(Refused, self.restart)
 
     def test_no_grant_on_unverified_or_insufficient_receipt(self):
@@ -3709,7 +3746,7 @@ class SandboxWallet(unittest.TestCase):
                               (self.commit, "name", "other"), (self.commit, "type", "POSTPAID")):
             with mock.patch.dict(obj, {key: bad}):
                 self.assertRaises(Refused, self.admit, self.w, self.box)
-        self.auth.covered.return_value = False
+        self.auth.cleanup_ready.return_value = False
         self.assertRaises(Refused, self.admit, self.w, self.box)
         self.assertEqual(self.w._row(), (None, None, None, None))
 
