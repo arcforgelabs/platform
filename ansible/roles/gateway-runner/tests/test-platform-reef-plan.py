@@ -513,6 +513,12 @@ tofu() {
         block = source.split('if [ "$mode" = reef-routing-plan ]; then', 1)[1].split("\nfi\n", 1)[0]
         self.assertIn("-lock=false -no-color -refresh=true", block)
         self.assertNotIn("tofu apply", block)
+        targets = [line.strip().split("'")[1] for line in block.splitlines() if "'-target=" in line]
+        self.assertCountEqual(targets, [
+            '-target=module.team_cloud["cw42km"].module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway',
+            '-target=cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]',
+            '-target=module.team_cloud["cw42km"].module.edge.cloudflare_dns_record.gateway',
+        ])
         code = block.split("python3 -I -c '", 1)[1].split("\n'\n", 1)[0]
         edge = 'module.team_cloud["cw42km"].module.edge.'
         tunnel = "cloudflare_zero_trust_tunnel_cloudflared"

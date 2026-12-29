@@ -225,14 +225,26 @@ if [ -n "$workspace" ]; then export TF_WORKSPACE="$workspace"; fi
 
 if [ "$mode" = reef-routing-plan ]; then
   [ "${PLAN_REFRESH:-}" != false ] || { echo 'Reef routing requires live refresh' >&2; exit 1; }
-  # Same existing-box roster and DNS dependencies as the attended switch.
+  # Keep the existing-box roster. Disks pull in instances and firewall groups
+  # which the read-only Vultr identity cannot inspect. Select both tunnels
+  # explicitly because service DNS references the new tunnel ID, not its rules.
   printf '%s\n' '{"boxes":[]}' >"$top/reef-existing.json"
   if ! tofu plan -input=false -lock=false -no-color -refresh=true \
       "-var=support_ssh_roster_file=$top/reef-existing.json" \
-      '-target=module.team_cloud["cw42km"].vultr_block_storage.worktrees' \
-      '-target=vultr_block_storage.reef_move["cw42km"]' \
+      '-target=module.team_cloud["cw42km"].module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway' \
+      '-target=cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]' \
       '-target=module.team_cloud["cw42km"].module.edge.cloudflare_dns_record.gateway' \
       -out="$top/routes" >"$top/route.log" 2>&1; then
+    # Emit fixed labels only. Provider messages may include IDs or credentials.
+    for kind in cloudflare_dns_record cloudflare_zero_trust_tunnel_cloudflared_config \
+        cloudflare_zero_trust_access vultr_firewall_group; do
+      if grep -Fq "with $kind." "$top/route.log" || grep -Fq ".$kind." "$top/route.log"; then
+        echo "Reef refresh diagnostic references $kind" >&2
+      fi
+    done
+    if grep -Eqi 'permission denied|forbidden|unauthorized|authentication error' "$top/route.log"; then
+      echo 'Reef refresh reported an access error' >&2
+    fi
     echo 'Reef route refresh failed. Keep 01 stopped.' >&2
     exit 1
   fi
