@@ -510,6 +510,50 @@ def creation_evidence(upload, namespace, point):
     return {"namespace": namespace, "point": point, "stored_bytes": size, "skipped_transcripts": 0}
 
 
+def scheduled_history(archive, namespace, point):
+    # Read only the two standard members needed for the existing history
+    # comparison. No archive path is used as a filesystem destination.
+    agents = agent_ids(os.path.join(LIVE, "openclaw.json"))
+    if len(agents) != 1 or not AGENT_ID.fullmatch(agents[0]):
+        raise Failed("scheduled capture requires one agent")
+    root = archive.parent / "comparison"
+    prefix = "payload/posix/" + LIVE.lstrip("/")
+    database = Path("agents") / agents[0] / "agent" / "openclaw-agent.sqlite"
+    members = {prefix + "/openclaw.json": root / "openclaw.json", f"{prefix}/{database}": root / database}
+    roots = set()
+    raw = None
+    with tarfile.open(archive, "r|gz") as stream:
+        for entry in stream:
+            name, _, relative = entry.name.partition("/")
+            if relative == "manifest.json":
+                if raw is not None or not entry.isfile() or not 0 < entry.size <= 16 * 1024 * 1024:
+                    raise Failed("invalid scheduled manifest")
+                raw = stream.extractfile(entry).read()
+                roots.add(name)
+            elif relative in members:
+                if not entry.isfile():
+                    raise Failed("invalid history member")
+                roots.add(name)
+                output = members[relative]
+                output.parent.mkdir(parents=True, exist_ok=True)
+                with output.open("xb") as dest:
+                    shutil.copyfileobj(stream.extractfile(entry), dest)
+    if not raw or len(roots) != 1 or not (root / database).is_file():
+        raise Failed("missing scheduled history or manifest")
+    manifest = json.loads(raw)
+    if (manifest["archiveRoot"] not in roots or agent_ids(str(root / "openclaw.json")) != agents
+            or [a["archivePath"] for a in manifest["assets"] if a["kind"] == "state"]
+            != [manifest["archiveRoot"] + "/" + prefix]):
+        raise Failed("scheduled history layout differs")
+    created = datetime.fromisoformat(manifest["createdAt"].replace("Z", "+00:00"))
+    inventory = manifest_inventory(raw, namespace, point)
+    if inventory is None or created.tzinfo is None:
+        raise Failed("unsupported scheduled inventory")
+    checked = check_history(root, namespace, point, capture=[int(created.timestamp() * 1000)])
+    inventory["history"] = json.loads(history_receipt(namespace, point).read_text())
+    return inventory, checked
+
+
 def scheduled_capture(namespace, cli):
     # --output keeps the exact verified upload locally just for inspection.
     # Never unpack a payload, run restore or request retention here.
@@ -521,18 +565,7 @@ def scheduled_capture(namespace, cli):
         creation = creation_evidence(upload, namespace, point)
         if not creation:
             raise Failed("scheduled save lacks complete creation evidence")
-        with tarfile.open(archive, "r|gz") as stream:
-            inventory = None
-            for entry in stream:
-                if not re.fullmatch(r"[^/]+/manifest[.]json", entry.name):
-                    continue
-                if inventory or not entry.isfile() or not 0 < entry.size <= 16 * 1024 * 1024:
-                    raise Failed("invalid scheduled manifest")
-                inventory = manifest_inventory(stream.extractfile(entry).read(), namespace, point)
-                if inventory is None:
-                    raise Failed("unsupported scheduled database inventory")
-        if not inventory:
-            raise Failed("missing scheduled manifest")
+        inventory, checked = scheduled_history(archive, namespace, point)
         inventory["creation"] = creation
         receipt = history_receipt(namespace, point).with_suffix(".capture")
         receipt.parent.mkdir(mode=0o700, exist_ok=True)
@@ -540,7 +573,7 @@ def scheduled_capture(namespace, cli):
             raise Failed("capture already exists")
         write_archive_record(receipt, inventory)
         sync_filesystem(receipt.parent)
-        return {"result": "captured", "point": point, "history": "unverified"}
+        return {"result": "captured", "point": point, "history": checked}
 
 
 def audit_history(namespace: str, cli: list, *, create: bool) -> dict:
@@ -573,6 +606,7 @@ def audit_history(namespace: str, cli: list, *, create: bool) -> dict:
         if inventory is not None and (creation := creation_evidence(upload, namespace, point)):
             inventory["creation"] = creation
             path = history_receipt(namespace, point)
+            inventory["history"] = json.loads(path.read_text())
             write_archive_record(path.with_suffix(".capture"), inventory)
         return {"result": "ok", "history": checked}
 
@@ -830,11 +864,18 @@ def restore_new_machine(job):
         paths = []
         state, assets, outside = state_asset(str(extracted), paths, capture=[])
         inventory = recovery_inventory(extracted, source, point)
-        if inventory is None or inventory != {k: v for k, v in job["capture"].items() if k not in ("binding", "creation")}:
+        if inventory is None or inventory != {k: v for k, v in job["capture"].items() if k not in ("binding", "creation", "history")}:
             raise Failed("restored manifest differs from the selected capture")
         if outside or paths != [LIVE]:
             raise Failed("unsupported source layout")
         root = restored_path(extracted, Path(state).relative_to(extracted), directory=True)
+        history = "unverified"
+        if "history" in job["capture"]:
+            expected = job["capture"]["history"]
+            actual = history_snapshot(root)
+            if order_hash(actual) != order_hash(expected) or actual["stores"] != 1:
+                raise Failed("restored history differs from the selected capture")
+            history = "matched" if actual["messages"] else "empty"
         digest = fingerprint(root, [root], allow_links=False)
         config_path = restored_path(root, Path("openclaw.json"))
         agents = agent_ids(str(config_path))
@@ -847,12 +888,12 @@ def restore_new_machine(job):
             raise Failed("restore target or authorization changed")
         root.rename(stage / "state")
     receipt = {key: job[key] for key in ("job", "namespace", "point", "source_id", "target", "target_id")}
-    receipt.update(result="staged", sha256=digest, assets=assets, history="unverified",
+    receipt.update(result="staged", sha256=digest, assets=assets, history=history,
                    account=job["account"], prefix=job["prefix"])
     sync_filesystem(stage)
     write_archive_record(stage / "staged.json", receipt)
     sync_filesystem(stage)
-    return {"result": "staged", "assets": assets, "history": "unverified"}
+    return {"result": "staged", "assets": assets, "history": history}
 
 
 def openssl(args, data=b"", fds=()):
@@ -983,13 +1024,14 @@ def private_boot(request):
                                    start_new_session=True, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            wait_ready(env, 19789, gateway, cli=[binary])
+            with delivery_deadline(request["expires"]):
+                wait_ready(env, 19789, gateway, cli=[binary])
             if agent_ids(str(cfg)) != agents or gateway.poll() is not None:
                 raise Failed("private Gateway changed")
         finally:
             stop(gateway)
     check()
-    result = {"result": "rpc-checked", "reply": "unverified", "history": "unverified"}
+    result = {"result": "rpc-checked", "reply": "unverified", "history": receipt["history"]}
     write_archive_record(stage / "private.json", dict(result, job=receipt["job"], sha256=receipt["sha256"]))
     return result
 

@@ -402,8 +402,9 @@ skipped session transcripts and assets outside that folder. A private directory
 job before any further action. A failed or interrupted job can leave sensitive
 partial data. Keep it isolated. Never retry automatically.
 
-Require successful exit and matching `staged.json` beside `state/`. The digest
-describes what was extracted. It does not prove source parity or chat coverage.
+Require successful exit and matching `staged.json` beside `state/`. The file digest
+describes what was extracted. A history match covers the supported transcript
+tables only. Older captures without a history digest report unverified.
 The caller must close the reader, compare the expected files and history,
 replace credentials and validate dependencies before a full agent boot. Keep
 channels, jobs and external actions disabled. Verify a private reply after
@@ -419,13 +420,15 @@ stock offsite schedule is disabled and exactly one timer is enabled.
 
 The six-hour `arcforge-backup-capture.timer` runs native create with verification
 and an explicit plaintext output inside private scratch. Reserve space for a
-full copy. The helper reads the manifest without extracting files, records the
-exact key and creation evidence in `~/.arcforge-history`, and releases scratch.
+full copy plus the agent database. The helper reads the manifest, copies
+only the standard config and agent database into private scratch, compares
+the saved chats with the source at capture time and releases scratch. It
+records the key, creation evidence and history digest in `~/.arcforge-history`.
 It never restores or asks to prune. Monitor failed units and storage growth.
 Reconcile partial files after interruption. Unsupported inventory or skipped
 chat files can leave a stored object without a usable receipt. Collect each
 receipt independently through the approved job before losing the source.
-History still requires comparison. Keep normal retention on existing boxes.
+The target rechecks this history digest. Keep normal retention on existing boxes.
 
 ### Delivery and private startup
 
@@ -454,5 +457,5 @@ and authenticate both ends throughout. Encryption alone cannot do this.
    RPC and leaves the original staged folder intact. Inspect the unit exit,
    boot attempt and `private.json`. A second start is refused.
 
-An RPC pass leaves history, dependencies, model reply and routing unproven.
+An RPC pass leaves chat usability, dependencies, model reply and routing unproven.
 No operator allowlist, live delivery path or permission is added here.
