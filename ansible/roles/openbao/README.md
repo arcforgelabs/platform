@@ -66,26 +66,6 @@ unlock and drill hosts outside the run. To undo, revert the UI setting and
 repeat the guarded rollout. Verify 404 on main and check cluster health again.
 Account setup and revocation require a separate attended operation.
 
-### One attended change for #2059
-
-Use the installed full gateway source and Samuel's direct session only.
-Reserve the gateway window and check that the dedicated journal is empty.
-Run `sudo -n /usr/local/sbin/platform-role-direct openbao-ui SHA openbao-2059-ui-once`
-with the full installed main commit. The read-only preview requires a recent
-snapshot upload receipt, transit renewal evidence, the existing five voters,
-a clean applied-input receipt and exactly the main UI change and its restart
-handler. This checks the upload journal only. It does not prove restorability.
-Keep the separate Staff approval in the attended terminal. A durable start
-spends the attempt. Only the main host receives a configuration write.
-A failed pre-restart guard restores owned bytes if unchanged. After a lost
-reply or restart failure, stop. Check the process invocation, config, marker,
-leadership and all five health results before planning any further change.
-Never rerun the attempt. A missing marker requires reconciliation before a
-normal rollout. To undo a completed change use the separately reviewed inverse
-above with the same standby and health checks. Save the dedicated status before
-retiring the command, native admission and sudo rule. Verify denial under the
-new full role and retain the original journal. No account changes are included.
-
 ## Transit token renewal evidence
 
 Before a planned main restart, use the reviewed fixed diagnostic on the gateway:

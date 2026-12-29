@@ -951,44 +951,6 @@ class RoleSelfTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     direct.link_receipt(journal, replay, SHA, "a" * 64, 0)
 
-    def test_fixed_openbao_ui_cut(self):
-        direct = rs.load("ui_direct", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        scripts = Path(HERE).parents[3] / "scripts/openbao"
-        ui = rs.load("ui_preview", str(scripts / "main-ui2059.py"))
-        host = rs.load("ui_host", str(scripts / "ui-standby2059.py"))
-        argv = ["openbao-ui", SHA, "openbao-2059-ui-once"]
-        a = direct.Approval(None, None, None, argv)
-        self.assertEqual(a.account, "samuel-direct-bao-ui")
-        self.assertEqual(direct.Approval(None, None, None, ["status", argv[-1]]).account, a.account)
-        for bad in (argv + ["extra"], argv[:2] + ["other"], [argv[0], "main", argv[-1]]):
-            with self.assertRaises(ValueError):
-                direct.parse_request(bad)
-        with mock.patch.object(a, "journal_owner") as journal:
-            journal.return_value.journal_entries.return_value = [{"journal": argv[-1], "event": "start", "job": "spent"}]
-            with self.assertRaisesRegex(ValueError, "already used"):
-                a.qualify(None, None, None)
-        config = b'ui        = false\n  node_id = "prod-forge-openbao"\nseal "transit" {\n'
-        self.assertEqual(host.change(config), config.replace(host.OFF, host.ON))
-        for bad in (config + host.OFF, config.replace(b'openbao"', b'openbao-2"'), config.replace(host.OFF, host.ON)):
-            with self.assertRaises(ValueError):
-                host.change(bad)
-        with mock.patch.object(host, "urlopen") as get:
-            response = get.return_value.__enter__.return_value
-            response.url = host.ADDRESS + "/v1/sys/health?standbyok=true"
-            response.read.return_value = b'{"initialized":true,"sealed":false,"standby":false,"version":"2.7.4"}'
-            with self.assertRaises(ValueError):
-                host.standby()
-        plan = ("TASK [openbao : Write the OpenBao configuration] ***\n"
-                "-ui        = false\n+ui        = true\nchanged: [prod-forge-openbao]\n"
-                "RUNNING HANDLER [openbao : Restart the OpenBao service] ***\nchanged: [prod-forge-openbao]\n")
-        for n in ["localhost", *ui.NAMES]:
-            plan += f"{n} : ok=21 changed={2 if n == ui.MAIN else 0} unreachable=0 failed=0 skipped=3 rescued=0 ignored=0\n"
-        ui.preview(plan.encode())
-        for bad in (plan + "+unrelated\n", plan.replace("changed=0", "changed=1"),
-                    plan.replace("Restart", "Replace"), plan.replace("changed: [prod-forge-openbao]", "changed: [other]")):
-            with self.assertRaises(ValueError):
-                ui.preview(bad.encode())
-
     def test_console_order_plan_is_fixed_and_redacts_the_tail(self):
         direct = rs.load("console_plan_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         sha, journal = SHA, direct.CONSOLE_ORDER
