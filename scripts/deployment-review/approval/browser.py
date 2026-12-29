@@ -30,7 +30,7 @@ def create(post, provider):
 
     @app.after_request
     def protect(response):
-        response.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+        response.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "same-origin" if request.path == "/saml/acs" else "no-referrer",
             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
             "X-Content-Type-Options": "nosniff"})
         return response
