@@ -4247,6 +4247,96 @@ class SandboxWallet(unittest.TestCase):
         self.assertRaises(Refused, a.wallet.verify_stop, a.wallet.binding, ORDER_B, "cmanat", ORDER_B)
         self.assertEqual(a.wallet._row()[2], ORDER_B)
 
+    def test_installed_partial_uses_signed_failed_order_and_one_reviewed_retirement(self):
+        a = self.runtime()
+        del a.deps["trial_observer"]
+        oid, box, hold = ORDER_A, "cmanat", ORDER_B
+        ask = dict(order_id=oid,account=box,box=box,build=r.STANDARD,removal_id=hold)
+        body = r.emit(box,{box:dict(agent_name="Test",order=oid)})
+        retired, _ = r.render_removal(body,box,box,oid,hold)
+        state = dict(order=dict(a.wallet.binding,livemode=False),trial_hold=hold,box=box,
+                     stage=8,done=[4,5,6,7],build=r.STANDARD,cut=LATER_CUT,halted=True,
+                     test_candidate=LATER_CUT,gateway_sha=LATER_CUT,merge=MAIN,rendered=body)
+        row = dict(order_id=oid,runner=dict(box_id=box,state="halted",stage=8),progress=r.seal(KEY,oid,state))
+        a.api.order.return_value = row
+        a.api.latch = None
+        a.api.removals.return_value = []
+        held = []
+        a.deps.update(progress=mock.Mock(key=KEY),main=mock.Mock(return_value=MAIN),gh=mock.Mock(),
+                      lease=mock.Mock(return_value=42),
+                      removal_server=mock.Mock(return_value="123"),provider_witness=mock.Mock(return_value="seen"),
+                      checkout=mock.MagicMock(),gateway=mock.Mock(return_value=1))
+        with a.db:
+            a.db.execute("UPDATE trial SET grant_key=?,box=?,stop=?,failed=1",(json.dumps([BUYER]),box,hold))
+        def blob(gh,path,ref):
+            return (body if ref == MAIN else retired).encode()
+        with mock.patch.object(r,"blob_at",side_effect=blob), mock.patch.object(
+                r,"pull_request",side_effect=[r.Soon("ci"), MERGE]) as pr:
+            with mock.patch.dict(row["runner"],state="built"):
+                self.assertRaises(Refused,r.prepare_partial,a,ask,state,held)
+            with mock.patch.dict(row,progress=r.seal(b"x"*32,oid,state)):
+                self.assertRaises(Refused,r.prepare_partial,a,ask,state,held)
+            a.api.latch = "stop"
+            self.assertRaises(Refused,r.prepare_partial,a,ask,state,held)
+            a.api.latch = None
+            a.deps["gateway"].assert_not_called()
+            self.assertRaises(Refused,r.prepare_partial,a,ask,state,held)
+            pr.assert_not_called()
+            a.deps["gateway"].return_value = 0
+            a.deps["lease"].return_value = None
+            self.assertRaises(r.Wait,r.prepare_partial,a,ask,state,held)
+            a.deps["lease"].assert_called_with("customer-cmanat")
+            pr.assert_not_called()
+            a.deps["lease"].return_value = 42
+            self.assertRaises(r.Soon,r.prepare_partial,a,ask,state,held)
+            self.assertEqual(held,[42])
+            r.prepare_partial(a,ask,state,held)
+            a.deps["main"].return_value = MERGE
+            r.prepare_partial(a,ask,state,held)
+            self.assertEqual(pr.call_count,2)
+            self.assertEqual(a.deps["gateway"].call_count,2)
+            self.assertEqual(pr.call_args.args[4],retired)
+            self.assertEqual(a.partial(ask)["provider_id"],"123")
+            claim = dict(provider_id="123",removal_id=hold,retired_commit=MERGE)
+            row["progress"] = r.TRIAL_CLAIM_PREFIX + r.seal(KEY,oid,dict(state,trial_dispatch=claim))
+            self.assertEqual(a.partial(ask)["retired_commit"],MERGE)
+            r.record_partial_removal(a.wallet,json.dumps([BUYER]),box,hold,"123",MERGE)
+            self.assertEqual(r.trial_clock_tick(a.db,a.pin),("removed-pending-reconciliation",box))
+            self.assertIsNone(a.wallet._row()[3])
+            with a.db:
+                a.db.execute("UPDATE trial_retirement SET provider='124'")
+            self.assertRaises(Refused,r.trial_clock_tick,a.db,a.pin)
+            claim["provider_id"] = "124"
+            row["progress"] = r.TRIAL_CLAIM_PREFIX + r.seal(KEY,oid,dict(state,trial_dispatch=claim))
+            self.assertRaises(Refused,a.partial,ask)
+
+    def test_installed_admission_needs_private_placements_watcher_and_isolated_meter(self):
+        a = self.runtime()
+        del a.deps["trial_observer"]
+        a.api.latch = None
+        a.deps.update({k:mock.Mock() for k in ("lease","release","checkout","removal_server","provider_witness","tofu","gateway")})
+        a.deps.update(candidate=lambda row:LATER_CUT,owner=lambda *args:True)
+        slots = {s:[3,i,7] for i,s in enumerate(("stripe","meter","ingest","inference"))}
+        for entry in self.owner:
+            entry["placements"] = slots
+        with a.db:
+            a.db.execute("CREATE TABLE target2_day(slot)")
+            a.db.execute("CREATE TABLE target2_call(slot)")
+            a.db.execute("UPDATE trial SET watched=1100")
+        billing = mock.Mock()
+        billing.daily_fx.aud_e8.return_value = 10000
+        with mock.patch.object(r,"trial_client",return_value=(None,billing)), mock.patch.object(
+                r,"target2_placements",return_value=slots), mock.patch.object(a.wallet.readers,"_key",side_effect=lambda k:k) as key:
+            self.assertTrue(a.cleanup_ready(a.pin))
+            key.side_effect = lambda k:"same"
+            self.assertRaises(Refused,a.cleanup_ready,a.pin)
+            key.side_effect = lambda k:k
+            a.api.latch = "halt"
+            self.assertRaises(Refused,a.cleanup_ready,a.pin)
+            a.api.latch = None
+            self.now.return_value = 1131
+            self.assertRaises(Refused,a.cleanup_ready,a.pin)
+
     def test_partial_requires_unchanged_retirement_and_fresh_halt_status(self):
         a = self.runtime()
         a.deps.update(main=lambda: MAIN, gh=mock.Mock(return_value=dict(status="ahead")), retire_router=mock.Mock())
