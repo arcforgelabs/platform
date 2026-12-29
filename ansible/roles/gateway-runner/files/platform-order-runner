@@ -3427,6 +3427,8 @@ def provider_witness(ask, identity, *, gone, get=removal_get, reader=removal_tok
 def removal_receipt(ask, provider_id):
     receipt = {k: ask[k] for k in ("account", "box", "build", "order_id", "removal_id")}
     receipt["provider_id"] = provider_id
+    if "trial_retirement" in ask:
+        receipt["trial_retirement"] = ask["trial_retirement"]
     return receipt
 
 
@@ -3450,6 +3452,7 @@ def verify_removed_host(folder, ask, witness):
         receipt["witness"] = witness(ask, identity, gone=True)
         if not hmac.compare_digest(dispatch, json.dumps(receipt, sort_keys=True).encode()):
             raise Refused("provider reader or removal dispatch changed")
+        return identity
     except (OSError, ValueError, KeyError, TypeError):
         raise Refused("missing or invalid removal receipts") from None
 
@@ -3497,6 +3500,92 @@ def removal_fence(folder, ask, provider_id, *, dispatch=False, resume=False, wit
         os.fsync(directory)
     finally:
         os.close(directory)
+
+
+def sweep_prepaid_trial(wallet, deps):
+    """An independent expiry worker. No new orders or normal runner tick here.
+
+    The first durable write fences the order even if the build holds its leases.
+    Take the same leases before inspecting a partial build. The ordinary Owner
+    removal path retains all completed orders and all existing removal IDs.
+    """
+    wallet.expire()
+    p = wallet.pin
+    grant, box, rid, settled = wallet._row()
+    if settled is not None or box is None or rid != p["hold"] or time.time() < p["expires"]:
+        return
+    trial_require(grant and BOX_ID.fullmatch(box) and "lease" in deps and "release" in deps)
+    held = leases(deps, wallet.binding, p["order_id"])
+    if held is None:
+        raise Wait("trial build is still in progress")
+    try:
+        ask = dict(box=box, account=p["account_id"], build=STANDARD, order_id=p["order_id"], removal_id=rid)
+        state = load_state(deps, p["order_id"])
+        trial_require(state and state["box"] == box and state.get("trial_hold") == rid
+                      and state.get("cut") == state.get("test_candidate") == p["candidate"]
+                      and state["build"] == STANDARD and "test_subscription" not in state
+                      and state["order"]["livemode"] is False
+                      and all(state["order"][k] == v for k, v in wallet.binding.items() if k != "candidate"))
+        if 9 in state.get("done", []) or state.get("stage") == 9:
+            return
+        # Only an independent signed preauthorization can retire the data
+        # entry. Never synthesize a stage 9, a buyer request or a paid row.
+        from copy import deepcopy
+        approval = deepcopy(wallet.auth.partial(dict(ask)))
+        identity, data = approval["provider_id"], approval["retired_commit"]
+        trial_require(approval["target"] == ask and re.fullmatch("[1-9][0-9]{0,19}", identity)
+                      and re.fullmatch("[0-9a-f]{40}", data))
+
+        receipt_ask = dict(ask, trial_retirement=data)
+
+        def recheck():
+            trial_require(wallet._row() == (grant, box, rid, None) and time.time() >= p["expires"]
+                          and wallet.auth.partial(dict(ask)) == approval
+                          and all(approval[k] is True for k in (
+                              "authorized", "retired", "writer_fenced", "create_reconciled", "backup_preserved",
+                              "no_assignment", "no_hold", "halt_clear", "provider_bound", "exclusive")))
+
+        recheck()
+        tofu, stack, folder = deps["tofu"], box_state(box), deps["state"]
+        with deps["checkout"](p["candidate"], data=data) as dest:
+            tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+
+            def saved():
+                return saved_plan(tofu, dest, stack, "trial-" + rid, folder)
+
+            path, plan = saved()
+            if removal_host_id(plan, box, STANDARD) is not None:
+                trial_require(removal_host_id(plan, box, STANDARD) == identity)
+                removal_fence(folder, receipt_ask, identity)
+                witness = deps["provider_witness"](ask, identity, gone=False)
+                if bucket_in_plan(plan, box, STANDARD):
+                    bucket = bucket_address(box, STANDARD)
+                    entry, = [c for c in plan["resource_changes"] if c["address"] == bucket]
+                    trial_require(entry["type"] == BUCKET and entry["change"]["actions"] == ["delete"]
+                                  and entry["change"]["before"]["name"] == box + "-gw-backups")
+                    check_removal_plan({**plan, "resource_changes": [
+                        c for c in plan["resource_changes"] if c["address"] != bucket]}, box, STANDARD)
+                    recheck()
+                    tofu(dest, stack, "state", "rm", bucket)
+                    path, plan = saved()
+                trial_require(removal_host_id(plan, box, STANDARD) == identity and not bucket_in_plan(plan, box, STANDARD))
+                check_removal_plan(plan, box, STANDARD)
+                recheck()
+                trial_require(deps["provider_witness"](ask, identity, gone=False) == witness)
+                # External single-writer claim survives replacement. A missing
+                # response blocks replay until the same dispatch is reconciled.
+                trial_require(wallet.auth.claim_once(dict(ask), identity, data) is True)
+                removal_fence(folder, receipt_ask, identity, dispatch=True, witness=witness)
+                tofu(dest, stack, "apply", "-input=false", "-no-color", path)
+                trial_require(removal_host_id(saved()[1], box, STANDARD) is None)
+            trial_require(verify_removed_host(folder, receipt_ask, deps["provider_witness"]) == identity)
+            trial_require(wallet.auth.claim_matches(dict(ask), identity, data) is True)
+        recheck()
+        trial_require(wallet.auth.finish_partial(dict(ask), identity, data) is True)
+        trial_require(wallet.settle_stop(p["order_id"], box, rid))
+    finally:
+        for handle in held:
+            deps["release"](handle)
 
 
 def remove_box(row: dict, deps: dict, main_sha: str) -> None:
