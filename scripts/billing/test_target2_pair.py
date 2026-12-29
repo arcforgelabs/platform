@@ -22,7 +22,7 @@ class Trial(unittest.TestCase):
         self.runtime = Mock(pin=self.p, db=self.db, digest="b"*64)
         self.runtime.wallet._row.return_value = (json.dumps([uid()]),"cmanat",None,None)
         self.runtime.wallet._funds.return_value = self.runtime.wallet._row.return_value[0]
-        self.reserve, self.custody = Mock(return_value=uid()), Mock(return_value="test-only")
+        self.quote, self.custody = Mock(return_value=9800), Mock(return_value="test-only")
         self.reply = dict(object="response",status="completed",error=None,model=t.MODEL,id="resp_fixture",
                           output=[dict(type="message",role="assistant",status="completed",
                                        content=[dict(type="output_text",text="fixture answer")])],
@@ -38,7 +38,7 @@ class Trial(unittest.TestCase):
 
     def dispatch(self):
         self.socket.recv.side_effect = [json.dumps(self.ready),json.dumps(self.ask)]
-        t.gateway(self.runtime,self.creds,self.reserve,self.custody,dial=self.dial,post=self.post)
+        t.gateway(self.runtime,self.creds,self.quote,self.custody,dial=self.dial,post=self.post)
 
     def test_bound_receipt_before_delivery(self):
         def check(wire):
@@ -78,7 +78,7 @@ class Trial(unittest.TestCase):
         self.ask.pop("url")
         self.p["expires"]=0
         self.assertRaises(t.Closed,self.dispatch)
-        self.reserve.assert_not_called()
+        self.quote.assert_not_called()
         self.post.assert_not_called()
 
     def test_stop_during_custody_and_stale_peer(self):
@@ -88,7 +88,7 @@ class Trial(unittest.TestCase):
         self.socket.send.assert_not_called()
 
     def test_stop_after_provider_records_usage_but_does_not_deliver(self):
-        self.runtime.wallet.check_active.side_effect=[None,None,ValueError()]
+        self.runtime.wallet.check_active.side_effect=[None,None,None,ValueError()]
         self.assertRaises(t.Closed,self.dispatch)
         self.socket.send.assert_not_called()
         self.assertEqual(self.db.execute("SELECT generation FROM target2_call").fetchone(),("resp_fixture",))
@@ -102,10 +102,9 @@ class Trial(unittest.TestCase):
     def test_held_amount_and_refreshed_payment(self):
         self.runtime.wallet._funds.return_value = json.dumps([uid()])
         self.assertRaises(t.Closed, self.dispatch)
-        self.reserve.assert_not_called()
+        self.quote.assert_not_called()
         self.runtime.wallet._funds.return_value = self.runtime.wallet._row.return_value[0]
-        self.reserve = t.reserve
-        self.p["hold_e8"] = 200
+        self.p["hold_e8"] = 9999
         self.assertRaises(t.Closed, self.dispatch)
         self.custody.assert_not_called()
         self.p["hold_e8"] = 10000
@@ -129,7 +128,7 @@ class Trial(unittest.TestCase):
         self.socket.getstatus.return_value=302
         self.assertRaises(t.Closed,self.dispatch)
         self.socket.getstatus.return_value=101
-        self.reserve.side_effect=ValueError()
+        self.quote.side_effect=ValueError()
         self.assertRaises(t.Closed,self.dispatch)
         self.custody.assert_not_called()
         self.post.assert_not_called()

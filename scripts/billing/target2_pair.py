@@ -141,7 +141,7 @@ def custody(runtime, project, key_id):
         return key
 
 
-def reserve(runtime, grant, rid, model, size, limit):
+def reserve(runtime, grant, rid, model, size, limit, quote):
     # The one-hour wallet already holds the entire trial allocation. Assign
     # the sole model dispatch its remainder, leaving a full hour of compute.
     p = runtime.pin
@@ -151,7 +151,11 @@ def reserve(runtime, grant, rid, model, size, limit):
     require(target == "cmanat" and stop is None and settled is None
             and json.loads(encoded)[-1] == grant and 0 < p["hourly_e8"] < p["hold_e8"])
     runtime.wallet.check_active(p["hold"], target)
-    return str(uuid.uuid4())
+    # Require the authenticated pricing adapter before claiming a dispatch.
+    # Input is a UTF-8 byte bound. The adapter must include model overhead.
+    maximum = quote(runtime, grant, rid, model, size, limit)
+    require(type(maximum) is int and 0 < maximum <= p["hold_e8"] - p["hourly_e8"])
+    return str(uuid.uuid4()), maximum
 
 
 def responses(key, prompt):
@@ -187,7 +191,7 @@ def observation(provider, result):
 
 
 @private_call
-def gateway(runtime, credentials, reserve=reserve, custody=custody, *, dial=connect, post=responses):
+def gateway(runtime, credentials, quote, custody=custody, *, dial=connect, post=responses):
     """Reserve under the private wallet lock. Ambiguous outcomes keep the hold."""
     p, db, wallet = runtime.pin, runtime.db, runtime.wallet
     require(p["ai_project"] == PROJECT and re.fullmatch("(?!sk-)[a-zA-Z0-9_-]{6,128}", p["ai_key_id"]))
@@ -206,10 +210,10 @@ def gateway(runtime, credentials, reserve=reserve, custody=custody, *, dial=conn
             db.execute("BEGIN IMMEDIATE")
             require(db.execute("SELECT 1 FROM target2_call").fetchone() is None)
             wallet.check_active(p["hold"], target)
-            reservation = identifier(reserve(runtime, grant, rid, MODEL, len(prompt.encode()), LIMIT))
+            reservation, maximum = reserve(runtime, grant, rid, MODEL, len(prompt.encode()), LIMIT, quote)
             require(db.in_transaction)
             db.execute("""INSERT INTO target2_call(slot,scope,grant_id,request_id,reservation,allocated_e8,submitted,project,key_id,model)
-                         VALUES(1,?,?,?,?,?,?,?,?,?)""", (runtime.digest,grant,rid,reservation,p["hold_e8"]-p["hourly_e8"],int(time.time()),PROJECT,p["ai_key_id"],MODEL))
+                         VALUES(1,?,?,?,?,?,?,?,?,?)""", (runtime.digest,grant,rid,reservation,maximum,int(time.time()),PROJECT,p["ai_key_id"],MODEL))
         # The durable single-use claim precedes even a lost provider reply.
         key = custody(runtime, PROJECT, p["ai_key_id"])
         wallet.private_route(p["hold"], target, "installed")
