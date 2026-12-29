@@ -317,7 +317,10 @@ plan() {
     verify_reef_plan "$3"
     return
   fi
-  if [ $# -ne 1 ]; then
+  if [ "$#" -eq 2 ] && [ "$2" = --reef-routing ]; then
+    [ "$stack" = tofu/customers ] && [ "$workspace" = box-cw42km ] || usage
+    what=reef-routing-plan
+  elif [ $# -ne 1 ]; then
     [ $# -eq 2 ] && [ -z "$workspace" ] || usage
     case "$stack:$2" in
       tofu/customers:--reef-support-only) what=reef-support-plan ;;

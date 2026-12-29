@@ -212,6 +212,12 @@ Keep the build and customer SSH names unchanged during this cut.
    02 first and restoring its latest verified state and work disk together,
    with all subsequent writes and job offsets reconciled.
 
+If the switch reports incomplete, leave 01 stopped. From the clean reviewed
+checkout, run `sudo -n platform-tofu plan tofu/customers@box-cw42km --reef-routing`.
+This refreshes the switch targets with read-only credentials. Compare the three
+service destinations and both tunnel settings. A difference or missing evidence
+requires reconciliation. This check cannot apply a plan or close the journal.
+
 ### Console release #2766
 
 Use the full installed main commit containing the reviewed 958ead5e Console
