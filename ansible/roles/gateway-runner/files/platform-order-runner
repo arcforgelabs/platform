@@ -1903,7 +1903,61 @@ class TrialReaders:
         origin = "https://api.metronome.com"
         card = self.call("POST", origin + "/v1/contract-pricing/rate-cards/get", headers, {"id": self.CARD})["data"]
         trial_require(card["id"] == self.CARD and card.get("archived_at") is None)
-        return self.call("POST", origin + path, headers, query)
+        reply = self.call("POST", origin + path, headers, query)
+        # Admission, including every resumed build. Settlement separately uses
+        # the original reader fingerprint and reconciles historical events.
+        if reader_fingerprint is None:
+            self.verify_contract(query, reply["data"], headers)
+        return reply
+
+    def verify_contract(self, query, data, headers):
+        from datetime import datetime, timezone
+        now = datetime.fromtimestamp(time.time(), timezone.utc)
+        def active(row):
+            def utc(value):
+                stamp = datetime.fromisoformat(value)
+                trial_require(stamp.tzinfo is not None)
+                return stamp
+            return (utc(row["starting_at"]) <= now and
+                    (row.get("ending_before") is None or utc(row["ending_before"]).timestamp() >= self.pin["expires"]))
+        product = self.pin["usage_product"]
+        trial_require(product == "eb4743f0-04e1-4d47-ad7b-97faa1aa9281"
+                      and self.pin["metric"] == "78f6a7d5-1f23-4650-a768-9d2ed8c506e4"
+                      and self.pin["account_id"] == "cmanat" and data["rate_card_id"] == self.CARD
+                      and data["id"] != data["customer_id"]
+                      and (data["id"], data["customer_id"]) == (query["contract_id"], query["customer_id"])
+                      and active(data) and all(v is False for v in data["has_more"].values())
+                      and data["scheduled_charges"] == data["transitions"] == data["usage_filter"] == [])
+        for field in ("archived_at", "minimum_config", "hierarchy_configuration", "billing_provider_configuration",
+                      "customer_billing_provider_configuration", "prepaid_balance_threshold_configuration",
+                      "spend_threshold_configuration"):
+            trial_require(data.get(field) is None)
+        for field in ("subscriptions", "recurring_commits", "recurring_credits", "billing_provider_configuration_schedule",
+                      "discounts", "credit_type_conversion_schedules", "professional_services"):
+            trial_require(data.get(field) in (None, []))
+        commit, = data["commits"]
+        invoice = commit.get("invoice_schedule")
+        trial_require(commit.get("invoice_contract") is None and (invoice is None or (
+            set(invoice) <= {"schedule_items", "credit_type", "do_not_invoice"}
+            and invoice["schedule_items"] == [] and invoice["do_not_invoice"] is False)))
+        schedule = data["usage_statement_schedule"]
+        trial_require(schedule["frequency"] in ("MONTHLY", "monthly") and schedule.get("minimum_config") is None
+                      and re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])-01T00:00:00(?:[.]0+)?(?:Z|[+]00:00)",
+                                       schedule["billing_anchor_date"]))
+        rates = self.call("POST", "https://api.metronome.com/v1/contracts/getContractRateSchedule", headers,
+                          dict(customer_id=data["customer_id"], contract_id=data["id"], at=now.isoformat(),
+                               selectors=[dict(product_id=product)]))
+        trial_require(rates.get("cursor") is None and rates.get("next_page") is None)
+        row, = rates["data"]
+        rate = row["override_rate"] if row.get("override_rate") is not None else row["list_rate"]
+        trial_require(row["product_id"] == product and row["rate_card_id"] == self.CARD and row["entitled"] is True
+                      and active(row) and row.get("billing_frequency", "MONTHLY") == "MONTHLY"
+                      and all(r.get("pricing_group_values") in (None, {}) and r.get("minimum_config") is None
+                              for r in (row, rate))
+                      and rate["rate_type"] == "FLAT" and rate.get("tiers") in (None, [])
+                      and type(rate["price"]) in (int, float) and rate["price"] == 1
+                      and rate["credit_type"]["id"] == "876f700e-bb2a-48d4-85e6-aa30f23fa150"
+                      and rate["credit_type"]["name"] in ("AUD", "AUD (dollars)"))
 
 
 class TrialUsage:
