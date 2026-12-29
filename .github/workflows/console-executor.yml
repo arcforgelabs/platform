@@ -1,0 +1,55 @@
+name: Console private executor
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact reviewed main runner commit
+        type: string
+        required: true
+      provider:
+        description: Preselected compute reservation
+        type: choice
+        options: [github, local]
+        required: true
+      ticket:
+        description: Digest of the independent one-use reservation
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  execute:
+    if: >-
+      github.repository == 'arcforgelabs/platform' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.run_attempt == 1 && github.sha == inputs.source &&
+      vars.CONSOLE_EXECUTOR_ENABLED == 'true' &&
+      vars.CONSOLE_EXECUTOR_TICKET != '' &&
+      vars.CONSOLE_EXECUTOR_TICKET == inputs.ticket &&
+      vars.CONSOLE_EXECUTOR_PROVIDER == inputs.provider &&
+      (inputs.provider == 'github' || inputs.provider == 'local')
+    environment: production-release
+    runs-on: >-
+      ${{ inputs.provider == 'local' &&
+          fromJSON('{"group":"platform-console-production","labels":["self-hosted","linux","x64","platform-console-production"]}') ||
+          'ubuntu-24.04' }}
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the exact assignment and run one Console order
+        env:
+          CONSOLE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          CONSOLE_TICKET: ${{ inputs.ticket }}
+          CONSOLE_PROVIDER: ${{ inputs.provider }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/release/console_compute.py run
