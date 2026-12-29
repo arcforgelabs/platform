@@ -408,5 +408,71 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM sqlite_schema").fetchone()[0], 0)
 
 
+    def test_unbinding_must_be_stable_and_complete(self):
+        import hashlib
+        console = Mock()
+        bindings = {"CHECKOUT_DB": {"type": "d1", "target_sha256": hashlib.sha256(self.store.orders.encode()).hexdigest()}}
+        console.binding_summary.return_value = dict(bindings=bindings, billing_pilot_absent=True)
+        current = [{"percentages": {"version": 100}}]
+        console.deployment_rows.return_value = current
+        store.unbound(console, self.store.orders, self.id)
+        for name in ("PAYG_TEST_DB", "SANDBOX_ORDER", "ALIAS"):
+            bindings[name] = dict(type="d1", target_sha256=hashlib.sha256(self.id.encode()).hexdigest())
+            self.assertRaises(ValueError, store.unbound, console, self.store.orders, self.id)
+            del bindings[name]
+        console.deployment_rows.side_effect = [current, [{"percentages": {"other": 100}}]]
+        self.assertRaises(ValueError, store.unbound, console, self.store.orders, self.id)
+
+    def test_unsettled_grant_blocks_removal(self):
+        import json
+        owner = self.durable()
+        db = owner.db
+        db.execute("CREATE TABLE trial(slot,pin,grant_key,box,stop,settled)")
+        pin = dict(account_id="cmanat", order_id=self.store.order, buyer_uid=self.store.buyer)
+        db.execute("INSERT INTO trial VALUES(1,?,?,'box','stop',NULL)", (json.dumps(pin), '["grant"]'))
+        self.assertRaises(ValueError, store.settled, db, self.store.order, self.store.buyer)
+        db.execute("UPDATE trial SET settled=1")
+        self.assertRaises(ValueError, store.settled, db, self.store.buyer, self.store.order)
+        self.assertEqual(store.settled(db, self.store.order, self.store.buyer), ["grant"])
+
+
+    def test_gateway_lifecycle_requires_matching_settlement(self):
+        import json
+        ledger = self.durable().db
+        console = Mock()
+        approval = Mock(return_value=True)
+
+        def dispatch(method, path, body):
+            if path == "/d1/database?page=1&per_page=100":
+                return {"result": [{"uuid": self.store.orders, "name": "orders"}],
+                        "result_info": {"page": 1, "total_count": 1, "count": 1}}
+            return self.transport(method, path, body)
+
+        def execute(retiring):
+            return store.execute(ledger, console, self.store.orders, self.store.order, self.store.buyer,
+                                 retiring, approval, None)
+
+        with patch.object(store, "unbound"), patch.object(store.StoreOwner, "_send", side_effect=dispatch):
+            self.assertEqual(execute(False), self.id)
+            self.db.execute("INSERT INTO credit_accounts VALUES('cmanat','cust','contract')")
+            self.db.execute("""INSERT INTO credit_topups(id,account_id,created_by,sku,price_id,price_cents,
+                commit_cents,created_at,session_id,paid_at,commit_id)
+                VALUES(?,'cmanat',?,'payg-sandbox-20','price_trial',2000,1818,1,'session',2,'grant')""",
+                            (self.store.order, self.store.buyer))
+            ledger.execute("CREATE TABLE trial(slot,pin,grant_key,box,stop,settled)")
+            pin = dict(account_id="cmanat", order_id=self.store.order, buyer_uid=self.store.buyer)
+            grant = ["session", "intent", "charge", 1818, "cust", "contract", "different"]
+            with ledger:
+                ledger.execute("INSERT INTO trial VALUES(1,?,?,'box','stop',1)", (json.dumps(pin), json.dumps(grant)))
+            self.assertRaises(ValueError, execute, True)
+            self.assertNotIn("DELETE", self.actions)
+            grant[-1] = "grant"
+            with ledger:
+                ledger.execute("UPDATE trial SET grant_key=?", (json.dumps(grant),))
+            self.assertEqual(execute(True), "absent")
+            self.assertEqual(execute(True), "absent")
+            self.assertEqual(self.actions.count("DELETE"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
