@@ -2227,10 +2227,28 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                     "tunnel_token": "synthetic-tunnel"}
         pin = "age1yubikey1" + "a" * 32
         sealed = b"-----BEGIN AGE ENCRYPTED FILE-----\nfixture\n-----END AGE ENCRYPTED FILE-----"
-        store = {direct.LOCAL_PAIRING: selected, "other": {"secret": "never"}}
+        harbor = dict(selected, account=direct.HARBOR_ACCOUNT, enrollment=direct.HARBOR_PAIRING)
+        store = {direct.LOCAL_PAIRING: selected, direct.HARBOR_PAIRING: harbor, "other": {"secret": "never"}}
         row = {"value": store, "sensitive": True}
         outputs = {"local_gateway_credentials": row, "self_hosted_pilot_credentials": {"value": "never"}}
         with mock.patch.object(direct.subprocess, "run", return_value=SimpleNamespace(stdout=sealed, returncode=0)) as age:
+            second = [direct.HARBOR_HANDOFF, SHA, direct.HARBOR_JOURNAL]
+            self.assertEqual(direct.parse_request(second), (SHA, direct.HARBOR_JOURNAL, None))
+            self.assertEqual(direct.Approval(rs, None, None, second).account, "samuel-direct-harbor")
+            job.owner_args = second
+            context.Job._policy(job, output, {})
+            for cross in (argv[:-1] + second[-1:], second[:-1] + argv[-1:]):
+                job.owner_args = cross
+                with self.assertRaises(ValueError):
+                    direct.parse_request(cross)
+                with self.assertRaises(ValueError):
+                    context.Job._policy(job, output, {})
+            self.assertEqual(direct.seal_local_delivery(outputs, pin, {}, direct.HARBOR_HANDOFF), sealed)
+            self.assertEqual(json.loads(age.call_args.kwargs["input"]), harbor)
+            store[direct.HARBOR_PAIRING] = selected
+            with self.assertRaises(ValueError):
+                direct.seal_local_delivery(outputs, pin, {}, direct.HARBOR_HANDOFF)
+            age.reset_mock()
             self.assertEqual(direct.seal_local_delivery(outputs, pin, {}), sealed)
             self.assertEqual(json.loads(age.call_args.kwargs["input"]), selected)
             self.assertEqual(age.call_args.args[0][-1], pin)

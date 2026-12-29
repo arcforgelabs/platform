@@ -244,7 +244,16 @@ LOCAL_HANDOFF = "first-reply-handoff"
 LOCAL_JOURNAL = "first-reply-2819-delivery"
 LOCAL_PAIRING = "45150245-bc56-4729-8cc9-e25e0173f701"
 LOCAL_ACCOUNT = "chqdyg"
+HARBOR_HANDOFF = "harbor-handoff"
+HARBOR_JOURNAL = "harbor-1580-delivery"
+HARBOR_PAIRING = "1fb31776-d9cc-4809-ba62-67d0c75da2ab"
+HARBOR_ACCOUNT = "cmanat"
+LOCAL_DELIVERIES = {
+    LOCAL_HANDOFF: (LOCAL_JOURNAL, LOCAL_PAIRING, LOCAL_ACCOUNT),
+    HARBOR_HANDOFF: (HARBOR_JOURNAL, HARBOR_PAIRING, HARBOR_ACCOUNT),
+}
 MODES = {
+    HARBOR_HANDOFF: ("Seal Harbor connector to the keychain YubiKey", HARBOR_HANDOFF),
     LOCAL_HANDOFF: ("Seal First Reply connector to the keychain YubiKey", LOCAL_HANDOFF),
     "console-d1-0055": ("Apply Console migrations 0044 through 0055", "console-d1-0055"),
     "console-d1-0055-reconcile": ("Verify Console migrations through 0055", "console-d1-0055-reconcile"),
@@ -306,7 +315,7 @@ def parse_request(argv):
         raise ValueError("wrong isolated restore journal")
     if argv and argv[0] == STAGE_LAUNCH and (len(argv) != 3 or argv[-1] != STAGE_LAUNCH_JOB):
         raise ValueError("wrong private recovery journal")
-    if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
+    if argv and argv[0] in LOCAL_DELIVERIES and (len(argv) != 3 or argv[-1] != LOCAL_DELIVERIES[argv[0]][0]):
         raise ValueError("wrong Local delivery journal")
     if argv and argv[0] == REEF_ENGINE and (len(argv) != 3 or argv[-1] != REEF_ENGINE_JOB):
         raise ValueError("wrong Reef engine journal")
@@ -843,6 +852,8 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-stage-2835"
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
+        if self.mode == HARBOR_HANDOFF or (argv[0] == "status" and self.journal == HARBOR_JOURNAL):
+            self.account = "samuel-direct-harbor"
         if self.mode == ROBOFORGE_RECOVERY or (argv[0] == "status" and self.journal == ROBOFORGE_JOURNAL):
             self.account = "samuel-direct-roboforge"
         if self.mode in PAYG_STORE or (argv[0] == "status" and self.journal in {m + "-814" for m in PAYG_STORE}):
@@ -918,7 +929,7 @@ class Approval(JournalOwner):
         ended = {entry.get("job") for entry in entries if entry.get("event") == "end"}
         used = [entry for entry in entries if entry.get("journal") == self.journal]
         failed = {entry["job"] for entry in used if entry["event"] == "end" and entry.get("result") == "no-handoff"}
-        retryable = self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, LOCAL_HANDOFF) and all(entry["job"] in failed for entry in used)
+        retryable = self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, *LOCAL_DELIVERIES) and all(entry["job"] in failed for entry in used)
         if self.mode in PAYG_STORE:
             binding = hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
             if self.mode == PAYG_STORE[1] and not any(
@@ -1052,6 +1063,8 @@ class Approval(JournalOwner):
                           f"\nTrial SHA-256 {self.argv[6]}\nPreserve backups. No database removal.", file=terminal)
                 if self.mode in PAYG_STORE:
                     print(f"Target 2 Test cmanat, order {self.argv[3]}, buyer {self.argv[4]}", file=terminal)
+                if self.mode == HARBOR_HANDOFF:
+                    print(f"Target 2 Test {HARBOR_ACCOUNT} Harbor pairing {HARBOR_PAIRING}", file=terminal)
                 if self.mode == LOCAL_HANDOFF:
                     print(f"First Reply Test {LOCAL_ACCOUNT} pairing {LOCAL_PAIRING}", file=terminal)
                 if self.mode == ARC_RECOVERY:
@@ -1175,7 +1188,7 @@ class Approval(JournalOwner):
                 state = "inspection-incomplete"
             if result != 0 and self.mode in SURE_MODES:
                 state = "activation-incomplete"
-            if result != 0 and self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, LOCAL_HANDOFF):
+            if result != 0 and self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, *LOCAL_DELIVERIES):
                 state = "no-handoff"
             entry = {"event": "end", "exit": result, "result": state, **who}
             if self.mode == PAYG_DAY and result == 0:
@@ -3252,14 +3265,15 @@ def prepare_reef(approval, launcher):
         os.close(lock)
 
 
-def seal_local_delivery(outputs, recipient, env):
+def seal_local_delivery(outputs, recipient, env, mode=LOCAL_HANDOFF):
     """The exact reviewed enrollment only. Never fall back to the original pilot."""
     row = outputs["local_gateway_credentials"]
-    pairing = row["value"][LOCAL_PAIRING]
+    _, enrollment, account = LOCAL_DELIVERIES[mode]
+    pairing = row["value"][enrollment]
     fields = ("tunnel_token", "report_id", "report_secret")
     if (row.get("sensitive") is not True or not isinstance(pairing, dict)
             or set(pairing) != {"account", "enrollment", *fields}
-            or pairing["account"] != LOCAL_ACCOUNT or pairing["enrollment"] != LOCAL_PAIRING
+            or pairing["account"] != account or pairing["enrollment"] != enrollment
             or any(not isinstance(pairing[k], str) or not re.fullmatch(r"[!-~]{12,2048}", pairing[k])
                    for k in fields)
             or not re.fullmatch(r"age1yubikey1[0-9a-z]{20,150}", recipient)):
@@ -3484,7 +3498,8 @@ def local_handoff(approval, launcher):
     role.host_lock(role.ROLE_LOCK, shared=True)
     source = role.installed_source()
     if ((SHELVES.parent / "current").resolve(strict=True) != shelf or source.selected() != sha
-            or approval.argv != [LOCAL_HANDOFF, sha, LOCAL_JOURNAL]):
+            or not approval.argv or approval.argv[0] not in LOCAL_DELIVERIES
+            or approval.argv != [approval.argv[0], sha, LOCAL_DELIVERIES[approval.argv[0]][0]]):
         raise ValueError("Local delivery needs the exact active source")
     repo = "arcforgelabs/platform"
     if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
@@ -3514,7 +3529,7 @@ def local_handoff(approval, launcher):
                                  cwd=dest, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                 if result.returncode:
                     raise ValueError("Console output unavailable")
-                sealed = seal_local_delivery(json.loads(result.stdout), recipient, env)
+                sealed = seal_local_delivery(json.loads(result.stdout), recipient, env, approval.argv[0])
             native = approval.load("local_native", shelf / "sbin/platform-ordinary-provider")
             if approval.admitted_session(native) != approval.session:
                 raise ValueError("Local delivery lost its approved session")
@@ -3610,7 +3625,7 @@ def main(argv):
     if argv[0] in (STAGE_RESTORE, STAGE_LAUNCH):
         module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")
         return module.execute(approval, launcher)
-    if argv[0] == LOCAL_HANDOFF:
+    if argv[0] in LOCAL_DELIVERIES:
         return local_handoff(approval, launcher)
     if argv[0] in ACCESS_PLAN:
         return access_plan(approval, launcher)
