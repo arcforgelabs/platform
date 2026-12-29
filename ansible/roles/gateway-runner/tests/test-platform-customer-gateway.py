@@ -2666,6 +2666,23 @@ def load_tests(loader, tests, pattern):
 
 
 class ReefBuild(unittest.TestCase):
+    def test_forward_checks_both_hosts_and_preserves_active_generation(self):
+        from unittest.mock import patch
+        pair = {"old": {"server_id": "one"}, "new": {"server_id": "two"}}
+        for old, new, after, valid in (
+                ("fenced", "empty", False, True), ("fenced", "staged", False, True),
+                ("fenced", "active", False, True), ("fenced", "conflict", False, False),
+                ("unknown", "verified", True, False), ("fenced", "empty", True, False),
+                ("fenced", "active", True, False), ("fenced", "verified", True, True)):
+            evidence = [f"prod-gw-cw42km-01\none\n{old}\n".encode(), f"prod-gw-cw42km-02\ntwo\n{new}\n".encode()]
+            with patch.object(pcg, "bounded_observation", side_effect=evidence):
+                if valid:
+                    pcg.reef_forward_state(pair, {}, "ns", "point", "sha", after=after)
+                else:
+                    with self.assertRaises(ValueError):
+                        pcg.reef_forward_state(pair, {}, "ns", "point", "sha", after=after)
+        compile(pcg.REEF_FORWARD_OBSERVE, "probe", "exec")
+
     def test_private_restore_keeps_service_checks_and_avoids_production_connector_and_telemetry(self):
         hosts = {"new": {"server_id": "replacement"}, "old": {"server_id": "source"}}
         restore = pcg.reef_build_options("archive-restore", hosts)

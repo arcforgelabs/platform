@@ -2520,6 +2520,71 @@ def reef_preserve_online(pair, run_env, dest, *, check=False, compare=False, mov
     return 0
 
 
+REEF_FORWARD_OBSERVE = r"""
+import json, os, subprocess, sys
+from pathlib import Path
+home = Path("/home/openclaw")
+root = home / ".openclaw"
+suffix, namespace, point, digest = sys.argv[1:]
+env = {"HOME": str(home), "XDG_RUNTIME_DIR": "/run/user/" + str(os.getuid())}
+def check(*args):
+    return subprocess.check_output(args, env=env, text=True, timeout=8).strip()
+unit = subprocess.run(["/usr/bin/systemctl", "--user", "show", "openclaw-gateway.service",
+    "--property=LoadState,ActiveState,MainPID,UnitFileState"], env=env, text=True, timeout=8, stdout=subprocess.PIPE)
+fields = dict(x.split("=", 1) for x in unit.stdout.splitlines() if "=" in x)
+if unit.returncode and not (unit.returncode == 4 and fields.get("LoadState") == "not-found" and suffix == "02"):
+    raise ValueError("unit unavailable")
+state = fields["ActiveState"]
+idle = state in ("inactive", "failed") and fields["MainPID"] == "0"
+active = state == "active" and int(fields["MainPID"]) > 0
+flags = check("/usr/bin/findmnt", "-nr", "-M", "/srv/openclaw-worktrees", "-o", "OPTIONS").split(",")
+def observe():
+    if suffix == "01":
+        if idle and fields.get("UnitFileState") == "disabled" and "ro" in flags:
+            return "fenced"
+        return "conflict"
+    if root.is_symlink() or "rw" not in flags:
+        return "conflict"
+    if not os.path.lexists(root) or root.is_dir() and not any(root.iterdir()):
+        return "empty" if idle else "conflict"
+    marker = root / ".arcforge-unarchive.json"
+    if marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 4096:
+        return "conflict"
+    if json.loads(marker.read_text()) != {"namespace": namespace, "point": point, "sha256": digest}:
+        return "conflict"
+    if idle:
+        return "staged"
+    if active:
+        off = root / ".arcforge-backup-off"
+        if off.is_file() and not off.is_symlink():
+            return "verified"
+        return "active"
+    return "unknown"
+print(observe())
+"""
+
+
+def reef_forward_state(pair, run_env, namespace, point, digest, *, after=False):
+    import shlex
+    for slot, suffix, host in (("old", "01", "cw42km-ssh.arcforge.space"),
+                               ("new", "02", "cw42km-02-build.arcforge.space")):
+        command = shlex.join(["/usr/bin/sudo", "-n", "-u", "openclaw", "/usr/bin/python3", "-I", "-B",
+                              "-c", REEF_FORWARD_OBSERVE, suffix, namespace, point, digest])
+        args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no", "-T", "-i",
+                DEPLOY_KEY, "arcforge@" + host, "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id && " + command]
+        data = bounded_observation(args, run_env).splitlines()
+        if (len(data) != 3 or data[:2] != [("prod-gw-cw42km-" + suffix).encode(), pair[slot]["server_id"].encode()]
+                or data[2] not in (b"fenced", b"empty", b"staged", b"verified", b"active", b"conflict", b"unknown")):
+            raise ValueError("unexpected Reef observation")
+        allowed = (b"fenced",) if slot == "old" else ((b"verified",) if after else (b"empty", b"staged", b"active", b"verified"))
+        # A running exact generation is reconciled in place. stage_archive
+        # rechecks the marker and never extracts over a populated state.
+        label = "active" if not after and data[2] == b"verified" else data[2].decode("ascii")
+        print("Reef forward", label, flush=True)
+        if data[2] not in allowed:
+            raise ValueError("Reef writer or recovery evidence needs review")
+
+
 def reef_inspect_hosts(pair, run_env):
     import shlex
     success = True
@@ -3120,7 +3185,11 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 if compare:
                     operation, record = "reef-compare", "reef-2779-compare"
                 if snapshot_move:
-                    operation, record = "reef-snapshot", "reef-2779-snapshot"
+                    if not replacement:
+                        raise ValueError("Reef is fenced, restore only")
+                    operation, record = "reef-forward", "reef-2779-forward"
+                    if context.invocation(parent, launcher) == [operation, sha, "reef-2779-forward-recheck"]:
+                        record = "reef-2779-forward-recheck"
                 if handover:
                     operation, record = "reef-handover", "reef-2779-handover"
                 if moving:
@@ -3174,7 +3243,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     binding = direct.interrupted_reef(direct.reef_rental_rows())
                 elif moving or handover or snapshot_move:
                     if snapshot_move:
-                        direct.reef_handover_stopped(entries)
+                        direct.reef_forward_history(entries, record, sha)
                     elif handover:
                         direct.reef_move_stopped(entries)
                     else:
@@ -3211,6 +3280,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     pinned = reader.read_archive_receipt(client, namespace, built["server_id"])
                     if tuple(point.split(":")[1:]) != pinned:
                         raise ValueError("archive does not match its receipt")
+                    if snapshot_move:
+                        reef_forward_state(binding, ssh_env(outputs, env), namespace, *pinned)
                     built = {**built, **binding["new"]}
             if login == "arcforge" and mode not in ("support", "archive-cancel"):
                 box_users = keycloak_box_users(account, client)
@@ -3363,6 +3434,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 cmd += ["--extra-vars", "@" + private.name]
                 return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
         status = subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
+        if status == 0 and snapshot_move and replacement:
+            reef_forward_state(binding, run_env, namespace, *pinned, after=True)
         if status == 0 and not replacement and mode in ("archive-restore", "archive-cancel") and os.path.exists(archive_hold):
             os.unlink(archive_hold)
         return status
