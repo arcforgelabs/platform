@@ -1,6 +1,6 @@
 ---
 name: xero
-description: "Use Xero for cashflow, P&L, unentered bills, aged receivables/payables, tenant checks, finance preflight and manual bank reconciliation guidance. Require a matching preview before writes."
+description: "Check cash flow, profit and loss, outstanding invoices, overdue bills and missing receipts. Prepare transactions, preview changes and guide bank reconciliation."
 ---
 
 # Use Xero
@@ -8,6 +8,7 @@ description: "Use Xero for cashflow, P&L, unentered bills, aged receivables/paya
 Use the bundled Xero MCP and CLI to inspect cashflow, profit and loss, aged
 receivables/payables, accounts, payments, unentered bills, and tenant status.
 Confirm the active tenant before interpreting figures or preparing a write.
+Require a matching preview and operator confirmation before writes.
 
 ## Authentication
 

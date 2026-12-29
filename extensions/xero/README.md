@@ -1,12 +1,15 @@
 # Xero for OpenClaw
 
-Unofficial OpenClaw integration maintained by Arc Forge Labs; not affiliated
-with or endorsed by Xero Limited.
+Give your AI agent access to your Xero organisation and choose how much it can do.
 
-This package bundles the reusable Xero connector and a thin native OpenClaw
-adapter. It supports cashflow, profit and loss, aged receivables/payables,
-tenant checks, and dry-run finance workflows. Writes require a matching
-command preview and operator confirmation.
+- Track cash flow, income and expenses.
+- Review invoices, bills, payments and receipts.
+- Generate financial reports and compare budgets.
+- Identify overdue accounts and missing documents.
+- Prepare and update accounting records with your approval.
+- Get step-by-step guidance for bank reconciliation.
+
+Choose between **Basic**, **Full read** and **Full access**. Review proposed changes before they are posted to Xero.
 
 ## Upgrading to 2026.12.4
 
