@@ -410,7 +410,7 @@ def transfer(peer, recipient):
     print("Offline only. Counts for comparison, not permission to switch:", *numbers, flush=True)
 
 
-BOOT = "stage-2835-boot"
+BOOT = "stage-2835-resume"
 READY = "Private gateway active. Inventory verified, six links resolved, RPC ready, network isolated."
 
 
@@ -437,10 +437,20 @@ def private_start(customer, meta, env, files):
         try:
             peer.stdin.write(entry)
             peer.stdin.flush()
+            previous = receive(peer,180,120)
+            if not re.fullmatch(rb"Previous service (inactive|failed) PID 0[.] Copy/config/pending skills: [01] [01] [01]",previous):
+                raise ValueError("previous state unconfirmed")
+            print(previous.decode(),flush=True)
             for expected in ("Preparing pinned runtime and project dependencies.",
                              "Copying the preserved offline state.",
-                             "Checking inventory, repairing links and starting privately.", READY):
-                if receive(peer, 180, 3100) != expected.encode():
+                             "Validating copied inventory and SQLite databases.",
+                             "Inventory checked, six links resolved, private config created.", READY):
+                line = receive(peer, 180, 3100)
+                if line != expected.encode():
+                    if re.fullmatch(rb"Stopped in phase (inventory|links|config|staged)|"
+                                    rb"Private start stopped and verified inactive: "
+                                    rb"(starting|rpc|verify|database|permissions|lock|config|memory|module|auth|startup|unknown)",line):
+                        print(line.decode(),flush=True)
                     raise ValueError("unexpected startup progress")
                 if expected != READY:
                     print(expected,flush=True)
@@ -457,7 +467,7 @@ def private_start(customer, meta, env, files):
 
 def execute(approval, launcher):
     role, sha = approval.role, approval.sha
-    allowed = [["stage-restore", sha, order] for order in ORDERS] + [["stage-boot", sha, BOOT]]
+    allowed = [["stage-restore", sha, order] for order in ORDERS] + [["stage-resume", sha, BOOT]]
     if (approval.argv not in allowed or approval.account != "samuel-direct-stage-2835"
             or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
@@ -493,9 +503,9 @@ def run_pinned(approval, launcher, setup):
         if approval.trusted(live).read_bytes() != approval.trusted(snapshot/relative).read_bytes():
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
-    boot = approval.argv == ["stage-boot", sha, BOOT]
+    boot = approval.argv == ["stage-resume", sha, BOOT]
     if boot:
-        print("Repair six project links and start privately on",HOST,"with isolated networking.",flush=True)
+        print("Check stopped service, repair six links on fresh copy and start privately on",HOST,flush=True)
     else:
         print("Receive one encrypted file on",HOST,"offline only. No switch.",flush=True)
     with tempfile.TemporaryDirectory(prefix="stage-2835-", dir="/run") as dest:

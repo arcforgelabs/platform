@@ -17,15 +17,15 @@ import sys
 import tempfile
 import time
 
-USER = "private2835"
-HOME = Path("/var/lib/private-2835")
+USER = "resume2835"
+HOME = Path("/var/lib/resume-2835")
 COPY = HOME / "verified"
 STATE = COPY / "snapshot/state"
 TOOLS = HOME / "dependencies"
 NODE = HOME / "node-v24.24.0-linux-x64/bin"
 CLI = [str(NODE/"node"), str(HOME/"app/node_modules/openclaw/openclaw.mjs")]
-UNIT = "stage-2835-private.service"
-SCRIPT = Path("/run/stage-2835-private.py")
+UNIT = "stage-2835-resume.service"
+SCRIPT = Path("/run/stage-2835-resume.py")
 PORT = "19379"
 home = HOME  # disposable SQLite checks in the shared inventory verifier
 
@@ -79,29 +79,104 @@ def configure(state):
     return primary
 
 
+def preflight():
+    # Only the documented stopped states qualify. Fail on unavailable status.
+    unit = "stage-2835-private.service"
+    state = checked("systemctl","show",unit,"-p","ActiveState","--value").strip()
+    require(state in (b"inactive",b"failed"))
+    require(checked("systemctl","show",unit,"-p","MainPID","--value").strip() == b"0")
+    account = pwd.getpwnam("private2835")
+    require(account.pw_uid != 0 and account.pw_dir == "/var/lib/private-2835"
+            and account.pw_shell == "/usr/sbin/nologin")
+    require(subprocess.run(["/usr/bin/pgrep","-u","private2835"],stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL,timeout=10).returncode == 1)
+    return state.decode()
+
+
+def previous():
+    state = preflight()
+    # Read only structural evidence as the original private UID.
+    probe = """
+from pathlib import Path
+import os
+home = Path('/var/lib/private-2835')
+root = home/'verified/snapshot/state'
+print(int(root.is_dir()), int((root/'openclaw.json').is_file()),
+      int((home/'dependencies/.agents').is_dir()))
+"""
+    markers = checked("/usr/sbin/runuser","-u","private2835","--","/usr/bin/python3","-I","-B","-c",probe)
+    require(re.fullmatch(rb"[01] [01] [01]\n",markers))
+    print("Previous service",state,"PID 0. Copy/config/pending skills:",markers.decode().strip(),flush=True)
+
+
+def stage_copy():
+    require({name for _, name in socket.if_nameindex()} == {"lo"})
+    print("inventory",flush=True)
+    inspect(COPY)
+    print("links",flush=True)
+    require(repair(STATE, TOOLS) == 6)
+    print("config",flush=True)
+    configure(STATE)
+    print("staged",flush=True)
+
+
+def progress(notify, step):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        sock.sendto(b"STATUS="+step, "\0"+notify[1:] if notify.startswith("@") else notify)
+
+
+def classify(raw):
+    # Only fixed categories may leave the private service.
+    raw = raw.lower()
+    for needle, label in ((b"sqlite", b"database"), (b"schema", b"database"),
+                          (b"eacces", b"permissions"), (b"permission denied", b"permissions"),
+                          (b"lock", b"lock"), (b"config", b"config"), (b"memory", b"memory"),
+                          (b"module", b"module"), (b"auth", b"auth")):
+        if needle in raw:
+            return label
+    return b"startup"
+
+
 def serve():
     require({name for _, name in socket.if_nameindex()} == {"lo"})
     notify = os.environ.pop("NOTIFY_SOCKET")
-    inspect(COPY)
-    require(repair(STATE, TOOLS) == 6)
-    primary = configure(STATE)
+    config = json.loads((STATE/"openclaw.json").read_text())
+    primary, = [item["id"] for item in config["agents"]["list"] if item["default"]]
+    require(config["channels"] == {} and config["cron"]["enabled"] is False)
     env = {"HOME": str(HOME), "PATH": str(NODE)+":/usr/bin:/bin", "LANG": "C.UTF-8",
            "OPENCLAW_STATE_DIR": str(STATE), "OPENCLAW_CONFIG_PATH": str(STATE/"openclaw.json"),
            "OPENCLAW_SKIP_CHANNELS": "1", "OPENCLAW_SKIP_CRON": "1",
            "OPENCLAW_SKIP_GMAIL_WATCHER": "1", "OPENCLAW_SKIP_BROWSER_CONTROL_SERVER": "1",
            "OPENCLAW_SKIP_STARTUP_MODEL_PREWARM": "1"}
+    progress(notify,b"starting")
+    import threading
+    errors = bytearray()
+    def drain(stream):
+        while block := stream.read1(8192):
+            errors.extend(block)
+            del errors[:-65536]
     gateway = subprocess.Popen(CLI+["gateway","--port",PORT], env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(24):
-        time.sleep(5)
-        require(gateway.poll() is None)
-        if subprocess.run(CLI+["gateway","status","--require-rpc","--port",PORT], env=env,
-                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                          timeout=60).returncode == 0:
-            break
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    reader = threading.Thread(target=drain,args=(gateway.stdout,),daemon=True)
+    reader.start()
+    for _ in range(45):
+        time.sleep(8)
+        if gateway.poll() is not None:
+            reader.join(timeout=1)
+            progress(notify, classify(bytes(errors)))
+            raise ValueError("private gateway exited")
+        progress(notify,b"rpc")
+        try:
+            if subprocess.run(CLI+["gateway","status","--require-rpc","--port",PORT], env=env,
+                              stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                              timeout=40).returncode == 0:
+                break
+        except subprocess.TimeoutExpired:
+            continue
     else:
         raise ValueError("gateway did not answer")
     require(gateway.poll() is None)
+    progress(notify,b"verify")
     require(json.loads((STATE/"openclaw.json").read_text())["cron"]["enabled"] is False)
     require((STATE/"agents"/primary/"agent/openclaw-agent.sqlite").is_file())
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
@@ -128,6 +203,7 @@ def copy_state():
 
 def start(source):
     require(os.getuid() == 0 and socket.gethostname() == "prod-gw-brtnrg-01")
+    previous()
     require(not any(os.path.lexists(p) for p in (HOME, SCRIPT, "/home/deploy", "/home/openclaw")))
     require(shutil.disk_usage("/var/lib").free > 30*1024**3)
     require(checked("systemctl","show",UNIT,"-p","LoadState","--value").strip() == b"not-found")
@@ -145,15 +221,31 @@ def start(source):
     props = ["User="+USER,"WorkingDirectory="+str(HOME),"PrivateTmp=yes","NoNewPrivileges=yes",
              "ProtectSystem=strict","ReadWritePaths="+str(HOME),"ProtectHome=yes",
              "InaccessiblePaths=-/run/user -/run/dbus -/run/docker.sock -/run/systemd/private",
-             "StandardOutput=null","StandardError=null","UMask=0077","PrivateDevices=yes"]
+             "StandardError=null","UMask=0077","PrivateDevices=yes"]
     launch = ["/usr/bin/systemd-run","--setenv=HOME="+str(HOME), *("--property="+x for x in props)]
     python = ["/usr/bin/python3","-I","-B",str(SCRIPT)]
     print("Preparing pinned runtime and project dependencies.",flush=True)
-    checked(*launch,"--wait","--collect","--unit=stage-2835-install.service",
+    checked(*launch,"--property=StandardOutput=null","--wait","--collect","--unit=stage-2835-resume-install.service",
             "--property=RuntimeMaxSec=1800",*python,"install",timeout=1850)
     print("Copying the preserved offline state.",flush=True)
     copy_state()
-    print("Checking inventory, repairing links and starting privately.",flush=True)
+    print("Validating copied inventory and SQLite databases.",flush=True)
+    phase = subprocess.run([*launch,"--unit=stage-2835-resume-prepare.service","--wait","--pipe",
+                            "--collect","--property=PrivateNetwork=yes","--property=RuntimeMaxSec=2100",
+                            *python,"stage"],
+                           stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                           timeout=2200)
+    marks = phase.stdout.splitlines()
+    if phase.returncode or len(marks) != 5 or marks[0] != b"inventory" or marks[2:] != [b"links",b"config",b"staged"]:
+        for mark in (b"staged",b"config",b"links",b"inventory"):
+            if mark in marks:
+                print("Stopped in phase",mark.decode(),flush=True)
+                break
+        raise ValueError("private preparation incomplete")
+    counts = json.loads(marks[1])
+    require(isinstance(counts,list) and len(counts)==14 and all(type(v) is int and v>0 for v in counts))
+    print("Inventory checked, six links resolved, private config created.",flush=True)
+    preflight()
     confirm_start(launch, python)
 
 
@@ -162,7 +254,7 @@ def confirm_start(launch, python):
         raise ConnectionError("lost gateway")
     signal.signal(signal.SIGHUP, disconnected)
     try:
-        checked(*launch,"--unit="+UNIT,"--property=Type=notify","--property=NotifyAccess=main",
+        checked(*launch,"--property=StandardOutput=null","--unit="+UNIT,"--property=Type=notify","--property=NotifyAccess=main",
                 "--property=TimeoutStartSec=2400","--property=PrivateNetwork=yes",
                 *python,"serve",timeout=2460)
         status = checked("systemctl","show",UNIT,"-p","ActiveState","-p","SubState","-p","PrivateNetwork")
@@ -172,15 +264,26 @@ def confirm_start(launch, python):
         require(sys.stdin.buffer.readline(32) == b"confirmed\n")
     except Exception:
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
-        checked("systemctl","stop",UNIT)
+        state = b"unknown"
+        try:
+            state = checked("systemctl","show",UNIT,"-p","StatusText","--value",timeout=15).strip()
+        finally:
+            checked("systemctl","stop",UNIT)
         require(checked("systemctl","show",UNIT,"-p","ActiveState","--value").strip() in (b"inactive",b"failed"))
+        if state not in {b"starting",b"rpc",b"verify",b"database",b"permissions",b"lock",b"config",
+                         b"memory",b"module",b"auth",b"startup"}:
+            state = b"unknown"
+        print("Private start stopped and verified inactive:",state.decode(),flush=True)
         raise
+
 
 def main():
     require(os.geteuid() == pwd.getpwnam(USER).pw_uid != 0 and Path.cwd() == HOME)
     os.umask(0o077)
     if sys.argv[1:] == ["install"]:
         install()
+    elif sys.argv[1:] == ["stage"]:
+        stage_copy()
     elif sys.argv[1:] == ["serve"]:
         serve()
     else:
