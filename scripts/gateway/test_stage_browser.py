@@ -13,7 +13,7 @@ fixture = runpy.run_path(str(Path(__file__).resolve().parents[2] /
 def example(reverse=False):
     state, rows = fixture()
     inventory = dict(browser["stage"]["binding"](state), account_id="account", tunnel_id="test",
-                     hostname="example.arcforge.au", audience="a"*64, oidc_id="oidc", app_id="app")
+                     hostname="brtnrg.arcforge.space", audience="a"*64, oidc_id="oidc", app_id="app")
     config = rows[browser["CONFIG"]]
     config["account_id"] = "account"
     for r in state["values"]["root_module"]["resources"]:
@@ -50,6 +50,14 @@ class Browser(unittest.TestCase):
             self.assertEqual(plan, saved)
             with self.assertRaises(ValueError):
                 browser["review"](plan, inventory, rollback=not reverse)
+
+    def test_unassigned_domain_even_if_inventories_agree(self):
+        for other in ("example.arcforge.au", "other.arcforge.space", browser["stage"]["BUILD"]):
+            plan, inventory = example()
+            inventory["hostname"] = inventory["access_readback"]["domain"] = other
+            plan["resource_changes"][0]["change"]["after"]["config"]["ingress"][1]["hostname"] = other
+            with self.assertRaises(ValueError):
+                browser["review"](plan, inventory)
 
     def test_reject_partial_or_unreviewed_plan(self):
         for case in ("move", "import", "checks", "partial", "missing", "data", "deferred"):

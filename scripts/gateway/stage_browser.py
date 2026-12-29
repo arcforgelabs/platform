@@ -48,7 +48,7 @@ def verified_config(state, inventory, *, published, rollback):
         check(app["account_id"] == inventory["account_id"])
         check(app["allowed_idps"] == [inventory["oidc_id"]])
         check(app["domain"] == inventory["hostname"] and app["aud"] == inventory["audience"])
-        check(re.fullmatch(r"[a-z0-9-]+[.]arcforge[.]au", app["domain"]))
+        check(app["domain"] == "brtnrg.arcforge.space")
         check(re.fullmatch(r"[0-9a-f]{64}", app["aud"]))
         browser = ingress.pop(1)
         check(present(browser) == {
