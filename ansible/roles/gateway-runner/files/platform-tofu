@@ -3769,13 +3769,13 @@ PY
     archive_plan_gate reef-switch-reject "$tmp/tfplan" "$reef_digest" || die "Reef switch archive check failed"
     verified="$(reef_stage_record review "$sha" "$reef_digest" 0)" || die "Reef journal unavailable or requires reconciliation"
     if [ "$verified" = preview ]; then
-      echo "Preview only. Verified Reef switch: 3 service names and tunnel ingress, no other changes."
+      echo "Preview only. Verified Reef switch: 3 service names, 02 ingress and 01 SSH only, no other changes."
       echo "Source $sha, plan SHA256 $reef_digest. No copy recorded. No apply."
       return
     fi
     [ -z "$verified" ] || die "Unexpected Reef receipt"
-    echo "reef-2779-switch $sha: 0 additions, 4 updates, 0 deletions."
-    echo "Reef main, widgets and hooks to 02 and matching tunnel ingress. Both SSH names retained."
+    echo "reef-2779-switch $sha: 0 additions, 5 updates, 0 deletions."
+    echo "Reef main, widgets and hooks to 02 and matching tunnel ingress. 01 SSH only. Both SSH names retained."
     echo "Plan SHA256 $reef_digest"
   elif [ "$stack" = tofu/tailscale ] &&
       [ "$(sha256sum <policy.hujson)" = "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f  -" ]; then
