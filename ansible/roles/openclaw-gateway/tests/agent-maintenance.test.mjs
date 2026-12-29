@@ -276,3 +276,22 @@ test('a channel owner gets the final result in the originating thread only',asyn
   assert.equal(f.report.threadId,'42')
   assert.match(f.report.message,/still disabled/)
 })
+
+test('Platform adds the private operations without changing the public tool or approval boundary',async()=>{
+  const {managed}=await import('../files/agent-maintenance/policy.mjs')
+  const release=await import('../../../../extensions/maintenance/index.mjs')
+  const {plugin:adapter,maintain:managedAction}=managed(release)
+  function register(entry) {
+    let tool,command
+    entry.register({registerTool:t=>{tool=t},registerCommand:c=>{command=c}})
+    return {tool,command}
+  }
+  const {tool,command}=register(adapter)
+  assert.equal(command.name,'pluginupdates')
+  assert.deepEqual(command.requiredScopes,['operator.admin'])
+  assert.deepEqual(tool.parameters.properties.action.enum,['status','install','repair','check_updates'])
+  assert.deepEqual(register(release.default).tool.parameters.properties.action.enum,['check_updates'])
+  for(const input of [{action:'approve'}, {action:'install',plugin:'other'}, {action:'check_updates',plugin:'other'}])
+    assert.equal((await tool.execute('id',input)).details.ok,false)
+  await release.exclusive(()=>assert.rejects(managedAction(request,fixture().run,async()=>{})))
+})
