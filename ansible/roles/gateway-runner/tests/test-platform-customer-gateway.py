@@ -2669,7 +2669,7 @@ class ReefBuild(unittest.TestCase):
     def test_private_restore_keeps_service_checks_and_avoids_production_connector_and_telemetry(self):
         hosts = {"new": {"server_id": "replacement"}, "old": {"server_id": "source"}}
         restore = pcg.reef_build_options("archive-restore", hosts)
-        self.assertEqual(restore[:3], ["--skip-tags", "tunnel,box-status", "--extra-vars"])
+        self.assertEqual(restore[:3], ["--skip-tags", "tunnel,box-status,backups", "--extra-vars"])
         self.assertEqual(json.loads(restore[-1]), {"reef_build": True, "roboforge_server_id": "replacement"})
         self.assertEqual(pcg.reef_build_options("reef-prepare", hosts)[:2], ["--tags", "preflight,base"])
         with self.assertRaises(ValueError):

@@ -3759,6 +3759,25 @@ class SandboxWallet(unittest.TestCase):
         deps = dict(owner=lambda account, uid: True, candidate=lambda row: LATER_CUT, prepaid_trial=wallet)
         return r.prepaid_order(self.ask, deps, CATALOGUE, {"cmanat"}, box=box)
 
+    def test_deadline_service_uses_only_stopped_buyer_and_original_removal(self):
+        self.admit(self.w, self.box)
+        row = dict(order_id=ORDER_A, account_id="cmanat", box_id=self.box, removal_id=ORDER_B,
+                   requested_by="target2-expiry", requested_at=1200000)
+        api = mock.Mock(base="https://platform.example")
+        api.call.return_value = {"state": "recorded"}
+        self.assertRaises(Refused, r.RunnerAPI.trial_expiry, api, self.auth.pin, self.box, ORDER_B)
+        self.now.return_value = 1200
+        self.assertRaises(Refused, self.w.expiry_owner, row)
+        self.auth.ensure_removal.return_value = True
+        self.w.expire()
+        self.assertEqual(self.restart().expiry_owner(row), BUYER)
+        for change in (dict(box_id="b11111"), dict(removal_id=REMOVAL), dict(requested_at=1199999),
+                       dict(order_id=ORDER_B), dict(account_id="c235hc")):
+            self.assertRaises(Refused, self.w.expiry_owner, {**row, **change})
+        self.assertEqual(r.RunnerAPI.trial_expiry(api, self.auth.pin, self.box, ORDER_B), "recorded")
+        api.call.assert_called_once_with("POST", api.base + "/api/runner/orders/" + ORDER_A + "/trial-expiry",
+                                         api.headers, dict(box=self.box, removal=ORDER_B, candidate=LATER_CUT, expires=1200000))
+
     def test_same_hold_after_restart_and_no_rebinding(self):
         self.assertEqual(self.admit(self.w)[2], ORDER_B)
         self.assertEqual(self.admit(self.restart(), self.box)[2], ORDER_B)
@@ -3791,6 +3810,23 @@ class SandboxWallet(unittest.TestCase):
         self.assertEqual(self.auth.ensure_removal.call_args_list, [mock.call(self.w.binding, self.box, ORDER_B)] * 3)
         self.now.return_value = 1199
         self.assertRaises(Refused, self.w.check_active, ORDER_B, self.box)
+
+    def test_owner_removal_wins_unique_row_before_deadline_fence(self):
+        self.admit(self.w, self.box)
+        self.now.return_value = 1200
+        self.auth.ensure_removal.return_value = True
+        self.w.expire()
+        winner = dict(removal_id=REMOVAL, account_id="cmanat", order_id=ORDER_A, requested_by=BUYER,
+                      box_id=self.box, sku="personal", sandbox=True, funding="prepaid", state="requested")
+        for bad in ([], [winner, winner], [{**winner, "requested_by": "target2-expiry"}],
+                    [{**winner, "account_id": "c235hc"}], [{**winner, "order_id": ORDER_B}]):
+            self.auth.api.removals.return_value = bad
+            self.assertRaises(Refused, self.w.verify_stop, self.w.binding, ORDER_B, self.box, REMOVAL)
+            self.assertEqual(self.w._row()[2], ORDER_B)
+        self.auth.api.removals.return_value = [winner]
+        self.assertTrue(self.w.verify_stop(self.w.binding, ORDER_B, self.box, REMOVAL))
+        self.assertEqual(self.restart()._row()[2], REMOVAL)
+        self.assertRaises(Refused, self.w.verify_stop, self.w.binding, ORDER_B, self.box, ORDER_B)
 
     def test_no_second_removal_after_owner_stop_or_uncertain_settlement(self):
         self.admit(self.w, self.box)
@@ -3831,6 +3867,17 @@ class SandboxWallet(unittest.TestCase):
                          release=mock.Mock(), provider_witness=mock.Mock(return_value="verified"),
                          checkout=lambda sha, data: contextlib.nullcontext(self.dir.name), tofu=self.tofu)
 
+    def test_missing_built_receipt_never_falls_through_to_partial_removal(self):
+        self.partial()
+        self.progress.load.return_value.update(stage=9)
+        api = self.deps["api"] = mock.Mock()
+        api.trial_expiry.side_effect = ["not-built", "recorded"]
+        self.assertRaises(r.Wait, r.sweep_prepaid_trial, self.restart(), self.deps)
+        r.sweep_prepaid_trial(self.restart(), self.deps)
+        self.assertEqual(api.trial_expiry.call_args_list, [mock.call(self.auth.pin, self.box, ORDER_B)] * 2)
+        self.auth.partial.assert_not_called()
+        self.auth.claim_once.assert_not_called()
+
     def test_partial_expiry_retains_bucket_and_confirms_absence_before_settlement(self):
         self.partial()
         r.sweep_prepaid_trial(self.restart(), self.deps)
@@ -3846,6 +3893,8 @@ class SandboxWallet(unittest.TestCase):
         self.assertRaises(r.Wait, r.sweep_prepaid_trial, self.w, dict(self.deps, lease=lambda key: None))
         self.assertEqual(self.w._row()[2], ORDER_B)
         self.progress.load.return_value["done"].append(9)
+        self.deps["api"] = mock.Mock()
+        self.deps["api"].trial_expiry.return_value = "recorded"
         r.sweep_prepaid_trial(self.w, self.deps)
         self.assertFalse(self.tofu.calls)
 

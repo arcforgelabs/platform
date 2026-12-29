@@ -204,6 +204,8 @@ ROBOFORGE_NAMESPACE = "archive-df32a702-6ac7-4f10-b2e8-1dfdc4e7968d"
 ROBOFORGE_POINT = "20261213T110540Z-a7d43421.tar.gz"
 ROBOFORGE_BUCKET = "c235hc-gw-backups"
 ROBOFORGE_TTL = 10800
+PAYG_STORE = ("payg-store-prepare", "payg-store-retire")
+PAYG_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 ARC_RECOVERY = "arc-recovery"
 ARC_JOURNAL = "arc-drill-cb30197b"
 ARC_RECIPIENT = "cb30197bad4efcc2ae3821278788a5a14455ce9d72b4e346d98a7a427badde6a"
@@ -244,12 +246,19 @@ MODES = {
     REEF_INSPECT: ("Check Reef 01 writer and 02 staging without stopping either host", REEF_INSPECT),
     REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
     REEF_PREPARE: ("Prepare Reef prod-gw-cw42km-02 and its backup key, keep 01 live", REEF_PREPARE),
+    PAYG_STORE[0]: ("Create one Target 2 test credit database and verify its tables", PAYG_STORE[0]),
+    PAYG_STORE[1]: ("Remove only the disconnected and reconciled Target 2 credit database", PAYG_STORE[1]),
     ARC_RECOVERY: ("Restore latest Arc backup in isolated Ubuntu", ARC_RECOVERY),
     ROBOFORGE_RECOVERY: ("Approve the Robo Forge backup drill", ROBOFORGE_RECOVERY),
 }
 
 
 def parse_request(argv):
+    if argv and argv[0] in PAYG_STORE:
+        if (len(argv) != 5 or not SHA.fullmatch(argv[1]) or argv[2] != argv[0] + "-814"
+                or not all(PAYG_ID.fullmatch(v) for v in argv[3:]) or argv[3] == argv[4]):
+            raise ValueError("Target 2 requires a fixed journal and separate order and buyer IDs")
+        return argv[1], argv[2], None
     if argv and argv[0] == STAGE_RESTORE and (len(argv) != 3 or argv[-1] != STAGE_JOURNAL):
         raise ValueError("wrong isolated restore journal")
     if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
@@ -641,6 +650,8 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-first-reply"
         if self.mode == ROBOFORGE_RECOVERY or (argv[0] == "status" and self.journal == ROBOFORGE_JOURNAL):
             self.account = "samuel-direct-roboforge"
+        if self.mode in PAYG_STORE or (argv[0] == "status" and self.journal in {m + "-814" for m in PAYG_STORE}):
+            self.account = "samuel-direct-target2"
         if self.mode == ARC_RECOVERY or (argv[0] == "status" and self.journal == ARC_JOURNAL):
             self.account = "samuel-direct-arc-drill"
         if argv == ["status", LINK_ORDER]:
@@ -696,6 +707,21 @@ class Approval(JournalOwner):
         used = [entry for entry in entries if entry.get("journal") == self.journal]
         failed = {entry["job"] for entry in used if entry["event"] == "end" and entry.get("result") == "no-handoff"}
         retryable = self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, LOCAL_HANDOFF) and all(entry["job"] in failed for entry in used)
+        if self.mode in PAYG_STORE:
+            binding = hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
+            if self.mode == PAYG_STORE[1] and not any(
+                    entry.get("event") == "end" and entry.get("result") == "done" and entry.get("exit") == 0
+                    and entry.get("operation") == PAYG_STORE[0] and entry.get("journal") == PAYG_STORE[0] + "-814"
+                    for entry in entries):
+                raise ValueError("No completed Target 2 preparation")
+            starts = [row for row in entries if row.get("event") == "start"]
+            for row in starts:
+                op = row.get("operation")
+                if (op not in PAYG_STORE or row["journal"] != op + "-814" or row["target"] != TARGET
+                        or not SHA.fullmatch(row["source"]) or row["command"] != f"{op} {row['source']} {binding}"
+                        or (self.mode == PAYG_STORE[0] and op == PAYG_STORE[1])):
+                    raise ValueError("Target 2 requires the same order and buyer")
+            retryable = latest is not None and latest["operation"] == self.mode and latest["job"] not in ended
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
@@ -725,6 +751,14 @@ class Approval(JournalOwner):
             comparison = github("GET", f"/repos/{repo}/compare/{pending['source']}...{self.sha}?per_page=1", token)
             if comparison.get("status") != "ahead":
                 raise ValueError("handover requires a newer reviewed source")
+        elif pending is not None and self.mode in PAYG_STORE:
+            if not retryable or pending is not entries[-1]:
+                raise ValueError("Target 2 needs reconciliation of the prior operation")
+            if pending["source"] != self.sha and github(
+                    "GET", f"/repos/{repo}/compare/{pending['source']}...{self.sha}?per_page=1", token
+            ).get("status") != "ahead":
+                raise ValueError("Target 2 retry needs the same or newer approved source")
+            self.retry_of = pending["journal"]
         elif pending is not None:
             if (self.mode not in SURE_MODES or pending.get("operation") != self.mode
                     or pending["target"] != SURE_TARGET or not SHA.fullmatch(pending["source"])):
@@ -762,6 +796,8 @@ class Approval(JournalOwner):
                     raise ValueError("Sure approval lost its foreground workstation session")
                 title, _ = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
+                if self.mode in PAYG_STORE:
+                    print(f"Target 2 Test cmanat, order {self.argv[3]}, buyer {self.argv[4]}", file=terminal)
                 if self.mode == LOCAL_HANDOFF:
                     print(f"First Reply Test {LOCAL_ACCOUNT} pairing {LOCAL_PAIRING}", file=terminal)
                 if self.mode == ARC_RECOVERY:
@@ -772,7 +808,9 @@ class Approval(JournalOwner):
                           f"Ubuntu recipient certificate SHA-256 {self.argv[3]}", file=terminal)
                 if self.recovery_of is not None:
                     print(f"Recovery of unresolved journal {self.recovery_of}\nPrior commit {self.prior_sha}", file=terminal)
-                if self.retry_of is not None:
+                if self.retry_of is not None and self.mode in PAYG_STORE:
+                    print(f"Reconcile the same Target 2 operation {self.retry_of}", file=terminal)
+                elif self.retry_of is not None:
                     print(f"Retry of Sure activation {self.retry_of}", file=terminal)
                 print(f"Open the staff Keycloak page with your YubiKey:\n{link}", file=terminal)
 
@@ -796,6 +834,8 @@ class Approval(JournalOwner):
             who["operation"] = self.mode
         _, wire = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
         command = f"{wire} {sha}"
+        if self.mode in PAYG_STORE:
+            command += " " + hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
         if self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
             command += " " + self.argv[3]
         journals.journal_append(self.account, {"event": "start", "command": command, **who}, durable=True)
@@ -2564,6 +2604,105 @@ def seal_local_delivery(outputs, recipient, env):
     return sealed.stdout
 
 
+def target2_store(approval, launcher):
+    """Only the reviewed Target 2 payment store, never the order database."""
+    import sqlite3
+    from contextlib import closing
+
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
+    mode, _, _, order, buyer = approval.argv
+    if parse_request(approval.argv) != (sha, approval.journal, None) or mode != approval.mode:
+        raise ValueError("Target 2 request changed")
+    retire = mode == "payg-store-retire"
+    role.host_lock(role.TOOLS_LOCK)
+    role.host_lock("console")
+    role.host_lock(role.ROLE_LOCK, shared=True)
+    source = role.installed_source()
+    repo = "arcforgelabs/platform"
+    if ((SHELVES.parent / "current").resolve(strict=True) != shelf or source.selected() != sha or
+            json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo):
+        raise ValueError("Target 2 requires the active Platform source")
+    github = approval.load("payg_github", shelf / "libexec/platform-runner/platform-github-token")
+    token = github.installation_token({"contents": "read"})
+    role.resolve(github.github, repo, token, sha, trains=False)
+    role.ci_gate_passed(repo, sha)
+    snapshot = Path(source.snapshot(sha))
+    for name in ("platform-role-direct", "platform-console", "platform-ordinary-provider"):
+        live = launcher if name == "platform-role-direct" else shelf / "sbin" / name
+        if approval.trusted(live).read_bytes() != approval.trusted(
+                snapshot / "ansible/roles/gateway-runner/files" / name).read_bytes():
+            raise ValueError("Target 2 tool mismatch")
+    previous = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True
+        store = approval.load("payg_store", snapshot / "scripts/console/payg_store.py")
+    finally:
+        sys.dont_write_bytecode = previous
+    console = approval.load("payg_console", shelf / "sbin/platform-console")
+    native = approval.load("payg_native", shelf / "sbin/platform-ordinary-provider")
+    store.schema()
+    if not retire and "cmanat" not in json.loads(approval.trusted(snapshot / "catalogue/test-accounts.json").read_bytes()):
+        raise ValueError("Target 2 trial no longer eligible")
+    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service",
+                            "--state=active,activating,deactivating,reloading", "platform-apply-console-*"],
+                           check=True, capture_output=True, text=True)
+    if units.stdout.strip():
+        raise ValueError("Console apply still active")
+    approval.qualify(github.github, repo, token)
+
+    def attended():
+        return approval.approved is not None and approval.admitted_session(native) == approval.session
+
+    def credential():
+        if not attended():
+            raise ValueError("Target 2 lost its approved session")
+        return console.target2_apply_token()
+
+    # Resolve by fixed name, then require the active Worker's independent D1 target.
+    import http.client
+    client = http.client.HTTPSConnection("api.cloudflare.com", timeout=30)
+    try:
+        client.request("GET", "/client/v4/accounts/fdc03af65091401927c0557d895df743/d1/database?name=arcforge-console-orders",
+                       headers={"Authorization": "Bearer " + console.console_plan_token()})
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError("Target 2 order database read unavailable")
+        data = json.loads(response.read(1048576))
+        row, = data["result"]
+        if data["success"] is not True or row["name"] != "arcforge-console-orders":
+            raise ValueError("Target 2 refused ambiguous order database")
+        orders = store.identifier(row["uuid"])
+    finally:
+        client.close()
+    store.unbound(console, orders, None)
+    root = Path("/var/lib/platform-operator-journal/samuel-direct-target2")
+    ledger = root / "trial.sqlite"
+    if approval.admitted_session(native) != approval.session:
+        raise ValueError("Target 2 session ended")
+    first = not ledger.exists()
+    if first:
+        if retire or approval.retry_of:
+            raise ValueError("No Target 2 ledger")
+        os.close(os.open(ledger, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+    info = approval.trusted(ledger).stat()
+    if (info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600 or
+            stat.S_IMODE(root.stat().st_mode) != 0o700):
+        raise ValueError("Target 2 ledger is not private")
+    with closing(sqlite3.connect(ledger.as_uri() + "?mode=rw", uri=True)) as db:
+        db.execute("PRAGMA synchronous=FULL")
+        if first:
+            store.StoreOwner.provision(db, order, buyer, orders)
+        owner = store.StoreOwner(db, None, None)
+        if owner.key != ("cmanat", order, buyer, orders):
+            raise ValueError("Target 2 private binding differs")
+        store.unbound(console, orders, owner.created(owner.key))
+        approval.authorize(TARGET, sha)
+        result = store.execute(db, console, orders, order, buyer, retire, attended, credential)
+    approval.finish(0)
+    print("Target 2 D1", result)
+    return 0
+
+
 def local_handoff(approval, launcher):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     role.host_lock(role.TOOLS_LOCK)
@@ -2691,6 +2830,8 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status"):
         return approval.status()
     approval.prepare()
+    if argv[0] in PAYG_STORE:
+        return target2_store(approval, launcher)
     if argv[0] == STAGE_RESTORE:
         module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")
         return module.execute(approval, launcher)

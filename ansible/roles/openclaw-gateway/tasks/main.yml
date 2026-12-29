@@ -115,6 +115,13 @@
   ansible.builtin.import_tasks: recommended-setup.yml
   tags: [config]
 
+- name: Keep scheduled backups off on the restored Reef replacement
+  ansible.builtin.import_tasks: reef-backup-off.yml
+  when:
+    - reef_build | default(false) | bool
+    - openclaw_gateway_archive_action | default('') == 'archive-restore'
+  tags: [config]
+
 - name: Backups to R2
   ansible.builtin.import_tasks: backups.yml
   tags: [backups]
