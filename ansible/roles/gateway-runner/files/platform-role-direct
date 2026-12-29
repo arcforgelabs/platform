@@ -405,6 +405,7 @@ def archive_stop_label(lines):
     details = None
     summary = None
     receipt_parse_failed = False
+    prepare_reason = None
     for line in lines:
         if line.startswith("TASK ["):
             match = re.fullmatch(r"TASK \[(?:openclaw-gateway : )?([^\]]+)\] +\*+", line)
@@ -416,6 +417,8 @@ def archive_stop_label(lines):
                 summary, details = details, None
                 receipt_parse_failed = False
                 continue
+            if task == "Save the original service state and stop the Gateway" and prepare_reason:
+                return prepare_reason
             if task in ARCHIVE_CLEANUP_TASKS:
                 if not cleanup_finished:
                     return ARCHIVE_CLEANUP_TASKS[task]
@@ -434,6 +437,14 @@ def archive_stop_label(lines):
             except ValueError:
                 failure = None
             messages = [failure.get("msg"), failure.get("assertion")] if isinstance(failure, dict) else []
+            if isinstance(failure, dict) and failure.get("rc") == 1 and isinstance(failure.get("stdout"), str):
+                try:
+                    record = json.loads(failure["stdout"])
+                except (ValueError, RecursionError):
+                    record = None
+                if isinstance(record, dict) and record.get("result") == "failed":
+                    prepare_reason = next((label for pattern, label in ARCHIVE_CAPTURE_STOPS
+                                           if record.get("reason") == pattern), None)
             messages.append(header if "UNREACHABLE!" in header else None)
         elif line.startswith(("[ERROR]: Task failed:", "platform-customer-gateway: refused:")):
             messages = [line]

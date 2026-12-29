@@ -1347,6 +1347,11 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         direct.reef_private_ready(rows)
         move = dict(event="start", source="3827f8d7969866c9844649d1f0e6c5394af6766f", target=direct.TARGET,
                     at="2026-12-29T03:36:56Z", operation="reef-move", journal="reef-2779-move")
+        task = "TASK [openclaw-gateway : Save the original service state and stop the Gateway] ****"
+        for reason, expected in (("nonportable stopped link", "archive-link-outside-home"),
+                                 ("private data", "archive-service-stop-failed")):
+            payload = json.dumps(dict(rc=1, stdout=json.dumps(dict(result="failed", reason=reason))))
+            self.assertEqual(direct.archive_stop_label(["fatal: [host] => " + payload, task]), expected)
         move["job"] = "interrupted"
         direct.reef_move_stopped(rows + [move])
         approval = mock.Mock(account=direct.REEF_START_ACCOUNT, journal=direct.REEF_HANDOVER_JOB,
