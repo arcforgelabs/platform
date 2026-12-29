@@ -338,16 +338,19 @@ check(run.returncode != 0 and not unwraps(fresh_wrap), "staff-approve.sh: no typ
 run, _ = approve_batch([str(i) * 8 for i in range(1, 10)], "")
 check(run.returncode == 2, "staff-approve.sh: refuses a batch of more than 8 reads")
 
-# The Claude link hand-off: the gateway writes it, staff-approve
-# reads it once, nobody else reads it, and staff-approve reads no other key.
-check(bao(["kv", "put", "-mount=secret", "handoff/claude-link", "authorization=synthetic"], GATEWAY).returncode == 0,
-      "gateway: write the Claude link hand-off")
-got = bao(["kv", "get", "-format=json", "-mount=secret", "handoff/claude-link"], approver)
-check(got.returncode == 0 and json.loads(got.stdout)["data"]["data"]["authorization"] == "synthetic",
-      "staff-approve: read the Claude link hand-off")
-check(denied(bao(["kv", "get", "-mount=secret", "handoff/claude-link"], staff)), "staff-write: cannot read the hand-off")
-check(denied(bao(["kv", "get", "-mount=secret", "flow/test"], approver)), "staff-approve: cannot read another key")
-check(denied(bao(["kv", "get", "-mount=secret", "handoff/other"], approver)), "staff-approve: cannot read another hand-off")
+# The retired transfer must stay closed even when older setup code runs.
+for label, identity in (("gateway", GATEWAY), ("staff-write", staff), ("staff-approve", approver)):
+    check(denied(bao(["write", "secret/data/handoff/claude-link", "-"], identity, {"data": {"value": "synthetic"}})),
+          f"{label}: cannot write the retired hand-off")
+    check(denied(bao(["read", "secret/data/handoff/claude-link"], identity)),
+          f"{label}: cannot read the retired hand-off")
+retired = "secret/metadata/handoff/claude-link"
+check(bao(["delete", retired], GATEWAY).returncode == 0, "gateway: legacy metadata cleanup available")
+absent = bao(["read", "-format=json", retired], GATEWAY)
+check(absent.returncode == 2 and (absent.stdout + absent.stderr).strip() == f"No value found at {retired}".encode(),
+      "gateway: legacy metadata absence is explicit")
+check(denied(bao(["read", "secret/data/flow/test"], approver)), "staff-approve: cannot read another key")
+check(denied(bao(["read", "secret/data/handoff/other"], approver)), "staff-approve: cannot read another hand-off")
 
 # #848: authenticate a real source-configured Aegis certificate, not a
 # synthetic policy-only token. Missing enrollment is the baseline regression.

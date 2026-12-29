@@ -169,7 +169,7 @@ for group in staff-write staff-approve; do
     name="$group" mount_accessor="$accessor" canonical_id="$id" >/dev/null
 done
 # A separate mount prevents a mint JWT inheriting jwt-staff external groups
-# (including staff-write and the Claude handoff exception). Reuse the pinned
+# (including staff-write and staff-approve). Reuse the pinned
 # ES256 public key; azp/aud/group must match this dedicated client.
 if ! bao auth list -format=json | jq -e 'has("jwt-mint/")' >/dev/null; then
   bao auth enable -path=jwt-mint jwt >/dev/null
