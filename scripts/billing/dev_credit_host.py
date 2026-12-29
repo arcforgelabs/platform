@@ -8,6 +8,7 @@ reconciliation. Never release a hold based on elapsed time or a Console flag.
 """
 from uuid import UUID
 
+from dev_staff_credit import staff_credit
 from dev_credit import ACCOUNT, DevCredit
 from manual_funding import ManualFunding
 from prepaid_wallet import Wallet
@@ -15,18 +16,25 @@ from router_runtime import require
 
 
 class ComputeFunding(ManualFunding):
-    def __init__(self, authority, credit, order):
+    def __init__(self, authority, credit, order, *, staff_journal=None):
         order.validate()
         s = credit.scope
         require(order.build and (s.account, s.customer, s.contract, s.grant_id) ==
                 (ACCOUNT, order.customer, order.contract, order.grant_id))
-        require(order.purchase == "award_" + UUID(s.grant_id).hex)
+        self.staff_journal = staff_journal
+        if staff_journal is None:
+            require(order.purchase == "award_" + UUID(s.grant_id).hex)
         super().__init__(authority, credit)
         self.order = order
         self.now_ms = authority.now_ms
         self.authoritative_time = authority.authoritative_time
         self.inventory = authority.inventory
         self.rate_and_unit_verified = authority.rate_and_unit_verified
+
+    def _credit(self, now):
+        if self.staff_journal is None:
+            return super()._credit(now)
+        return staff_credit(self.auth.read, self.staff_journal, self.pin, self.order, now)
 
     def metronome(self, customer, contract, grant_id, at, *, service):
         require(service == "compute" and self.auth.compute_product_verified(self.pin, self.order, at) is True)
@@ -42,8 +50,8 @@ class ComputeFunding(ManualFunding):
 class DevHost:
     """No timer or command installed. The trusted host calls offer then poll."""
 
-    def __init__(self, shared_wallet, api, authority, credit, order):
-        self.source = ComputeFunding(authority, credit, order)
+    def __init__(self, shared_wallet, api, authority, credit, order, *, staff_journal=None):
+        self.source = ComputeFunding(authority, credit, order, staff_journal=staff_journal)
         self.authority = authority
         self.api = api
         self.base, self.headers = api.base, api.headers

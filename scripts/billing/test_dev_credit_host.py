@@ -5,6 +5,10 @@ import unittest
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
+from approved_credit import Award, Awards, Pending
+from metronome_award import Terms
+import test_metronome_award as contracts
+import test_staff_decision as decisions
 from dev_credit import ACCOUNT, Pin
 from dev_credit_host import DevHost
 from prepaid_wallet import Wallet
@@ -17,6 +21,7 @@ class Host(unittest.TestCase):
         f = funding.Manual("test_existing_credit_with_prior_usage_and_live_hold")
         self.addCleanup(f.doCleanups)
         f.setUp()
+        self.provider = f.p
         self.a = f.a
         self.w = Wallet(f.f.runtime, f.a)
         s = replace(f.pin.scope, account=ACCOUNT)
@@ -46,6 +51,86 @@ class Host(unittest.TestCase):
             self.quote = body
             return dict(order_id=body["order_id"], quote_id=body["quote_id"], state="offered")
         return dict(body, state="claimed")
+
+    def staff(self):
+        self.credit = replace(self.credit, cents=1000)
+        self.order = replace(self.order, purchase="award_" + "f"*32)
+        s = self.credit.scope
+        self.journal = Mock()
+        self.award = Award(self.order.purchase, ACCOUNT, s.customer, s.contract, 1000,
+                           "staff", expires=self.credit.end)
+        self.journal.read.return_value = self.award, s.grant_id
+        self.provider.item.update(amount=10)
+        self.provider.credit.update(name=self.order.purchase, contract=dict(id=s.contract), balance=10)
+        self.provider.contract.update(credits=[self.provider.credit], has_more=dict(credits=False, commits=False))
+        self.provider.pages["/v2/contracts/get"] = dict(data=self.provider.contract)
+        return DevHost(self.w, self.api, self.a, self.credit, self.order, staff_journal=self.journal)
+
+    def test_staff_award_to_wallet(self):
+        host = self.staff()
+        self.assertEqual(host.offer(), "offered")
+        self.assertEqual(self.quote["available_e8"], 1000000000)
+        self.assertEqual(host.poll(), "started")
+        self.assertIsNone(host.poll())
+        self.a.launch_once.assert_called_once()
+        self.journal.read.assert_called_with(self.order.purchase)
+        self.journal.send.assert_not_called()
+
+    def test_staff_recheck_before_launch(self):
+        host = self.staff()
+        host.offer()
+        self.journal.read.side_effect = [self.journal.read.return_value, Pending()]
+        self.assertRaises(Pending, host.poll)
+        self.a.launch_once.assert_not_called()
+        self.assertIsNone(host.poll())
+
+    def test_staff_wrong_amount_or_grant(self):
+        host = self.staff()
+        for award, grant in ((replace(self.award, cents=100), self.order.grant_id),
+                             (self.award, str(uuid4())), (replace(self.award, account="c00002"), self.order.grant_id)):
+            self.journal.read.return_value = award, grant
+            self.assertRaises(Pending, host.offer)
+        self.api.call.assert_not_called()
+
+    def test_staff_journal_recovers_once_then_rejects_revocation(self):
+        self.staff()
+        d = decisions.Decision("test_bound_once_then_read_only")
+        self.addCleanup(d.doCleanups)
+        d.setUp()
+        d.award = self.award
+        approval = d.approve()
+        auth = contracts.Fixture()
+        auth.now_ms = lambda: self.credit.start + 1
+        s = self.credit.scope
+        auth.terms = Terms(s.credit_product, s.usage_product, s.aud_unit, s.rate_card,
+                           self.credit.start, self.credit.end)
+        auth.read_contract.return_value = dict(data=dict(self.provider.contract, credits=[]))
+        auth.samuel_approved = d.decisions.samuel_approved
+        auth.issuance_current = d.decisions.issuance_current
+        auth.approval_still_valid = d.decisions.approval_still_valid
+        journal = Awards(d.db, auth)
+        auth.edit_once.side_effect = TimeoutError
+        self.assertRaises(Pending, journal.send, self.award, approval)
+        auth.read_contract.return_value = dict(data=self.provider.contract)
+        host = DevHost(self.w, self.api, self.a, self.credit, self.order, staff_journal=journal)
+        self.assertEqual(host.offer(), "offered")
+        self.assertEqual(d.db.execute("SELECT grant_id FROM awards").fetchone()[0], s.grant_id)
+        d.db.execute("UPDATE staff_decisions SET revoked=1")
+        self.assertRaises(Pending, host.poll)
+        self.a.launch_once.assert_not_called()
+        auth.edit_once.assert_called_once()
+
+    def test_staff_wrong_schedule(self):
+        host = self.staff()
+        self.provider.item.update(id=str(uuid4()))
+        self.assertRaises(Pending, host.offer)
+        self.api.call.assert_not_called()
+
+    def test_staff_extra_balance(self):
+        host = self.staff()
+        self.provider.pages["/v1/contracts/customerBalances/list"]["data"].append(self.provider.credit)
+        self.assertRaises(Pending, host.offer)
+        self.api.call.assert_not_called()
 
     def test_host_and_combined_rounding(self):
         self.a.backup_ready.return_value = True
