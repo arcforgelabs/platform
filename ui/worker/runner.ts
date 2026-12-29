@@ -55,7 +55,7 @@
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
 import { gatewayCheck, type BoxStatusEnv } from './box-status'
-import type { CheckoutEnv } from './checkout'
+import { trialFrom, type CheckoutEnv } from './checkout'
 import { consoleData, pgBackupData, pgSetupData } from './data'
 import type { ConsoleDb } from './db'
 import { BackupRefused, fetchBackup, listBackups, restore } from './pg/backup'
@@ -89,6 +89,7 @@ const SUPPORT_RECEIPT = new RegExp(
 const STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID}$`)
 const STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID}$`)
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
+const FUNDING = new RegExp(`^/api/runner/orders/${UUID}/funding$`)
 const HEALTH = new RegExp(`^/api/runner/orders/${UUID}/health$`)
 const PROGRESS = new RegExp(`^/api/runner/orders/${UUID}/progress$`)
 // platform-order-runner MAX_PROGRESS: one order's signed progress.
@@ -270,6 +271,17 @@ export async function handleRunner(
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
       return json({ orders: await openOrders(db), ...(await latch(db)) })
+    }
+    const funding = FUNDING.exec(path)
+    if (funding) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      if (url.search) return json({ error: 'query not allowed' }, 400)
+      const references = await trialFrom(env)?.fundingReferences(funding[1])
+      if (!references) return json({ error: 'not found' }, 404)
+      return Response.json(references, {
+        headers: { 'Cache-Control': 'private, no-store' },
+      })
     }
     const health = HEALTH.exec(path)
     if (health) {

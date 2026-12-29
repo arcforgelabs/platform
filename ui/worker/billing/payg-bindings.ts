@@ -63,6 +63,8 @@ export function bindTrial(
       !/^acct_[a-zA-Z0-9]+$/.test(s.stripeAccount) ||
       !Number.isSafeInteger(s.start) ||
       !Number.isSafeInteger(s.expires) ||
+      s.start % 1000 !== 0 ||
+      s.expires % 1000 !== 0 ||
       s.start > Date.now() ||
       s.expires <= Date.now() ||
       s.expires - s.start > 3600000 ||

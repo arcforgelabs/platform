@@ -28256,6 +28256,30 @@ function prepaidOrder(trial, orders, quote) {
   __name(intent, "intent");
   return {
     belongs,
+    // Only the runner service route calls this. These identifiers locate the
+    // provider evidence. They never stand in for payment or a wallet hold.
+    async fundingReferences(id3) {
+      if (id3 !== order) return null;
+      valid({ account: account2, uid: uid2 });
+      const receipt2 = await intent();
+      if (!receipt2?.paid || receipt2.paid < trial.start || receipt2.paid >= trial.expires)
+        return null;
+      const row = await trial.trialStore.prepare(
+        `SELECT t.id,t.account_id,t.created_by,t.price_id,t.session_id,t.commit_id,t.commit_cents,
+         t.failed_at,t.paid_at,a.metronome_customer_id AS customer_id,a.metronome_contract_id AS contract_id
+         FROM credit_topups t JOIN credit_accounts a ON t.account_id=a.account_id
+         WHERE t.id=? AND t.account_id=? AND t.created_by=? AND t.price_id=? AND t.paid_at=?
+         AND t.failed_at IS NULL AND t.commit_id IS NOT NULL AND t.price_cents=2000
+         AND t.commit_cents>0 AND t.commit_cents<=2000 AND t.session_id IS NOT NULL`
+      ).bind(order, account2, uid2, trial.price, receipt2.paid).first();
+      return row ? {
+        ...row,
+        candidate: quote.candidate,
+        hold_e8: quote.holdE8,
+        expires_ms: quote.expires,
+        usage_product: trial.usageProduct
+      } : null;
+    },
     async webhook(request) {
       valid({ account: account2, uid: uid2 });
       const response = await receivePayg(
@@ -28373,7 +28397,7 @@ function bindTrial(env, orders, trialStore) {
       "usageProduct"
     ].every((k) => typeof s[k] === "string"))
       return;
-    if (s.account !== "cmanat" || !uuid.test(s.uid) || !uuid.test(s.order) || s.uid === s.order || !/^[a-f0-9]{40}$/.test(s.candidate) || !uuid.test(s.usageProduct) || !/^price_[a-zA-Z0-9]+$/.test(s.price) || !/^acct_[a-zA-Z0-9]+$/.test(s.stripeAccount) || !Number.isSafeInteger(s.start) || !Number.isSafeInteger(s.expires) || s.start > Date.now() || s.expires <= Date.now() || s.expires - s.start > 36e5 || env.CHECKOUT_ORIGIN !== origin2 || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET || !db || !stripeKey || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(stripeKey) || stripeKey === env.STRIPE_SECRET_KEY || !signingSecret || signingSecret === env.STRIPE_WEBHOOK_SECRET || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(signingSecret) || !metronomeSandboxKey?.trim() || /^(sk|rk|pk|whsec)_/.test(metronomeSandboxKey) || "METRONOME_API_KEY" in env && env.METRONOME_API_KEY === metronomeSandboxKey)
+    if (s.account !== "cmanat" || !uuid.test(s.uid) || !uuid.test(s.order) || s.uid === s.order || !/^[a-f0-9]{40}$/.test(s.candidate) || !uuid.test(s.usageProduct) || !/^price_[a-zA-Z0-9]+$/.test(s.price) || !/^acct_[a-zA-Z0-9]+$/.test(s.stripeAccount) || !Number.isSafeInteger(s.start) || !Number.isSafeInteger(s.expires) || s.start % 1e3 !== 0 || s.expires % 1e3 !== 0 || s.start > Date.now() || s.expires <= Date.now() || s.expires - s.start > 36e5 || env.CHECKOUT_ORIGIN !== origin2 || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET || !db || !stripeKey || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(stripeKey) || stripeKey === env.STRIPE_SECRET_KEY || !signingSecret || signingSecret === env.STRIPE_WEBHOOK_SECRET || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(signingSecret) || !metronomeSandboxKey?.trim() || /^(sk|rk|pk|whsec)_/.test(metronomeSandboxKey) || "METRONOME_API_KEY" in env && env.METRONOME_API_KEY === metronomeSandboxKey)
       return;
     if (!orders || !trialStore) return;
     const {
@@ -42448,6 +42472,7 @@ var SUPPORT_RECEIPT = new RegExp(
 var STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID4}$`);
 var STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID4}$`);
 var ORDER = new RegExp(`^/api/runner/orders/${UUID4}$`);
+var FUNDING = new RegExp(`^/api/runner/orders/${UUID4}/funding$`);
 var HEALTH = new RegExp(`^/api/runner/orders/${UUID4}/health$`);
 var PROGRESS = new RegExp(`^/api/runner/orders/${UUID4}/progress$`);
 var MAX_PROGRESS = 24 * 1024;
@@ -42591,6 +42616,17 @@ async function handleRunner(request, env, deps = {}) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       return json({ orders: await openOrders(db), ...await latch(db) });
+    }
+    const funding = FUNDING.exec(path2);
+    if (funding) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      if (url.search) return json({ error: "query not allowed" }, 400);
+      const references = await trialFrom(env)?.fundingReferences(funding[1]);
+      if (!references) return json({ error: "not found" }, 404);
+      return Response.json(references, {
+        headers: { "Cache-Control": "private, no-store" }
+      });
     }
     const health = HEALTH.exec(path2);
     if (health) {

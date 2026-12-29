@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { handleCheckout } from '../checkout'
 import { consoleData } from '../data'
 import { ordersFrom } from '../routes/accounts'
+import { handleRunner } from '../runner'
 import { beginPayg } from './payg-sandbox'
 
 it('admits one Owner payment and reconciles a lost Metronome edit without double credit', async () => {
@@ -44,6 +45,8 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
           .filter((x) => x.trim())
           .map((s) => db.prepare(s))
       )
+    const start = Math.floor(Date.now() / 1000) * 1000
+    const commit = '88888888-8888-4888-8888-888888888888'
     const b = {
       trialStore: consoleData({ CHECKOUT_DB: db })!.system(),
       account: 'cmanat',
@@ -56,8 +59,8 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
       price: 'price_test',
       usageProduct: '77777777-7777-4777-8777-777777777777',
       order: 'a4123123-1234-4321-9321-100000000000',
-      start: Date.now(),
-      expires: Date.now() + 3300000,
+      start,
+      expires: start + 3300000,
     }
     const store = (await mf.getD1Database(
       'Orders',
@@ -107,6 +110,12 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
       { PAYG_TEST_METER: undefined },
       { STRIPE_WEBHOOK_SECRET: b.signingSecret },
       { PAYG_TEST_SETTINGS: '{}' },
+      {
+        PAYG_TEST_SETTINGS: JSON.stringify({
+          ...JSON.parse(env.PAYG_TEST_SETTINGS),
+          expires: b.expires + 1,
+        }),
+      },
     ]) {
       expect(ordersFrom({ ...env, ...bad }).prepaid).toBeUndefined()
     }
@@ -115,6 +124,20 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
     ).toBe('cmanat')
     expect(ordersFrom({}).prepaidOnly).toBeUndefined()
     const bridge = ordersFrom(env).prepaid!
+    const funding = (id = b.order, method = 'GET', client = 'runner') =>
+      handleRunner(
+        new Request(b.origin + '/api/runner/orders/' + id + '/funding', {
+          method,
+        }),
+        {
+          ...env,
+          ACCESS_TEAM_DOMAIN: 'team.example',
+          RUNNER_CLIENT_ID: client,
+          RUNNER_ACCESS_AUD: 'test',
+        },
+        { verify: async () => {} }
+      )
+    expect((await funding()).status).toBe(404)
     expect((await bridge.status(b)).state).toBe('offer')
     await expect(
       bridge.start({ ...b, uid: 'other' }, b.order, 'Beacon')
@@ -130,6 +153,7 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
       client_reference_id: b.order,
     }
     const charge = {
+      id: 'ch_test',
       payment_intent: 'pi_test',
       livemode: false,
       paid: true,
@@ -304,7 +328,7 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
           }
           case '/v2/contracts/get':
             return Response.json({
-              data: { commits: [{ name: 'Top-up ' + b.order, id: 'commit' }] },
+              data: { commits: [{ name: 'Top-up ' + b.order, id: commit }] },
             })
           default:
             throw Error(path)
@@ -390,6 +414,30 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
     expect(await send()).toBe(204)
     expect(await send()).toBe(204)
     expect(edits).toBe(2)
+    const refs = await funding()
+    expect(refs.status).toBe(200)
+    expect(refs.headers.get('cache-control')).toContain('no-store')
+    const references = await refs.json()
+    expect(references).toEqual({
+      session_id: hint.id,
+      account_id: b.account,
+      created_by: b.uid,
+      price_id: b.price,
+      commit_id: commit,
+      failed_at: null,
+      paid_at: expect.any(Number),
+      usage_product: b.usageProduct,
+      id: b.order,
+      customer_id: customer,
+      contract_id: contract,
+      commit_cents: 1818,
+      candidate: 'a'.repeat(40),
+      hold_e8: 20000000,
+      expires_ms: b.expires,
+    })
+    expect((await funding(b.uid)).status).toBe(404)
+    expect((await funding(b.order, 'POST')).status).toBe(405)
+    expect((await funding(b.order, 'GET', '')).status).toBe(404)
     expect(await bridge.status(b)).toMatchObject({
       state: 'building',
       creditedCents: 1818,
@@ -407,7 +455,7 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
       await db
         .prepare('SELECT commit_id,commit_cents FROM credit_topups')
         .first()
-    ).toEqual({ commit_id: 'commit', commit_cents: 1818 })
+    ).toEqual({ commit_id: commit, commit_cents: 1818 })
   } finally {
     vi.unstubAllGlobals()
     await mf.dispose()
