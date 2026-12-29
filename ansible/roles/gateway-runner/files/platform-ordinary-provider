@@ -184,7 +184,12 @@ def fleet_snapshot(argv):
 def native_admission(argv, *, fergus=False, replacement=False, org_actions=False, direct_role=False, keycloak=False, sure_setup=False, first_approval=False):
     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     context = load("native_proc", root + "/libexec/platform-runner/platform-job-context")
-    if first_approval:
+    if first_approval and argv[:1] == ["admin-account-approval"]:
+        if (any((fergus, replacement, org_actions, direct_role, keycloak, sure_setup))
+                or len(argv) != 2 or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
+            raise ValueError("invalid named admin approval")
+        public_tool = "platform-openbao"
+    elif first_approval:
         if (any((fergus, replacement, org_actions, direct_role, keycloak, sure_setup))
                 or len(argv) != 3 or argv[0] not in ("runner-first-approval", "workspace-install-approval", "workspace-withdraw-approval")
                 or not re.fullmatch("[0-9a-f]{40}", argv[1])

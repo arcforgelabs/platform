@@ -224,6 +224,8 @@ WORKSPACE_APPROVAL = tuple(step + "-approval" for step in WORKSPACE)
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
+    if len(argv) == 2 and argv[0] == "admin-account-approval" and re.fullmatch("[0-9a-f]{40}", argv[1]):
+        return argv[0], argv[1]
     if (len(argv) == 3 and argv[0] in ("runner-first", "runner-first-approval", *WORKSPACE, *WORKSPACE_APPROVAL) and re.fullmatch("[0-9a-f]{40}", argv[1])
             and re.fullmatch("[0-9a-f]{64}", argv[2])):
         return argv[0], argv[1]
@@ -334,6 +336,8 @@ def first_approval(rs, argv):
     step = argv[0].removesuffix("-approval")
     wire = claim.owner_wire("platform-openbao", [step, *argv[1:]])
     prefix = "2847 openbao-" + step if step in WORKSPACE else "2059 openbao-runner-first"
+    if step == "admin-account":
+        prefix = "2059 openbao-admin-account"
     if wire != prefix + " " + " ".join(argv[1:]):
         raise ValueError("first grant route not installed")
     encoded = base64.urlsafe_b64encode(wire.encode("ascii")).decode("ascii").rstrip("=")
@@ -348,14 +352,15 @@ def main(argv: list[str]) -> int:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     enrollment = step in ("runner-first", "runner-enroll", *WORKSPACE)
-    if (enrollment or step in ("runner-first-approval", *WORKSPACE_APPROVAL)) and os.environ.get("SUDO_USER") != "samuel":
+    approval = step in ("runner-first-approval", "admin-account-approval", *WORKSPACE_APPROVAL)
+    if (enrollment or approval) and os.environ.get("SUDO_USER") != "samuel":
         raise SystemExit("only the admitted human operator can launch enrollment")
     if step in ("runner-first", *WORKSPACE) and os.isatty(0):
         raise SystemExit("first grant requires a private non-PTY pipe")
     if step == "publish":
         return publish_all(sha)
     rs = load_role_self()
-    if step in ("runner-first-approval", *WORKSPACE_APPROVAL):
+    if approval:
         try:
             return first_approval(rs, argv)
         except Exception:
