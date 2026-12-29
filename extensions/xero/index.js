@@ -14,7 +14,7 @@ import xeroCore, {
 const plugin = defineToolPlugin({
   id: "arcforgelabs-xero",
   name: "Xero",
-  description: "Native OpenClaw Gateway bridge for the Arc Forge Xero connector.",
+  description: "Connect OpenClaw to Xero to track cash flow, manage invoices and bills, review financial reports and prepare accounting changes for your approval.",
   activation: {
     onStartup: true,
     onCommands: ["xero"],

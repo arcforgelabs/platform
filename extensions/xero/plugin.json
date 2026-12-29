@@ -1,7 +1,7 @@
 {
   "name": "xero",
-  "version": "2026.12.6",
-  "description": "Local Xero MCP and CLI plugin with user OAuth, rate governance, finance rules, and manual reconciliation guidance.",
+  "version": "2026.12.7",
+  "description": "Connect OpenClaw to Xero to track cash flow, manage invoices and bills, review financial reports and prepare accounting changes for your approval.",
   "author": {
     "name": "Arc Forge"
   },
