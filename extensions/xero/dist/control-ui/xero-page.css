@@ -1,25 +1,45 @@
-.af-xero { box-sizing:border-box; max-width:720px; height:100%; overflow:auto; margin:auto; padding:clamp(18px,4vw,46px); font:inherit; line-height:1.5; color:inherit }
-.af-xero small { color:var(--muted,currentColor); font-weight:700; letter-spacing:.14em }
-.af-xero h1 { margin:8px 0; font-size:clamp(24px,4vw,32px); letter-spacing:-.035em }
-.af-xero h2, .af-xero summary { font-size:18px; font-weight:650; margin:20px 0 12px }
-.af-xero summary, .af-xero button { cursor:pointer }
-.af-xero p, .af-xero li { font-size:14px; margin:8px 0 14px }
-.af-xero ol { padding-left:20px }
-.af-xero .af-status, .af-xero details { padding:16px 20px; margin:18px 0; border-radius:14px; background:color-mix(in srgb,currentColor 5%,transparent) }
-.af-xero .af-status { border-left:4px solid #0b96bb; font-weight:600 }
-.af-xero summary { margin:0 }
-.af-xero .af-copy { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
-.af-xero code { overflow-wrap:anywhere; flex:1; font-size:13px }
-.af-xero label { display:block; font-weight:600; margin:14px 0 6px }
-.af-xero input, .af-xero button, .af-xero .af-primary { box-sizing:border-box; background:transparent; border:1px solid color-mix(in srgb,currentColor 25%,transparent); border-radius:9px; font:inherit; color:inherit; padding:10px 14px }
-.af-xero input { display:block; font-weight:400; width:100%; margin-top:6px }
-.af-xero button, .af-xero .af-primary { display:inline-block; margin:6px 0; font-weight:600 }
-.af-xero .af-primary { background:#006987; color:white; text-decoration:none; border-color:transparent }
-.af-xero [hidden] { display:none }
-.af-xero button:disabled { opacity:.6; cursor:wait }
-.af-xero .af-option { display:flex; align-items:start; gap:10px; font-weight:400; font-size:14px }
-.af-xero .af-option input { width:17px; height:17px; flex-shrink:0; margin:2px 0 }
-.af-xero fieldset { border:1px solid color-mix(in srgb,currentColor 25%,transparent); padding:12px 18px 18px; border-radius:12px; min-width:0 }
-.af-xero legend { font-weight:600; padding:0 6px }
-.af-xero .af-option:has(input:disabled) { opacity:.6 }
-.af-xero .af-option input { accent-color:#007e99 }
+.af-xero {
+  --line: color-mix(in srgb,currentColor 12%,transparent);
+  --surface: color-mix(in srgb,currentColor 4%,transparent);
+  --secondary: var(--muted, color-mix(in srgb,currentColor 70%,transparent));
+  box-sizing:border-box; max-width:760px; height:100%; overflow:auto; margin:auto;
+  padding:clamp(16px,4vw,44px); font:inherit; font-size:14px; line-height:1.5; color:inherit;
+}
+.af-xero header,.af-xero .af-actions,.af-xero .af-copy,.af-xero dl div {display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+.af-xero header {margin-bottom:24px}
+.af-xero h1 {font-size:23px; line-height:1.2; letter-spacing:-.03em; margin:0}
+.af-xero .af-mark {display:grid; place-items:center; background:#087ca6; color:white; border-radius:50%; width:48px; height:48px; font:500 21px/1 system-ui; letter-spacing:-1px}
+.af-xero .af-muted,.af-xero dt,.af-xero details p {color:var(--secondary); font-size:13px}
+.af-xero .af-badge {margin-left:auto; padding:4px 10px; font-size:12px; font-weight:600; border-radius:20px; background:var(--surface)}
+.af-xero .af-ok {background:color-mix(in srgb,#23b96f 13%,transparent)}
+.af-xero .af-ok::before {content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:#23b96f; margin-right:7px}
+.af-xero .af-card,.af-xero .af-copy,.af-xero form {background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:0 20px}
+.af-xero dl,.af-xero dd {margin:0}
+.af-xero dl div,.af-xero .af-status,.af-xero .af-actions {padding:16px 0}
+.af-xero dl div,.af-xero .af-actions {justify-content:space-between}
+.af-xero dl div+div,.af-xero .af-actions {border-top:1px solid var(--line)}
+.af-xero dd {font-weight:600; overflow-wrap:anywhere}
+.af-xero .af-sr {position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; padding:0}
+.af-xero .af-actions:has(>div:empty):has(>button[hidden]),.af-xero [hidden] {display:none}
+.af-xero h2,.af-xero summary {font-size:16px; font-weight:600; margin:22px 0 12px}
+.af-xero summary,.af-xero button {cursor:pointer}
+.af-xero .af-actions summary {margin:0; font-size:13px}
+.af-xero p,.af-xero li {margin:10px 0 14px}
+.af-xero ol {padding-left:20px}
+.af-xero .af-copy {padding:10px 14px}
+.af-xero code {overflow-wrap:anywhere; flex:1; font-size:13px}
+.af-xero label {display:block; font-weight:600; margin:14px 0 6px}
+.af-xero input,.af-xero button,.af-xero .af-primary {box-sizing:border-box; border:1px solid var(--line); border-radius:8px; font:inherit; color:inherit; background:var(--surface); padding:8px 13px}
+.af-xero input {display:block; font-weight:400; width:100%; margin-top:6px}
+.af-xero button,.af-xero .af-primary {display:inline-block; font-size:13px; font-weight:600}
+.af-xero form {padding:6px 18px 18px}
+.af-xero .af-primary {background:#08769b; color:white; text-decoration:none; border-color:transparent}
+.af-xero button:hover,.af-xero a.af-primary:hover {filter:brightness(1.14)}
+.af-xero button:disabled {opacity:.6; cursor:wait}
+.af-xero fieldset {border:0; padding:0; margin:12px 0; min-width:0}
+.af-xero legend {font-weight:600; padding:0}
+.af-xero .af-option {display:flex; align-items:start; gap:10px; font-weight:400; font-size:13px; border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:8px; cursor:pointer}
+.af-xero .af-option strong {font-size:14px}
+.af-xero .af-option input {width:16px; height:16px; flex-shrink:0; margin:3px 0; accent-color:#078aba}
+.af-xero .af-option:has(input:disabled) {opacity:.55; cursor:default}
+.af-xero .af-option:has(input:checked) {border-color:#078aba; background:color-mix(in srgb,#078aba 8%,transparent)}

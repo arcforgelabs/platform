@@ -41,6 +41,18 @@ class OperatorSetup(unittest.TestCase):
     def connect(self):
         setup.connect(self.store, CLIENT, EMAIL, CALLBACK)
 
+    def test_consent_completes_enrolment_and_same_org_upgrade(self):
+        self.input.readline.side_effect = AssertionError("extra confirmation")
+        setup.connect(self.store, CLIENT, EMAIL, CALLBACK, auto_connect=True)
+        self.response["scope"] = setup.FULL
+        setup.connect(self.store, None, None, CALLBACK, level="full", upgrade=True, auto_connect=True)
+        self.assertEqual([e["state"] for e in self.events], ["waiting", "ready"] * 2)
+        self.assertEqual(setup.access_level(self.store.load()), "full")
+        self.connections.return_value = [{"tenantId": "other"}]
+        with self.assertRaisesRegex(setup.SetupError, "organisation"):
+            setup.connect(self.store, None, None, CALLBACK, level="full", upgrade=True, auto_connect=True)
+        self.assertEqual(self.store.load()["active_tenant_id"], "org")
+
     def test_connect(self):
         self.connect()
         url = urlsplit(self.events[0]["url"])

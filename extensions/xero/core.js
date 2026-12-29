@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { setupHandler } from "./setup.js";
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -232,11 +233,26 @@ function oauthPendingDir() {
     : path.join(os.homedir(), ".config", "arc-forge-tools", "xero", "oauth-pending");
 }
 
-function oauthCallbackHtml() {
-  return "<!doctype html><meta charset=\"utf-8\"><title>Xero</title><p>Return to the Xero page in OpenClaw to check the result. You can close this tab.</p>";
+function oauthCallbackHtml(nonce, basePath) {
+  const parts = String(basePath ?? "").trim().split("/").filter(Boolean);
+  // Keep existing URL escapes while encoding attribute delimiters and raw spaces.
+  const prefix = parts.map(part => "/" + encodeURIComponent(part).replace(/%25(?=[0-9a-f]{2})/gi, "%")).join("");
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Xero · OpenClaw</title>
+<style nonce="${nonce}">
+  body{color-scheme:light dark;background:Canvas;color:CanvasText;font:15px/1.55 system-ui;display:grid;place-items:center;min-height:90vh;margin:0}
+  main{max-width:30rem;padding:2rem}h1{font-size:1.35rem}a{color:inherit;font-weight:600}
+</style>
+<main><h1>Return to OpenClaw</h1><p>Check your Xero connection in the original tab or open the connection page below.</p>
+<a href="${prefix}/plugin?plugin=arcforgelabs-xero&amp;id=connect">Open Xero in OpenClaw →</a></main>
+<script nonce="${nonce}">
+  history.replaceState(null, "", location.pathname);
+  window.close();
+</script></html>`;
 }
 
-async function handleOAuthCallback(req, res) {
+async function handleOAuthCallback(req, res, basePath) {
   if (req.method !== "GET") {
     res.statusCode = 405;
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -270,7 +286,11 @@ async function handleOAuthCallback(req, res) {
   await writeFile(callbackPath, `${JSON.stringify(payload)}\n`, { encoding: "utf8", mode: 0o600 });
   res.statusCode = 200;
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.end(oauthCallbackHtml());
+  const nonce = randomBytes(18).toString("base64");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Content-Security-Policy", `default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'`);
+  res.end(oauthCallbackHtml(nonce, basePath));
   return true;
 }
 
@@ -469,7 +489,7 @@ export default {
       path: "/xero/oauth/callback",
       auth: "plugin",
       match: "exact",
-      handler: handleOAuthCallback,
+      handler: (req, res) => handleOAuthCallback(req, res, api.config?.gateway?.controlUi?.basePath),
     });
   },
 };

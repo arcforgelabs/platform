@@ -44,8 +44,9 @@ upgrade. If you configured an external connector, update it too.
    role and each agent’s tools still limit access. Require a matching preview and
    operator confirmation before posting changes.
 5. Choose **Connect to Xero** and **Continue to Xero**. Sign in, select one
-   organisation and review the permissions. Return within ten minutes and
-   confirm the organisation and level. The connection check reads organisation
+   organisation and review the permissions. Approve within ten minutes. OpenClaw
+   automatically connects the verified organisation. If the sign-in tab stays
+   open, return to **Pages → Xero** to see the result. The connection check reads organisation
    details. Reports require permission in Xero. Never paste a password, code
    or token into chat.
 
@@ -53,7 +54,7 @@ upgrade. If you configured an external connector, update it too.
 
 Open **Pages → Xero → Manage permissions** to increase access on an existing
 connection. Use the same Xero account, registered callback and organisation.
-The Gateway checks the grant and asks for confirmation before saving it.
+The Gateway checks the login, organisation and selected access before saving automatically.
 [Xero adds permissions](https://developer.xero.com/documentation/guides/oauth2/scopes)
 on repeat sign-in. To reduce access, disconnect this app in Xero Connected Apps
 and have the operator reset the local connection before signing in again.
