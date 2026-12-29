@@ -1,1 +1,0 @@
-import{t as ee}from"./forbidden-B2GuTsHb.js";var te=ee;export{te as component};

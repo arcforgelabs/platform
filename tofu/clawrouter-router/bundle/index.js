@@ -55634,7 +55634,7 @@ function adminRole(email, env, payload) {
   const staff = payload.custom?.staff_username;
   if (roles !== void 0) {
     const groups = Array.isArray(roles) ? roles : [roles];
-    return staff === void 0 && payload.type === "app" && !!payload.sub && /^[^@\s]+@arcforge\.au$/.test(email) && groups.length <= 2 && groups.every((group) => group === "clawrouter-admins" || group === "clawrouter-viewers") && groups.includes("clawrouter-admins");
+    return staff === void 0 && payload.type === "app" && !!payload.sub && /^[^@\s]+@arcforge\.au$/.test(email) && groups.length <= 3 && new Set(groups).size === groups.length && groups.every((group) => group === "clawrouter-admins" || group === "clawrouter-viewers" || group === "deployment-approvers") && groups.includes("clawrouter-admins");
   }
   const legacy = Array.isArray(staff) && staff.length === 1 ? staff[0] : staff;
   if (typeof legacy !== "string" || legacy !== email.split("@")[0]) return false;

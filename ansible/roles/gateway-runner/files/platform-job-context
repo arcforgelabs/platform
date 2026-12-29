@@ -435,7 +435,8 @@ class Job:
                 and self.authority.get("kind") == "installed"):
             return
         if (owner == "platform-role-direct" and args == ["output", "tofu/console"]
-                and self.owner_args == ["first-reply-handoff", self.sha, "first-reply-2819-delivery"]
+                and self.owner_args in (["first-reply-handoff", self.sha, "first-reply-2819-delivery"],
+                                        ["harbor-handoff", self.sha, "harbor-1580-delivery"])
                 and self.authority.get("kind") == "installed"):
             return
         if owner == "platform-role-direct" or mode == "reef-support-apply":

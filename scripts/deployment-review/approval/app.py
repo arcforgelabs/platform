@@ -27,6 +27,11 @@ def build():
             return dict(role=env["SERVICE_ROLE"], activation="held", revision=env["K_REVISION"])
         return app
 
+    if env.get("ACTIVATION") == "login-check":
+        from .qualification import create
+        require(env["SERVICE_ROLE"] == "browser")
+        provider = Cloudflare(env["ACCESS_AUDIENCE"], env["ACCESS_CERTIFICATE"])
+        return create(provider, env["CHECK_SUBJECT"], int(env["CHECK_UNTIL"]))
     require(env.get("ACTIVATION") == "active")
     provider = Cloudflare(env["ACCESS_AUDIENCE"], env["ACCESS_CERTIFICATE"])
     if env["SERVICE_ROLE"] == "browser":

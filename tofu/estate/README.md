@@ -1,5 +1,11 @@
 # estate
 
+The check below describes the current Git-backed inventory. Before enabling
+[server retirement](../../docs/operations/server-retirement.md), teach this
+reader to verify registry-owned instances by provider account and immutable ID.
+Keep rejecting unknown servers and flag a deleted ID that reappears. A missing
+or stale registry cannot prove ownership. Never add a per-deletion Git exception.
+
 The estate check: **no hand-built deployments**. It reads
 every server in the Linode account and the main Vultr account, and sorts each
 one by [`register.yaml`](register.yaml):

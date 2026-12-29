@@ -97,6 +97,8 @@ export function useSelfHostedGateways(accounts: AccountSummary[]) {
       }),
       pending: results.some((result) => result.isPending),
       error: results.some((result) => result.isError),
+      retry: () =>
+        Promise.all(results.filter((r) => r.isError).map((r) => r.refetch())),
     }),
   })
 }

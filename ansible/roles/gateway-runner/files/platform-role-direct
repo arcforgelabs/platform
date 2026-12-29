@@ -183,6 +183,10 @@ REEF_INSPECT = "reef-inspect"
 REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
+REEF_HOME = "reef-home"
+REEF_HOME_JOB = "reef-2779-home-sdk"
+REEF_HOME_ACCOUNT = "samuel-direct-reef-home-sdk"
+REEF_HOME_PRIOR = "samuel-direct-reef-home"
 REEF_ENGINE = "reef-engine"
 REEF_ENGINE_JOB = "reef-2779-runtime"
 REEF_ENGINE_ACCOUNT = "samuel-direct-reef-runtime"
@@ -244,7 +248,16 @@ LOCAL_HANDOFF = "first-reply-handoff"
 LOCAL_JOURNAL = "first-reply-2819-delivery"
 LOCAL_PAIRING = "45150245-bc56-4729-8cc9-e25e0173f701"
 LOCAL_ACCOUNT = "chqdyg"
+HARBOR_HANDOFF = "harbor-handoff"
+HARBOR_JOURNAL = "harbor-1580-delivery"
+HARBOR_PAIRING = "1fb31776-d9cc-4809-ba62-67d0c75da2ab"
+HARBOR_ACCOUNT = "cmanat"
+LOCAL_DELIVERIES = {
+    LOCAL_HANDOFF: (LOCAL_JOURNAL, LOCAL_PAIRING, LOCAL_ACCOUNT),
+    HARBOR_HANDOFF: (HARBOR_JOURNAL, HARBOR_PAIRING, HARBOR_ACCOUNT),
+}
 MODES = {
+    HARBOR_HANDOFF: ("Seal Harbor connector to the keychain YubiKey", HARBOR_HANDOFF),
     LOCAL_HANDOFF: ("Seal First Reply connector to the keychain YubiKey", LOCAL_HANDOFF),
     "console-d1-0055": ("Apply Console migrations 0044 through 0055", "console-d1-0055"),
     "console-d1-0055-reconcile": ("Verify Console migrations through 0055", "console-d1-0055-reconcile"),
@@ -264,6 +277,7 @@ MODES = {
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
     STAGE_LAUNCH: ("Check prod-gw-brtnrg-01. Only if both stopped, repair six links and start a fresh private copy. No routing", STAGE_LAUNCH),
+    REEF_HOME: ("Reef 02 only. Require a sandbox on existing Home and verify retained history", REEF_HOME),
     REEF_ENGINE: ("Reef 02 only. Check Docker and select the verified rootless context only on reproduced failure", REEF_ENGINE),
     REEF_FORWARD: ("Check 01 stays stopped. Preserve idle unmarked 02 folder and finish 02 only from pinned receipt", REEF_FORWARD),
     REEF_SNAPSHOT: ("Restore existing Reef 04:43 UTC point to 02 after checking it and stopping 01. Later writes lost", REEF_SNAPSHOT),
@@ -306,8 +320,10 @@ def parse_request(argv):
         raise ValueError("wrong isolated restore journal")
     if argv and argv[0] == STAGE_LAUNCH and (len(argv) != 3 or argv[-1] != STAGE_LAUNCH_JOB):
         raise ValueError("wrong private recovery journal")
-    if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
+    if argv and argv[0] in LOCAL_DELIVERIES and (len(argv) != 3 or argv[-1] != LOCAL_DELIVERIES[argv[0]][0]):
         raise ValueError("wrong Local delivery journal")
+    if argv and argv[0] == REEF_HOME and (len(argv) != 3 or argv[-1] != REEF_HOME_JOB):
+        raise ValueError("wrong Reef Home journal")
     if argv and argv[0] == REEF_ENGINE and (len(argv) != 3 or argv[-1] != REEF_ENGINE_JOB):
         raise ValueError("wrong Reef engine journal")
     if argv and argv[0] == REEF_FORWARD and (len(argv) != 3 or argv[-1] not in (REEF_FORWARD_JOB, REEF_FORWARD_RECHECK)):
@@ -652,23 +668,90 @@ def link_plan(plan):
         raise ValueError("network order differs")
 
 
+ACCESS_WRITE_ORDER = "clawrouter-2377-groups-apply-01"
+ACCESS_WRITE_ACCOUNT = "samuel-direct-access-2377-write"
+
+
+def access_changes(plan):
+    policy = "cloudflare_zero_trust_access_policy."
+    app = "cloudflare_zero_trust_access_application."
+    new = {policy + 'workspace_console["admin"]', policy + 'workspace_console["status"]',
+           app + "workspace_status[0]"}
+    old = {app + "console", policy + "gateway", policy + "samuel[0]",
+           "cloudflare_zero_trust_access_service_token.gateway"}
+    if (plan.get("resource_drift") or plan.get("errored") or plan.get("deferred_changes")
+            or plan.get("complete") is False or plan.get("applyable") is False):
+        raise ValueError("unexpected Access drift")
+    # OpenTofu check blocks can warn without failing the plan.
+    if any(item.get("status") != "pass" for item in plan.get("checks") or []):
+        raise ValueError("Access checks incomplete")
+    seen = set()
+    for row in plan["resource_changes"]:
+        key, change = row["address"], row["change"]
+        if (key in seen or "previous_address" in row or change.get("importing") is not None
+                or row.get("deposed") or change.get("generated_config")):
+            raise ValueError("unexpected Access state movement")
+        seen.add(key)
+        if row.get("mode") == "data" and change["actions"] in (["read"], ["no-op"]):
+            continue
+        if row["mode"] != "managed":
+            raise ValueError("unknown Access resource")
+        if key in old and change["actions"] == ["no-op"] and change.get("before"):
+            continue
+        if key not in new or change["actions"] != ["create"] or change.get("before") is not None:
+            raise ValueError("unexpected Access operation")
+        after = change["after"]
+        if after["account_id"] != "fdc03af65091401927c0557d895df743" or after["session_duration"] != "15m":
+            raise ValueError("unexpected Access account or duration")
+        if key.startswith(app):
+            if (after["domain"] != "clawrouter-staging.arcforge.au/workspace"
+                    or after["allowed_idps"] != ["378de144-7939-45fd-a9a7-027d372644e8"]
+                    or after["http_only_cookie_attribute"] is not True or after["app_launcher_visible"] is not False):
+                raise ValueError("unexpected staging route")
+        else:
+            role = "admin" if key.endswith('["admin"]') else "status"
+            mfa = after["mfa_config"]
+            if (after["name"] != "ClawRouter - Workspace " + role or after["decision"] != "allow"
+                    or mfa["allowed_authenticators"] != ["security_key"] or mfa["mfa_disabled"] is not False
+                    or mfa["session_duration"] != "0m"):
+                raise ValueError("unexpected Access policy")
+    if not (old | new) <= seen:
+        raise ValueError("incomplete Access plan")
+    for key, change in plan["output_changes"].items():
+        if change["actions"] != ["no-op"] and not (key == "workspace_status_aud" and change["actions"] == ["create"]):
+            raise ValueError("unexpected Access output")
+
+
+def access_receipt(journals, action, sha, digest, status):
+    record = dict(journal=ACCESS_WRITE_ORDER, order="https://github.com/arcforgelabs/platform/issues/2377",
+                  source=sha, caller="samuel", target="tofu/clawrouter-access", plan_sha256=digest,
+                  job="group-prepare", command="platform-tofu apply tofu/clawrouter-access " + sha,
+                  operation="Workspace status app and two policies 3/0/0")
+    ordered_receipt(journals, ACCESS_WRITE_ACCOUNT, record, action, status)
+
+
 def link_receipt(journals, action, sha, digest, status):
     # Called under both stack and publication locks. A lost start stays spent.
-    rows = journals.journal_entries(LINK_ACCOUNT, strict=True)
-    events = ["open", "review", "start", "end", "verify", "close"]
     record = dict(journal=LINK_ORDER, order="https://github.com/arcforgelabs/platform/pull/2981",
                   source=sha, caller="samuel", target="tofu/tailscale", plan_sha256=digest,
                   job="links", command="platform-tofu apply tofu/tailscale " + sha,
                   operation="tailscale_acl.policy 0/1/0")
+    ordered_receipt(journals, LINK_ACCOUNT, record, action, status)
+
+
+def ordered_receipt(journals, account, record, action, status):
+    rows = journals.journal_entries(account, strict=True)
+    events = ["open", "review", "start", "end", "verify", "close"]
+    sha, digest = record["source"], record["plan_sha256"]
     if (not SHA.fullmatch(sha) or not PLAN_SHA.fullmatch(digest)
             or [row["event"] for row in rows] + [action] != events[:len(rows)+1]
             or any(row.get(k) != v for row in rows for k, v in record.items())
             or any(row.get("exit", 0) != 0 for row in rows)
             or (status and action not in ("end", "verify"))):
-        raise ValueError("link order requires reconciliation")
+        raise ValueError("saved plan order requires reconciliation")
     if action in ("end", "verify"):
         record.update(exit=status, result="reconcile" if status else "done")
-    journals.journal_append(LINK_ACCOUNT, dict(record, event=action), durable=True)
+    journals.journal_append(account, dict(record, event=action), durable=True)
 
 
 def stage_starts(entries, expected):
@@ -776,6 +859,8 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-stage-2835"
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
+        if self.mode == HARBOR_HANDOFF or (argv[0] == "status" and self.journal == HARBOR_JOURNAL):
+            self.account = "samuel-direct-harbor"
         if self.mode == ROBOFORGE_RECOVERY or (argv[0] == "status" and self.journal == ROBOFORGE_JOURNAL):
             self.account = "samuel-direct-roboforge"
         if self.mode in PAYG_STORE or (argv[0] == "status" and self.journal in {m + "-814" for m in PAYG_STORE}):
@@ -789,12 +874,18 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-arc-drill"
         if argv == ["status", "recovery-2059-links-2860"]:
             self.account = "samuel-direct-recovery-links"
+        if argv == ["status", ACCESS_WRITE_ORDER]:
+            self.account = ACCESS_WRITE_ACCOUNT
         if argv == ["status", LINK_ORDER]:
             self.account = LINK_ACCOUNT
         if argv == ["status", REEF_RETIRE_ORDER]:
             self.account = REEF_RETIRE_ACCOUNT
         if argv == ["status", "reef-2779-engine"]:
             self.account = REEF_ENGINE_PRIOR
+        if argv == ["status", "reef-2779-home"]:
+            self.account = REEF_HOME_PRIOR
+        if self.mode == REEF_HOME or argv == ["status", REEF_HOME_JOB]:
+            self.account = REEF_HOME_ACCOUNT
         if self.mode == REEF_ENGINE or argv == ["status", REEF_ENGINE_JOB]:
             self.account = REEF_ENGINE_ACCOUNT
         if self.mode == REEF_FORWARD or argv in (["status", REEF_FORWARD_JOB], ["status", REEF_FORWARD_RECHECK]):
@@ -849,7 +940,7 @@ class Approval(JournalOwner):
         ended = {entry.get("job") for entry in entries if entry.get("event") == "end"}
         used = [entry for entry in entries if entry.get("journal") == self.journal]
         failed = {entry["job"] for entry in used if entry["event"] == "end" and entry.get("result") == "no-handoff"}
-        retryable = self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, LOCAL_HANDOFF) and all(entry["job"] in failed for entry in used)
+        retryable = self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, *LOCAL_DELIVERIES) and all(entry["job"] in failed for entry in used)
         if self.mode in PAYG_STORE:
             binding = hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
             if self.mode == PAYG_STORE[1] and not any(
@@ -983,6 +1074,8 @@ class Approval(JournalOwner):
                           f"\nTrial SHA-256 {self.argv[6]}\nPreserve backups. No database removal.", file=terminal)
                 if self.mode in PAYG_STORE:
                     print(f"Target 2 Test cmanat, order {self.argv[3]}, buyer {self.argv[4]}", file=terminal)
+                if self.mode == HARBOR_HANDOFF:
+                    print(f"Target 2 Test {HARBOR_ACCOUNT} Harbor pairing {HARBOR_PAIRING}", file=terminal)
                 if self.mode == LOCAL_HANDOFF:
                     print(f"First Reply Test {LOCAL_ACCOUNT} pairing {LOCAL_PAIRING}", file=terminal)
                 if self.mode == ARC_RECOVERY:
@@ -1067,6 +1160,8 @@ class Approval(JournalOwner):
         keys = ("at", "event", "source", "target", "journal", "recovery_of", "result", "exit", "operation")
         if self.account == REEF_RETIRE_ACCOUNT and self.journal == REEF_RETIRE_ORDER:
             keys += ("job", "plan_sha256", "binding")
+        if self.journal == ACCESS_WRITE_ORDER:
+            keys += ("plan_sha256",)
         status = {"journal": self.journal,
                   "entries": [{key: entry[key] for key in keys if key in entry} for entry in entries]}
         start = next((entry for entry in entries if entry["event"] == "start" and entry["journal"] == self.journal), None)
@@ -1104,7 +1199,7 @@ class Approval(JournalOwner):
                 state = "inspection-incomplete"
             if result != 0 and self.mode in SURE_MODES:
                 state = "activation-incomplete"
-            if result != 0 and self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, LOCAL_HANDOFF):
+            if result != 0 and self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, *LOCAL_DELIVERIES):
                 state = "no-handoff"
             entry = {"event": "end", "exit": result, "result": state, **who}
             if self.mode == PAYG_DAY and result == 0:
@@ -2712,6 +2807,17 @@ def reef_forward_history(rows, journal, sha):
         raise ValueError("require the interrupted Reef 02 observation")
 
 
+def reef_home_binding():
+    previous = reef_rental_rows(REEF_HOME_PRIOR)
+    start = dict(event="start", at="2026-12-29T16:11:15Z", target=TARGET, journal="reef-2779-home",
+                 operation=REEF_HOME, source="6ddfa77fe1d56207a3053db8b4b7a0842da29b58")
+    if len(previous) != 1 or any(previous[0].get(k) != v for k, v in start.items()):
+        raise ValueError("unexpected prior Reef Home receipt")
+    reef_completed(reef_rental_rows(REEF_ENGINE_ACCOUNT), REEF_ENGINE, REEF_ENGINE_JOB,
+                   "214f9d7869dbfb377bd1e19cee169f3852c92934")
+    return reef_engine_binding()
+
+
 def reef_engine_binding():
     previous = reef_rental_rows(REEF_ENGINE_PRIOR)
     expected = dict(event="start", source="ca98259832fea772749fc2ec1b6f78ff251e021a",
@@ -3041,6 +3147,23 @@ def prepare_reef(approval, launcher):
                     source / "ansible/roles/gateway-runner/files" / live.name).read_bytes():
                 raise ValueError("Reef prepare tool does not match the installed source")
         approval.qualify(github.github, repo, token)
+        if approval.mode == REEF_HOME:
+            if approval.ledger[1] or approval.account != REEF_HOME_ACCOUNT:
+                raise ValueError("Reef Home already attempted")
+            reef_home_binding()
+            approval.authorize(TARGET, sha)
+            result = subprocess.run([customer, REEF_HOME, "cw42km", sha], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    env={"PATH": role.PATH, "LANG": "C.UTF-8", "HOME": "/root"}, check=False)
+            labels = [line for line in result.stdout.splitlines() if re.fullmatch(
+                rb"Reef 02 Home (required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
+                rb"missing|history|conflict|projection|changed|reconcile|uncertain)", line)]
+            if len(labels) == 1:
+                print(labels[0].decode("ascii"), flush=True)
+            if result.returncode or labels not in ([b"Reef 02 Home required"], [b"Reef 02 Home already-required"]):
+                raise ValueError("Reef Home requires reconciliation")
+            approval.finish(0)
+            return 0
         if approval.mode == REEF_ENGINE:
             if approval.ledger[1] or approval.account != REEF_ENGINE_ACCOUNT:
                 raise ValueError("Reef engine already used")
@@ -3181,14 +3304,15 @@ def prepare_reef(approval, launcher):
         os.close(lock)
 
 
-def seal_local_delivery(outputs, recipient, env):
+def seal_local_delivery(outputs, recipient, env, mode=LOCAL_HANDOFF):
     """The exact reviewed enrollment only. Never fall back to the original pilot."""
     row = outputs["local_gateway_credentials"]
-    pairing = row["value"][LOCAL_PAIRING]
+    _, enrollment, account = LOCAL_DELIVERIES[mode]
+    pairing = row["value"][enrollment]
     fields = ("tunnel_token", "report_id", "report_secret")
     if (row.get("sensitive") is not True or not isinstance(pairing, dict)
             or set(pairing) != {"account", "enrollment", *fields}
-            or pairing["account"] != LOCAL_ACCOUNT or pairing["enrollment"] != LOCAL_PAIRING
+            or pairing["account"] != account or pairing["enrollment"] != enrollment
             or any(not isinstance(pairing[k], str) or not re.fullmatch(r"[!-~]{12,2048}", pairing[k])
                    for k in fields)
             or not re.fullmatch(r"age1yubikey1[0-9a-z]{20,150}", recipient)):
@@ -3413,7 +3537,8 @@ def local_handoff(approval, launcher):
     role.host_lock(role.ROLE_LOCK, shared=True)
     source = role.installed_source()
     if ((SHELVES.parent / "current").resolve(strict=True) != shelf or source.selected() != sha
-            or approval.argv != [LOCAL_HANDOFF, sha, LOCAL_JOURNAL]):
+            or not approval.argv or approval.argv[0] not in LOCAL_DELIVERIES
+            or approval.argv != [approval.argv[0], sha, LOCAL_DELIVERIES[approval.argv[0]][0]]):
         raise ValueError("Local delivery needs the exact active source")
     repo = "arcforgelabs/platform"
     if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
@@ -3443,7 +3568,7 @@ def local_handoff(approval, launcher):
                                  cwd=dest, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                 if result.returncode:
                     raise ValueError("Console output unavailable")
-                sealed = seal_local_delivery(json.loads(result.stdout), recipient, env)
+                sealed = seal_local_delivery(json.loads(result.stdout), recipient, env, approval.argv[0])
             native = approval.load("local_native", shelf / "sbin/platform-ordinary-provider")
             if approval.admitted_session(native) != approval.session:
                 raise ValueError("Local delivery lost its approved session")
@@ -3539,7 +3664,7 @@ def main(argv):
     if argv[0] in (STAGE_RESTORE, STAGE_LAUNCH):
         module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")
         return module.execute(approval, launcher)
-    if argv[0] == LOCAL_HANDOFF:
+    if argv[0] in LOCAL_DELIVERIES:
         return local_handoff(approval, launcher)
     if argv[0] in ACCESS_PLAN:
         return access_plan(approval, launcher)
@@ -3547,7 +3672,7 @@ def main(argv):
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
-    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START, REEF_MOVE, REEF_HANDOVER, REEF_SNAPSHOT, REEF_FORWARD, REEF_ENGINE):
+    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START, REEF_MOVE, REEF_HANDOVER, REEF_SNAPSHOT, REEF_FORWARD, REEF_ENGINE, REEF_HOME):
         return prepare_reef(approval, launcher)
     if argv[0] in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
         return roboforge_recovery(approval, launcher)

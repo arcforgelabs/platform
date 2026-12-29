@@ -28,8 +28,8 @@ export function stagingGate(router, page, workspace = null) {
       if (typeof t.sub !== 'string' || !t.sub) return false
       const role = t.custom?.clawrouter_roles
       const groups = Array.isArray(role) ? role : [role]
-      if (!groups.includes('clawrouter-viewers') || groups.length > 2 ||
-          !groups.every(g=>g === 'clawrouter-viewers' || g === 'clawrouter-admins')) return false
+      if (!groups.includes('clawrouter-viewers') || groups.length > 3 || new Set(groups).size !== groups.length ||
+          !groups.every(g=>g === 'clawrouter-viewers' || g === 'clawrouter-admins' || g === 'deployment-approvers')) return false
       return t.iss === authority && t.type === 'app' &&
         Array.isArray(t.aud) && t.aud.length === 1 && t.aud[0] === workspace.aud &&
         typeof t.email === 'string' && /^[^@\s]+@arcforge\.au$/.test(t.email) &&

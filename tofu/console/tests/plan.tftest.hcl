@@ -202,6 +202,7 @@ run "self_hosted_pilot_has_only_a_private_origin" {
     keycloak_access_client_id     = "synthetic"
     keycloak_access_client_secret = "synthetic"
     console_pg_setup              = false
+    harbor_owner                  = "target@example.test"
     local_gateways = {
       "e4dcd7ca-3b9a-469b-a280-791ab85e9c3b" = { account = "cabcde", owner = "owner@example.test" }
     }
@@ -214,7 +215,9 @@ run "self_hosted_pilot_has_only_a_private_origin" {
 
   assert {
     condition = (
-      length(cloudflare_zero_trust_tunnel_cloudflared.self_hosted) == 2 &&
+      length(cloudflare_zero_trust_tunnel_cloudflared.self_hosted) == 3 &&
+      local.additional_gateways["1fb31776-d9cc-4809-ba62-67d0c75da2ab"].account == "cmanat" &&
+      one([for binding in cloudflare_workers_script.console["console"].bindings : binding.type if binding.name == "SELF_HOSTED_ORIGIN_1fb31776d9cc4809ba6267d0c75da2ab"]) == "vpc_service" &&
       one([for binding in cloudflare_workers_script.console["console"].bindings : binding.type if binding.name == "SELF_HOSTED_ORIGIN_e4dcd7ca3b9a469ba280791ab85e9c3b"]) == "vpc_service" &&
       endswith(cloudflare_zero_trust_access_application.self_hosted_report["e4dcd7ca-3b9a-469b-a280-791ab85e9c3b"].domain, "/report/e4dcd7ca-3b9a-469b-a280-791ab85e9c3b")
     )

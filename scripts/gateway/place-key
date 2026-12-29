@@ -178,7 +178,7 @@ NAMES = (
     "TF_VAR_box_archive_ids",
     # One approved Local Gateway pilot, scoped to the console stack.
     "TF_VAR_self_hosted_pilot",
-    "TF_VAR_local_gateways",
+    "TF_VAR_local_gateways", "TF_VAR_harbor_owner",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -256,6 +256,7 @@ CHATWOOT_BRIDGE_FIELDS = (SUPPORT_RUNTIME, CHATWOOT_BRIDGE_CONFIG, *CHATWOOT_BRI
 for field in CHATWOOT_BRIDGE_SECRETS:
     VALUE_RES[field] = re.compile(r"\A[A-Za-z0-9._-]{24,200}\Z")
 # A single reviewed additional enrollment. No arbitrary tenant map, no pilot edits.
+VALUE_RES["TF_VAR_harbor_owner"] = re.compile(r"\A[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}\Z")
 VALUE_RES["TF_VAR_local_gateways"] = re.compile(
     r'\A\{"45150245-bc56-4729-8cc9-e25e0173f701":\{"account":"chqdyg",'
     r'"owner":"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}"\}\}\Z'
@@ -548,7 +549,7 @@ def check_name(target: str, name: str) -> None:
     if name == "TF_VAR_sendgrid_api_key" and target not in WEBSITE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(WEBSITE_ENV_FILES)}")
     if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates", "TF_VAR_portal_configuration",
-                "TF_VAR_metronome_config", "TF_VAR_self_hosted_pilot", "TF_VAR_local_gateways") and target not in CONSOLE_ENV_FILES:
+                "TF_VAR_metronome_config", "TF_VAR_self_hosted_pilot", "TF_VAR_local_gateways", "TF_VAR_harbor_owner") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
     if name in ("TF_VAR_credit_packs", CHATWOOT_BRIDGE_CONFIG, SUPPORT_RUNTIME) and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
@@ -597,7 +598,7 @@ def check_value(target: str, name: str, value: str) -> None:
 
 
 def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -> str:
-    if name == "TF_VAR_local_gateways" and replace:
+    if name in ("TF_VAR_local_gateways", "TF_VAR_harbor_owner") and replace:
         die("the Local fixture requires an empty slot")
     check_name(target, name)
     if switched(target):
@@ -625,7 +626,7 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
 def remove_env(secrets: str, target: str, name: str) -> str:
     """Take one allowed name's line out of an env file. Nothing is read from
     stdin and nothing is printed but the name."""
-    if name in ("TF_VAR_self_hosted_pilot", "TF_VAR_local_gateways", *CHATWOOT_BRIDGE_FIELDS):
+    if name in ("TF_VAR_self_hosted_pilot", "TF_VAR_local_gateways", "TF_VAR_harbor_owner", *CHATWOOT_BRIDGE_FIELDS):
         check_name(target, name)
     if not ENV_FILE_RE.match(target):
         die("the target must be plan/<stack>.env or apply/<stack>.env")
@@ -652,7 +653,7 @@ def remove_env(secrets: str, target: str, name: str) -> str:
 
 def read_env_value(secrets: str, source: str, name: str) -> str:
     """The value of one allowed name in another env file, never printed."""
-    if name in ("TF_VAR_self_hosted_pilot", "TF_VAR_local_gateways", *CHATWOOT_BRIDGE_FIELDS):
+    if name in ("TF_VAR_self_hosted_pilot", "TF_VAR_local_gateways", "TF_VAR_harbor_owner", *CHATWOOT_BRIDGE_FIELDS):
         check_name(source, name)
     if not ENV_FILE_RE.match(source):
         die("the source must be plan/<stack>.env or apply/<stack>.env")
@@ -913,7 +914,7 @@ def direct_openbao(argv, stdin):
 
 
 def check_openbao_name(target, name):
-    if name == "TF_VAR_local_gateways":
+    if name in ("TF_VAR_local_gateways", "TF_VAR_harbor_owner"):
         die("the Local fixture requires the private Console file slot")
     if target == STAFF_RUNNER and name == "RUNNER_SERVICE":
         return
@@ -997,7 +998,7 @@ def migrate_openbao(target, secrets, preflight=False):
 # own staff gate. Product billing/model/mail tokens remain ordinary writes.
 INFRA_KEY_FILES = frozenset(("github-app.pem", "github-app.json", "boat-console/api-key", "clawrouter/admin-token",
                              "billing/cloudflare-reader", *PRIVATE_PROMPTS))
-INFRA_ENV_NAMES = frozenset(("TF_VAR_local_gateways", SSH_SUPPORT_MEMBERS, "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_PERMISSIONS", "VULTR_API_KEY", "TF_VAR_vultr_api_key", "TF_VAR_linode_token", "TAILSCALE_OAUTH_CLIENT_SECRET", "TF_VAR_tailscale_oauth_client", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN", "TF_VAR_ci_runner_app_key", "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN", "GRAFANA_AUTH", "TF_VAR_google_access_token", "TF_VAR_operator_ssh_public_key", "TF_VAR_worker_secrets", "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_secret", "TF_VAR_google_client_secret", "TF_VAR_microsoft_client_secret", "TF_VAR_github_client_secret"))
+INFRA_ENV_NAMES = frozenset(("TF_VAR_local_gateways", "TF_VAR_harbor_owner", SSH_SUPPORT_MEMBERS, "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_PERMISSIONS", "VULTR_API_KEY", "TF_VAR_vultr_api_key", "TF_VAR_linode_token", "TAILSCALE_OAUTH_CLIENT_SECRET", "TF_VAR_tailscale_oauth_client", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN", "TF_VAR_ci_runner_app_key", "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN", "GRAFANA_AUTH", "TF_VAR_google_access_token", "TF_VAR_operator_ssh_public_key", "TF_VAR_worker_secrets", "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_secret", "TF_VAR_google_client_secret", "TF_VAR_microsoft_client_secret", "TF_VAR_github_client_secret"))
 
 SANDBOX_SLOTS = {
     "payg-checkout": ("apply/console.env", "TF_VAR_payg_test_stripe"),
@@ -1130,7 +1131,7 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     if argv[:1] == ["--remove"]:
         if len(argv) != 3:
             die(__doc__.split("\n\n")[1])
-        if argv[2] in (SSH_SUPPORT_MEMBERS, "TF_VAR_local_gateways", *CHATWOOT_BRIDGE_FIELDS):
+        if argv[2] in (SSH_SUPPORT_MEMBERS, "TF_VAR_local_gateways", "TF_VAR_harbor_owner", *CHATWOOT_BRIDGE_FIELDS):
             check_name(argv[1], argv[2])
             require_local_owner_slot()
         action = remove_env(secrets, argv[1], argv[2])
@@ -1156,7 +1157,7 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     args = [a for a in argv if a != "--replace"]
     if not args or len(args) > 2:
         die(__doc__.split("\n\n")[1])
-    if len(args) == 2 and args[1] in ("TF_VAR_local_gateways", *CHATWOOT_BRIDGE_FIELDS):
+    if len(args) == 2 and args[1] in ("TF_VAR_local_gateways", "TF_VAR_harbor_owner", *CHATWOOT_BRIDGE_FIELDS):
         check_name(args[0], args[1])
     if infrastructure_slot(args[0], args[1] if len(args) == 2 else None):
         require_local_owner_slot()

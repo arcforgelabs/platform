@@ -50,6 +50,97 @@ describe('Home agent card', () => {
       .not.toBeInTheDocument()
   })
 
+  it('finds an unpinned local agent and opens its connection details', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.endsWith('/c7k2mq/local-gateways')
+            ? [{ id: 'g1', name: 'Harbor', paired_at: 1 }]
+            : []
+        )
+      )
+    )
+    const screen = await renderRoute('/', {
+      usage: demoUsage,
+      claws: [],
+      me: {
+        uid: 'viewer',
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+      },
+    })
+    await expect
+      .element(screen.getByRole('heading', { name: 'Harbor' }))
+      .toBeVisible()
+    await expect
+      .element(screen.getByText('No agent yet'))
+      .not.toBeInTheDocument()
+    await screen.getByRole('link', { name: 'Agent details' }).click()
+    await expect
+      .element(screen.getByRole('heading', { name: 'Connection setup' }))
+      .toBeVisible()
+    await expect
+      .element(screen.getByRole('link', { name: 'Get connection help' }))
+      .toBeVisible()
+    await expect
+      .element(screen.getByRole('link', { name: 'Open agent' }))
+      .not.toBeInTheDocument()
+  })
+
+  it('connects through the account and only opens a ready agent', async () => {
+    const path = '/api/accounts/c7k2mq/local-gateways'
+    let connected = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, options?: RequestInit) => {
+        if (url === path + '/g1/remote' && options?.method === 'PUT') {
+          connected =
+            options.body === JSON.stringify({ enabled: true, revision: 3 })
+          return Response.json({})
+        }
+        return Response.json(
+          url === path
+            ? [
+                {
+                  id: 'g1',
+                  name: 'Harbor',
+                  paired_at: 1,
+                  remote: {
+                    status: connected ? 'ready' : 'disabled',
+                    enabled: connected,
+                    canManage: true,
+                    canOpen: connected,
+                    readyForMs: connected ? 30000 : 0,
+                    revision: connected ? 4 : 3,
+                    lastSeen: null,
+                  },
+                },
+              ]
+            : []
+        )
+      })
+    )
+    const screen = await renderRoute('/', {
+      usage: demoUsage,
+      claws: [],
+      me: {
+        uid: 'viewer',
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+      },
+    })
+    await screen.getByRole('button', { name: 'Connect', exact: true }).click()
+    await expect
+      .element(screen.getByRole('link', { name: 'Open Agent' }))
+      .toHaveAttribute('href', path + '/g1/open')
+    expect(connected).toBe(true)
+  })
+
   it('shows an empty card only after a successful empty response', async () => {
     vi.stubGlobal(
       'fetch',

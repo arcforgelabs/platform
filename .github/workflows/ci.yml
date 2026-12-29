@@ -961,6 +961,7 @@ jobs:
         tofu -chdir=tofu/vultr-identities test
         tofu fmt -check -recursive tofu/vultr-identities
         python3 scripts/vultr/test-place-keys
+        python3 -I scripts/vultr/test-retirement.py
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Test the CI runner box stack
       run: |

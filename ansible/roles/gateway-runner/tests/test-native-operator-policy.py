@@ -151,8 +151,12 @@ class RehearsalPolicy(unittest.TestCase):
                 owner, "root_file", side_effect=ValueError("checking installed owner")) as verify:
             with self.assertRaisesRegex(ValueError, "checking installed owner"):
                 owner.native_admission(["first-reply-handoff", sha, "first-reply-2819-delivery"], direct_role=True)
+            with self.assertRaisesRegex(ValueError, "checking installed owner"):
+                owner.native_admission(["harbor-handoff", sha, "harbor-1580-delivery"], direct_role=True)
             with self.assertRaises(ValueError):
                 owner.native_admission(["first-reply-handoff", sha, "unrelated"], direct_role=True)
+            with self.assertRaises(ValueError):
+                owner.native_admission(["harbor-handoff", sha, "first-reply-2819-delivery"], direct_role=True)
             for command in ("console-plan-2766", "console-plan-2766-status", "access-plan-2377", "access-plan-2377-status"):
                 if command.startswith("access-"):
                     order = "clawrouter-2377-groups-plan-01"
@@ -266,6 +270,7 @@ class NativePolicy(unittest.TestCase):
                                        platform_direct_role_enabled=enabled)
                 self.assertEqual(route in sudo, offered)
                 self.assertEqual(route + " ^first-reply-handoff [0-9a-f]{40} first-reply-2819-delivery$" in sudo, offered)
+                self.assertEqual(route + " ^harbor-handoff [0-9a-f]{40} harbor-1580-delivery$" in sudo, offered)
                 self.assertEqual(route + " ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$" in sudo, offered)
                 self.assertEqual(route + " ^access-plan-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-plan-01$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)

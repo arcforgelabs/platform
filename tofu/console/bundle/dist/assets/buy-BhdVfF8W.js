@@ -1,0 +1,1 @@
+import{N as ee}from"./index-DNKCnD1u.js";var te=ee;export{te as component};

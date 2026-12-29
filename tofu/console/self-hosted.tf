@@ -29,7 +29,7 @@ variable "local_gateways" {
   nullable = false
 
   validation {
-    condition = alltrue([for id, gateway in var.local_gateways : (
+    condition = !contains(keys(var.local_gateways), "1fb31776-d9cc-4809-ba62-67d0c75da2ab") && alltrue([for id, gateway in var.local_gateways : (
       can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id)) &&
       can(regex("^c[0-9a-hjkmnp-tv-z]{5}$", gateway.account)) &&
       can(regex("^[^ @]+@[^ @]+$", gateway.owner))
@@ -38,9 +38,24 @@ variable "local_gateways" {
   }
 }
 
+# One independently removable route for the verified Target 2 Test enrollment.
+# Keep the existing pilot and the First Reply map at their original addresses.
+variable "harbor_owner" {
+  type        = string
+  default     = null
+  description = "Approved Target 2 Test owner for Harbor. Leave unset outside this rollout."
+  validation {
+    condition     = var.harbor_owner == null ? true : can(regex("^[^ @]+@[^ @]+[.][^ @]+$", var.harbor_owner))
+    error_message = "Use the approved owner email."
+  }
+}
+
 locals {
+  additional_gateways = merge(var.local_gateways, var.harbor_owner == null ? {} : {
+    "1fb31776-d9cc-4809-ba62-67d0c75da2ab" = { account = "cmanat", owner = var.harbor_owner }
+  })
   pilot = merge(var.self_hosted_pilot == null ? {} : { pilot = var.self_hosted_pilot }, {
-    for id, gateway in var.local_gateways : id => merge(gateway, { id = id })
+    for id, gateway in local.additional_gateways : id => merge(gateway, { id = id })
   })
   binding_suffix = { for key, gateway in local.pilot : key => key == "pilot" ? "" : "_${replace(gateway.id, "-", "")}" }
 
@@ -162,8 +177,8 @@ resource "cloudflare_zero_trust_access_application" "self_hosted_report" {
 }
 
 locals {
-  self_hosted_bindings = concat(length(var.local_gateways) == 0 ? [] : [
-    { type = "plain_text", name = "SELF_HOSTED_IDS", text = join(",", keys(var.local_gateways)) }
+  self_hosted_bindings = concat(length(local.additional_gateways) == 0 ? [] : [
+    { type = "plain_text", name = "SELF_HOSTED_IDS", text = join(",", keys(local.additional_gateways)) }
     ], flatten([for key, pilot in local.pilot : [
       { type = "vpc_service", name = "SELF_HOSTED_ORIGIN${local.binding_suffix[key]}", service_id = cloudflare_connectivity_directory_service.self_hosted[key].service_id },
       { type = "plain_text", name = "SELF_HOSTED_PUBLIC_HOST${local.binding_suffix[key]}", text = local.pilot_hosts[key] },
@@ -212,7 +227,7 @@ output "self_hosted_pilot_credentials" {
 output "local_gateway_credentials" {
   description = "Per-enrollment credentials. Deliver only the matching entry through the approved secret channel."
   sensitive   = true
-  value = { for id, gateway in var.local_gateways : id => {
+  value = { for id, gateway in local.additional_gateways : id => {
     account    = gateway.account
     enrollment = id
     tunnel_token = base64encode(jsonencode({

@@ -96,5 +96,13 @@ test('Workspace status checks its own application, viewer group and freshness in
   assert.equal((await read(await sign({...second,custom:{clawrouter_roles:['clawrouter-admins','clawrouter-viewers']}}))).status,200)
   assert.equal((await read(await sign({...second,custom:{clawrouter_roles:'clawrouter-viewers'}}))).status,200)
   assert.equal((await read(await sign({...second,custom:{clawrouter_roles:['clawrouter-admins']}}))).status,403)
-  assert.equal(hits,start+3)
+  for(const roles of [['deployment-approvers'],['clawrouter-admins','deployment-approvers'],
+    ['clawrouter-viewers','other'],['clawrouter-viewers','clawrouter-viewers']]){
+    assert.equal((await read(await sign({...second,custom:{clawrouter_roles:roles}}))).status,403)
+  }
+  for(const roles of [['clawrouter-viewers','deployment-approvers'],
+    ['deployment-approvers','clawrouter-admins','clawrouter-viewers']]){
+    assert.equal((await read(await sign({...second,custom:{clawrouter_roles:roles}}))).status,200)
+  }
+  assert.equal(hits,start+5)
 })

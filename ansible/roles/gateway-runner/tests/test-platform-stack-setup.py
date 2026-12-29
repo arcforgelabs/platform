@@ -269,7 +269,7 @@ class Inputs(unittest.TestCase):
         refresh[2]["change"]["before"]["tail_consumers"] = None
         check(True, verdict="readback", resource_drift=refresh)
         # Run the actual dispatch with a fake tofu show. Fallthrough is failure.
-        call = script.index('  if [ "$name" = clawrouter-staging ]; then\n    # Do not print')
+        call = script.index('  if [ "$name" = clawrouter-access ]; then\n    tofu plan')
         dispatch = script[call:script.index('\n  if [ "$name" = customers ]; then', call)]
         shell = (guard.removesuffix("check_clawrouter_staging_plan") +
                  '\nset -eo pipefail\nname=clawrouter-staging\ndie() { exit 51; }\n'

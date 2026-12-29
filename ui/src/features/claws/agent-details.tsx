@@ -355,6 +355,24 @@ function LocalActions({ agent, blocked }: { agent: Local; blocked: boolean }) {
   const { gateway, status } = agent
   const { remote } = gateway
   const access = useGatewayAccess(gateway, status)
+  if (!remote && !blocked)
+    return (
+      <section className='space-y-2 rounded-2xl border bg-background/40 p-4'>
+        <h3 className='font-medium'>Connection setup</h3>
+        <p className='text-sm text-muted-foreground'>
+          {gateway.name} is paired. Console still needs a private connection to
+          this computer before you can open chat.
+        </p>
+        <Button asChild variant='outline' className='w-full rounded-full'>
+          <Link
+            to='/support'
+            search={{ account: gateway.account, compose: true }}
+          >
+            <LifeBuoy /> Get connection help
+          </Link>
+        </Button>
+      </section>
+    )
   const canChange =
     !blocked &&
     status !== 'updating' &&
@@ -398,7 +416,11 @@ function LocalActions({ agent, blocked }: { agent: Local; blocked: boolean }) {
           }}
         >
           <Power />
-          {remote?.enabled ? 'Disconnect' : 'Reconnect'}
+          {remote?.enabled
+            ? 'Disconnect'
+            : status === 'disabled'
+              ? 'Connect'
+              : 'Reconnect'}
         </Button>
       </div>
     </>

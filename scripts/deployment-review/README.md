@@ -52,3 +52,23 @@ Run test_service.py with the pinned dependencies. It uses fake identity
 and storage. It cannot qualify production. Require live cancellation,
 separate confirmation on a repeat sign-in, withdrawal, concurrency,
 restore and independent effect evidence before changing the Staff route.
+
+## Signed login check
+
+Use only a reviewed browser revision with no workload grants. Keep the
+private owner held. Set ACTIVATION to login-check, CHECK_SUBJECT to the
+independently verified issuer and primary email fingerprint, and CHECK_UNTIL
+to an absolute Unix time at most 900 seconds ahead. Pin the Access audience
+and public certificate separately. Never log a response, assertion or cookie.
+
+Use one instance and one worker. A restart or instance change discards
+outstanding requests. Visit /check at the exact browser origin and choose
+the sign-in button. The callback spends the browser challenge before
+verification, including on failure. Success proves only the signed identity
+and group. It issues no session or approval and does not test live Directory
+membership. No owner, journal or signer access is necessary.
+
+Require a verified Access policy and coordinated sign-in before exposure.
+Remove anonymous invocation immediately after the check, verify anonymous
+denial, restore the pinned held revision and check authenticated readiness.
+The time limit closes the handler, it does not remove IAM bindings.
