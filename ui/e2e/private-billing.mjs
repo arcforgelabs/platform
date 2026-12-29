@@ -3,7 +3,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { readSandboxProviders } from '../worker/billing/credit-sandbox'
 import { handleCheckout } from '../worker/checkout'
 import { chargeClawDay } from '../worker/claw-day'
-import { creditEvent, faceValueSku, ensureContract } from '../worker/credits'
+import { creditEvent, ensureContract } from '../worker/credits'
+import {purchaseFromSku, purchasePrefix} from '../src/lib/credit-purchase'
 import migration from '../worker/migrations/0004_credit_topups.sql'
 import usageMigration from '../worker/migrations/0006_credit_usage.sql'
 import { topUpsFrom } from '../worker/routes/credits'
@@ -124,8 +125,8 @@ export async function openBilling(config) {
     }),
     CREDIT_PACKS: JSON.stringify([
       {
-        sku: faceValueSku,
-        label: 'A$50 credits plus applicable tax',
+        sku: purchasePrefix + '5000',
+        label: 'Pay as you go',
         price_id: config.priceId,
         price_cents: 5000,
         commit_cents: 5000,
@@ -477,7 +478,7 @@ export async function openBilling(config) {
         accountId === 'c7k2mq' &&
           typeof uid === 'string' &&
           uid.length > 0 &&
-          sku === faceValueSku
+          typeof sku === 'string' && purchaseFromSku(sku)
       )
       return port.create({ accountId: alias, uid, sku })
     },
