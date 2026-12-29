@@ -398,6 +398,10 @@
   ansible.builtin.import_tasks: isolated-desktop.yml
   when: openclaw_gateway_isolated | default(false) | bool
 
+- name: Prepare the one-use local provider only on the trial box
+  ansible.builtin.include_tasks: target2.yml
+  when: openclaw_gateway_target2 | default(false) | bool and not ansible_check_mode
+
 - name: Stop the Gateway for the one config write
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['gateway', 'stop', '--force'] }}"
