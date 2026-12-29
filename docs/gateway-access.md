@@ -279,9 +279,12 @@ saved. Applying changes needs a separate reviewed operation.
 
 ### Reef Home sandbox requirement #2779
 
-After promotion and retirement, the one-use Staff command
+The one-use Staff command
 `platform-role-direct reef-home <installed-sha> reef-2779-home` requires the
-successful runtime receipt, retained hold and the promoted 02 outputs.
+successful runtime receipt and retained hold. Accept only the exact original or
+promoted inventory record. Neither selects the destination. Always use the
+fixed 02 build address and verify the hostname and recorded 02 instance ID
+before running the repair. Ordinary maintenance still requires promoted outputs.
 It cannot choose a different agent, session, sandbox mode or destination.
 Use the standard exclusive customer window with no concurrent turns. Confirm
 the running version and a working isolated conversation before approval.

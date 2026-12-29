@@ -2873,16 +2873,21 @@ if __name__ == "__main__":
 def reef_home_02(built, pair, env):
     import shlex
     server = pair["new"]["server_id"]
-    if (server == pair["old"]["server_id"] or built["server_id"] != server
-            or built["host"] != "prod-gw-cw42km-02" or built["public_ips"] != pair["new"]["public_ips"]
-            or built["ssh_hostname"] != "cw42km-02-build.arcforge.space"
-            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", server)):
-        raise ValueError("expected promoted Reef 02")
+    # The normal output may still be the exact pre-retirement record.
+    # It is corroboration only. Never derive an SSH destination from it.
+    dest = "cw42km-02-build.arcforge.space"
+    old = pair["old"]
+    if (server == old["server_id"] or built.get("account") != "cw42km"
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", server)
+            or (built["server_id"], built["public_ips"], built["host"], built["ssh_hostname"]) not in (
+                (server, pair["new"]["public_ips"], "prod-gw-cw42km-02", dest),
+                (old["server_id"], old["public_ips"], "prod-gw-cw42km-01", "cw42km-ssh.arcforge.space"))):
+        raise ValueError("unexpected Reef Home binding")
     remote = shlex.join(["/usr/bin/sudo", "-n", "-u", "openclaw", "/usr/bin/python3", "-I", "-B", "-", server])
     remote = ('test "$(/usr/bin/hostnamectl --static)" = prod-gw-cw42km-02 && '
               'test "$(/usr/bin/cloud-init query instance_id)" = ' + server + ' && ' + remote)
     args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no", "-T", "-i",
-            DEPLOY_KEY, "-l", "arcforge", built["ssh_hostname"], remote]
+            DEPLOY_KEY, "-l", "arcforge", dest, remote]
     code, output = bounded_exchange(args, env, 150, 64, input_data=REEF_HOME_PROBE.encode())
     if not re.fullmatch(rb"(required|already-required|identity|profile|service|policy|engine|sdk|store|"
                         rb"missing|history|conflict|projection|changed|reconcile|uncertain)\n", output):
@@ -3584,7 +3589,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             if built.get("account", account) != account:
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if client == "cw42km":
-                reef_active_target(built)
+                if not home_repair:
+                    reef_active_target(built)
                 if prepare or transferring or inspect_reef or preserve or compare or standby or engine:
                     raise ValueError("Reef transfer jobs are closed")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
