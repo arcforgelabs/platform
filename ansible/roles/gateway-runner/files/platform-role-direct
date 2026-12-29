@@ -947,6 +947,7 @@ class Approval(JournalOwner):
         self.ledger = None
         self.prior_sha = None
         self.retry_of = None
+        self.trial_failed = False
 
     def admitted_session(self, native):
         if self.trusted(SWITCH).read_text(encoding="ascii") != TARGET + "\n":
@@ -1000,6 +1001,13 @@ class Approval(JournalOwner):
                 and a["target"] == b["target"] == TARGET and a["source"] == b["source"]
                 and a["command"] == f"{self.mode} {a['source']} {digest}" and b["exit"] == 1
                 for a, b in zip(used[::2], used[1::2]))
+        if self.mode == TRIAL and self.journal.endswith("-abort"):
+            batch = self.journal.removesuffix("abort")
+            self.trial_failed = any(
+                entry.get("event") == "end" and entry.get("operation") == TRIAL
+                and entry.get("result") == "reconcile" and entry.get("target") == TARGET
+                and entry.get("journal") in {batch + suffix for suffix in ("setup", "a", "b", "close")}
+                for entry in entries)
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
@@ -1066,7 +1074,7 @@ class Approval(JournalOwner):
         elif (pending is not None and self.mode == TRIAL and self.journal.endswith(("-abort", "-close"))
               and pending["operation"] == TRIAL and pending["target"] == TARGET
               and pending["journal"] in [self.journal.rsplit("-", 1)[0] + "-" + step
-                                         for step in ("setup", "a", "b")]):
+                                         for step in ("setup", "a", "b", "close")]):
             # A separate cleanup approval can never replay the interrupted action.
             self.retry_of = pending["journal"]
         elif pending is not None:

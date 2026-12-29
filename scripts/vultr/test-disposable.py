@@ -81,6 +81,8 @@ class Disposable(unittest.TestCase):
         self.change = lambda: None
         self.account = trial.ROOT.name
         self.session = "fixture"
+        self.retry_of = None
+        self.trial_failed = False
         self.shelf = Path(self.tmp.name) / self.account
         self.shelf.mkdir()
         self.sha = SHA
@@ -98,7 +100,7 @@ class Disposable(unittest.TestCase):
         return self.session
 
     def authorize(self, host, sha):
-        self.assertEqual((host, sha), (direct.TARGET, SHA))
+        self.assertEqual((host, sha), (direct.TARGET, self.sha))
         self.assertIsNone(self.approved)
         self.receipts.append(self.trial_digest)
         self.change()
@@ -132,7 +134,7 @@ class Disposable(unittest.TestCase):
         for slot in ("p", self.peer, "a extra", "A", "../../a", "single"):
             with self.assertRaises(ValueError):
                 self.invoke(slot)
-        for step in ("setup", "close"):
+        for step in ("setup", "close", "abort"):
             with self.assertRaises(trial.Hold):
                 self.invoke(step)
         self.assertEqual(len(self.client.writes), 5)
@@ -191,6 +193,44 @@ class Disposable(unittest.TestCase):
         del self.client.instances[self.a]
         self.invoke("check")
         self.assertIn("verified timed pending", self.capture.getvalue())
+
+    def qualify_cleanup(self, entries):
+        argv = ["vultr-trial", self.sha, "trial-" + BATCH + "-abort"]
+        gate = direct.Approval(None, None, self.shelf, argv)
+        gate.journal_owner = lambda: SimpleNamespace(journal_entries=lambda *a, **kw: entries)
+        gate.qualify(None, None, None)
+        self.retry_of = gate.retry_of
+        self.trial_failed = gate.trial_failed
+
+    def test_upgrade_allows_cleanup_only(self):
+        self.sha = "b" * 40
+        self.qualify_cleanup([])
+        with self.assertRaisesRegex(trial.Hold, "version"):
+            self.invoke("b")
+        self.assertEqual(self.invoke("abort"), 0)
+        self.assertFalse(self.client.instances)
+        self.assertIsNone(self.client.group)
+
+    def test_interrupted_start_can_remove_remaining_members(self):
+        self.invoke("a")
+        self.qualify_cleanup([dict(event="start", journal=self.journal, operation=direct.TRIAL,
+                                   target=direct.TARGET, job="first", source=SHA)])
+        self.assertEqual(self.retry_of, self.journal)
+        self.assertEqual(self.invoke("abort"), 0)
+        self.assertFalse(self.client.instances)
+        self.assertEqual(self.client.writes.count(("DELETE", "instances/" + self.a)), 1)
+
+    def test_interrupted_start_cannot_repeat_uncertain_delete(self):
+        self.journal = "trial-" + BATCH + "-a"
+        self.approved = None
+        with patch.dict(trial.execute.__globals__, request=lambda k,m,p,b=None:
+                        self.client.request(k,m,p,b) if m == "GET" else None):
+            self.assertEqual(trial.execute(core, self, time.monotonic() - 32), 1)
+        self.qualify_cleanup([dict(event="start", journal=self.journal, operation=direct.TRIAL,
+                                   target=direct.TARGET, job="first", source=SHA)])
+        with self.assertRaisesRegex(trial.Hold, "unresolved"):
+            self.invoke("abort")
+        self.assertEqual(len(self.client.writes), 5)
 
     def test_missing_instance_never_dispatches(self):
         del self.client.instances[self.a]

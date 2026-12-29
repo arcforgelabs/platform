@@ -77,6 +77,7 @@ def collection(get, name):
 
 
 def registry(db):
+    db.execute("CREATE TABLE IF NOT EXISTS cleanup_intent(id TEXT PRIMARY KEY, receipt TEXT NOT NULL)")
     db.execute("""CREATE TABLE IF NOT EXISTS trial (
         batch TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, setup TEXT UNIQUE NOT NULL,
         version TEXT NOT NULL, slots TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0)""")
@@ -193,6 +194,8 @@ def run_trial(core, ledger, batch, slot, get, delete, approve, version, started)
             "missing registered target")
     require(db.execute("SELECT version FROM trial WHERE batch=?", (batch,)).fetchone() == (version,),
             "installed version changed")
+    require(not db.execute("SELECT 1 FROM cleanup_intent JOIN resources USING(id) WHERE batch=?",
+                           (batch,)).fetchone(), "trial cleanup started")
     peer = identifier(ids["p"])
     target = core.Target(RELEASE, batch, "customers", identifier(ids[slot]), peer, 1)
     label = name + "-" + slot
@@ -302,16 +305,22 @@ def inspect(db, batch, get):
         print(slot, phase, "timed", timed, "elapsed_ms", elapsed, "approval_ms", wait)
 
 
-def cleanup(db, batch, get, delete, approve, *, abort=False):
+def cleanup(db, batch, get, delete, approve, *, abort=False, interrupted=False):
     """Never adopt a resource whose creation receipt was lost."""
     name, slots, ids = bindings(db, batch, partial=abort)
     require("fw" in ids, "no registered firewall")
     incomplete = set(ids) != set(slots) | {"fw"}
-    require(incomplete == abort, "abort only an incomplete setup")
-    db.execute("CREATE TABLE IF NOT EXISTS cleanup_intent(id TEXT PRIMARY KEY, receipt TEXT NOT NULL)")
+    if abort:
+        require(incomplete or interrupted, "abort only an incomplete or interrupted trial")
+    else:
+        require(not incomplete, "incomplete setup")
 
     def check():
         live = observe(get, name, ids, partial=abort)
+        for slot in live:
+            require(not db.execute("SELECT 1 FROM retirements WHERE instance=? UNION ALL "
+                                   "SELECT 1 FROM cleanup_intent WHERE id=?",
+                                   (ids[slot], ids[slot])).fetchone(), "unresolved prior delete")
         require(abort or set(live) <= {"p"}, "retire both test targets first")
         for slot in slots:
             if slot in ids and slot not in live:
@@ -400,7 +409,9 @@ def execute(core, approval, started):
         if step == "setup":
             result = setup(db, batch, approval.sha, "abp", get, post, approve)
         elif step in ("close", "abort"):
-            result = cleanup(db, batch, get, delete, approve, abort=step == "abort")
+            changed = db.execute("SELECT version FROM trial WHERE batch=?", (batch,)).fetchone() != (approval.sha,)
+            result = cleanup(db, batch, get, delete, approve, abort=step == "abort",
+                             interrupted=changed or approval.retry_of is not None or approval.trial_failed)
         else:
             result = run_trial(core, ledger, batch, step, get, delete, approve, approval.sha, started)
         print("Disposable trial", step, result, flush=True)

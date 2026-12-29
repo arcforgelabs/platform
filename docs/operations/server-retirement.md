@@ -30,7 +30,7 @@ Keep approval links and private inventory out of issues.
 | `check` | Read complete provider inventory, report readiness and reconcile late absence locally. Wait for all three running before the first delete. |
 | `a`, then `b` | Submit one command per target. Approve the named permanent root loss once for each. Keep the peer and firewall. Record the visible terminal interval, gateway milliseconds including Staff wait, version, operation reference and status. |
 | `close` | After both targets are confirmed absent, approve removal of the remaining peer and the exclusive firewall with its rule. Verify a closed result and the journal. |
-| `abort` | Only for incomplete setup. Separately approve removal of known, unchanged test resources. Unrecognized members block removal. |
+| `abort` | Only for incomplete setup, an interrupted or failed trial or a version change. Separately approve removal of known, unchanged test resources. Unrecognized members or unresolved deletes block removal. Never count cleanup as a timed run. |
 
 The gateway records provider IDs from creation responses in a private
 SQLite registry. No operator-supplied IDs or name-based adoption. An
