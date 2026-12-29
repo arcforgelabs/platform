@@ -6,11 +6,11 @@ export function stagingGate(router, page, workspace = null) {
   const decode = s => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c=>c.charCodeAt(0))
   const json = s => JSON.parse(new TextDecoder().decode(decode(s)))
   // Only the dedicated status application may supply this assertion.
-  // The reviewed build pins the audience and owner. Never learn either from a request.
-  async function workspaceOwner(header) {
+  // The reviewed build pins the audience. Require signed group membership as well as the Access rule.
+  async function workspaceViewer(header) {
     const authority = 'https://arcforgelabs.cloudflareaccess.com'
     try {
-      if (!workspace?.aud || !workspace.subjectHash || !header || header.length > 16384 ||
+      if (!workspace?.aud || !header || header.length > 16384 ||
           !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(header)) return false
       const [h,p,s] = header.split('.')
       const alg = json(h)
@@ -26,11 +26,13 @@ export function stagingGate(router, page, workspace = null) {
       if (!await crypto.subtle.verify(algorithm,key,decode(s),new TextEncoder().encode(h+'.'+p))) return false
       const t = json(p), now = Math.floor(Date.now()/1000)
       if (typeof t.sub !== 'string' || !t.sub) return false
-      const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t.sub))
-      const subjectHash = Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+      const role = t.custom?.clawrouter_roles
+      const groups = Array.isArray(role) ? role : [role]
+      if (!groups.includes('clawrouter-viewers') || groups.length > 2 ||
+          !groups.every(g=>g === 'clawrouter-viewers' || g === 'clawrouter-admins')) return false
       return t.iss === authority && t.type === 'app' &&
         Array.isArray(t.aud) && t.aud.length === 1 && t.aud[0] === workspace.aud &&
-        subjectHash === workspace.subjectHash && t.email === ['samuel','arcforge.au'].join('@') &&
+        typeof t.email === 'string' && /^[^@\s]+@arcforge\.au$/.test(t.email) &&
         Number.isInteger(t.iat) && t.iat <= now && now-t.iat < 300 &&
         Number.isInteger(t.exp) && t.exp > now && t.exp-t.iat <= 900 &&
         (t.nbf === undefined || (Number.isInteger(t.nbf) && t.nbf <= now))
@@ -70,7 +72,7 @@ export function stagingGate(router, page, workspace = null) {
       const viaWorkspace = url.pathname === '/workspace' && workspace !== null
       if ((!viaWorkspace && url.pathname !== '/status') || url.search) return fail(404)
       if (viaWorkspace) {
-        if (!await workspaceOwner(request.headers.get('Cf-Access-Jwt-Assertion'))) {
+        if (!await workspaceViewer(request.headers.get('Cf-Access-Jwt-Assertion'))) {
           return new Response('Status requires a fresh sign-in. Open /dashboard in a new private browsing session and sign in again.',{status:403,headers})
         }
       } else if (!await admitted(request.headers.get('authorization'),env)) return fail(403)

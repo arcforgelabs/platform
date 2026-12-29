@@ -1,0 +1,35 @@
+diff --git a/worker/access.ts b/worker/access.ts
+--- a/worker/access.ts
++++ b/worker/access.ts
+@@ -18,3 +18,5 @@
+ interface AccessJwtPayload {
++  custom?: Record<string, unknown>;
++  type?: string;
+   aud?: string | string[];
+   email?: string;
+@@ -58,5 +60,5 @@
+   const email = payload?.email ? normalizeEmail(payload.email) : null;
+   if (!payload || !email) return null;
+-  const role = adminRole(email, env) ? "admin" : "user";
++  const role = adminRole(email, env, payload) ? "admin" : "user";
+   let user = (await resolveUsers(env, [email]))[0];
+   if (!user) {
+@@ -182,4 +184,17 @@
+
+-function adminRole(email: string, env: Env): boolean {
++function adminRole(email: string, env: Env, payload: AccessJwtPayload): boolean {
++  // Only read claims from the verified Console application assertion.
++  const roles = payload.custom?.clawrouter_roles;
++  const staff = payload.custom?.staff_username;
++  if (roles !== undefined) {
++    const groups = Array.isArray(roles) ? roles : [roles];
++    return staff === undefined && payload.type === "app" && !!payload.sub &&
++      /^[^@\s]+@arcforge\.au$/.test(email) && groups.length <= 2 &&
++      groups.every(group => group === "clawrouter-admins" || group === "clawrouter-viewers") &&
++      groups.includes("clawrouter-admins");
++  }
++  // Only the existing private Staff provider sends this attribute.
++  const legacy = Array.isArray(staff) && staff.length === 1 ? staff[0] : staff;
++  if (typeof legacy !== "string" || !legacy.trim()) return false;
+   if (commaSet(env.CLAWROUTER_ACCESS_ADMIN_EMAILS).has(email)) return true;
+   const domain = email.split("@")[1];
