@@ -2546,6 +2546,155 @@ def reef_preserve_online(pair, run_env, dest, *, check=False, compare=False, mov
     return 0
 
 
+REEF_ENGINE_PROBE = r"""
+import hashlib, json, os, pwd, stat, subprocess, sys, tempfile
+from pathlib import Path
+
+def check(ok, label):
+    if not ok:
+        print(label, flush=True)
+        raise SystemExit(1)
+
+def run(env, *argv):
+    return subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=8)
+
+def engine(env):
+    result = run(env, "/usr/bin/docker", "info", "--format", "{{json .SecurityOptions}}")
+    if result.returncode:
+        if b"permission denied" in result.stderr.lower() and b"/var/run/docker.sock" in result.stderr:
+            return "denied"
+        return "failed"
+    return "rootless" if "name=rootless" in json.loads(result.stdout) else "other"
+
+def fresh_settings(home):
+    # Only install new files. No existing CLI settings, context or credentials are replaced.
+    name = "reef-2779-rootless"
+    metadata = Path("contexts/meta") / hashlib.sha256(name.encode()).hexdigest() / "meta.json"
+    base = home / ".docker"
+    for directory in (base, base/"contexts", base/"contexts/meta"):
+        if os.path.lexists(directory):
+            info = directory.lstat()
+            check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022, "settings")
+    check(not os.path.lexists(base/"config.json") and not os.path.lexists((base/metadata).parent), "settings")
+    return base, name, metadata
+
+
+def activate(home, env, endpoint, current):
+    base, name, metadata = fresh_settings(home)
+    with tempfile.TemporaryDirectory(dir=home) as scratch:
+        trial = dict(env, DOCKER_CONFIG=scratch)
+        check(run(trial, "/usr/bin/docker", "context", "create", name, "--docker", "host="+endpoint).returncode == 0, "trial")
+        check(run(trial, "/usr/bin/docker", "context", "use", name).returncode == 0 and engine(trial) == "rootless", "trial")
+        check(json.loads((Path(scratch)/metadata).read_bytes())["Endpoints"]["docker"]["Host"] == endpoint, "trial")
+        check(json.loads((Path(scratch)/"config.json").read_bytes()) in ({"currentContext": name}, {"currentContext": name, "auths": {}}), "trial")
+        fresh_settings(home)
+        check(current() and engine(env) == "denied", "changed")
+        created = []
+        try:
+            for relative in (metadata, Path("config.json")):
+                target = base/relative
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                source = Path(scratch)/relative
+                os.link(source, target)
+                created.append((source, target, source.read_bytes()))
+            if current() and engine(env) == "rootless":
+                return "corrected"
+        except Exception:
+            pass
+        for source, target, expected_bytes in reversed(created):
+            check(not target.is_symlink() and source.samefile(target) and target.read_bytes() == expected_bytes, "uncertain")
+            target.unlink()
+        check(engine(env) == "denied", "uncertain")
+        check(False, "rolled-back")
+
+def inventory(env):
+    files = {
+        "/etc/systemd/user/arc-sandbox.service": "00754c7e338a307377d1c301733ed03acd58d58fbd82878e0def3a4a86fad49d",
+        "/usr/local/bin/arc-filtered-engine": "703bcbb3d0eeb1ff2f9b2a1f55a193189bf65a78e8f3cfafd92bb81282962da2",
+        "/etc/arc-sandbox-web.nft": "b4c4780fec822b5aeff01db67d28e4cfcd7a439cfa61925ff1ba9d91576c005c",
+    }
+    for name, digest in files.items():
+        path = Path(name)
+        check(path.is_file() and not path.is_symlink() and path.stat().st_uid == 0
+              and hashlib.sha256(path.read_bytes()).hexdigest() == digest, "policy")
+    image = run(env, "/usr/bin/docker", "image", "inspect", "--format", "{{.Id}}", "arc-sandbox:bookworm-tools-v1")
+    check(image.returncode == 0 and image.stdout.startswith(b"sha256:"), "image")
+    network = run(env, "/usr/bin/docker", "network", "inspect", "arc-sandbox-web")
+    check(network.returncode == 0, "bridge")
+    net, = json.loads(network.stdout)
+    check(net["Driver"] == "bridge" and net["EnableIPv6"] is False
+          and net["Options"].get("com.docker.network.bridge.name") == "arc-sbx-web"
+          and net["Options"].get("com.docker.network.bridge.enable_icc") == "false", "bridge")
+
+
+def main(expected):
+    os.umask(0o077)
+    uid = os.getuid()
+    user = pwd.getpwuid(uid)
+    home = Path("/home/openclaw")
+    runtime = Path("/run/user") / str(uid)
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": str(runtime)}
+    check(uid > 0 and user.pw_name == "openclaw" and user.pw_dir == str(home)
+          and os.uname().nodename == "prod-gw-cw42km-02" and expected, "identity")
+    marker = Path("/etc/arcforge-isolated-v1")
+    check(marker.is_file() and not marker.is_symlink() and marker.stat().st_uid == 0
+          and stat.S_IMODE(marker.stat().st_mode) == 0o644 and marker.read_bytes() == b"v1", "legacy")
+    check(set(os.getgroups()) <= {user.pw_gid} and os.getgid() == user.pw_gid, "groups")
+    def pid():
+        result = run(env, "/usr/bin/systemctl", "--user", "show", "openclaw-gateway.service", "-p", "MainPID", "--value")
+        return int(result.stdout) if result.returncode == 0 else 0
+    original = pid()
+    check(original > 1 and run(env, "/usr/bin/systemctl", "--user", "is-active", "--quiet", "arc-sandbox.service").returncode == 0, "service")
+    sock = runtime/"docker.sock"
+    check(sock.is_socket() and not sock.is_symlink() and sock.stat().st_uid == uid, "socket")
+    endpoint = "unix://" + str(sock)
+    proc = Path("/proc") / str(original)
+    check(proc.stat().st_uid == uid, "identity")
+    fields = {k: v for line in (proc/"environ").read_bytes().split(b"\0") for k, _, v in [line.partition(b"=")]
+              if k in (b"HOME", b"PATH", b"DOCKER_HOST", b"DOCKER_CONFIG", b"DOCKER_CONTEXT")}
+    check(fields.get(b"HOME") == bytes(home) and fields.get(b"DOCKER_HOST", endpoint.encode()) == endpoint.encode()
+          and b"DOCKER_CONTEXT" not in fields and b"DOCKER_CONFIG" not in fields, "environment")
+    import shutil
+    client = shutil.which("docker", path=os.fsdecode(fields.get(b"PATH", b"")))
+    check(client and os.path.samefile(client, "/usr/bin/docker"), "environment")
+    fresh_settings(home)
+    check(engine(dict(env, DOCKER_HOST=endpoint)) == "rootless", "daemon")
+    check(fields.get(b"DOCKER_HOST") == endpoint.encode(), "environment")
+    inventory(dict(env, DOCKER_HOST=endpoint))
+    plain = engine(env)
+    if plain == "rootless":
+        return "healthy"
+    check(plain == "denied", "reproduce")
+    return activate(home, env, endpoint, lambda: pid() == original)
+
+if __name__ == "__main__":
+    try:
+        print(main(sys.argv[1]))
+    except Exception:
+        check(False, "uncertain")
+"""
+
+
+def reef_engine_02(built, pair, env):
+    import shlex
+    server = pair["new"]["server_id"]
+    if (built["server_id"] != pair["old"]["server_id"] or built["host"] != "prod-gw-cw42km-01"
+            or server == built["server_id"] or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", server)):
+        raise ValueError("unexpected Reef generation")
+    # The current normal box output still names 01. Never use it as an SSH destination.
+    remote = shlex.join(["/usr/bin/sudo", "-n", "-u", "openclaw", "/usr/bin/python3", "-I", "-B", "-", server])
+    remote = ('test "$(/usr/bin/hostnamectl --static)" = prod-gw-cw42km-02 && '
+              'test "$(/usr/bin/cloud-init query instance_id)" = ' + server + ' && ' + remote)
+    args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no", "-T", "-i",
+            DEPLOY_KEY, "arcforge@cw42km-02-build.arcforge.space", remote]
+    code, output = bounded_exchange(args, env, 150, 64, input_data=REEF_ENGINE_PROBE.encode())
+    if not re.fullmatch(rb"(legacy|identity|service|groups|environment|socket|daemon|policy|image|bridge|settings|reproduce|"
+                        rb"trial|changed|healthy|corrected|rolled-back|uncertain)\n", output):
+        raise ValueError("unrecognized Reef runtime result")
+    print("Reef 02 engine", output.strip().decode("ascii"), flush=True)
+    return int(code != 0 or output not in (b"healthy\n", b"corrected\n"))
+
+
 REEF_FORWARD_OBSERVE = r"""
 import json, os, subprocess, sys
 from pathlib import Path
@@ -2693,7 +2842,7 @@ def reef_prepare_inputs(built, binding, run_env, rs, *, mint=True):
 
 
 def main(argv: list[str]) -> int:
-    if (len(argv) == 3 and argv[:2] in (["reef-start", "cw42km"], ["reef-compare", "cw42km"], ["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"], ["reef-preserve", "cw42km"])
+    if (len(argv) == 3 and argv[:2] in (["reef-engine", "cw42km"], ["reef-start", "cw42km"], ["reef-compare", "cw42km"], ["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"], ["reef-preserve", "cw42km"])
             and re.fullmatch("[0-9a-f]{40}", argv[2]) and os.geteuid() == 0
             and "SUDO_USER" not in os.environ and "SUDO_UID" not in os.environ):
         return run_gateway(*argv)
@@ -2868,7 +3017,9 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
     standby = (mode == "reef-start" and client == "cw42km" and not (maintenance or team or point or data)
                and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
-    if prepare or inspect_reef or preserve or compare or standby:
+    engine = (mode == "reef-engine" and client == "cw42km" and not (maintenance or team or point or data)
+              and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
+    if prepare or inspect_reef or preserve or compare or standby or engine:
         modes = (*modes, mode)
     archive_job = mode in ARCHIVE_MODES
     final = archive_job and point.partition(":")[0] == "archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac"
@@ -2949,7 +3100,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         target_work = os.path.join(WORK, client)
         os.makedirs(target_work, mode=0o700, exist_ok=True)
         archive_hold = os.path.join(target_work, "archive-hold")
-        if replacement and not os.path.lexists(archive_hold):
+        if (replacement or engine) and not os.path.lexists(archive_hold):
             raise ValueError("missing Reef transfer hold")
         if os.path.lexists(archive_hold):
             if diagnostics is not None:
@@ -2958,11 +3109,14 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError("the archive hold is unsafe")
             with open(archive_hold) as stream:
                 held_namespace = stream.read(64).strip()
-            if (not re.fullmatch(ARCHIVE_NAMESPACE, held_namespace)
+            if engine:
+                if held_namespace != "archive-33b05f20-8e73-4d46-a0b6-20178775c1dd":
+                    raise ValueError("wrong Reef hold")
+            elif (not re.fullmatch(ARCHIVE_NAMESPACE, held_namespace)
                     or mode not in READ_MODES and
                     (not archive_job or held_namespace != point.partition(":")[0])):
                 raise ValueError("the box is held for its confirmed archive operation")
-        if mode in READ_MODES or diagnostics is not None or inspect_reef or preserve or compare:
+        if mode in READ_MODES or diagnostics is not None or inspect_reef or preserve or compare or engine:
             # Read-only runs share the box lock, so each gets its own checkout, removed at the end.
             dest = tempfile.mkdtemp(prefix=f"{sha}.read-", dir=target_work)
             made.append((dest, False))
@@ -3205,7 +3359,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
                 monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
-            if prepare or transferring or inspect_reef or preserve or compare or standby:
+            if prepare or transferring or inspect_reef or preserve or compare or standby or engine:
                 if (repo != "arcforgelabs/platform" or approved.selected() != sha or args[2] != sha
                         or account != client or login != "arcforge" or job is None):
                     raise ValueError("unverified Reef source")
@@ -3217,6 +3371,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 launcher = f"{TOOLS}/sbin/platform-role-direct"
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
+                if engine:
+                    operation, record = "reef-engine", "reef-2779-engine"
                 if inspect_reef:
                     operation, record = "reef-inspect", "reef-2779-state"
                 if preserve:
@@ -3245,12 +3401,18 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     ledger = direct.REEF_START_ACCOUNT
                 if compare:
                     ledger = direct.REEF_COMPARE_ACCOUNT
+                if engine:
+                    ledger = direct.REEF_ENGINE_ACCOUNT
                 owner = direct.JournalOwner(rs, direct.trusted_file, ledger)
                 entries = owner.journal_owner().journal_entries(owner.account, strict=True)
                 active = entries.pop()
                 if (active["event"] != "start" or active["operation"] != operation or active["source"] != sha
                         or active["journal"] != record or active["target"] != direct.TARGET):
                     raise ValueError("missing Reef approval receipt")
+                if engine:
+                    if entries:
+                        raise ValueError("Reef engine already attempted")
+                    return reef_engine_02(built, direct.reef_engine_binding(), ssh_env(outputs, env))
                 if compare:
                     from pathlib import Path
                     if entries or direct.reef_copy_files(Path(target_work), direct.REEF_FINAL_NAMESPACE) != {

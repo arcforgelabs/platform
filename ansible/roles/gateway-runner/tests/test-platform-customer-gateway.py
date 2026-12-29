@@ -2726,6 +2726,57 @@ class ReefBuild(unittest.TestCase):
         with self.assertRaises(ValueError):
             pcg.reef_build_options("archive-capture", hosts)
 
+    def test_reef_engine_fixed_destination_and_result(self):
+        built = dict(server_id="one", host="prod-gw-cw42km-01")
+        server = "12345678-1234-1234-1234-123456789abc"
+        pair = dict(old=dict(server_id="one"), new=dict(server_id=server))
+        with mock.patch.object(pcg, "bounded_exchange", return_value=(0, b"corrected\n")) as call:
+            self.assertEqual(pcg.reef_engine_02(built, pair, {}), 0)
+            command = call.call_args.args[0]
+            self.assertEqual(command[-2], "arcforge@cw42km-02-build.arcforge.space")
+            self.assertTrue(command[-1].endswith(" - " + server))
+            self.assertNotIn("cw42km-01", str(command))
+            call.return_value = (0, b"unexpected\n")
+            with self.assertRaises(ValueError):
+                pcg.reef_engine_02(built, pair, {})
+            with self.assertRaises(ValueError):
+                pcg.reef_engine_02(dict(built, server_id=server), pair, {})
+            self.assertEqual(call.call_count, 2)
+
+    def test_reef_engine_trial_activation_and_rollback(self):
+        ns = {"__name__": "test"}
+        exec(pcg.REEF_ENGINE_PROBE, ns)
+        endpoint = "unix:///run/user/1001/docker.sock"
+        def cli(env, *args):
+            root = Path(env["DOCKER_CONFIG"])
+            name = args[3]
+            if args[2] == "create":
+                meta = root/"contexts/meta"/hashlib.sha256(name.encode()).hexdigest()/"meta.json"
+                meta.parent.mkdir(parents=True)
+                meta.write_text(json.dumps({"Endpoints": {"docker": {"Host": endpoint}}}))
+            else:
+                (root/"config.json").write_text(json.dumps({"currentContext": name}))
+            return types.SimpleNamespace(returncode=0)
+        ns["run"] = cli
+        for success in (True, False):
+            with tempfile.TemporaryDirectory() as directory:
+                home = Path(directory)
+                config = home/".docker/config.json"
+                ns["engine"] = mock.Mock(side_effect=["rootless", "denied", "rootless" if success else "failed", "denied"])
+                if success:
+                    self.assertEqual(ns["activate"](home, {}, endpoint, lambda: True), "corrected")
+                    self.assertEqual(json.loads(config.read_text())["currentContext"], "reef-2779-rootless")
+                else:
+                    with self.assertRaises(SystemExit):
+                        ns["activate"](home, {}, endpoint, lambda: True)
+                    self.assertFalse(config.exists())
+                    self.assertFalse(list(home.rglob("meta.json")))
+                    config.write_text("keep")
+                original = config.read_bytes()
+                with self.assertRaises(SystemExit):
+                    ns["activate"](home, {}, endpoint, lambda: True)
+                self.assertEqual(config.read_bytes(), original)
+
     def test_reef_preserve_is_atomic_and_refuses_existing_or_customer_state(self):
         scope = {"__name__": "offline"}
         exec(compile(pcg.REEF_ONLINE, "reef-online", "exec"), scope)
