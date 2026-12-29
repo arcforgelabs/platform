@@ -87,6 +87,8 @@ openclaw_gateway_dreaming_timezone: Australia/Adelaide
 # clean beside backups that can no longer be read (Deploy #996: the old
 # c0test box took its passphrase with it). Old objects stay where they are.
 openclaw_gateway_backup_prefix: "{{ (openclaw_gateway_customer | default({})).backup_prefix | default('openclaw') }}"
+# Dedicated new customer test installations only. Sticky after installation.
+openclaw_gateway_capture_schedule: false
 openclaw_gateway_backup_args: [--to, offsite, --every, 6h, --keep-daily, "7", --keep-weekly, "4", --keep-monthly, "12"]
 
 # The audit warnings upstream expects behind Cloudflare Access. Any more,

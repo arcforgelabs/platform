@@ -41,6 +41,14 @@ FAKE = textwrap.dedent("""\
         with open(seen + "/calls", "a") as f: f.write(" ".join(x) + "\\n")
     if a[:2] == ["backup", "create"]:
         log(*a)
+        if "--output" in a:
+            import io, tarfile
+            raw = json.dumps({"postgresSnapshots": [], "sqliteSnapshots": [{"role": "global"},
+                                                                            {"role": "agent"}]}).encode()
+            with tarfile.open(a[a.index("--output")+1], "w:gz") as tar:
+                item = tarfile.TarInfo("point/manifest.json")
+                item.size = len(raw)
+                tar.addfile(item, io.BytesIO(raw))
         if os.path.isfile(stopped):
             shutil.copyfile(stopped, saved)
         worktrees = os.path.join(home, ".openclaw", worktree_name)
@@ -245,6 +253,28 @@ class HistoryChecks(Fixture):
         line = output.call_args.args[0]
         self.assertNotIn("private fixture", line)
         return rc, json.loads(line)
+
+    def test_schedule_captures_the_upload_without_restore_or_pruning(self):
+        self.assertEqual(self.audit("capture"), (0, {"result": "captured", "point": self.POINT,
+                                                    "history": "unverified"}))
+        receipt = rt.history_receipt(self.NS, self.POINT).with_suffix(".capture")
+        saved = json.loads(receipt.read_text())
+        self.assertEqual(saved["creation"]["point"], self.POINT)
+        self.assertEqual(saved["creation"]["stored_bytes"], 500)
+        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(list(rt.Path(self.home).glob(".capture-*")))
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("backup create --verify --to offsite", self.calls()[0])
+        self.assertNotIn("--keep", self.calls()[0])
+
+    def test_schedule_rejects_omitted_chats(self):
+        os.environ["FAKE_BAD_RECEIPT"] = json.dumps({
+            "verified": True, "location": {"key": self.POINT, "name": "offsite", "namespace": self.NS,
+                                            "storedBytes": 10},
+            "skipped": [{"sourcePath": "agent/sessions/private fixture.jsonl", "reason": "volatile"}]})
+        self.assertEqual(self.audit("capture")[0], 1)
+        self.assertFalse(rt.history_receipt(self.NS, self.POINT).with_suffix(".capture").exists())
+        self.assertFalse(list(rt.Path(self.home).glob(".capture-*")))
 
     def test_timer_restores_exactly_once_without_upload_or_gateway(self):
         rc, result = self.audit()
@@ -480,15 +510,59 @@ class NewMachineTests(Fixture):
         self.env_patch.start()
         self.addCleanup(self.env_patch.stop)
 
-    def invoke(self, **changes):
+    def invoke(self, transform=None, **changes):
         import io
-        stream = io.BytesIO(json.dumps(dict(self.job, **changes)).encode())
+        job = dict(self.job, **changes)
+        order = {k: v for k, v in job.items() if k != "reader"}
+
+        def exchange(recipient):
+            request = dict(job=job, recipient=recipient,
+                           pin=rt.hashlib.sha256(recipient["certificate"].encode()).hexdigest())
+            if transform:
+                return transform(request)
+            return rt.seal_delivery(request)
+
+        stream = io.BytesIO(json.dumps(order).encode())
         with (mock.patch.object(rt.sys, "stdin", mock.Mock(buffer=stream)),
+              mock.patch.object(rt, "exchange_recipient", side_effect=exchange),
               mock.patch.object(rt.os, "geteuid", return_value=1001),
               mock.patch("builtins.print") as output):
             rc = rt.main(["--restore-new-machine"])
         self.assertNotIn("private-fixture", str(output.call_args))
         return rc, json.loads(output.call_args.args[0])
+
+    def test_refuse_unpinned_changed_and_damaged_delivery(self):
+        for transform in (lambda r: rt.seal_delivery(dict(r, pin="a" * 64)),
+                          lambda r: rt.seal_delivery(dict(r, job=dict(r["job"], expires=r["job"]["expires"]+1))),
+                          lambda r: dict(rt.seal_delivery(r), sha256="0" * 64)):
+            self.assertEqual(self.invoke(transform)[0], 1)
+        self.assertFalse(self.stage.exists())
+
+    def test_private_start_requires_closed_reader_isolation_and_unchanged_stage(self):
+        self.assertEqual(self.invoke()[0], 0)
+        receipt = json.loads((self.stage / "staged.json").read_text())
+        request = dict(receipt, reader_closed=True, expires=self.job["expires"])
+        self.binary.write_text(self.binary.read_text().replace("assert 'ARC_RESTORE_SESSIONTOKEN' in",
+                                                              "assert 'ARC_RESTORE_SESSIONTOKEN' not in"))
+        with (mock.patch.object(rt.os, "geteuid", return_value=1001),
+              mock.patch.object(rt.socket, "if_nameindex", return_value=[(1, "lo")]) as interfaces):
+            with self.assertRaises(rt.Failed):
+                rt.private_boot(dict(request, reader_closed=False))
+            interfaces.return_value.append((2, "eth0"))
+            with self.assertRaises(rt.Failed):
+                rt.private_boot(request)
+            interfaces.return_value.pop()
+            with self.assertRaises(rt.Failed):
+                rt.private_boot(dict(request, sha256="0" * 64))
+            self.assertFalse((self.stage / "boot-attempt").exists())
+            self.assertEqual(rt.private_boot(request)["result"], "rpc-checked")
+            with self.assertRaises(FileExistsError):
+                rt.private_boot(request)
+        gateway = json.loads((rt.Path(self.seen) / "gateway.json").read_text())
+        self.assertFalse(gateway["config"]["plugins"]["enabled"])
+        self.assertNotIn("secrets", gateway["config"])
+        self.assertFalse(os.path.exists(gateway["env"]["OPENCLAW_STATE_DIR"]))
+        self.assertFalse(os.path.lexists(rt.LIVE))
 
     def test_exact_read_only_restore_leaves_private_copy_without_activation(self):
         self.assertEqual(self.invoke(), (0, {"result": "staged", "assets": 2, "history": "unverified"}))
@@ -561,7 +635,7 @@ class NewMachineTests(Fixture):
         self.assertEqual(len(self.calls()), 1)
 
     def test_identity_change_blocks_publication(self):
-        self.identity.side_effect = [(self.job["target"], self.job["target_id"]), ("other", self.job["source_id"])]
+        self.identity.side_effect = [(self.job["target"], self.job["target_id"])] * 2 + [("other", self.job["source_id"])]
         self.assertEqual(self.invoke()[0], 1)
         self.assertEqual([p.name for p in self.stage.iterdir()], ["attempt.json"])
         self.assertEqual(len(self.calls()), 1)

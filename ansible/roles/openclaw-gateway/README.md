@@ -322,7 +322,7 @@ an older package from PATH.
 
 ## Customer backup history checks
 
-A customer apply or backup-on installs the `arcforge-backup-history.timer` companion.
+By default a customer apply or backup-on installs the `arcforge-backup-history.timer` companion.
 The Gateway still owns the six-hour encrypted upload and retention schedule.
 Every 15 minutes, with up to two minutes of jitter, the companion checks the newest
 listed point in the box namespace. Backup-off suppresses the reader. The reader
@@ -368,7 +368,7 @@ Never put a job in a shell command, disk file, log, chat or support ticket.
 
 Run as the unprivileged service user on a clean, isolated managed machine with
 the same service home, a trusted OpenClaw executable on PATH and cloud-init.
-Send one JSON object on private standard input and close the stream. Fields are
+Use the authenticated two-way job stream described below. The full job fields are
 
 - `job`, `source_id`, `target_id` — job UUID and two distinct provider instance UUIDs
 - `target` — provisioned destination hostname, checked against the local machine
@@ -378,8 +378,7 @@ Send one JSON object on private standard input and close the stream. Fields are
 - `expires` — integer UTC Unix seconds, no later than the job and reader deadlines
 - `capture` — trusted evidence for the exact, unchanged object. Its `binding` must
   match `source_id`, `namespace`, `point`, `account` and `prefix`. Retain the
-  matching private `.capture` record from Back up now beside its history
-  receipt. It includes the namespace, point, manifest SHA-256, supported
+  matching private `.capture` record from Back up now or the capture timer. It includes the namespace, point, manifest SHA-256, supported
   database roles and a creation summary. Verify the original upload size
   against storage and retain evidence outside the source. Only the creation
   result lists volatile skips. Scheduled saves lacking that evidence are
@@ -406,6 +405,54 @@ partial data. Keep it isolated. Never retry automatically.
 Require successful exit and matching `staged.json` beside `state/`. The digest
 describes what was extracted. It does not prove source parity or chat coverage.
 The caller must close the reader, compare the expected files and history,
-replace credentials and validate dependencies before any private boot. Keep
+replace credentials and validate dependencies before a full agent boot. Keep
 channels, jobs and external actions disabled. Verify a private reply after
 restart. Staging never permits a traffic switch or original server removal.
+
+### Scheduled capture for a new test box
+
+Set `openclaw_gateway_capture_schedule` on the first full setup of a dedicated
+new customer test box with a fresh storage prefix. Existing schedules cannot
+be converted here. The installed capture service selects this mode on later
+jobs. Backup off suppresses it and backup on resumes it. Check that the
+stock offsite schedule is disabled and exactly one timer is enabled.
+
+The six-hour `arcforge-backup-capture.timer` runs native create with verification
+and an explicit plaintext output inside private scratch. Reserve space for a
+full copy. The helper reads the manifest without extracting files, records the
+exact key and creation evidence in `~/.arcforge-history`, and releases scratch.
+It never restores or asks to prune. Monitor failed units and storage growth.
+Reconcile partial files after interruption. Unsupported inventory or skipped
+chat files can leave a stored object without a usable receipt. Collect each
+receipt independently through the approved job before losing the source.
+History still requires comparison. Keep normal retention on existing boxes.
+
+### Delivery and private startup
+
+Use bounded, private, authenticated job pipes with no terminal, tracing,
+stream logging or inherited secrets. Require Linux and OpenSSL 3. Use one
+compact JSON line per message. The controller must verify the destination
+and authenticate both ends throughout. Encryption alone cannot do this.
+
+1. Send the approved job without `reader` to `--restore-new-machine`. It
+   returns a public certificate and order digest. Pin the SHA-256 of the
+   exact ASCII PEM bytes from that authenticated target in the job record.
+2. Run `--seal-recovery` on the trusted sender with `job` (including reader),
+   `recipient` (the returned object) and `pin` (the recorded hex digest).
+   Forward its single encrypted response unchanged over the same authenticated
+   stream within five minutes and before expiry. The enclosed checksum detects
+   transport damage only. The one-use private key lives in memory on the target.
+   A disconnected job stops. Reconcile the result and close the reader on every exit.
+3. After independent file checks and confirmed reader closure, the approved
+   host supervisor may invoke `--isolated-boot` with private input containing
+   `job`, `target_id`, independently checked staged `sha256`, a fresh boot
+   deadline `expires` and verified `reader_closed: true`. No reader goes to boot.
+   The transient unit runs the internal probe with only loopback. It copies the
+   standard workspace and optional knowledge folder, uses the recovered agent ID
+   and fresh settings, and excludes the old agent database and credentials.
+   Only use sanitized test content. The checker stops the private Gateway after
+   RPC and leaves the original staged folder intact. Inspect the unit exit,
+   boot attempt and `private.json`. A second start is refused.
+
+An RPC pass leaves history, dependencies, model reply and routing unproven.
+No operator allowlist, live delivery path or permission is added here.

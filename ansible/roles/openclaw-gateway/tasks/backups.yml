@@ -16,11 +16,22 @@
   loop: [init, test]
   changed_when: false
 
+- name: Select the installed backup scheduler
+  ansible.builtin.import_tasks: backup-schedule.yml
+
+- name: Install the capture timer before marking the first schedule enabled
+  ansible.builtin.include_tasks:
+    file: backup-history.yml
+    apply:
+      tags: [backups]
+  when: openclaw_gateway_capture_active | bool and not (openclaw_gateway_backup_now | bool)
+
 # The marker is written only when enable passes, so it runs once.
 - name: Turn on backups every 6 hours, first time only
   ansible.builtin.command:
     argv: >-
-      {{ ['bash', '-c', '"$@" && touch ~/.openclaw/.arcforge-backup-enabled', 'openclaw-backup'] + openclaw_gateway_cli + ['backup', 'enable'] + openclaw_gateway_backup_args }}
+      {{ ['bash', '-c', '"$@" && touch ~/.openclaw/.arcforge-backup-enabled', 'openclaw-backup'] + openclaw_gateway_cli + (['backup', 'disable', '--offsite'] if openclaw_gateway_capture_active | bool
+            else ['backup', 'enable'] + openclaw_gateway_backup_args) }}
     creates: "{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-enabled"
   become: true
   become_user: "{{ openclaw_gateway_user }}"
@@ -33,4 +44,5 @@
       tags: [backups]
   when:
     - openclaw_gateway_profile == 'customer'
+    - not (openclaw_gateway_capture_active | bool)
     - not (openclaw_gateway_backup_now | bool)

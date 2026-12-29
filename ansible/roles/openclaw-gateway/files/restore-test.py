@@ -54,6 +54,9 @@ The restored data never leaves the restore host. It prints counts only, as one J
 line; no file content, key or log line.
 """
 import argparse
+import base64
+import secrets
+import socket
 from contextlib import closing, contextmanager
 import hashlib
 from datetime import datetime
@@ -321,7 +324,7 @@ def fingerprint(root: Path, assets: list, *, allow_links: bool = True,
     digest = hashlib.sha256()
     for path in sorted(paths):
         sidecars = ("-shm", "-wal", "-journal") if durable_only else ("-shm",)
-        if path.name.endswith(sidecars):
+        if path.name.endswith(sidecars) and (allow_links or durable_only):
             database_name = path.name.rsplit("-", 1)[0]
             if database_name and sqlite_file(path.with_name(database_name)):
                 continue  # Compare committed rows, omitting only SQLite sidecars.
@@ -474,7 +477,10 @@ def recovery_inventory(target, namespace, point):
     if len(manifests) != 1:
         raise Failed("one recovery manifest is required")
     path = restored_path(Path(target), manifests[0].relative_to(target))
-    raw = path.read_bytes()
+    return manifest_inventory(path.read_bytes(), namespace, point)
+
+
+def manifest_inventory(raw, namespace, point):
     manifest = json.loads(raw)
     snapshots = manifest.get("sqliteSnapshots")
     if (manifest.get("postgresSnapshots") != [] or manifest.get("postgresAnchors", []) != []
@@ -502,6 +508,39 @@ def creation_evidence(upload, namespace, point):
                 or ("sessions" in path.parts and path.suffix == ".jsonl" and item.get("reason") != "covered")):
             return None
     return {"namespace": namespace, "point": point, "stored_bytes": size, "skipped_transcripts": 0}
+
+
+def scheduled_capture(namespace, cli):
+    # --output keeps the exact verified upload locally just for inspection.
+    # Never unpack a payload, run restore or request retention here.
+    with tempfile.TemporaryDirectory(prefix=".capture-", dir=HOME) as scratch:
+        archive = Path(scratch) / "point.tar.gz"
+        upload = json.loads(run(["backup", "create", "--verify", "--to", "offsite", "--namespace", namespace,
+                                 "--output", str(archive), "--json"], cli=cli, timeout=3600))
+        point, _ = verified_upload(upload, namespace)
+        creation = creation_evidence(upload, namespace, point)
+        if not creation:
+            raise Failed("scheduled save lacks complete creation evidence")
+        with tarfile.open(archive, "r|gz") as stream:
+            inventory = None
+            for entry in stream:
+                if not re.fullmatch(r"[^/]+/manifest[.]json", entry.name):
+                    continue
+                if inventory or not entry.isfile() or not 0 < entry.size <= 16 * 1024 * 1024:
+                    raise Failed("invalid scheduled manifest")
+                inventory = manifest_inventory(stream.extractfile(entry).read(), namespace, point)
+                if inventory is None:
+                    raise Failed("unsupported scheduled database inventory")
+        if not inventory:
+            raise Failed("missing scheduled manifest")
+        inventory["creation"] = creation
+        receipt = history_receipt(namespace, point).with_suffix(".capture")
+        receipt.parent.mkdir(mode=0o700, exist_ok=True)
+        if os.path.lexists(receipt):
+            raise Failed("capture already exists")
+        write_archive_record(receipt, inventory)
+        sync_filesystem(receipt.parent)
+        return {"result": "captured", "point": point, "history": "unverified"}
 
 
 def audit_history(namespace: str, cli: list, *, create: bool) -> dict:
@@ -691,8 +730,6 @@ def fetch_point(namespace, point, cli, target, env=None, *, timeout=3600):
 
 
 def destination_identity():
-    import socket
-
     instance = subprocess.run(["/usr/bin/cloud-init", "query", "instance_id"], check=True,
                               capture_output=True, text=True, timeout=15)
     return socket.gethostname(), instance.stdout.strip()
@@ -718,8 +755,7 @@ def require_sqlite_capture(job):
         raise Failed("an exact SQLite-only capture is required")
 
 
-def restore_new_machine(job):
-    """Receive an already authorized, temporary reader. Never start or switch a Gateway."""
+def validate_delivery(job):
     import uuid
 
     source = job["namespace"]
@@ -737,12 +773,24 @@ def restore_new_machine(job):
         if str(uuid.UUID(job[key])) != job[key]:
             raise Failed("invalid restore identity")
     require_sqlite_capture(job)
-    if destination_identity() != (target, job["target_id"]) or job["expires"] <= time.time():
+    return match
+
+
+def empty_target(job):
+    match = validate_delivery(job)
+    if destination_identity() != (job["target"], job["target_id"]) or job["expires"] <= time.time():
         raise Failed("wrong restore destination")
     home = Path(HOME)
     stage = home / ".arcforge-recovery"
     if home.resolve() != home or os.path.lexists(LIVE) or os.path.lexists(stage):
         raise Failed("new machine must be empty")
+    return match, stage
+
+
+def restore_new_machine(job):
+    """Receive an already authorized, temporary reader. Never start or switch a Gateway."""
+    match, stage = empty_target(job)
+    source, target, point = job["namespace"], job["target"], job["point"]
 
     # Construct only the stock R2 location. Never load the source's plugins,
     # pass a writer or interpolate credentials into argv or a saved manifest.
@@ -807,12 +855,167 @@ def restore_new_machine(job):
     return {"result": "staged", "assets": assets, "history": "unverified"}
 
 
-def new_machine_command():
+def openssl(args, data=b"", fds=()):
+    return subprocess.run(["/usr/bin/openssl", *args], input=data, pass_fds=fds, check=True,
+                          env={"PATH": "/usr/bin:/bin"}, capture_output=True, timeout=30).stdout
+
+
+def order_hash(order):
+    return hashlib.sha256(json.dumps(order, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def seal_delivery(request):
+    # recipient and order come over the authenticated job channel. The sender
+    # independently supplies the approved order and pinned recipient digest.
+    job, recipient = request["job"], request["recipient"]
+    validate_delivery(job)
+    order = {k: v for k, v in job.items() if k != "reader"}
+    cert = recipient["certificate"].encode("ascii")
+    if (recipient["order"] != order_hash(order)
+            or hashlib.sha256(cert).hexdigest() != request["pin"]):
+        raise Failed("wrong recipient")
+    with tempfile.TemporaryFile() as public:
+        public.write(cert)
+        public.seek(0)
+        sealed = openssl(["cms", "-encrypt", "-binary", "-aes-256-gcm", "-outform", "DER",
+                          "-recip", f"/proc/self/fd/{public.fileno()}", "-keyopt", "rsa_padding_mode:oaep"],
+                         json.dumps(job).encode(), (public.fileno(),))
+    return {"sealed": base64.b64encode(sealed).decode(), "sha256": hashlib.sha256(sealed).hexdigest()}
+
+
+def receive_delivery(order, exchange):
+    empty_target(order)
+    if "reader" in order:
+        raise Failed("reader must be sealed")
+    # No persisted key or listener. Only the admitted duplex job can respond.
+    key = os.memfd_create("delivery")
     try:
-        raw = sys.stdin.buffer.read(65537)
-        if len(raw) > 65536:
-            raise Failed("oversized restore request")
-        result = restore_new_machine(json.loads(raw))
+        path = f"/proc/self/fd/{key}"
+        cert = openssl(["req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "1",
+                        "-subj", "/CN=recovery", "-keyout", path], fds=(key,))
+        with delivery_deadline(order["expires"]):
+            envelope = exchange({"certificate": cert.decode("ascii"), "order": order_hash(order)})
+        sealed = base64.b64decode(envelope["sealed"], validate=True)
+        if hashlib.sha256(sealed).hexdigest() != envelope["sha256"]:
+            raise Failed("delivery changed")
+        raw = openssl(["cms", "-decrypt", "-binary", "-inform", "DER", "-inkey", path], sealed, (key,))
+        job = json.loads(raw)
+        if order_hash({k: v for k, v in job.items() if k != "reader"}) != order_hash(order):
+            raise Failed("unexpected recovery order")
+    finally:
+        os.close(key)
+    return restore_new_machine(job)
+
+
+@contextmanager
+def delivery_deadline(expires):
+    def expired(*_):
+        raise Failed("recipient expired")
+
+    remaining = min(300, expires - time.time())
+    if remaining <= 0:
+        raise Failed("delivery expired")
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, remaining)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def private_boot(request):
+    stage = Path(HOME) / ".arcforge-recovery"
+    receipt = json.loads(restored_path(stage, Path("staged.json")).read_text())
+    identity = (receipt["target"], receipt["target_id"])
+    root = restored_path(stage, Path("state"), directory=True)
+
+    def check():
+        if (os.geteuid() == 0 or os.path.lexists(LIVE) or destination_identity() != identity
+                or {name for _, name in socket.if_nameindex()} != {"lo"}
+                or request["reader_closed"] is not True or receipt["result"] != "staged"
+                or request["job"] != receipt["job"] or request["target_id"] != receipt["target_id"]
+                or request["sha256"] != receipt["sha256"] or type(request["expires"]) is not int
+                or request["expires"] <= time.time()
+                or fingerprint(root, [root], allow_links=False) != receipt["sha256"]):
+            raise Failed("private startup refused")
+
+    check()
+    config = restored_path(root, Path("openclaw.json"))
+    agents = agent_ids(str(config))
+    if len(agents) != 1 or not AGENT_ID.fullmatch(agents[0]):
+        raise Failed("unexpected agent")
+    agent = agents[0]
+    settings = json.loads(config.read_text())["agents"]
+    workspace = (settings["entries"][agent].get("workspace")
+                 or settings.get("defaults", {}).get("workspace") or LIVE + "/workspace")
+    relative = source_relative(workspace, Path(LIVE))
+    if relative != Path("workspace"):
+        raise Failed("missing workspace")
+    restored_path(root, relative, directory=True)
+    binary = shutil.which("openclaw")
+    if not binary or not os.path.isabs(binary):
+        raise Failed("missing stock CLI")
+    # The verified state stays untouched. Never run archived config, plugins,
+    # channel credentials, queued work or service hooks in the probe.
+    (stage / "boot-attempt").mkdir(mode=0o700)
+    with tempfile.TemporaryDirectory(dir=stage) as home:
+        state = Path(home) / ".openclaw"
+        state.mkdir(mode=0o700)
+        # Agent SQLite may include credentials. Keep the original databases
+        # offline until separate verification and credential replacement.
+        shutil.copytree(root / relative, state / relative, symlinks=True)
+        if os.path.lexists(root / "knowledge"):
+            shutil.copytree(restored_path(root, Path("knowledge"), directory=True),
+                            state / "knowledge", symlinks=True)
+        cfg = state / "openclaw.json"
+        cfg.write_text(json.dumps({
+            "gateway": {"mode": "local", "bind": "loopback",
+                        "auth": {"mode": "token", "token": secrets.token_urlsafe(32)}},
+            "agents": {"entries": {agent: {}}, "defaults": {"workspace": str(state / relative),
+                                                           "heartbeat": {"every": "0m"}}},
+            "plugins": {"enabled": False}, "hooks": {"enabled": False},
+            "cron": {"enabled": False}, "browser": {"enabled": False}, "tools": {"deny": ["*"]}}))
+        env = dict(HOME=home, PATH=os.environ["PATH"], TMPDIR=home, OPENCLAW_STATE_DIR=str(state),
+                   OPENCLAW_CONFIG_PATH=str(cfg), **QUIET)
+        check()
+        gateway = subprocess.Popen([binary, "gateway", "--port", "19789"], env=env, cwd=home,
+                                   start_new_session=True, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            wait_ready(env, 19789, gateway, cli=[binary])
+            if agent_ids(str(cfg)) != agents or gateway.poll() is not None:
+                raise Failed("private Gateway changed")
+        finally:
+            stop(gateway)
+    check()
+    result = {"result": "rpc-checked", "reply": "unverified", "history": "unverified"}
+    write_archive_record(stage / "private.json", dict(result, job=receipt["job"], sha256=receipt["sha256"]))
+    return result
+
+
+def exchange_recipient(recipient):
+    print(json.dumps(recipient), flush=True)
+    return read_request()
+
+
+def read_request():
+    raw = sys.stdin.buffer.readline(131073)
+    if len(raw) > 131072:
+        raise Failed("oversized recovery request")
+    return json.loads(raw)
+
+
+
+def new_machine_command(action):
+    try:
+        request = read_request()
+        if action == "--seal-recovery":
+            result = seal_delivery(request)
+        elif action == "--private-boot":
+            result = private_boot(request)
+        else:
+            result = receive_delivery(request, exchange_recipient)
     except (Failed, OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, subprocess.SubprocessError):
         print(json.dumps({"result": "failed", "reason": "new machine recovery needs review"}))
         return 1
@@ -1525,8 +1728,20 @@ def on_signal(signum, frame):
 
 
 def main(argv: list) -> int:
-    if argv == ["--restore-new-machine"]:
-        return new_machine_command()
+    if argv == ["--isolated-boot"]:
+        return subprocess.call([
+            "/usr/bin/systemd-run", "--wait", "--pipe", "--quiet", "--collect",
+            "--unit=arcforge-private-boot.service", "--uid=openclaw",
+            "--property=RuntimeMaxSec=300", "--property=PrivateNetwork=yes",
+            "--property=PrivateTmp=yes", "--property=NoNewPrivileges=yes",
+            "--property=ProtectSystem=strict", "--property=UMask=0077",
+            "--property=ReadWritePaths=/home/openclaw/.arcforge-recovery",
+            "--property=InaccessiblePaths=-/run/user -/run/dbus -/run/docker.sock -/run/systemd/private",
+            "--setenv=HOME=/home/openclaw", "/usr/bin/python3", "-I",
+            "/usr/local/bin/openclaw-restore-test", "--private-boot"],
+            env={"PATH": "/usr/bin:/bin"}, stderr=subprocess.DEVNULL)
+    if len(argv) == 1 and argv[0] in ("--restore-new-machine", "--seal-recovery", "--private-boot"):
+        return new_machine_command(argv[0])
     p = argparse.ArgumentParser()
     p.add_argument("--namespace", required=True)
     p.add_argument("--port", type=int)
@@ -1544,7 +1759,7 @@ def main(argv: list) -> int:
     lifecycle.add_argument("--resume-archive", action="store_true")
     lifecycle.add_argument("--stage-archive")
     p.add_argument("--archive")
-    lifecycle.add_argument("--history", choices=["scheduled", "now"])
+    lifecycle.add_argument("--history", choices=["scheduled", "now", "capture"])
     a = p.parse_args(argv)
     cli = a.cli_json
     archive = a.archive
@@ -1552,11 +1767,14 @@ def main(argv: list) -> int:
         if a.switch or archive or a.port or a.point != "latest" or a.inspect_only or a.inspect_worktrees or a.sha256:
             p.error("history verification must run alone")
         try:
-            print(json.dumps(audit_history(a.namespace, cli, create=a.history == "now")))
+            result = (scheduled_capture(a.namespace, cli) if a.history == "capture"
+                      else audit_history(a.namespace, cli, create=a.history == "now"))
+            print(json.dumps(result))
             return 0
         except Failed as exc:
             print(json.dumps({"result": "failed", "reason": str(exc)}))
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.TimeoutExpired):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.TimeoutExpired,
+                tarfile.TarError, EOFError):
             print(json.dumps({"result": "failed", "reason": "backup history verification could not finish"}))
         return 1
     if a.inspect_worktrees and (not a.inspect_only or not ARCHIVE_NAMESPACE.fullmatch(a.namespace)):
