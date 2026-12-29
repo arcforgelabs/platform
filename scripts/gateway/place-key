@@ -8,7 +8,7 @@
               sudo place-key --migrate-openbao <plan|apply>/<stack>.env
     <pem>   | sudo place-key github-app.pem [--replace]
     <json>  | sudo place-key github-app.json [--replace]
-              sudo place-key billing/payg-test-stripe|billing/payg-test-meter|billing/payg-test-ingest --private-terminal
+              sudo place-key billing/payg-test-stripe|billing/payg-test-meter|billing/payg-test-ingest|billing/payg-test-inference --private-terminal
               sudo place-key payg-checkout|payg-webhook|payg-meter --private-terminal
               sudo place-key sandbox-checkout|sandbox-webhook|sandbox-read|sandbox-cancel --private-terminal
     <value> | sudo place-key order-runner/stripe-restricted-key [--replace]
@@ -310,6 +310,7 @@ OPENAI_PROMPTS = {
 }
 PAYG_STRIPE = "billing/payg-test-stripe"
 PAYG_METER = "billing/payg-test-meter"
+PAYG_AI = "billing/payg-test-inference"
 PAYG_INGEST = "billing/payg-test-ingest"
 METRONOME_PROMPTS = {
     PAYG_INGEST: "Staff approved. PAYG Metronome sandbox Ingest only (hidden): ",
@@ -318,6 +319,7 @@ METRONOME_PROMPTS = {
     "billing/metronome-ingest": "Staff approved. Metronome production Ingest only token (hidden): ",
 }
 PRIVATE_PROMPTS = {**OPENAI_PROMPTS, **METRONOME_PROMPTS,
+                   PAYG_AI: "Staff approved. Target 2 Test proj_1b1wJsNyXWbtiw1oTSPvnDE8 Responses only (hidden): ",
                    PAYG_STRIPE: "Staff approved. PAYG Stripe sandbox restricted Reader (hidden): "}
 KEY_FILES = {
     # Organisation administration. Never a model credential or a tenant grant.
@@ -713,7 +715,10 @@ def place_key_file(secrets: str, target: str, text: str, replace: bool) -> str:
         value = text.strip("\n")
         if value.startswith("sk-admin-") and target not in OPENAI_PROMPTS:
             die("OpenAI administration requires its dedicated slot")
-        if target == PAYG_STRIPE:
+        if target == PAYG_AI:
+            if replace or not re.fullmatch(r"sk-proj-[A-Za-z0-9_-]{20,400}", text):
+                die("expected first placement of the Target 2 project key")
+        elif target == PAYG_STRIPE:
             if replace or not re.fullmatch(r"rk_test_[A-Za-z0-9]{20,200}", text):
                 die("expected first placement of a restricted Stripe test key")
         elif target in METRONOME_PROMPTS:
@@ -744,6 +749,16 @@ def place_key_file(secrets: str, target: str, text: str, replace: bool) -> str:
             action = "replaced"
         except FileNotFoundError:
             action = "added"
+        if target == PAYG_AI:
+            # Reject the existing shared credential even if it also has
+            # project-key syntax. Verify provider scope before activation.
+            shared = os.path.join(secrets, "clawrouter", "openai-boxes-key")
+            if os.path.lexists(shared):
+                check_folder(os.path.dirname(shared))
+                check_file(shared)
+                with open(shared, "rb") as existing:
+                    if existing.read(514).strip() == text.encode().strip():
+                        die("Target 2 requires an independent project key")
         if target in METRONOME_PROMPTS:
             for other in METRONOME_PROMPTS.keys() - {target}:
                 sibling = os.path.join(secrets, other)
@@ -1079,13 +1094,13 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     if "--private-terminal" in argv:
         if len(argv) != 2 or argv[0] not in PRIVATE_PROMPTS or argv[1] != "--private-terminal" or stdin is not None:
             die("private terminal is for first billing placement only")
-        if argv[0] in (PAYG_STRIPE, PAYG_METER, PAYG_INGEST) and os.environ.get("SUDO_USER") != "samuel":
+        if argv[0] in (PAYG_STRIPE, PAYG_METER, PAYG_INGEST, PAYG_AI) and os.environ.get("SUDO_USER") != "samuel":
             die("PAYG requires the attended operator terminal")
         data = private_billing_input(secrets, argv[0])
         action = place_key_file(secrets, argv[0], data, False)
         print(f"place-key: {argv[0]} {action}, root 0600 verified")
         return
-    if OPENAI_REPORTING in argv or PAYG_STRIPE in argv or any(arg in METRONOME_PROMPTS for arg in argv):
+    if PAYG_AI in argv or OPENAI_REPORTING in argv or PAYG_STRIPE in argv or any(arg in METRONOME_PROMPTS for arg in argv):
         die("this slot requires first placement by private terminal")
     if "--preflight" in argv:
         args = [a for a in argv if a != "--preflight"]
