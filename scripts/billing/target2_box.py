@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 import re
+import socket
 import time
 import uuid
 
@@ -104,6 +105,12 @@ def serve(config, exchange=pair.box):
     with Single(ADDRESS, Local) as server:
         server.pin, server.bearer, server.credentials = p, bearer, credentials
         server.exchange, server.claimed, server.timeout = exchange, False, 1
+        # Report readiness only after this process owns the loopback socket.
+        address = os.environ["NOTIFY_SOCKET"]
+        if address.startswith("@"):
+            address = "\0" + address[1:]
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ready:
+            ready.sendto(b"READY=1", address)
         while not server.claimed and time.time() < p["expires"]:
             server.handle_request()
 

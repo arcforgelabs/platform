@@ -43,53 +43,50 @@
     - target2_box.py
     - target2_pair.py
 
-- name: Supply only the box lease and local bearer via systemd credentials
-  ansible.builtin.copy:
-    dest: /run/arc-target2/trial.json
-    content: "{{ openclaw_gateway_provider_secrets.target2 | to_json }}"
-    owner: root
-    group: root
-    mode: "0600"
-  no_log: true
-  diff: false
+- name: Limit the staged lease to service startup
+  block:
+    - name: Supply only the box lease and local bearer via systemd credentials
+      ansible.builtin.copy:
+        dest: /run/arc-target2/trial.json
+        content: "{{ openclaw_gateway_provider_secrets.target2 | to_json }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
 
-- name: Install the volatile single-turn unit
-  ansible.builtin.copy:
-    dest: /run/systemd/system/arc-target2.service
-    mode: "0644"
-    content: |
-      [Unit]
-      Description=Target 2 single exchange
-      [Service]
-      Type=exec
-      DynamicUser=yes
-      LoadCredential=trial.json:/run/arc-target2/trial.json
-      ExecStart=/usr/bin/python3 -EsB /run/arc-target2/target2_box.py
-      Restart=no
-      RuntimeMaxSec=3600
-      ProtectHome=yes
-      ProtectSystem=strict
-      PrivateTmp=yes
-      PrivateDevices=yes
-      NoNewPrivileges=yes
-      LimitCORE=0
-      StandardOutput=null
-      StandardError=null
-      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+    - name: Install the volatile single-turn unit
+      ansible.builtin.copy:
+        dest: /run/systemd/system/arc-target2.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Target 2 single exchange
+          [Service]
+          Type=notify
+          TimeoutStartSec=15
+          DynamicUser=yes
+          LoadCredential=trial.json:/run/arc-target2/trial.json
+          ExecStart=/usr/bin/python3 -EsB /run/arc-target2/target2_box.py
+          Restart=no
+          RuntimeMaxSec=3600
+          ProtectHome=yes
+          ProtectSystem=strict
+          PrivateTmp=yes
+          PrivateDevices=yes
+          NoNewPrivileges=yes
+          LimitCORE=0
+          StandardOutput=null
+          StandardError=null
+          RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
-- name: Start only for the active trial without enabling at boot
-  ansible.builtin.systemd_service:
-    name: arc-target2.service
-    daemon_reload: true
-    state: started
-
-- name: Verify the test adapter is listening on loopback
-  ansible.builtin.wait_for:
-    host: 127.0.0.1
-    port: 18647
-    timeout: 10
-
-- name: Drop the staged lease after systemd has loaded the private copy
-  ansible.builtin.file:
-    path: /run/arc-target2/trial.json
-    state: absent
+    - name: Start only for the active trial without enabling at boot
+      ansible.builtin.systemd_service:
+        name: arc-target2.service
+        daemon_reload: true
+        state: started
+  always:
+    - name: Drop the staged lease after systemd has loaded the private copy
+      ansible.builtin.file:
+        path: /run/arc-target2/trial.json
+        state: absent
