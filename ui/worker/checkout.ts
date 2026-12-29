@@ -1,13 +1,14 @@
 import Stripe from 'stripe'
+import { bindTrial, type PaygBindings } from './billing/payg-bindings'
 import { cancelWrite } from './cancel-feedback'
 import { creditEvent, meterOrder, type CreditsEnv } from './credits'
-import { consoleData, type DataEnv } from './data'
+import { consoleData, trialData, type DataEnv } from './data'
 import type { ConsoleDb } from './db'
 import { reportPurchase, type ErrorsEnv } from './errors'
 
 // Optional until platform activation; missing bindings always fail closed.
 // The database bindings are in DataEnv (data.ts).
-export interface CheckoutEnv extends DataEnv {
+export interface CheckoutEnv extends DataEnv, PaygBindings {
   PROVISIONING_QUEUE?: Queue<ProvisioningReference>
   CHECKOUT_LIMITER?: {
     limit(input: { key: string }): Promise<{ success: boolean }>
@@ -925,6 +926,11 @@ async function webhook(
   }
   return json({ received: true })
 }
+export function trialFrom(env: CheckoutEnv) {
+  if (!env.PAYG_TEST_SETTINGS) return
+  return bindTrial(env, consoleData(env)?.system(), trialData(env)?.system())
+}
+
 export async function handleCheckout(
   request: Request,
   env: CheckoutEnv,
@@ -932,6 +938,12 @@ export async function handleCheckout(
 ): Promise<Response> {
   try {
     const path = new URL(request.url).pathname
+    if (path === '/webhooks/stripe/payg') {
+      if (request.method !== 'POST') reject(405, 'Method not allowed')
+      const trial = trialFrom(env)
+      if (!trial) return new Response(null, { status: 404 })
+      return await trial.webhook(request)
+    }
     if (path === '/webhooks/stripe') {
       if (request.method !== 'POST') reject(405, 'Method not allowed')
       return await webhook(request, env, accounts)

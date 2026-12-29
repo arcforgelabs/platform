@@ -1768,13 +1768,13 @@ async function hmac2(key2, text6) {
   return [...new Uint8Array(sig2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
 }
 __name(hmac2, "hmac");
-function withDesk(csp, origin) {
-  if (!origin) return csp;
-  return csp.replace("script-src 'self'", `script-src 'self' ${origin}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin} `);
+function withDesk(csp, origin3) {
+  if (!origin3) return csp;
+  return csp.replace("script-src 'self'", `script-src 'self' ${origin3}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin3} `);
 }
 __name(withDesk, "withDesk");
-function framedByDesk(csp, origin) {
-  return csp.replace("frame-ancestors 'none'", `frame-ancestors ${origin}`);
+function framedByDesk(csp, origin3) {
+  return csp.replace("frame-ancestors 'none'", `frame-ancestors ${origin3}`);
 }
 __name(framedByDesk, "framedByDesk");
 
@@ -1801,10 +1801,10 @@ var words = /* @__PURE__ */ __name((s) => new Set(
     ].includes(w)
   )
 ), "words");
-async function findGuide(request, origin, account2, portal, locale, question) {
+async function findGuide(request, origin3, account2, portal, locale, question) {
   const query2 = words(question);
   if (!query2.size) return null;
-  const guides = await publishedGuides(request, origin, account2, portal, locale);
+  const guides = await publishedGuides(request, origin3, account2, portal, locale);
   if (!guides) return null;
   let best = null, score = 0;
   for (const guide of guides) {
@@ -1820,7 +1820,7 @@ async function findGuide(request, origin, account2, portal, locale, question) {
   return best;
 }
 __name(findGuide, "findGuide");
-async function publishedGuides(request, origin, account2, portal, locale) {
+async function publishedGuides(request, origin3, account2, portal, locale) {
   if (!slug.test(portal) || !/^[a-z]{2,3}(?:-[a-zA-Z]{2,4})?$/.test(locale))
     return null;
   const guides = [];
@@ -1846,7 +1846,7 @@ async function publishedGuides(request, origin, account2, portal, locale) {
         revision: row.updated_at,
         title,
         text: text6,
-        url: origin + "/hc/" + portal + "/articles/" + row.slug
+        url: origin3 + "/hc/" + portal + "/articles/" + row.slug
       });
     }
     if (seen.size >= count) return seen.size === count ? guides : null;
@@ -2153,10 +2153,10 @@ async function ticketMessagePage(db, id3, maySeeOrigin, sessionLink, before) {
       };
       if (m.author_kind === "staff" && /^chatwoot:[1-9]\d*:[1-9]\d*$/.test(m.author_uid) && invitation.test(m.body))
         message2.chatRequest = true;
-      const origin = AGENT_ORIGIN.exec(m.author_uid)?.[1];
-      if (m.author_kind === "agent" && origin && maySeeOrigin) {
-        if (await maySeeOrigin(origin)) {
-          message2.originBox = origin;
+      const origin3 = AGENT_ORIGIN.exec(m.author_uid)?.[1];
+      if (m.author_kind === "agent" && origin3 && maySeeOrigin) {
+        if (await maySeeOrigin(origin3)) {
+          message2.originBox = origin3;
           if (m.origin_session_id && m.origin_session_revision && AGENT_SESSION_KEY.test(m.origin_session_key ?? ""))
             message2.sessionLink = sessionLink?.(m.id);
         } else message2.author = "OpenClaw";
@@ -2500,18 +2500,18 @@ function oneFile(attachments) {
 }
 __name(oneFile, "oneFile");
 var STORED_FILE = "/rails/active_storage/";
-function createChatwootReader(config, fetchImpl = fetch) {
-  const origin = deskOrigin({ CHATWOOT_URL: config.origin });
-  if (!origin || !config.token || !positiveId(config.accountId))
+function createChatwootReader(config2, fetchImpl = fetch) {
+  const origin3 = deskOrigin({ CHATWOOT_URL: config2.origin });
+  if (!origin3 || !config2.token || !positiveId(config2.accountId))
     throw new ChatwootApiError(503, "Chatwoot bridge is not configured");
-  const base = new URL(origin);
-  const accountPath = `/api/v1/accounts/${config.accountId}`;
+  const base = new URL(origin3);
+  const accountPath = `/api/v1/accounts/${config2.accountId}`;
   async function destinationProof(ref2, conversation) {
     const channel = chatwootExternalChannel(conversation.channel);
-    if (!channel || !conversation.externalAddress || !config.destinationKey)
+    if (!channel || !conversation.externalAddress || !config2.destinationKey)
       return;
     return hmac2(
-      config.destinationKey,
+      config2.destinationKey,
       JSON.stringify([
         "chatwoot-external-destination-v1",
         ref2.accountId,
@@ -2549,7 +2549,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
   }
   __name(verifyLinkedContact, "verifyLinkedContact");
   function conversationPath(ref2) {
-    if (ref2.accountId !== config.accountId || ref2.inboxId !== void 0 && !config.inboxIds.has(ref2.inboxId) || !positiveId(ref2.conversationId))
+    if (ref2.accountId !== config2.accountId || ref2.inboxId !== void 0 && !config2.inboxIds.has(ref2.inboxId) || !positiveId(ref2.conversationId))
       throw new ChatwootApiError(400, "invalid Chatwoot conversation reference");
     return `${accountPath}/conversations/${ref2.conversationId}`;
   }
@@ -2559,7 +2559,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
       method: body8 === void 0 ? "GET" : "POST",
       headers: {
         Accept: "application/json",
-        Authorization: `Bearer ${config.token}`,
+        Authorization: `Bearer ${config2.token}`,
         ...body8 === void 0 || body8 instanceof FormData ? {} : { "Content-Type": "application/json" }
       },
       body: body8 instanceof FormData ? body8 : body8 === void 0 ? void 0 : JSON.stringify(body8),
@@ -2575,7 +2575,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
   }
   __name(request, "request");
   async function requirePlatformInbox(inboxId) {
-    if (!config.inboxIds.has(inboxId))
+    if (!config2.inboxIds.has(inboxId))
       throw new ChatwootApiError(400, "invalid Platform inbox");
     const inbox2 = await request(`${accountPath}/inboxes/${inboxId}`);
     if (inbox2.id !== inboxId || inbox2.channel_type !== "Channel::Api" || inbox2.hmac_mandatory !== true)
@@ -2602,26 +2602,26 @@ function createChatwootReader(config, fetchImpl = fetch) {
   }
   __name(findContact, "findContact");
   function verifyContact(contact, identifier) {
-    if (!positiveId(contact.id) || contact.identifier !== identifier || contact.blocked === true || contact.account_id !== void 0 && contact.account_id !== config.accountId)
+    if (!positiveId(contact.id) || contact.identifier !== identifier || contact.blocked === true || contact.account_id !== void 0 && contact.account_id !== config2.accountId)
       throw new ChatwootApiError(409, "unexpected Chatwoot contact");
     return contact.id;
   }
   __name(verifyContact, "verifyContact");
   function verifyConversationRequest(input2) {
-    if (!config.inboxIds.has(input2.inboxId) || !positiveId(input2.contactId) || !PLATFORM_CONTACT.test(input2.identifier) || !PLATFORM_TICKET.test(input2.reference))
+    if (!config2.inboxIds.has(input2.inboxId) || !positiveId(input2.contactId) || !PLATFORM_CONTACT.test(input2.identifier) || !PLATFORM_TICKET.test(input2.reference))
       throw new ChatwootApiError(400, "invalid Platform conversation reference");
   }
   __name(verifyConversationRequest, "verifyConversationRequest");
   function verifyProvisionedConversation(row, input2) {
     const meta = object(row.meta);
     const contact = object(meta.sender);
-    if (row.account_id !== config.accountId || row.inbox_id !== input2.inboxId || !positiveId(row.id) || contact.id !== input2.contactId || contact.identifier !== input2.identifier || meta.hmac_verified !== true || meta.channel !== "Channel::Api" || object(row.additional_attributes).arcforge_ticket_ref !== input2.reference)
+    if (row.account_id !== config2.accountId || row.inbox_id !== input2.inboxId || !positiveId(row.id) || contact.id !== input2.contactId || contact.identifier !== input2.identifier || meta.hmac_verified !== true || meta.channel !== "Channel::Api" || object(row.additional_attributes).arcforge_ticket_ref !== input2.reference)
       throw new ChatwootApiError(
         409,
         "Chatwoot did not confirm the Platform ticket identity"
       );
     return {
-      accountId: config.accountId,
+      accountId: config2.accountId,
       inboxId: input2.inboxId,
       conversationId: row.id,
       contactId: input2.contactId
@@ -2633,7 +2633,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
       return findGuide(
         request,
         base.origin,
-        config.accountId,
+        config2.accountId,
         portal,
         locale,
         question
@@ -2714,7 +2714,7 @@ function createChatwootReader(config, fetchImpl = fetch) {
     async conversation(ref2) {
       const payload = await request(conversationPath(ref2));
       const state = typeof payload.status === "string" ? STATES2.get(payload.status) : void 0;
-      if (ref2.inboxId === void 0 && (!positiveId(payload.inbox_id) || !config.inboxIds.has(payload.inbox_id)))
+      if (ref2.inboxId === void 0 && (!positiveId(payload.inbox_id) || !config2.inboxIds.has(payload.inbox_id)))
         throw new ChatwootApiError(404, "Chatwoot inbox is outside the bridge");
       if (payload.id !== ref2.conversationId || payload.account_id !== ref2.accountId || !positiveId(payload.inbox_id) || ref2.inboxId !== void 0 && payload.inbox_id !== ref2.inboxId || !state || !timestamp(payload.updated_at))
         throw new ChatwootApiError(502, "unexpected Chatwoot conversation");
@@ -3135,7 +3135,7 @@ function id(value) {
   return typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : void 0;
 }
 __name(id, "id");
-function syncHint(payload, config) {
+function syncHint(payload, config2) {
   const event2 = record(payload);
   if (!event2 || typeof event2.event !== "string") return null;
   const message2 = event2.event === "message_created" || event2.event === "message_updated";
@@ -3146,23 +3146,23 @@ function syncHint(payload, config) {
   const account2 = id(record(event2.account)?.id);
   const conversationAccount = id(conversation.account_id);
   const accountId = account2 ?? conversationAccount;
-  if (accountId !== config.accountId || conversationAccount !== void 0 && accountId !== conversationAccount)
+  if (accountId !== config2.accountId || conversationAccount !== void 0 && accountId !== conversationAccount)
     return null;
   const inbox2 = id(record(event2.inbox)?.id);
   const conversationInbox = id(conversation.inbox_id);
   const inboxId = inbox2 ?? conversationInbox;
-  if (!inboxId || !config.inboxIds.has(inboxId) || conversationInbox !== void 0 && inboxId !== conversationInbox)
+  if (!inboxId || !config2.inboxIds.has(inboxId) || conversationInbox !== void 0 && inboxId !== conversationInbox)
     return null;
   const conversationId = id(conversation.display_id ?? conversation.id);
   return conversationId ? { accountId, inboxId, conversationId } : null;
 }
 __name(syncHint, "syncHint");
-async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now() / 1e3)) {
+async function receiveChatwootWebhook(request, config2, now = Math.floor(Date.now() / 1e3)) {
   const timestamp2 = request.headers.get("X-Chatwoot-Timestamp") ?? "";
   const signature = /^sha256=([a-f0-9]{64})$/.exec(
     request.headers.get("X-Chatwoot-Signature") ?? ""
   )?.[1];
-  if (!config.secret || !signature || !/^\d{10}$/.test(timestamp2) || Math.abs(now - Number(timestamp2)) > CLOCK_SKEW_SECONDS)
+  if (!config2.secret || !signature || !/^\d{10}$/.test(timestamp2) || Math.abs(now - Number(timestamp2)) > CLOCK_SKEW_SECONDS)
     throw new ChatwootWebhookError(401, "invalid webhook signature");
   const body8 = await readBody2(request);
   const prefix = encoder2.encode(`${timestamp2}.`);
@@ -3175,7 +3175,7 @@ async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now
   );
   const key2 = await crypto.subtle.importKey(
     "raw",
-    encoder2.encode(config.secret),
+    encoder2.encode(config2.secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["verify", "sign"]
@@ -3188,7 +3188,7 @@ async function receiveChatwootWebhook(request, config, now = Math.floor(Date.now
       fatal: true,
       ignoreBOM: false
     }).decode(body8);
-    reference2 = syncHint(JSON.parse(text6), config);
+    reference2 = syncHint(JSON.parse(text6), config2);
   } catch {
     throw new ChatwootWebhookError(400, "invalid webhook body");
   }
@@ -3464,7 +3464,7 @@ function chatwootProvisionConfig(env) {
   return scope4?.inboxIds.has(inboxId) && env.CHATWOOT_BRIDGE_URL && env.CHATWOOT_BRIDGE_API_TOKEN && env.CHATWOOT_WEBHOOK_SECRET && identityKey ? { inboxId, identityKey } : void 0;
 }
 __name(chatwootProvisionConfig, "chatwootProvisionConfig");
-async function processChatwootProvision(db, reader, config, now = Date.now(), review) {
+async function processChatwootProvision(db, reader, config2, now = Date.now(), review) {
   const reviewTicketId = review?.id ?? "";
   const ticket = await db.prepare(
     `
@@ -3496,14 +3496,14 @@ async function processChatwootProvision(db, reader, config, now = Date.now(), re
   }
   __name(defer, "defer");
   try {
-    await reader.requirePlatformInbox(config.inboxId);
+    await reader.requirePlatformInbox(config2.inboxId);
     const identifier = await platformContactIdentifier(
       ticket.account_id,
       ticket.opened_by
     );
     const contactId = ticket.contact_id ?? await reader.getPlatformContact(identifier, ticket.opened_name);
     const input2 = {
-      inboxId: config.inboxId,
+      inboxId: config2.inboxId,
       contactId,
       identifier,
       reference: ticket.ticket_ref
@@ -3522,7 +3522,7 @@ async function processChatwootProvision(db, reader, config, now = Date.now(), re
     if (!conversation && ticket.attempted_at === null) {
       conversation = await reader.createPlatformConversation(
         input2,
-        config.identityKey,
+        config2.identityKey,
         ticket.title,
         ticket.state,
         async () => {
@@ -3607,16 +3607,16 @@ var CODE = /^[a-f0-9]{32}$/;
 var LIFETIME = 24 * 60 * 6e4;
 function chatwootClaimsConfig(env) {
   const scope4 = chatwootBridgeScope(env);
-  const origin = env.CHATWOOT_BRIDGE_URL;
+  const origin3 = env.CHATWOOT_BRIDGE_URL;
   const token = env.CHATWOOT_BRIDGE_API_TOKEN;
-  if (!scope4 || !origin || !token || !env.CHATWOOT_WEBHOOK_SECRET) return;
+  if (!scope4 || !origin3 || !token || !env.CHATWOOT_WEBHOOK_SECRET) return;
   return {
     ...scope4,
     platformInboxId: Number(env.CHATWOOT_BRIDGE_PLATFORM_INBOX_ID),
     provision: chatwootProvisionConfig(env),
     reader: createChatwootReader({
       ...scope4,
-      origin,
+      origin: origin3,
       token,
       destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY
     })
@@ -3985,7 +3985,7 @@ function envelope(d) {
     recipientId,
     channel,
     category,
-    enabled,
+    enabled: enabled2,
     preferenceRevision,
     eventId,
     incidentId
@@ -3996,7 +3996,7 @@ function envelope(d) {
     recipientId,
     channel,
     category,
-    enabled,
+    enabled: enabled2,
     preferenceRevision,
     eventId,
     incidentId,
@@ -4199,7 +4199,7 @@ var ready = "SELECT delivery_key FROM notice_delivery WHERE account_id=? AND cat
 var complete = "UPDATE support_messages SET notice_published_at=? WHERE id=? AND ticket_id=? AND notice_published_at IS NULL";
 function supportNotices(s) {
   const { db, account: account2, directory: directory2, since } = s;
-  const enabled = s.enabled && Number.isSafeInteger(since) && since > 0;
+  const enabled2 = s.enabled && Number.isSafeInteger(since) && since > 0;
   async function audience(d) {
     if (d.category !== "support.reply" || d.accountId !== account2 || d.target !== null)
       return null;
@@ -4219,14 +4219,14 @@ function supportNotices(s) {
   __name(audience, "audience");
   const q = notifications({
     ...s,
-    enabled,
+    enabled: enabled2,
     store: noticeStore(db, account2),
     preference: /* @__PURE__ */ __name((d) => readPreference(db, d), "preference"),
     audience
   });
   return {
     async publish() {
-      if (!enabled) return 0;
+      if (!enabled2) return 0;
       const { results } = await db.prepare(pending).bind(account2, since).all();
       for (const row of results) {
         if (!invitation.test(row.body)) {
@@ -4251,7 +4251,7 @@ function supportNotices(s) {
       return results.length;
     },
     async drain() {
-      if (!enabled) return 0;
+      if (!enabled2) return 0;
       const { results } = await db.prepare(ready).bind(account2).all();
       for (const row of results) await q.dispatch(row.delivery_key);
       return results.length;
@@ -4811,12 +4811,12 @@ async function flushChatwootInbound(env, db, notices) {
 __name(flushChatwootInbound, "flushChatwootInbound");
 async function flushBridge(env, db) {
   const scope4 = chatwootBridgeScope(env);
-  const origin = env.CHATWOOT_BRIDGE_URL;
+  const origin3 = env.CHATWOOT_BRIDGE_URL;
   const token = env.CHATWOOT_BRIDGE_API_TOKEN;
-  if (!scope4 || !origin || !token) return;
+  if (!scope4 || !origin3 || !token) return;
   const reader = createChatwootReader({
     ...scope4,
-    origin,
+    origin: origin3,
     token,
     destinationKey: env.CHATWOOT_BRIDGE_DESTINATION_KEY
   });
@@ -7072,17 +7072,17 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
   }
   _defaultIdempotencyKey(method, apiMode) {
     const genKey = /* @__PURE__ */ __name(() => {
-      let uuid2;
+      let uuid3;
       try {
-        uuid2 = this._stripe._platformFunctions.uuid4();
+        uuid3 = this._stripe._platformFunctions.uuid4();
       } catch {
-        uuid2 = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+        uuid3 = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
           const r = Math.random() * 16 | 0;
           const v = c === "x" ? r : r & 3 | 8;
           return v.toString(16);
         });
       }
-      return `stripe-node-retry-${uuid2}`;
+      return `stripe-node-retry-${uuid3}`;
     }, "genKey");
     if (apiMode === "v2") {
       if (method === "POST" || method === "DELETE") {
@@ -24197,9 +24197,9 @@ var Stripe = class _Stripe {
       ..._Stripe.aiAgent ? { ai_agent: _Stripe.aiAgent } : {}
     };
   }
-  constructor(key2, config = {}, constructorOptions) {
+  constructor(key2, config2 = {}, constructorOptions) {
     this._authenticator = null;
-    const props = this._getPropsFromConfig(config);
+    const props = this._getPropsFromConfig(config2);
     this._platformFunctions = _Stripe._platformFunctions;
     Object.defineProperty(this, "_emitter", {
       value: constructorOptions?.emitter ?? this._platformFunctions.createEmitter(),
@@ -24517,25 +24517,25 @@ var Stripe = class _Stripe {
    * @private
    * This may be removed in the future.
    */
-  _getPropsFromConfig(config) {
-    if (!config) {
+  _getPropsFromConfig(config2) {
+    if (!config2) {
       return {};
     }
-    const isString = typeof config === "string";
-    const isObject5 = config === Object(config) && !Array.isArray(config);
+    const isString = typeof config2 === "string";
+    const isObject5 = config2 === Object(config2) && !Array.isArray(config2);
     if (!isObject5 && !isString) {
       throw new Error("Config must either be an object or a string");
     }
     if (isString) {
       return {
-        apiVersion: config
+        apiVersion: config2
       };
     }
-    const values2 = Object.keys(config).filter((value) => !ALLOWED_CONFIG_PROPERTIES.includes(value));
+    const values2 = Object.keys(config2).filter((value) => !ALLOWED_CONFIG_PROPERTIES.includes(value));
     if (values2.length > 0) {
       throw new Error(`Config object may only contain the following: ${ALLOWED_CONFIG_PROPERTIES.join(", ")}`);
     }
-    return config;
+    return config2;
   }
   /**
    * @private
@@ -27436,6 +27436,12 @@ function hyperdriveAdmin(connectionString) {
 __name(hyperdriveAdmin, "hyperdriveAdmin");
 
 // worker/data.ts
+function trialData(env) {
+  if (!env.PAYG_TEST_DB || env.PAYG_TEST_DB === env.CHECKOUT_DB || env.CONSOLE_WRITE_FREEZE === "true")
+    return;
+  return d1Data(env.PAYG_TEST_DB);
+}
+__name(trialData, "trialData");
 function consoleData(env) {
   const data = chosen(env);
   return data && env.CONSOLE_WRITE_FREEZE === "true" ? frozenData(data) : data;
@@ -27808,8 +27814,8 @@ async function meterOrder(env, orderId, month, now = Date.now()) {
   }
 }
 __name(meterOrder, "meterOrder");
-function allowanceDue(env, mc, sku) {
-  return mc.ai_product_id && mc.allowance_product_id ? planAllowance(env, sku) : null;
+function allowanceDue(env, mc, sku2) {
+  return mc.ai_product_id && mc.allowance_product_id ? planAllowance(env, sku2) : null;
 }
 __name(allowanceDue, "allowanceDue");
 async function addAllowance(metronome, mc, ids2, month, amount3) {
@@ -27993,6 +27999,419 @@ async function addCommit(db, metronome, mc, row, paidAt) {
   ).bind(commitId, row.id).run();
 }
 __name(addCommit, "addCommit");
+
+// worker/billing/receiver.ts
+async function signedBody(request) {
+  const reply2 = /* @__PURE__ */ __name((status2) => new Response(null, { status: status2, headers: { "cache-control": "no-store" } }), "reply");
+  if (request.method !== "POST") return reply2(405);
+  const signature = request.headers.get("stripe-signature");
+  if (!signature || !request.body || request.headers.has("content-encoding"))
+    return reply2(400);
+  let payload = "";
+  try {
+    const reader = request.body.getReader();
+    const decoder2 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    let size2 = 0;
+    for (; ; ) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size2 += chunk.value.byteLength;
+      if (size2 > 512 * 1024) {
+        await reader.cancel();
+        return reply2(413);
+      }
+      payload += decoder2.decode(chunk.value, { stream: true });
+    }
+    payload += decoder2.decode();
+  } catch {
+    return reply2(400);
+  }
+  return { payload, signature };
+}
+__name(signedBody, "signedBody");
+
+// worker/billing/credit-sandbox.ts
+var card = "cdf72c4a-ffd1-436c-8450-280717703301";
+function unavailable3() {
+  throw new Error("Credit sandbox unavailable");
+}
+__name(unavailable3, "unavailable");
+async function readSandboxProviders(b2) {
+  if (!/^acct_[A-Za-z0-9]+$/.test(b2.stripeAccount) || !/^(sk|rk)_test_[a-zA-Z0-9]+$/.test(b2.stripeKey) || !b2.metronomeSandboxKey?.trim() || /^(?:sk|rk|pk)_(?:test|live)_/.test(b2.metronomeSandboxKey.trim()))
+    unavailable3();
+  const stripe = new stripe_esm_worker_default(b2.stripeKey, {
+    httpClient: stripe_esm_worker_default.createFetchHttpClient(
+      (url, init) => fetch(url, { ...init, redirect: "error" })
+    ),
+    maxNetworkRetries: 0,
+    timeout: 1e4
+  });
+  if ((await stripe.accounts.retrieveCurrent()).id !== b2.stripeAccount)
+    unavailable3();
+  const metronome = metronomeClient(b2.metronomeSandboxKey);
+  const result = await metronome(
+    "POST",
+    "/v1/contract-pricing/rate-cards/get",
+    { id: card }
+  );
+  const data = result.data;
+  if (result.status !== 200 || data?.data?.id !== card || data.data.archived_at)
+    unavailable3();
+  return { stripe, metronome };
+}
+__name(readSandboxProviders, "readSandboxProviders");
+
+// worker/billing/payg-sandbox.ts
+var sku = "payg-sandbox-20";
+var config = {
+  rate_card_id: "cdf72c4a-ffd1-436c-8450-280717703301",
+  credit_product_id: "b846d824-874b-4071-93c5-d276fc168314",
+  credit_type_id: "876f700e-bb2a-48d4-85e6-aa30f23fa150"
+};
+function check(value) {
+  if (!value) throw Error("Prepaid sandbox unavailable");
+}
+__name(check, "check");
+function enabled(b2) {
+  const now = Date.now();
+  check(
+    b2 && b2.trialStore && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+      b2.usageProduct
+    ) && !Object.values(config).includes(b2.usageProduct) && /^c[0-9a-hjkmnp-tv-z]{5}$/.test(b2.account) && typeof b2.uid === "string" && b2.uid.trim() && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+      b2.order
+    ) && /^price_[a-zA-Z0-9]+$/.test(b2.price) && /^whsec_[a-zA-Z0-9]+$/.test(b2.signingSecret) && b2.origin === "https://platform.arcforge.au" && Number.isSafeInteger(b2.start) && Number.isSafeInteger(b2.expires) && b2.start <= now && now < b2.expires && b2.expires - b2.start <= 36e5
+  );
+  return b2.trialStore;
+}
+__name(enabled, "enabled");
+async function beginPayg(b2, actor) {
+  const db = enabled(b2);
+  check(
+    actor.account === b2.account && actor.uid === b2.uid && b2.expires - Date.now() > 15 * 6e4
+  );
+  const { stripe, metronome } = await readSandboxProviders(b2);
+  const savedRow = await db.prepare("SELECT * FROM credit_topups WHERE id=?").bind(b2.order).first();
+  if (savedRow?.session_id) {
+    check(
+      savedRow.account_id === b2.account && savedRow.created_by === b2.uid && savedRow.price_id === b2.price && savedRow.sku === [sku, b2.stripeAccount, b2.usageProduct, b2.expires].join(":") && !savedRow.paid_at && !savedRow.failed_at && !savedRow.commit_id && /^cs_test_[a-zA-Z0-9]+$/.test(savedRow.session_id)
+    );
+    const open3 = await stripe.checkout.sessions.retrieve(savedRow.session_id);
+    check(
+      open3.id === savedRow.session_id && open3.status === "open" && open3.payment_status === "unpaid" && open3.livemode === false && open3.mode === "payment" && open3.client_reference_id === b2.order && open3.metadata?.topup_id === b2.order && open3.metadata.account_id === b2.account && open3.currency === "aud" && open3.amount_total === 2e3 && open3.url && new URL(open3.url).origin === "https://checkout.stripe.com"
+    );
+    return open3.url;
+  }
+  check(b2.expires - Date.now() >= 46 * 6e4);
+  const price = await stripe.prices.retrieve(b2.price);
+  check(
+    price.active && price.id === b2.price && price.livemode === false && price.type === "one_time" && price.tax_behavior === "inclusive" && price.currency === "aud" && price.unit_amount === 2e3
+  );
+  const lookup = await metronome(
+    "GET",
+    "/v1/customers?ingest_alias=" + b2.account
+  );
+  const customers = lookup.data;
+  check(
+    lookup.status === 200 && Array.isArray(customers?.data) && !customers.data.length && customers.next_page === null
+  );
+  enabled(b2);
+  const reservation = [sku, b2.stripeAccount, b2.usageProduct, b2.expires].join(
+    ":"
+  );
+  await db.prepare(
+    "INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, 2000, 0, ?) ON CONFLICT(id) DO NOTHING"
+  ).bind(b2.order, b2.account, b2.uid, reservation, b2.price, Date.now()).run();
+  const prior = await db.prepare("SELECT * FROM credit_topups WHERE id = ?").bind(b2.order).first();
+  check(
+    prior && prior.account_id === b2.account && prior.created_by === b2.uid && prior.sku === reservation && prior.price_id === b2.price && prior.price_cents === 2e3 && prior.commit_cents === 0 && prior.session_id === null && prior.paid_at === null && prior.failed_at === null && prior.commit_id === null
+  );
+  const metadata = { topup_id: b2.order, account_id: b2.account };
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: "payment",
+      client_reference_id: b2.order,
+      metadata,
+      line_items: [{ price: b2.price, quantity: 1 }],
+      automatic_tax: { enabled: true },
+      allowed_payment_method_types: ["card"],
+      adaptive_pricing: { enabled: false },
+      payment_intent_data: { metadata },
+      expires_at: Math.floor(b2.expires / 1e3) - 900,
+      success_url: b2.origin + "/create-agent?account=" + b2.account,
+      cancel_url: b2.origin + "/create-agent?account=" + b2.account
+    },
+    { idempotencyKey: "payg-" + b2.order }
+  );
+  check(
+    session.livemode === false && /^cs_test_[a-zA-Z0-9]+$/.test(session.id) && session.url && new URL(session.url).origin === "https://checkout.stripe.com"
+  );
+  await db.prepare(
+    "UPDATE credit_topups SET session_id = ? WHERE id = ? AND session_id IS NULL"
+  ).bind(session.id, b2.order).run();
+  const saved = await db.prepare("SELECT session_id FROM credit_topups WHERE id = ?").bind(b2.order).first();
+  check(saved?.session_id === session.id);
+  return session.url;
+}
+__name(beginPayg, "beginPayg");
+async function receivePayg(b2, request, hasIntent) {
+  const reply2 = /* @__PURE__ */ __name((status2) => new Response(null, { status: status2, headers: { "cache-control": "no-store" } }), "reply");
+  if (!b2 || request.url !== b2.origin + "/webhooks/stripe/payg")
+    return reply2(404);
+  try {
+    const db = enabled(b2);
+    const body8 = await signedBody(request);
+    if (body8 instanceof Response) return body8;
+    let event2;
+    try {
+      event2 = await stripe_esm_worker_default.webhooks.constructEventAsync(
+        body8.payload,
+        body8.signature,
+        b2.signingSecret,
+        300,
+        stripe_esm_worker_default.createSubtleCryptoProvider()
+      );
+    } catch {
+      return reply2(400);
+    }
+    if (event2.type !== "checkout.session.completed" || event2.livemode !== false || event2.account)
+      return reply2(400);
+    const hint = event2.data.object;
+    if (hint.livemode !== false || hint.mode !== "payment" || hint.object !== "checkout.session" || hint.metadata?.topup_id !== b2.order || hint.metadata.account_id !== b2.account || hint.client_reference_id !== b2.order || !/^cs_test_[a-zA-Z0-9]+$/.test(hint.id))
+      return reply2(400);
+    check(await hasIntent());
+    const row = await db.prepare("SELECT * FROM credit_topups WHERE id = ?").bind(b2.order).first();
+    check(
+      row && row.session_id === hint.id && row.account_id === b2.account && row.created_by === b2.uid && row.price_id === b2.price && row.price_cents === 2e3 && row.sku === [sku, b2.stripeAccount, b2.usageProduct, b2.expires].join(":") && row.failed_at === null
+    );
+    if (row.commit_id) return reply2(204);
+    const { stripe, metronome } = await readSandboxProviders(b2);
+    const s = await stripe.checkout.sessions.retrieve(hint.id, {
+      expand: ["line_items", "payment_intent.latest_charge"]
+    });
+    const item = s.line_items?.data[0];
+    const tax = s.total_details?.amount_tax;
+    const pi = s.payment_intent;
+    const charge = pi && typeof pi !== "string" && pi.latest_charge;
+    check(
+      s.id === hint.id && s.livemode === false && s.mode === "payment" && !s.subscription && s.client_reference_id === b2.order && s.metadata?.topup_id === b2.order && s.metadata.account_id === b2.account && s.payment_status === "paid" && s.status === "complete" && s.currency === "aud" && s.amount_total === 2e3 && s.amount_subtotal === 2e3 && s.automatic_tax?.enabled === true && s.automatic_tax.status === "complete" && s.total_details?.amount_discount === 0 && s.total_details.amount_shipping === 0 && tax != null && Number.isSafeInteger(tax) && tax >= 0 && tax < 2e3 && s.line_items?.has_more === false && s.line_items.data.length === 1 && item?.quantity === 1 && item.price?.id === b2.price && item.price.tax_behavior === "inclusive" && item.price.unit_amount === 2e3 && item.price.currency === "aud" && item.amount_total === 2e3 && item.amount_tax === tax && pi && typeof pi !== "string" && pi.livemode === false && pi.status === "succeeded" && pi.currency === "aud" && pi.amount_received === 2e3 && pi.metadata.topup_id === b2.order && pi.metadata.account_id === b2.account && charge && typeof charge !== "string" && charge.payment_intent === pi.id && charge.livemode === false && charge.paid === true && charge.captured === true && charge.amount_captured === 2e3 && charge.currency === "aud" && charge.refunded === false && charge.amount_refunded === 0 && charge.disputed === false
+    );
+    enabled(b2);
+    await db.prepare(
+      "INSERT INTO credit_events(event_id, topup_id, type, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event2.id, b2.order, event2.type, Date.now()).run();
+    await db.prepare(
+      "UPDATE credit_topups SET paid_at = ?, commit_cents = ? WHERE id = ? AND paid_at IS NULL"
+    ).bind(Date.now(), 2e3 - tax, b2.order).run();
+    const paid = await db.prepare("SELECT * FROM credit_topups WHERE id = ?").bind(b2.order).first();
+    check(paid && paid.paid_at && paid.commit_cents === 2e3 - tax);
+    if (!paid.commit_id)
+      await addCommit(
+        db,
+        metronome,
+        { ...config, usage_product_id: b2.usageProduct },
+        paid,
+        paid.paid_at
+      );
+    return reply2(204);
+  } catch {
+    return reply2(503);
+  }
+}
+__name(receivePayg, "receivePayg");
+
+// worker/billing/prepaid-order.ts
+var origin = "prepaid-sandbox";
+function requireProof(value) {
+  if (!value) throw Error("Prepaid order unavailable");
+}
+__name(requireProof, "requireProof");
+function prepaidOrder(trial, orders, quote) {
+  const { account: account2, uid: uid2, order } = trial;
+  const selection = JSON.stringify([
+    quote.candidate,
+    trial.price,
+    trial.usageProduct,
+    trial.stripeAccount,
+    quote.hourlyE8,
+    quote.holdE8,
+    quote.expires
+  ]);
+  function belongs(actor) {
+    return actor.account === account2 && actor.uid === uid2;
+  }
+  __name(belongs, "belongs");
+  function valid(actor) {
+    requireProof(
+      belongs(actor) && account2 === quote.account && order === quote.order && Number.isSafeInteger(quote.hourlyE8) && quote.hourlyE8 > 0 && Number.isSafeInteger(quote.holdE8) && quote.holdE8 >= quote.hourlyE8 && quote.holdE8 <= 1818e6 && Number.isSafeInteger(quote.expires) && quote.expires === trial.expires && orders !== trial.trialStore
+    );
+  }
+  __name(valid, "valid");
+  async function intent() {
+    return orders.prepare(
+      `SELECT o.agent_name AS name,o.paid_at AS paid,r.stage,r.state FROM checkout_orders o
+      LEFT JOIN runner_orders r ON o.id=r.order_id WHERE o.id=? AND o.account_id=? AND o.created_by=?
+      AND o.origin=? AND o.request_livemode=0 AND o.price_id=? AND o.selection=? AND o.sku='personal'`
+    ).bind(order, account2, uid2, origin, trial.price, selection).first();
+  }
+  __name(intent, "intent");
+  return {
+    belongs,
+    async webhook(request) {
+      valid({ account: account2, uid: uid2 });
+      const response = await receivePayg(
+        trial,
+        request,
+        async () => Boolean(await intent())
+      );
+      if (response.status !== 204) return response;
+      const grant3 = await trial.trialStore.prepare(
+        `SELECT paid_at,commit_cents FROM credit_topups
+        WHERE id=? AND account_id=? AND created_by=? AND price_id=? AND paid_at IS NOT NULL
+        AND failed_at IS NULL AND commit_id IS NOT NULL AND commit_id<>'' AND price_cents=2000`
+      ).bind(order, account2, uid2, trial.price).first();
+      requireProof(
+        grant3 && Number.isSafeInteger(grant3.paid_at) && grant3.paid_at >= trial.start && grant3.paid_at < trial.expires && Number.isSafeInteger(grant3.commit_cents) && grant3.commit_cents <= 2e3 && grant3.commit_cents * 1e6 >= quote.holdE8
+      );
+      await orders.prepare(
+        `UPDATE checkout_orders SET paid_at=? WHERE id=? AND account_id=? AND created_by=?
+        AND origin=? AND request_livemode=0 AND price_id=? AND selection=? AND sku='personal'
+        AND paid_at IS NULL AND session_id IS NULL`
+      ).bind(
+        grant3.paid_at,
+        order,
+        account2,
+        uid2,
+        origin,
+        trial.price,
+        selection
+      ).run();
+      requireProof((await intent())?.paid === grant3.paid_at);
+      return response;
+    },
+    async status(actor) {
+      valid(actor);
+      const current5 = await intent();
+      const claim3 = current5 && !current5.paid ? await trial.trialStore.prepare(
+        "SELECT session_id,paid_at,failed_at FROM credit_topups WHERE id=? AND account_id=? AND created_by=?"
+      ).bind(order, account2, uid2).first() : null;
+      const state = current5?.state === "built" ? "ready" : current5?.state === "halted" ? "stopped" : current5?.paid ? "building" : Date.now() >= quote.expires ? "expired" : current5 ? claim3?.paid_at || claim3?.failed_at || Date.now() + 15 * 6e4 >= quote.expires ? "pending" : claim3?.session_id ? "resume" : Date.now() + 46 * 6e4 <= quote.expires ? "recover" : "stopped" : Date.now() + 46 * 6e4 > quote.expires ? "expired" : "offer";
+      const credit = current5?.paid ? await trial.trialStore.prepare(
+        "SELECT commit_cents FROM credit_topups WHERE id=? AND account_id=? AND created_by=? AND paid_at=? AND commit_id IS NOT NULL"
+      ).bind(order, account2, uid2, current5.paid).first() : null;
+      return {
+        creditedCents: credit?.commit_cents ?? null,
+        account: account2,
+        order,
+        hourlyE8: quote.hourlyE8,
+        holdE8: quote.holdE8,
+        expires: quote.expires,
+        state,
+        name: current5?.name ?? null,
+        stage: current5?.stage ?? null
+      };
+    },
+    async start(actor, id3, name) {
+      valid(actor);
+      const previous2 = await intent();
+      requireProof(
+        id3 === order && /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(name) && Date.now() >= trial.start && Date.now() + (previous2 ? 15 : 46) * 6e4 <= trial.expires
+      );
+      await orders.prepare(
+        `INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,account_id,created_by,agent_name,request_id,selection,request_livemode)
+        VALUES (?,?,'personal',?,?,?,?,?,?,?,?,0) ON CONFLICT DO NOTHING`
+      ).bind(
+        order,
+        crypto.randomUUID(),
+        trial.price,
+        Date.now(),
+        origin,
+        account2,
+        uid2,
+        name,
+        order,
+        selection
+      ).run();
+      const stored = await intent();
+      requireProof(stored && stored.name === name && stored.paid === null);
+      return { order_id: order, url: await beginPayg(trial, actor) };
+    }
+  };
+}
+__name(prepaidOrder, "prepaidOrder");
+
+// worker/billing/payg-bindings.ts
+var origin2 = "https://platform.arcforge.au";
+var uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+function trialOnly(env) {
+  return [
+    env.PAYG_TEST_DB,
+    env.PAYG_TEST_SETTINGS,
+    env.PAYG_TEST_STRIPE,
+    env.PAYG_TEST_SIGNATURE,
+    env.PAYG_TEST_METER
+  ].some((x) => x !== void 0) ? "cmanat" : void 0;
+}
+__name(trialOnly, "trialOnly");
+function bindTrial(env, orders, trialStore) {
+  const {
+    PAYG_TEST_DB: db,
+    PAYG_TEST_STRIPE: stripeKey,
+    PAYG_TEST_SIGNATURE: signingSecret,
+    PAYG_TEST_METER: metronomeSandboxKey,
+    PAYG_TEST_SETTINGS: settings2
+  } = env;
+  if (!settings2) return;
+  try {
+    const s = JSON.parse(settings2);
+    if (![
+      "account",
+      "uid",
+      "order",
+      "price",
+      "candidate",
+      "stripeAccount",
+      "usageProduct"
+    ].every((k) => typeof s[k] === "string"))
+      return;
+    if (s.account !== "cmanat" || !uuid.test(s.uid) || !uuid.test(s.order) || s.uid === s.order || !/^[a-f0-9]{40}$/.test(s.candidate) || !uuid.test(s.usageProduct) || !/^price_[a-zA-Z0-9]+$/.test(s.price) || !/^acct_[a-zA-Z0-9]+$/.test(s.stripeAccount) || !Number.isSafeInteger(s.start) || !Number.isSafeInteger(s.expires) || s.start > Date.now() || s.expires <= Date.now() || s.expires - s.start > 36e5 || env.CHECKOUT_ORIGIN !== origin2 || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET || !db || !stripeKey || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(stripeKey) || stripeKey === env.STRIPE_SECRET_KEY || !signingSecret || signingSecret === env.STRIPE_WEBHOOK_SECRET || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(signingSecret) || !metronomeSandboxKey?.trim() || /^(sk|rk|pk|whsec)_/.test(metronomeSandboxKey) || "METRONOME_API_KEY" in env && env.METRONOME_API_KEY === metronomeSandboxKey)
+      return;
+    if (!orders || !trialStore) return;
+    const {
+      account: account2,
+      uid: uid2,
+      order,
+      price,
+      stripeAccount,
+      usageProduct,
+      start: start2,
+      expires,
+      hourlyE8,
+      holdE8
+    } = s;
+    return prepaidOrder(
+      {
+        account: account2,
+        uid: uid2,
+        order,
+        price,
+        stripeAccount,
+        usageProduct,
+        start: start2,
+        expires,
+        origin: origin2,
+        trialStore,
+        stripeKey,
+        signingSecret,
+        metronomeSandboxKey
+      },
+      orders,
+      { account: account2, order, hourlyE8, holdE8, expires, candidate: s.candidate }
+    );
+  } catch {
+    return;
+  }
+}
+__name(bindTrial, "bindTrial");
 
 // worker/errors.ts
 var PLACEHOLDER_DSN = "https://console@console.invalid/1";
@@ -28311,9 +28730,9 @@ function catalogue(env) {
   return rows2;
 }
 __name(catalogue, "catalogue");
-function planAllowance(env, sku) {
+function planAllowance(env, sku2) {
   try {
-    return catalogue(env).find((p) => p.sku === sku)?.router_budget_aud_month ?? null;
+    return catalogue(env).find((p) => p.sku === sku2)?.router_budget_aud_month ?? null;
   } catch {
     return null;
   }
@@ -28829,16 +29248,27 @@ async function webhook(request, env, accounts) {
   return json2({ received: true });
 }
 __name(webhook, "webhook");
+function trialFrom(env) {
+  if (!env.PAYG_TEST_SETTINGS) return;
+  return bindTrial(env, consoleData(env)?.system(), trialData(env)?.system());
+}
+__name(trialFrom, "trialFrom");
 async function handleCheckout(request, env, accounts) {
   try {
     const path2 = new URL(request.url).pathname;
+    if (path2 === "/webhooks/stripe/payg") {
+      if (request.method !== "POST") reject2(405, "Method not allowed");
+      const trial = trialFrom(env);
+      if (!trial) return new Response(null, { status: 404 });
+      return await trial.webhook(request);
+    }
     if (path2 === "/webhooks/stripe") {
       if (request.method !== "POST") reject2(405, "Method not allowed");
       return await webhook(request, env, accounts);
     }
     if (path2 === "/checkout/catalogue" && request.method === "GET") {
       return json2({
-        products: catalogue(env).map(({ sku, label }) => ({ sku, label })),
+        products: catalogue(env).map(({ sku: sku2, label }) => ({ sku: sku2, label })),
         site_key: env.TURNSTILE_SITE_KEY || null
       });
     }
@@ -29241,8 +29671,8 @@ function sessionOrigin(value) {
 }
 __name(sessionOrigin, "sessionOrigin");
 async function availableOrigin(db, value) {
-  const origin = sessionOrigin(value);
-  return origin && await acceptsSessionOrigin(db) ? origin : void 0;
+  const origin3 = sessionOrigin(value);
+  return origin3 && await acceptsSessionOrigin(db) ? origin3 : void 0;
 }
 __name(availableOrigin, "availableOrigin");
 async function body(request, keys) {
@@ -29816,14 +30246,14 @@ var categories = [
   "incident"
 ];
 var channels = ["email", "inbox"];
-function preferences(enabled) {
+function preferences(enabled2) {
   return async (request, ctx) => {
     const match = /^\/api\/accounts\/([^/]+)\/preferences$/.exec(
       ctx.url.pathname
     );
     if (!match) return null;
     const accountId = match[1];
-    if (!enabled || !ctx.dir || !ctx.data || !ACCOUNT_ID.test(accountId))
+    if (!enabled2 || !ctx.dir || !ctx.data || !ACCOUNT_ID.test(accountId))
       return json({ error: "not found" }, 404);
     const role = await authorize(
       ctx.dir,
@@ -30360,10 +30790,10 @@ function readCustomize(ctx, selected) {
       ctx,
       gateway,
       reports.plugins,
-      (items) => items.map(({ id: id3, bundled, enabled, status: status2, restartRequired }) => ({
+      (items) => items.map(({ id: id3, bundled, enabled: enabled2, status: status2, restartRequired }) => ({
         id: id3,
         bundled,
-        enabled,
+        enabled: enabled2,
         status: status2,
         restartRequired
       }))
@@ -30372,9 +30802,9 @@ function readCustomize(ctx, selected) {
       ctx,
       agent2,
       reports.skills,
-      (items) => items.map(({ id: id3, origin, eligible, missingRequirements }) => ({
+      (items) => items.map(({ id: id3, origin: origin3, eligible, missingRequirements }) => ({
         id: id3,
-        origin,
+        origin: origin3,
         eligible,
         missingRequirements
       }))
@@ -31197,15 +31627,15 @@ __name(systems, "systems");
 function agentLink(read2, selector, verifiedOrigin) {
   const result = resolveAgentOpen(reconciled(read2), selector);
   if ("code" in result) return result;
-  const origin = verifiedOrigin(result.target);
-  if (!origin) return { code: "unavailable" };
+  const origin3 = verifiedOrigin(result.target);
+  if (!origin3) return { code: "unavailable" };
   let url;
   try {
-    url = new URL(origin);
+    url = new URL(origin3);
   } catch {
     return { code: "unavailable" };
   }
-  if (url.protocol !== "https:" || url.origin !== origin)
+  if (url.protocol !== "https:" || url.origin !== origin3)
     return { code: "unavailable" };
   url.pathname = "/new";
   url.searchParams.set("agent", result.target.upstreamAgentId);
@@ -31236,9 +31666,9 @@ function reconciled(read2) {
 __name(reconciled, "reconciled");
 
 // worker/gateways/console.ts
-function gatewayConsole({ enabled, access, load: load2 }) {
+function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
   async function read2(identity3, accountId, selector) {
-    if (enabled !== true) throw new Error("unavailable");
+    if (enabled2 !== true) throw new Error("unavailable");
     const actorId = identity3.uid;
     const grants = await access.visible(identity3, accountId);
     const gathered = await Promise.all(
@@ -31276,7 +31706,7 @@ function gatewayConsole({ enabled, access, load: load2 }) {
       return [{ grant: grant3, evidence, canOpen }];
     });
     const read3 = {
-      enabled,
+      enabled: enabled2,
       actorId,
       accountId,
       grants: valid.map((e) => e.grant),
@@ -34649,10 +35079,10 @@ async function restore(target, object3, dumped, options) {
 }
 __name(restore, "restore");
 var RestoreMismatch = class extends Error {
-  constructor(report2, check = false) {
+  constructor(report2, check2 = false) {
     super("restore rolled back");
     this.report = report2;
-    this.check = check;
+    this.check = check2;
   }
   report;
   check;
@@ -34731,6 +35161,8 @@ function accountName2(raw) {
 __name(accountName2, "accountName");
 function ordersFrom(env, email = "") {
   return {
+    prepaid: trialFrom(env),
+    prepaidOnly: trialOnly(env),
     products: /* @__PURE__ */ __name(async (accountId) => {
       const offers = await accountProducts(env, accountId);
       if (await permittedTest(env, accountId ?? null, email))
@@ -34793,9 +35225,10 @@ function accountsRoute(orders) {
           if (!ACCOUNT_ID3.test(order[1])) throw new HttpError(404, "not found");
           await authorize(ctx.dir, ctx.identity, order[1], "boxes.buy");
         }
-        return json(
-          await orders(ctx).resume(ctx.identity.uid, orderId, order?.[1])
-        );
+        const port = orders(ctx);
+        if (order && port.prepaidOnly === order[1])
+          return json({ error: "Resume through the prepaid offer" }, 409);
+        return json(await port.resume(ctx.identity.uid, orderId, order?.[1]));
       }
       if (order)
         return await orderRoute(request, ctx, orders(ctx), order[1], order[2]);
@@ -34965,6 +35398,8 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
   await authorize(dir, ctx.identity, accountId, "boxes.buy");
   const actor = { account: accountId, uid: ctx.identity.uid };
   const prepaid = orders.prepaid?.belongs(actor) ? orders.prepaid : void 0;
+  if (orders.prepaidOnly === accountId && !prepaid)
+    return json({ error: "Test offer unavailable" }, 409);
   if (request.method === "GET" && prepaid)
     return json({ products: [], prepaid: await prepaid.status(actor) });
   if (request.method === "GET")
@@ -35159,7 +35594,7 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
   const email = typeof input2.email === "string" ? input2.email.trim().toLowerCase() : "";
   const name = accountName2(input2.account_name);
   const agent2 = typeof input2.agent_name === "string" ? input2.agent_name.trim() : "";
-  const sku = typeof input2.sku === "string" ? input2.sku : "";
+  const sku2 = typeof input2.sku === "string" ? input2.sku : "";
   const subId = typeof input2.subscription_id === "string" ? input2.subscription_id : "";
   const existing = typeof input2.account_id === "string" ? input2.account_id : null;
   if (existing !== null) {
@@ -35175,7 +35610,7 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
       400,
       "Name the agent with 1 to 40 letters, digits, spaces or dashes"
     );
-  if (!SKU.test(sku)) throw new HttpError(400, "Give a product");
+  if (!SKU.test(sku2)) throw new HttpError(400, "Give a product");
   let sub;
   try {
     sub = await readSubscription(ctx.checkout, subId);
@@ -35209,7 +35644,7 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(
       orderId,
       ORIGIN,
-      sku,
+      sku2,
       sub.priceId,
       now,
       ORIGIN,
@@ -35230,7 +35665,7 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
       account_id: account2.id,
       stripe: {
         subscription: { id: sub.id, metadata: { order_id: orderId } },
-        price: { id: sub.priceId, metadata: { sku } }
+        price: { id: sub.priceId, metadata: { sku: sku2 } }
       }
     },
     201
@@ -35593,8 +36028,8 @@ async function handleSignIn(request, env, deps = {}, access) {
   const now = deps.now ?? Date.now();
   const flowKey = await keyOf(env, "flow");
   const key2 = await keyOf(env, "held");
-  const origin = env.CONSOLE_ORIGIN || url.origin;
-  const redirectUri = `${origin}${CALLBACK}`;
+  const origin3 = env.CONSOLE_ORIGIN || url.origin;
+  const redirectUri = `${origin3}${CALLBACK}`;
   if (url.pathname === SIGN_IN) {
     const box5 = url.searchParams.get("archive");
     const archive = archiveAccess && box5 && BOX2.test(box5) && access ? { ...access, box: box5 } : void 0;
@@ -36432,13 +36867,13 @@ __name(reconcile, "reconcile");
 // worker/billing/profile.ts
 function profileReader(stripe, env) {
   const configuration = env.BILLING_SANDBOX_PORTAL;
-  const origin = env.CHECKOUT_ORIGIN;
+  const origin3 = env.CHECKOUT_ORIGIN;
   async function allowed2(pilot) {
-    if (pilot.live || !configuration || !/^bpc_[A-Za-z0-9]{1,64}$/.test(configuration) || !origin || !origin.startsWith("https://") || new URL(origin).origin !== origin)
+    if (pilot.live || !configuration || !/^bpc_[A-Za-z0-9]{1,64}$/.test(configuration) || !origin3 || !origin3.startsWith("https://") || new URL(origin3).origin !== origin3)
       return false;
-    const config = await stripe.billingPortal.configurations.retrieve(configuration);
-    const f = config.features;
-    return config.id === configuration && config.active === true && config.livemode === false && f.payment_method_update.enabled === true && f.subscription_cancel.enabled === false && (f.subscription_pause === void 0 || f.subscription_pause.enabled === false) && f.subscription_update.enabled === false && f.invoice_history.enabled === false && f.customer_update.enabled === false;
+    const config2 = await stripe.billingPortal.configurations.retrieve(configuration);
+    const f = config2.features;
+    return config2.id === configuration && config2.active === true && config2.livemode === false && f.payment_method_update.enabled === true && f.subscription_cancel.enabled === false && (f.subscription_pause === void 0 || f.subscription_pause.enabled === false) && f.subscription_update.enabled === false && f.invoice_history.enabled === false && f.customer_update.enabled === false;
   }
   __name(allowed2, "allowed");
   return {
@@ -36449,11 +36884,11 @@ function profileReader(stripe, env) {
       if (customer.deleted || customer.id !== pilot.customer || customer.livemode !== pilot.live)
         throw new Error("unavailable");
       const method = customer.invoice_settings.default_payment_method;
-      let card = null;
+      let card2 = null;
       if (method && typeof method !== "string" && method.type === "card" && method.card) {
         if (idOf(method.customer) !== customer.id || method.livemode !== pilot.live || !/^\d{4}$/.test(method.card.last4))
           throw new Error("conflict");
-        card = {
+        card2 = {
           brand: method.card.brand,
           last4: method.card.last4,
           expMonth: method.card.exp_month,
@@ -36462,7 +36897,7 @@ function profileReader(stripe, env) {
         };
       }
       return {
-        card,
+        card: card2,
         email: customer.email,
         name: customer.name ?? null,
         country: customer.address?.country ?? null,
@@ -36474,12 +36909,12 @@ function profileReader(stripe, env) {
       const portal = await stripe.billingPortal.sessions.create({
         customer: pilot.customer,
         configuration,
-        return_url: origin + "/billing",
+        return_url: origin3 + "/billing",
         flow_data: {
           type: "payment_method_update",
           after_completion: {
             type: "redirect",
-            redirect: { return_url: origin + "/billing" }
+            redirect: { return_url: origin3 + "/billing" }
           }
         }
       });
@@ -36707,12 +37142,12 @@ function shadowRoute(reader = legacyReader) {
     if (!env || !pilot) throw new HttpError(404, "not found");
     if (request.method !== (portal ? "POST" : "GET"))
       return json({ error: "method not allowed" }, 405);
-    const unavailable4 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
+    const unavailable5 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
     try {
       const source = reader(env, pilot.live);
-      if (!ctx.data || !source) return unavailable4();
+      if (!ctx.data || !source) return unavailable5();
       if (portal) {
-        if (pilot.live || !("openMethod" in source)) return unavailable4();
+        if (pilot.live || !("openMethod" in source)) return unavailable5();
         const text6 = await request.text();
         const body8 = text6.trim() ? JSON.parse(text6) : {};
         if (ctx.url.search || !body8 || typeof body8 !== "object" || Array.isArray(body8) || Object.keys(body8).length)
@@ -36722,7 +37157,7 @@ function shadowRoute(reader = legacyReader) {
           pilot,
           source
         );
-        if (inventory.state !== "observed") return unavailable4();
+        if (inventory.state !== "observed") return unavailable5();
         await authorize(
           ctx.dir,
           ctx.identity,
@@ -36734,7 +37169,7 @@ function shadowRoute(reader = legacyReader) {
         return json({ url });
       }
       if (match[2] !== "reconciliation") {
-        if (!("invoices" in source)) return unavailable4();
+        if (!("invoices" in source)) return unavailable5();
         return await statement(
           await ctx.data.forAccount(pilot.accountId),
           pilot,
@@ -36751,7 +37186,7 @@ function shadowRoute(reader = legacyReader) {
         )
       );
     } catch {
-      return unavailable4();
+      return unavailable5();
     }
   };
 }
@@ -37176,8 +37611,8 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
 var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 function topUpsFrom(env) {
   return {
-    packs: /* @__PURE__ */ __name(async () => packs(env).map(({ sku, label, price_cents }) => ({
-      sku,
+    packs: /* @__PURE__ */ __name(async () => packs(env).map(({ sku: sku2, label, price_cents }) => ({
+      sku: sku2,
       label,
       price_cents
     })), "packs"),
@@ -37681,7 +38116,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
     ctx.url.pathname
   );
   if (!match) return null;
-  const [, high, accountId, sku] = match;
+  const [, high, accountId, sku2] = match;
   if (!ctx.dir || !ctx.staffAccount || !ctx.data)
     return json({ error: "not found" }, 404);
   await authorizeStaff(
@@ -37692,18 +38127,18 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   );
   if (!ACCOUNT_ID7.test(accountId)) throw new HttpError(404, "not found");
   if (!high) {
-    if (sku !== void 0 || request.method !== "GET")
+    if (sku2 !== void 0 || request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
     const rows2 = await ctx.data.system().prepare(
       "SELECT sku, promotion, granted_by, granted_at FROM account_grants WHERE account_id = ? ORDER BY sku"
     ).bind(accountId).all();
     return json({ grants: rows2.results });
   }
-  if (sku === void 0 || !NAME5.test(sku))
+  if (sku2 === void 0 || !NAME5.test(sku2))
     throw new HttpError(404, "not found");
   if (request.method === "DELETE") {
-    await ctx.data.system().prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
-    await audit(ctx, accountId, "grant.remove", sku);
+    await ctx.data.system().prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku2).run();
+    await audit(ctx, accountId, "grant.remove", sku2);
     return json({ ok: true });
   }
   if (request.method !== "PUT")
@@ -37718,12 +38153,12 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   if (typeof promotion !== "string" || !NAME5.test(promotion) || Object.keys(input2).length !== 1)
     throw new HttpError(400, "Give one promotion name");
   const known = coupons(ctx.checkout ?? {})[promotion];
-  if (!known || !known.products.includes(sku))
+  if (!known || !known.products.includes(sku2))
     throw new HttpError(400, "That promotion does not cover this product");
   await ctx.data.system().prepare(
     "INSERT INTO account_grants (account_id, sku, promotion, granted_by, granted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id, sku) DO UPDATE SET promotion = excluded.promotion, granted_by = excluded.granted_by, granted_at = excluded.granted_at"
-  ).bind(accountId, sku, promotion, ctx.identity.uid ?? "", Date.now()).run();
-  await audit(ctx, accountId, "grant.set", sku + " " + promotion);
+  ).bind(accountId, sku2, promotion, ctx.identity.uid ?? "", Date.now()).run();
+  await audit(ctx, accountId, "grant.set", sku2 + " " + promotion);
   return json({ ok: true });
 }, "handleGrants");
 
@@ -37990,9 +38425,9 @@ async function reportSelfHosted(request, env, data, verify2 = verifyService) {
 __name(reportSelfHosted, "reportSelfHosted");
 function privateRequest(request, publicHostname, clientIp) {
   const url = new URL(request.url);
-  const origin = new URL(`http://${publicHostname}`);
-  origin.pathname = url.pathname;
-  origin.search = url.search;
+  const origin3 = new URL(`http://${publicHostname}`);
+  origin3.pathname = url.pathname;
+  origin3.search = url.search;
   const headers2 = new Headers(request.headers);
   for (const name of [...headers2.keys()]) {
     if (name === "host" || name === "cookie" || name === "forwarded" || name === "x-real-ip" || name.startsWith("cf-") || name.startsWith("x-forwarded-"))
@@ -38001,7 +38436,7 @@ function privateRequest(request, publicHostname, clientIp) {
   headers2.set("x-forwarded-for", clientIp);
   headers2.set("x-forwarded-host", publicHostname);
   headers2.set("x-forwarded-proto", "https");
-  return new Request(origin, {
+  return new Request(origin3, {
     method: request.method,
     headers: headers2,
     body: request.body,
@@ -38073,9 +38508,9 @@ async function openSelfHostedBrowser(request, env, data, dir, ctx, verify2 = ver
   if (row?.remote_owner !== access.uid || !remoteReadyFor(row) || await dir.roleOf(pilot.account, access.uid) !== "owner")
     return denied(403);
   const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
-  const origin = request.headers.get("origin");
+  const origin3 = request.headers.get("origin");
   const requiresOrigin = upgrade || !["GET", "HEAD"].includes(request.method);
-  if ((origin !== null || requiresOrigin) && origin !== url.origin)
+  if ((origin3 !== null || requiresOrigin) && origin3 !== url.origin)
     return denied(403);
   if (upgrade && (!ctx || request.method !== "GET")) return denied(503);
   const clientIp = request.headers.get("cf-connecting-ip");
@@ -38647,14 +39082,14 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
 // worker/reef-rpc.ts
 var action2 = "support.channels.status";
 var box3 = "cw42km";
-var uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+var uuid2 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 function requireScope(scope4) {
   if (scope4.box !== box3 || !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(scope4.account))
     throw new Error("outside pilot");
 }
 __name(requireScope, "requireScope");
 function checked(id3) {
-  if (typeof id3 !== "string" || !uuid.test(id3) || id3 === "00000000-0000-0000-0000-000000000000")
+  if (typeof id3 !== "string" || !uuid2.test(id3) || id3 === "00000000-0000-0000-0000-000000000000")
     throw new Error("missing identity");
   return id3;
 }
@@ -39426,36 +39861,36 @@ async function pruneFiles(db, now = Date.now()) {
 __name(pruneFiles, "pruneFiles");
 
 // worker/routes/support-draft.ts
-function unavailable3() {
+function unavailable4() {
   throw new HttpError(409, "Continue with human support.");
 }
-__name(unavailable3, "unavailable");
+__name(unavailable4, "unavailable");
 async function provisioned(ctx, agent2) {
   const matches2 = parseClaws(await ctx.claws.get("claws")).filter(
     (r) => r.name === agent2
   );
   if (typeof agent2 !== "string" || ctx.supportDraftBox && agent2 !== ctx.supportDraftBox || matches2.length !== 1 || matches2[0].account !== ctx.staffAccount)
-    unavailable3();
+    unavailable4();
   return agent2;
 }
 __name(provisioned, "provisioned");
 async function context(ctx, id3) {
-  if (!ctx.data || !ctx.dir) unavailable3();
+  if (!ctx.data || !ctx.dir) unavailable4();
   const t = await getTicket(ctx.data.system(), id3);
   if (!t || t.state !== "open" || t.source !== "console" || t.channel || t.originBox || !await ctx.dir.roleOf(t.account, t.openedBy) || t.box && (ctx.usesVersionedGrants?.(t.account) || ctx.grantPolicy || await blockedFrom(ctx.dir, t.account, t.box, t.openedBy)))
-    unavailable3();
+    unavailable4();
   if (t.box) {
     const boxes = parseClaws(await ctx.claws.get("claws")).filter(
       (r) => r.name === t.box
     );
-    if (boxes.length !== 1 || boxes[0].account !== t.account) unavailable3();
+    if (boxes.length !== 1 || boxes[0].account !== t.account) unavailable4();
   }
   const db = await ctx.data.forAccount(t.account);
   const m = await db.prepare(
     "SELECT id,author_uid,author_kind,body FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1"
   ).bind(id3).first();
   if (!m || m.author_kind !== "customer" || m.author_uid !== t.openedBy || !m.body.trim() || m.body.length > BODY_MAX)
-    unavailable3();
+    unavailable4();
   return {
     scope: await platformContactIdentifier(
       t.account,
@@ -39492,7 +39927,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
     const agent2 = await provisioned(ctx, body8.agent);
     const b3 = await runtime.bindAgent(account2, agent2);
     if (b3.staffAccount !== account2 || b3.agent !== agent2 || b3.mode !== "isolated-drafts" || !b3.revision)
-      unavailable3();
+      unavailable4();
     await audit(ctx, account2, "support.agent.connect", agent2);
     return json({ connected: true, agent: agent2 });
   }
@@ -39501,7 +39936,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
   if (req.body) await readBody(req, [], "No draft parameters allowed.");
   const b2 = await runtime.binding(account2);
   if (!b2 || b2.staffAccount !== account2 || b2.mode !== "isolated-drafts" || !b2.revision)
-    unavailable3();
+    unavailable4();
   await provisioned(ctx, b2.agent);
   const input2 = await context(ctx, match[1]);
   const recheck = /* @__PURE__ */ __name(async () => {
@@ -39509,12 +39944,12 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
     await provisioned(ctx, b2.agent);
     const current5 = await runtime.binding(account2);
     if (!current5 || current5.revision !== b2.revision || current5.agent !== b2.agent || current5.staffAccount !== account2 || current5.mode !== b2.mode || JSON.stringify(await context(ctx, input2.ticket)) !== JSON.stringify(input2))
-      unavailable3();
+      unavailable4();
   }, "recheck");
   if (match[2]) {
     const portal = ctx.draftPortal;
     const desk = ctx.chatwootClaims?.();
-    if (!portal || !desk?.provision || !runtime.guidedDraft) unavailable3();
+    if (!portal || !desk?.provision || !runtime.guidedDraft) unavailable4();
     const db = ctx.data.system();
     const lookup = /* @__PURE__ */ __name(() => db.prepare(
       `SELECT l.conversation_id,l.contact_id,d.remote_message_id,t.account_id,t.opened_by
@@ -39524,7 +39959,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
       AND m.image_data IS NULL AND d.remote_message_id IS NOT NULL AND d.draft_attempted_at IS NULL`
     ).bind(input2.ticket, input2.message, desk.accountId, desk.platformInboxId).first(), "lookup");
     const row = await lookup();
-    if (!row) unavailable3();
+    if (!row) unavailable4();
     const link = {
       accountId: desk.accountId,
       inboxId: desk.platformInboxId,
@@ -39539,7 +39974,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
     try {
       await desk.reader.checkDraft(link, row.remote_message_id, input2.question);
       const article = await guide();
-      if (!article) unavailable3();
+      if (!article) unavailable4();
       await recheck();
       const draft2 = await runtime.guidedDraft(b2, {
         question: input2.question,
@@ -39560,7 +39995,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
         message: row.remote_message_id
       });
       if (typeof draft2 !== "string" || !draft2.trim() || draft2.length > BODY_MAX || JSON.stringify(await guide()) !== JSON.stringify(article))
-        unavailable3();
+        unavailable4();
       const id3 = await desk.reader.privateDraft(
         link,
         row.remote_message_id,
@@ -39604,7 +40039,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
   }
   const draft = await runtime.draft(b2, input2);
   if (typeof draft !== "string" || !draft.trim() || draft.length > BODY_MAX)
-    unavailable3();
+    unavailable4();
   await recheck();
   return json({ draft, message: input2.message });
 }, "supportDraft");
@@ -39831,19 +40266,19 @@ __name(claimRoute, "claimRoute");
 async function openTicketSession(request, ctx, db, ticket, messageId, maySeeBox) {
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
-  const origin = await ticketMessageSession(db, ticket.id, Number(messageId));
-  if (!origin || !await maySeeBox(origin.box))
+  const origin3 = await ticketMessageSession(db, ticket.id, Number(messageId));
+  if (!origin3 || !await maySeeBox(origin3.box))
     throw new HttpError(404, "not found");
   const box5 = parseClaws(await ctx.claws.get("claws")).find(
-    (r) => r.name === origin.box && r.account === ticket.account
+    (r) => r.name === origin3.box && r.account === ticket.account
   );
   if (!box5) throw new HttpError(404, "not found");
   const destination = new URL("/plugin", `https://${box5.hostname}`);
   destination.searchParams.set("plugin", "arcforgelabs-connector");
   destination.searchParams.set("id", "support-session");
-  destination.searchParams.set("p.agent", origin.agent);
-  destination.searchParams.set("p.session", origin.session);
-  destination.searchParams.set("p.revision", origin.revision);
+  destination.searchParams.set("p.agent", origin3.agent);
+  destination.searchParams.set("p.session", origin3.session);
+  destination.searchParams.set("p.revision", origin3.revision);
   return new Response(null, {
     status: 302,
     headers: {
@@ -39872,9 +40307,9 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       groupPaths ??= ctx.dir.memberGroupPaths(account2, uid2);
       return (await groupPaths).has(`/${blockedPath(box5)}`);
     }
-    const check = blocked.get(box5) ?? blockedFrom(ctx.dir, account2, box5, uid2);
-    blocked.set(box5, check);
-    return check;
+    const check2 = blocked.get(box5) ?? blockedFrom(ctx.dir, account2, box5, uid2);
+    blocked.set(box5, check2);
+    return check2;
   }, "hidden");
   const attach = /* @__PURE__ */ __name(async (tickets) => withReceipts(
     ctx.data.system(),
@@ -40688,8 +41123,8 @@ var handleResizes = /* @__PURE__ */ __name(async (request, ctx) => {
     const now2 = await current4(db2, record3.name, account2);
     return json({
       sku: now2?.sku ?? null,
-      sizes: now2 ? sizes.filter((s) => s.grows_from.includes(now2.sku)).map(({ sku, label, price_aud_month }) => ({
-        sku,
+      sizes: now2 ? sizes.filter((s) => s.grows_from.includes(now2.sku)).map(({ sku: sku2, label, price_aud_month }) => ({
+        sku: sku2,
         label,
         price_aud_month
       })) : [],
@@ -41004,13 +41439,13 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
   const path2 = ctx.url.pathname;
   if (path2 === "/api/staff/reef-diagnostics")
     return reefRequest(request, ctx, () => ctx.data.system());
-  const card = CARD.exec(path2);
-  if (path2 !== SEARCH && !card) return null;
+  const card2 = CARD.exec(path2);
+  if (path2 !== SEARCH && !card2) return null;
   await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.read");
   const dir = ctx.dir;
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
-  if (!card) {
+  if (!card2) {
     const q = (ctx.url.searchParams.get("q") ?? "").trim();
     if (q.length < 2 || q.length > 254)
       throw new HttpError(400, "Give 2 to 254 letters to look for");
@@ -41037,7 +41472,7 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     return json({ accounts: [...found.values()], complete: complete2 });
   }
-  const accountId = card[1];
+  const accountId = card2[1];
   const account2 = await dir.account(accountId);
   if (!account2) throw new HttpError(404, "no such account");
   const [members, invitations, records] = await Promise.all([
@@ -41673,11 +42108,11 @@ async function handleSystems(request, ctx, pilot) {
     return json({ error: "not found" }, 404);
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
-  const unavailable4 = /* @__PURE__ */ __name(() => json({ error: "inventory unavailable" }, 503), "unavailable");
+  const unavailable5 = /* @__PURE__ */ __name(() => json({ error: "inventory unavailable" }, 503), "unavailable");
   try {
     const role = await authorize(dir, identity3, accountId, "boxes.read");
     const raw = await ctx.claws.get("claws");
-    if (!raw) return unavailable4();
+    if (!raw) return unavailable5();
     const records = parseClaws(raw, accountId);
     const mine = records.filter((r) => r.account === accountId);
     const ids2 = /* @__PURE__ */ new Set();
@@ -41689,7 +42124,7 @@ async function handleSystems(request, ctx, pilot) {
     const computers = [];
     for (const { name: computerId, label } of mine) {
       if (!/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(computerId) || duplicates.has(computerId))
-        return unavailable4();
+        return unavailable5();
       if (role !== "owner" && await blockedFrom(dir, accountId, computerId, identity3.uid))
         continue;
       if (role === "member" && !(await dir.boxUsers(accountId, computerId)).some(
@@ -41706,14 +42141,14 @@ async function handleSystems(request, ctx, pilot) {
       });
     }
     if (await authorize(dir, identity3, accountId, "boxes.read") !== role)
-      return unavailable4();
+      return unavailable5();
     return json({
       accountId,
       computers: computers.sort((a, b2) => a.label.localeCompare(b2.label))
     });
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    return unavailable4();
+    return unavailable5();
   }
 }
 __name(handleSystems, "handleSystems");
@@ -42914,8 +43349,8 @@ var COOKIES = [
   SIGNIN
 ];
 var END_TRIP = "/api/me/account/end";
-function accessLogout(origin) {
-  return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`;
+function accessLogout(origin3) {
+  return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin3}/`)}`;
 }
 __name(accessLogout, "accessLogout");
 function to(location, clear, keep = []) {
@@ -42934,14 +43369,14 @@ function handleSignOut(request, env) {
   if (url.pathname !== SIGN_OUT && url.pathname !== SIGNED_OUT) return null;
   if (request.method !== "GET")
     return new Response(null, { status: 405, headers: { allow: "GET" } });
-  const origin = env.CONSOLE_ORIGIN || url.origin;
-  const access = accessLogout(origin);
+  const origin3 = env.CONSOLE_ORIGIN || url.origin;
+  const access = accessLogout(origin3);
   if (url.pathname === SIGNED_OUT || !env.KEYCLOAK_ISSUER)
     return to(access, true);
   if (env.KEYCLOAK_CLIENT_SECRET) return to(END_TRIP, true, [SIGNIN]);
   const q = new URLSearchParams({
     client_id: CLIENT_ID3,
-    post_logout_redirect_uri: `${origin}${SIGNED_OUT}`
+    post_logout_redirect_uri: `${origin3}${SIGNED_OUT}`
   });
   const issuer = env.KEYCLOAK_ISSUER.replace(/\/+$/, "");
   return to(`${issuer}/protocol/openid-connect/logout?${q}`, true);
@@ -43003,8 +43438,8 @@ function writeRefused(request, env) {
   if (request.method === "GET" || request.method === "HEAD") return null;
   if (!["POST", "PUT", "DELETE"].includes(request.method))
     return json({ error: "method not allowed" }, 405);
-  const origin = request.headers.get("origin");
-  if (!env.CONSOLE_ORIGIN || origin !== env.CONSOLE_ORIGIN)
+  const origin3 = request.headers.get("origin");
+  if (!env.CONSOLE_ORIGIN || origin3 !== env.CONSOLE_ORIGIN)
     return json({ error: "forbidden" }, 403);
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "0");
@@ -43089,27 +43524,27 @@ async function handleApi(request, env, deps = {}) {
     );
   let sessionCookie;
   if (env.KEYCLOAK_CLIENT_SECRET && !SIGN_OUT_TRIP.has(url.pathname)) {
-    const check = await checkSession(
+    const check2 = await checkSession(
       request,
       identity3,
       await cookieKey(env.KEYCLOAK_CLIENT_SECRET),
       Date.now(),
       url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
     );
-    if (check.idle && isDesktopVisit(request, url)) {
+    if (check2.idle && isDesktopVisit(request, url)) {
       if (signIn) return signInRedirect(url.pathname, true);
       return new Response(null, {
         status: 302,
         headers: { location: "/auth/sign-out", "cache-control": "no-store" }
       });
     }
-    if (check.idle)
+    if (check2.idle)
       return withCookie(json({ error: "idle" }, 401), signInCookie);
-    sessionCookie = check.cookie;
+    sessionCookie = check2.cookie;
     if (url.pathname === SESSION_PATH && request.method === "GET")
       return withCookie(
         withCookie(
-          json({ leftSeconds: Math.floor(check.leftMs / 1e3) }),
+          json({ leftSeconds: Math.floor(check2.leftMs / 1e3) }),
           sessionCookie
         ),
         signInCookie
@@ -43406,7 +43841,7 @@ var index_default = {
           directoryFrom(env),
           env.STAFF_ACCOUNT_ID
         ) : void 0
-      }) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+      }) : url.pathname.startsWith("/api/connector/") ? await handleConnector(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" || url.pathname === "/webhooks/stripe/payg" ? await handleCheckout(
         request,
         env,
         directoryFrom(env) ?? void 0

@@ -4,6 +4,7 @@ import { beginPayg, receivePayg, type Trial } from './payg-sandbox'
 // Supplied by the server only after verifying the installed candidate,
 // dedicated trial store, signed price and cleanup schedule. No default offer.
 export type TrialQuote = {
+  candidate: string
   account: string
   order: string
   hourlyE8: number
@@ -28,6 +29,7 @@ export function prepaidOrder(
 ) {
   const { account, uid, order } = trial
   const selection = JSON.stringify([
+    quote.candidate,
     trial.price,
     trial.usageProduct,
     trial.stripeAccount,
@@ -67,7 +69,9 @@ export function prepaidOrder(
     belongs,
     async webhook(request: Request) {
       valid({ account, uid })
-      const response = await receivePayg(trial, request)
+      const response = await receivePayg(trial, request, async () =>
+        Boolean(await intent())
+      )
       if (response.status !== 204) return response
       // No cross-store transaction. A lost update is repaired by redelivery
       // of the same signed event. A browser return can never promote a row.
