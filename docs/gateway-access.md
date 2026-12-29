@@ -1343,10 +1343,14 @@ README in your pull request.
 ## Target 2 Test inference custody (#814)
 
 Only the isolated Arc Forge Labs project Target 2 Test
-(`proj_1b1wJsNyXWbtiw1oTSPvnDE8`) is eligible. Verify the installed full role,
-the dedicated identity, expiry and effective Responses-only grant before issuance.
+(`proj_1b1wJsNyXWbtiw1oTSPvnDE8`) is eligible. Verify the installed full role.
+For this single sandbox trial Samuel approved a project key owned by Samuel.
+Use **You**, the exact project above, the shortest suitable expiry and
+**Restricted**. Leave every permission at None except Responses write.
+Check the effective scope and expiry before issuance. The paid tenant service
+account policy is unchanged. Never represent a user as a service account.
 Stop if the provider would create a broad key first or cannot isolate the grant.
-Never use an organisation administrator, shared router, reporting or personal key.
+Never use an admin, shared router, reporting or other project key.
 
 In the approved private operator terminal with recording off, run
 `sudo -n /usr/local/sbin/place-key billing/payg-test-inference --private-terminal`.
