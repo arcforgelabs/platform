@@ -1832,6 +1832,58 @@ def trial_require(ok):
         raise Refused("prepaid sandbox evidence unavailable")
 
 
+class TrialReaders:
+    """Read only the installed test order through independently scoped readers."""
+
+    CARD = "cdf72c4a-ffd1-436c-8450-280717703301"
+
+    def __init__(self, api, pin, call=https):
+        self.api, self.pin, self.call = api, dict(pin), call
+
+    def topup(self, order):
+        p = self.pin
+        trial_require(p["account_id"] == "cmanat" and order == p["order_id"] and UUID.fullmatch(order))
+        row = self.api.call("GET", self.api.base + "/api/runner/orders/" + order + "/funding", self.api.headers)
+        trial_require(row["id"] == order and row["account_id"] == p["account_id"]
+                      and row["created_by"] == p["buyer_uid"] and row["candidate"] == p["candidate"]
+                      and row["usage_product"] == p["usage_product"] and row["price_id"] == p["price"]
+                      and type(row["hold_e8"]) is int and row["hold_e8"] == p["hold_e8"]
+                      and type(row["expires_ms"]) is int and row["expires_ms"] == p["expires"] * 1000)
+        return row
+
+    @staticmethod
+    def _key(slot):
+        trial_require(slot in ("stripe", "meter"))
+        try:
+            with os.fdopen(os.open(SECRETS + "/billing/payg-test-" + slot,
+                                   os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+                info = os.fstat(source.fileno())
+                trial_require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+                              and stat.S_IMODE(info.st_mode) == 0o600)
+                raw = source.read(514)
+            pattern = rb"rk_test_[A-Za-z0-9]{20,200}\n" if slot == "stripe" else rb"(?!sk-|sk_|rk_|pk_|whsec_)[!-~]{16,512}\n"
+            trial_require(re.fullmatch(pattern, raw))
+            return raw[:-1].decode("ascii")
+        except OSError:
+            raise Refused("isolated prepaid test reader unavailable") from None
+
+    def stripe(self, path):
+        trial_require(path == "/v1/account" or re.fullmatch(
+            r"/v1/checkout/sessions/cs_test_[A-Za-z0-9]+\?expand\[\]=line_items&expand\[\]=payment_intent.latest_charge",
+            path))
+        return stripe_reader(self._key("stripe"), self.call)(path)
+
+    def metronome(self, path, query):
+        trial_require(path == "/v2/contracts/get" and set(query) == {"customer_id", "contract_id", "include_balance"}
+                      and query["include_balance"] is True and UUID.fullmatch(query["customer_id"])
+                      and UUID.fullmatch(query["contract_id"]))
+        headers = {"Authorization": "Bearer " + self._key("meter")}
+        origin = "https://api.metronome.com"
+        card = self.call("POST", origin + "/v1/contract-pricing/rate-cards/get", headers, {"id": self.CARD})["data"]
+        trial_require(card["id"] == self.CARD and card.get("archived_at") is None)
+        return self.call("POST", origin + path, headers, query)
+
+
 class TrialWallet:
     """One isolated grant. No live wallet, subscriptions or shared credit.
 
@@ -1841,7 +1893,8 @@ class TrialWallet:
     The expiry worker uses a separate connection to the same ledger.
     """
 
-    def __init__(self, authority, root):
+    def __init__(self, authority, root, *, readers=None):
+        self.readers = TrialReaders(authority.api, authority.pin) if readers is None else readers
         self.auth, self.catalogue_root = authority, root
         self.pin = dict(authority.pin)
         p = self.pin
@@ -1897,13 +1950,13 @@ class TrialWallet:
     def _funds(self):
         from decimal import Decimal
         p = self.pin
-        topup = self.auth.topup(p["order_id"])
+        topup = self.readers.topup(p["order_id"])
         sid = topup["session_id"]
         trial_require(topup["id"] == p["order_id"] and re.fullmatch("cs_test_[A-Za-z0-9]+", sid)
                       and topup["account_id"] == p["account_id"] and topup["created_by"] == p["buyer_uid"]
                       and topup["price_id"] == p["price"] and topup["failed_at"] is None
                       and type(topup["paid_at"]) is int and p["start"] * 1000 <= topup["paid_at"] < p["expires"] * 1000)
-        stripe = self.auth.stripe
+        stripe = self.readers.stripe
         trial_require(stripe("/v1/account")["id"] == p["stripe_account"])
         session = stripe("/v1/checkout/sessions/" + sid + "?expand[]=line_items&expand[]=payment_intent.latest_charge")
         pi = session["payment_intent"]
@@ -1928,7 +1981,7 @@ class TrialWallet:
                       and charge["disputed"] is False)
         customer, contract, grant = (topup[k] for k in ("customer_id", "contract_id", "commit_id"))
         trial_require(all(UUID.fullmatch(i) for i in (customer, contract, grant)))
-        data = self.auth.metronome("/v2/contracts/get", dict(customer_id=customer, contract_id=contract,
+        data = self.readers.metronome("/v2/contracts/get", dict(customer_id=customer, contract_id=contract,
                                                              include_balance=True))["data"]
         commit, = data["commits"]
         schedule = commit["access_schedule"]

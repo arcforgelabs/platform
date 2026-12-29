@@ -67,6 +67,39 @@ export function prepaidOrder(
   }
   return {
     belongs,
+    // Only the runner service route calls this. These identifiers locate the
+    // provider evidence. They never stand in for payment or a wallet hold.
+    async fundingReferences(id: string) {
+      if (id !== order) return null
+      valid({ account, uid })
+      const receipt = await intent()
+      if (
+        !receipt?.paid ||
+        receipt.paid < trial.start ||
+        receipt.paid >= trial.expires
+      )
+        return null
+      const row = await trial.trialStore
+        .prepare(
+          `SELECT t.id,t.account_id,t.created_by,t.price_id,t.session_id,t.commit_id,t.commit_cents,
+         t.failed_at,t.paid_at,a.metronome_customer_id AS customer_id,a.metronome_contract_id AS contract_id
+         FROM credit_topups t JOIN credit_accounts a ON t.account_id=a.account_id
+         WHERE t.id=? AND t.account_id=? AND t.created_by=? AND t.price_id=? AND t.paid_at=?
+         AND t.failed_at IS NULL AND t.commit_id IS NOT NULL AND t.price_cents=2000
+         AND t.commit_cents>0 AND t.commit_cents<=2000 AND t.session_id IS NOT NULL`
+        )
+        .bind(order, account, uid, trial.price, receipt.paid)
+        .first()
+      return row
+        ? {
+            ...row,
+            candidate: quote.candidate,
+            hold_e8: quote.holdE8,
+            expires_ms: quote.expires,
+            usage_product: trial.usageProduct,
+          }
+        : null
+    },
     async webhook(request: Request) {
       valid({ account, uid })
       const response = await receivePayg(trial, request, async () =>

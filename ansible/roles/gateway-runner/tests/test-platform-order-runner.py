@@ -1010,6 +1010,34 @@ class VerifyOrder(unittest.TestCase):
 
 
 class RunnerAPIClient(unittest.TestCase):
+    def test_trial_references_do_not_authorize_changed_pins_or_other_provider_routes(self):
+        api = r.RunnerAPI(dict(client_id="runner", client_secret="synthetic"), call=mock.Mock())
+        pin = dict(account_id="cmanat", order_id=ORDER_A, buyer_uid=BUYER, candidate=LATER_CUT, usage_product=ORDER_B,
+                   price="price_test", hold_e8=10000000, expires=1200)
+        row = dict(id=ORDER_A, account_id="cmanat", created_by=BUYER, candidate=LATER_CUT, usage_product=ORDER_B,
+                   price_id="price_test", hold_e8=10000000, expires_ms=1200000)
+        api.call.return_value = row
+        call = mock.Mock()
+        readers = r.TrialReaders(api, pin, call)
+        self.assertRaises(Refused, readers.topup, ORDER_B)
+        api.call.assert_not_called()
+        self.assertEqual(readers.topup(ORDER_A), row)
+        api.call.assert_called_once_with("GET", r.CONSOLE + "/api/runner/orders/" + ORDER_A + "/funding", api.headers)
+        for name in row:
+            with mock.patch.dict(row, {name: None}):
+                self.assertRaises(Refused, readers.topup, ORDER_A)
+        with mock.patch.object(readers, "_key", return_value="synthetic"):
+            self.assertRaises(Refused, readers.stripe, "/v1/subscriptions")
+            self.assertRaises(Refused, readers.stripe, "/v1/checkout/sessions/cs_live_one")
+            self.assertRaises(Refused, readers.metronome, "/v2/contracts/edit", {})
+            call.assert_not_called()
+            query = dict(customer_id=ORDER_A, contract_id=ORDER_B, include_balance=True)
+            call.return_value = dict(data=dict(id="other"))
+            self.assertRaises(Refused, readers.metronome, "/v2/contracts/get", query)
+            self.assertEqual(call.call_count, 1)
+            call.side_effect = [dict(data=dict(id=readers.CARD)), {"data": "verified"}]
+            self.assertEqual(readers.metronome("/v2/contracts/get", query), {"data": "verified"})
+
     def test_token_headers_and_report_body(self):
         calls = []
         api = r.RunnerAPI({"client_id": "id.access", "client_secret": "s"},
@@ -3659,7 +3687,7 @@ class SandboxWallet(unittest.TestCase):
         def restart():
             a.db = sqlite3.connect(Path(self.dir.name, "trial.db"))
             self.addCleanup(a.db.close)
-            return r.TrialWallet(a, lambda: self.dir.name)
+            return r.TrialWallet(a, lambda: self.dir.name, readers=a)
         self.restart = restart
         self.w = restart()
         self.ask = row(account_id="cmanat", funding="prepaid", sandbox=True)
