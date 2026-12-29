@@ -3644,6 +3644,104 @@ class RemovalAPI(FakeAPI):
         self.removal_reports.append((state, stage))
 
 
+class SandboxWallet(unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.clock = mock.patch.object(time, "time", return_value=1100)
+        self.now = self.clock.start()
+        self.addCleanup(self.clock.stop)
+        self.auth = a = mock.Mock()
+        a.pin = dict(account_id="cmanat", order_id=ORDER_A, buyer_uid=BUYER, sku="personal", candidate=LATER_CUT,
+                     price="price_20", stripe_account="acct_test", start=1000, expires=1200,
+                     hold=ORDER_B, hold_e8=90000000, max_usd_cents=500)
+        def restart():
+            a.db = sqlite3.connect(Path(self.dir.name, "trial.db"))
+            self.addCleanup(a.db.close)
+            return r.TrialWallet(a, lambda: self.dir.name)
+        self.restart = restart
+        self.w = restart()
+        self.ask = row(account_id="cmanat", funding="prepaid", sandbox=True)
+        del self.ask["subscription_id"]
+        self.box = "b4x9tz"
+        metadata = dict(topup_id=ORDER_A, account_id="cmanat")
+        money = dict(currency="aud", livemode=False)
+        self.charge = dict(**money, id="ch_test", payment_intent="pi_test", paid=True, captured=True,
+                           refunded=False, disputed=False, amount_refunded=0, amount_captured=2000)
+        pi = dict(**money, metadata=metadata, id="pi_test", status="succeeded", latest_charge=self.charge,
+                  amount_received=2000)
+        item = dict(quantity=1, amount_total=2000, amount_tax=182, price=dict(id="price_20", tax_behavior="inclusive"))
+        self.session = dict(**money, metadata=metadata, client_reference_id=ORDER_A,
+                            mode="payment", payment_status="paid", status="complete", payment_intent=pi,
+                            id="cs_test_trial", amount_total=2000, line_items=dict(has_more=False, data=[item]),
+                            total_details=dict(amount_tax=182), automatic_tax=dict(status="complete"))
+        a.stripe.side_effect = lambda path: {"id": "acct_test"} if path == "/v1/account" else self.session
+        a.topup.return_value = dict(id=ORDER_A, account_id="cmanat", created_by=BUYER, price_id="price_20", paid_at=1050000,
+                                   failed_at=None, session_id="cs_test_trial", customer_id=ORDER_B, contract_id=BUYER,
+                                   commit_id=ORDER_A)
+        a.topup.return_value["commit_cents"] = 1818
+        self.commit = dict(id=ORDER_A, name="Top-up " + ORDER_A, type="PREPAID", balance="18.18",
+                           product=dict(id="b846d824-874b-4071-93c5-d276fc168314"),
+                           access_schedule=dict(credit_type_id="876f700e-bb2a-48d4-85e6-aa30f23fa150",
+                                                schedule_items=[dict(amount=18.18)]))
+        a.metronome.return_value = dict(data=dict(customer_id=ORDER_B, id=BUYER, commits=[self.commit],
+            rate_card_id="cdf72c4a-ffd1-436c-8450-280717703301", has_more=dict(commits=False, credits=False), credits=[]))
+        a.covered.return_value = a.exclusive.return_value = True
+        self.w.arm()
+
+    def admit(self, wallet, box=None):
+        deps = dict(owner=lambda account, uid: True, candidate=lambda row: LATER_CUT, prepaid_trial=wallet)
+        return r.prepaid_order(self.ask, deps, CATALOGUE, {"cmanat"}, box=box)
+
+    def test_same_hold_after_restart_and_no_rebinding(self):
+        self.assertEqual(self.admit(self.w)[2], ORDER_B)
+        self.assertEqual(self.admit(self.restart(), self.box)[2], ORDER_B)
+        self.assertRaises(Refused, self.admit, self.w, "b11111")
+        self.charge["id"] = "ch_other"
+        self.assertRaises(Refused, self.admit, self.w, self.box)
+        self.auth.pin["max_usd_cents"] = 501
+        self.assertRaises(Refused, self.restart)
+
+    def test_no_grant_on_unverified_or_insufficient_receipt(self):
+        for obj, key, bad in ((self.charge, "disputed", True), (self.charge, "refunded", True),
+                              (self.session, "livemode", True), (self.commit, "balance", "0.89"),
+                              (self.commit, "name", "other"), (self.commit, "type", "POSTPAID")):
+            with mock.patch.dict(obj, {key: bad}):
+                self.assertRaises(Refused, self.admit, self.w, self.box)
+        self.auth.covered.return_value = False
+        self.assertRaises(Refused, self.admit, self.w, self.box)
+        self.assertEqual(self.w._row(), (None, None, None, None))
+
+    def test_unfinished_build_expires_without_order_progress_or_billing_apis(self):
+        self.admit(self.w, self.box)
+        self.auth.stripe.side_effect = TimeoutError
+        self.w.expire()
+        self.auth.ensure_removal.assert_not_called()
+        self.now.return_value = 1200
+        self.auth.ensure_removal.side_effect = [TimeoutError(), False, True]
+        self.assertRaises(TimeoutError, self.restart().expire)
+        self.assertRaises(Refused, self.restart().expire)
+        self.restart().expire()
+        self.assertEqual(self.auth.ensure_removal.call_args_list, [mock.call(self.w.binding, self.box, ORDER_B)] * 3)
+        self.now.return_value = 1199
+        self.assertRaises(Refused, self.w.check_active, ORDER_B, self.box)
+
+    def test_no_second_removal_after_owner_stop_or_uncertain_settlement(self):
+        self.admit(self.w, self.box)
+        self.assertTrue(self.w.verify_stop(self.w.binding, ORDER_B, self.box, REMOVAL))
+        self.assertRaises(Refused, self.admit, self.w, self.box)
+        self.now.return_value = 1200
+        self.auth.ensure_removal.return_value = True
+        self.w.expire()
+        self.auth.ensure_removal.assert_called_once_with(self.w.binding, self.box, REMOVAL)
+        self.auth.reconciled.side_effect = [False, True]
+        self.assertRaises(Refused, self.w.settle_stop, ORDER_A, self.box, REMOVAL)
+        self.assertTrue(self.restart().settle_stop(ORDER_A, self.box, REMOVAL))
+        self.restart().expire()
+        self.assertEqual(self.auth.ensure_removal.call_count, 1)
+
+
 class RetentionReview(unittest.TestCase):
     def test_gateway_replacement_and_failed_journal_do_not_lose_review(self):
         self.assertEqual(r.PREPAID_RETENTION_MS, 2592000000)
