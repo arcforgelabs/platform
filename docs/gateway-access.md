@@ -2307,15 +2307,28 @@ Compare the stopped source inventory and the offline workstation copy in
 the private request. Require a matching compressed digest, intact databases
 and matching receipt. Schedule the full reviewed release and a separate
 attended file window with Gateway Deploy. Check active source, floor, CI,
-pin and the new journal `stage-2835-file` first. Stop on any previous start.
+pin and journals first. Require only the previous interrupted starts for
+`stage-2835-restore` and `stage-2835-file` at e1511715 and 6ac5a822 respectively.
+The old temporary receiver has no reusable checkpoint. Reconcile the earlier
+process and locked account. Never replay either job or delete unknown files.
 
-Run `python scripts/gateway/stage-file.py FULL_SHA` in the private Windows
-job terminal with the approved Ubuntu workspace present. The sender checks
-the exact archive before starting the installed gateway launcher. Its only
-remote command is `sudo -n /usr/local/sbin/platform-role-direct stage-restore FULL_SHA stage-2835-file`.
-The workstation touch and Staff approval are separate. The gateway checks
-the pinned instance and earlier locked account. It refuses any unexpected
-staging contents. It never requests access to object storage.
+After an explicit release, run
+`python scripts/gateway/stage-file.py FULL_SHA stage-2835-part1` in the
+private Windows job terminal with the approved Ubuntu workspace present.
+Check that the selected journal has no previous start. The sender checks the
+archive before launching the installed gateway client. Only the named operator can run
+`sudo -n /usr/local/sbin/platform-role-direct stage-restore FULL_SHA JOURNAL`.
+The workstation touch and Staff approval are separate for each attempt.
+The gateway checks the pinned instance and earlier locked account. It
+refuses unexpected staging contents and needs no object storage access.
+
+If interrupted, stop and reconcile both journals, the original process and
+the destination. Only after separate approval and release, use the same
+sender with `stage-2835-part2` on the same or a reviewed descendant release.
+It requires an interrupted part1, no previous part2 and a private parts
+directory containing a contiguous, incomplete prefix. A complete set,
+existing offline tree or unexpected residue requires manual reconciliation.
+No automatic fallback or further attempt is allowed.
 
 The offline file job holds the destination lock through the final journal
 write. It uses the tools and shared role locks only for setup. Before the
@@ -2329,8 +2342,11 @@ a separate four-hour deadline for the three-hour relay and final checks.
 These limits do not extend Staff approval or permit a retry.
 
 Only the destination creates the temporary receiving identity. The sender
-seals the archive to its public recipient and streams printable frames
-through the attended session. No password or private key crosses the link.
+verifies the SHA-256 of any saved prefix against the workstation copy,
+then seals only the remaining 64 MiB pieces to the new public recipient.
+The raw terminal uses bounded frames with OpenSSH escapes removed.
+Only authenticated complete pieces enter the locked account's private
+parts directory as mode 0600 plaintext. Preserve them for reconciliation. No password or private key crosses the link.
 The receiver verifies the exact compressed hash before unpacking and checks
 the complete tree and SQLite copies in isolation. Compare the 14 receipt
 counts against the private record. No application startup or traffic

@@ -221,7 +221,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("console-d1-0055-status", "console-2766-d1"),
                           ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile|console-d1-004[123](?:-reconcile)?", digest, journal),
                           ("reef-support-apply|reef-support-approval-check", digest, journal, r"[0-9a-f]{64}"),
-                          ("stage-restore", digest, "stage-2835-file"),
+                          ("stage-restore", digest, "stage-2835-part[12]"),
                           ("reef-preserve", digest, "reef-2779-preserve"),
                           ("reef-inspect", digest, "reef-2779-state"),
                           ("reef-compare", digest, "reef-2779-compare"),
