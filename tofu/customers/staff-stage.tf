@@ -165,7 +165,7 @@ variable "stage_browser" {
   default = null
   validation {
     condition = var.stage_browser == null ? true : (
-      can(regex("^[a-z0-9-]+[.]arcforge[.]au$", var.stage_browser.hostname)) &&
+      var.stage_browser.hostname == "brtnrg.arcforge.space" &&
       can(regex("^[a-f0-9]{64}$", var.stage_browser.audience)) &&
       alltrue([for id in [var.stage_browser.app_id, var.stage_browser.oidc_id] :
       can(regex("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$", id))])
@@ -181,7 +181,9 @@ data "cloudflare_zero_trust_access_application" "stage_browser" {
   lifecycle {
     postcondition {
       condition = (
+        var.zone_name == "arcforge.space" && self.domain == "${each.key}.${var.zone_name}" &&
         self.type == "self_hosted" && self.domain == var.stage_browser.hostname &&
+        var.stage_browser.oidc_id == local.idp_by_login.arcforge &&
         self.aud == var.stage_browser.audience && var.team_name == "arcforgelabs" &&
         try(one(self.allowed_idps) == var.stage_browser.oidc_id, false)
       )
