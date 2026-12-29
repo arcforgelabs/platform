@@ -8,7 +8,7 @@ import sys
 
 DURABLE = "stage-2835-persistent.service"
 FRAGMENT = Path("/etc/systemd/system") / DURABLE
-HELPER = Path("/usr/local/sbin/stage-2835-persistent.py")
+HELPER = Path("/usr/local/lib/stage-2835-persistent.py")
 LINK = FRAGMENT.parent/"multi-user.target.wants"/DURABLE
 
 DEFINITION = """[Unit]
@@ -26,7 +26,7 @@ TimeoutStartSec=2400
 User=launch2835
 WorkingDirectory=/var/lib/launch-2835
 Environment=HOME=/var/lib/launch-2835
-ExecStart=/usr/bin/python3 -I -B /usr/local/sbin/stage-2835-persistent.py serve
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/stage-2835-persistent.py serve
 Restart=on-failure
 RestartSec=30
 KillMode=control-group
@@ -71,6 +71,7 @@ def persist(script):
     print("Verified active private service.",flush=True)
     def disconnected(*args):
         raise ConnectionError("gateway disconnected")
+    require(HELPER.parent.resolve(strict=True)==HELPER.parent and HELPER.parent.stat().st_uid==os.getuid() and not HELPER.parent.stat().st_mode & 0o022)
     previous=signal.signal(signal.SIGHUP,disconnected)
     created=[]
     try:
