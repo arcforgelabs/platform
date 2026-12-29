@@ -5,6 +5,8 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import Mock
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("migrate", ROOT / "scripts/console/migrate.py")
@@ -203,6 +205,115 @@ class Outputs(unittest.TestCase):
     def test_a_redirect_never_carries_the_token(self):
         with self.assertRaises(ValueError):
             m.NoRedirect().redirect_request(None, None, 302, "redirect", {}, "https://other.example/")
+
+
+store_spec = importlib.util.spec_from_file_location("payg_store", ROOT / "scripts/console/payg_store.py")
+store = importlib.util.module_from_spec(store_spec)
+store_spec.loader.exec_module(store)
+TrialStore = store.TrialStore
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        self.owner = Mock()
+        self.owner.request.side_effect = self.transport
+        self.owner.created.return_value = None
+        self.owner.retirement_claimed.return_value = False
+        self.owner.claim_create.side_effect = [True, False]
+        self.owner.record_created.side_effect = self.record
+        self.owner.claim_reconciled_unbound_retirement.return_value = True
+        self.owner.verified_absent.return_value = True
+        self.store = TrialStore(self.owner, *(str(uuid4()) for _ in range(3)))
+        self.id = str(uuid4())
+        self.actions = []
+
+    def record(self, key, db):
+        self.assertEqual(key, self.store.key)
+        self.owner.created.return_value = db
+
+    def transport(self, method, path, body):
+        self.actions.append(method)
+        if path == "/d1/database":
+            self.assertEqual(body["name"], self.store.name)
+        elif path.endswith("/query"):
+            self.assertEqual(path, "/d1/database/" + self.id + "/query")
+            sql = body["sql"]
+            if sql.startswith("--"):
+                self.db.executescript(sql)
+                rows = []
+            else:
+                rows = [dict(r) for r in self.db.execute(sql, body.get("params", []))]
+            return {"success": True, "result": [{"success": True, "results": rows}]}
+        else:
+            self.assertEqual(path, "/d1/database/" + self.id)
+        return {"success": True, "result": {"name": self.store.name, "uuid": self.id}}
+
+    def test_prepare_resume_and_remove(self):
+        self.assertEqual(self.store.prepare(), self.id)
+        self.assertEqual(self.store.prepare(), self.id)
+        self.owner.claim_create.assert_called_once()
+        self.store.retire()
+        self.assertEqual(self.actions.count("DELETE"), 1)
+        self.owner.record_absent.assert_called_once_with(self.store.key, self.id)
+
+    def test_lost_create(self):
+        self.owner.record_created.side_effect = TimeoutError
+        self.assertRaises(TimeoutError, self.store.prepare)
+        self.assertRaises(ValueError, self.store.prepare)
+        self.assertEqual(self.actions, ["POST"])
+
+    def test_production_alias(self):
+        self.id = self.store.orders
+        self.assertRaises(ValueError, self.store.prepare)
+        self.assertEqual(self.actions, ["POST"])
+
+    def test_preexisting(self):
+        self.db.execute("CREATE TABLE unrelated(id)")
+        self.assertRaises(ValueError, self.store.prepare)
+        self.assertEqual(self.actions, ["POST", "GET", "POST"])
+
+    def test_foreign_record(self):
+        self.store.prepare()
+        self.db.execute("INSERT INTO credit_accounts VALUES ('other','id',NULL)")
+        self.assertRaises(ValueError, self.store.prepare)
+        self.assertRaises(ValueError, self.store.retire)
+        self.assertNotIn("DELETE", self.actions)
+
+    def test_no_release(self):
+        self.store.prepare()
+        self.owner.claim_reconciled_unbound_retirement.return_value = False
+        self.assertRaises(ValueError, self.store.retire)
+        self.assertNotIn("DELETE", self.actions)
+
+    def test_no_absence_receipt(self):
+        self.store.prepare()
+        self.owner.verified_absent.return_value = False
+        self.assertRaises(ValueError, self.store.retire)
+        self.owner.record_absent.assert_not_called()
+
+    def test_foreign_internal_name(self):
+        self.db.execute("CREATE TABLE _cf_other(id)")
+        self.assertRaises(ValueError, self.store.prepare)
+
+    def test_lost_delete_reconciles_only(self):
+        self.store.prepare()
+
+        def lost(method, path, body):
+            result = self.transport(method, path, body)
+            if method == "DELETE":
+                self.owner.retirement_claimed.return_value = True
+                raise TimeoutError
+            return result
+
+        self.owner.request.side_effect = lost
+        self.assertRaises(TimeoutError, self.store.retire)
+        self.assertRaises(ValueError, self.store.prepare)
+        TrialStore(self.owner, *self.store.key[1:]).retire()
+        self.assertEqual(self.actions.count("DELETE"), 1)
+        self.owner.record_absent.assert_called_once_with(self.store.key, self.id)
 
 
 if __name__ == "__main__":
