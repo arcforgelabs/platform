@@ -292,7 +292,9 @@ export async function handleRunner(
     return await readStaffBoxBuild(db, preview[1], account)
   }
   try {
-    const dev = /^\/api\/runner\/dev-credit\/(quote|intent|claim)$/.exec(path)
+    const dev = /^\/api\/runner\/dev-credit\/(quote|intent|claim|wallet)$/.exec(
+      path
+    )
     if (dev) {
       const ledger = devCredit(env)
       if (!ledger) return json({ error: 'not found' }, 404)
@@ -310,6 +312,8 @@ export async function handleRunner(
       }
       if (request.method !== 'POST' || url.search)
         return json({ error: 'invalid credit request' }, 400)
+      if (action === 'wallet')
+        return await ledger.wallet.publish(await body(request))
       return await ledger.runner(action, await body(request))
     }
     if (path === '/api/runner/reef-diagnostics' && deps.reef)

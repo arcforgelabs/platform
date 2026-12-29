@@ -8,6 +8,7 @@
 import Stripe from 'stripe'
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
+import { devCredit, devAccount } from '../billing/dev-credit'
 import { profileReader } from '../billing/profile'
 import { pilotFor, reconcile, type LegacyReader } from '../billing/reconcile'
 import { statement, type StatementReader } from '../billing/statement'
@@ -175,6 +176,19 @@ export function shadowRoute(
       throw new HttpError(404, 'not found')
     await authorize(ctx.dir, ctx.identity, match[1], 'billing.manage')
     const env = ctx.checkout
+    if (
+      match[2] === 'statement' &&
+      match[1] === devAccount &&
+      env &&
+      (env.DEV_CREDIT_DB !== undefined || env.DEV_CREDIT_SETTINGS !== undefined)
+    ) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      const pilot = devCredit(env)
+      return pilot
+        ? pilot.wallet.view(ctx.identity.uid, 'statement')
+        : json({ error: 'Wallet unavailable' }, 503)
+    }
     const pilot = pilotFor(match[1], env?.BILLING_SHADOW)
     if (!env || !pilot) throw new HttpError(404, 'not found')
     if (request.method !== (portal ? 'POST' : 'GET'))

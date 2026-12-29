@@ -1504,10 +1504,10 @@ function parseClaws(raw, strictAccount) {
   const value = JSON.parse(raw);
   if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
   return value.filter((c) => {
-    const valid2 = typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname);
-    if (!valid2 && strictAccount && c?.account === strictAccount)
+    const valid3 = typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname);
+    if (!valid3 && strictAccount && c?.account === strictAccount)
       throw new Error("invalid account inventory");
-    return valid2;
+    return valid3;
   });
 }
 __name(parseClaws, "parseClaws");
@@ -4320,6 +4320,102 @@ function json(body8, status2 = 200) {
 }
 __name(json, "json");
 
+// worker/billing/dev-wallet.ts
+var walletSchema = "CREATE TABLE IF NOT EXISTS dev_wallet (slot INTEGER PRIMARY KEY CHECK(slot=1), stamp INTEGER NOT NULL, body TEXT NOT NULL)";
+var unsigned = /* @__PURE__ */ __name((n) => Number.isSafeInteger(n) && n >= 0, "unsigned");
+var unavailable = /* @__PURE__ */ __name(() => json({ error: "Wallet unavailable" }, 503), "unavailable");
+function valid(s, p, now) {
+  return Object.keys(s).length === 12 && s.account_id === p.account_id && s.buyer_uid === p.buyer_uid && s.order_id === p.order_id && s.box_id === p.box_id && s.currency === "AUD" && [
+    s.asOf,
+    s.expiresAt,
+    s.prepaidE8,
+    s.heldE8,
+    s.settledNotPostedE8,
+    s.postedE8,
+    s.prepaidE8 + s.postedE8
+  ].every(unsigned) && s.asOf <= now && now < s.expiresAt && s.expiresAt - s.asOf <= 3e4 && s.heldE8 + s.settledNotPostedE8 <= s.prepaidE8 && (s.endedAt === null ? !s.postedE8 && !s.settledNotPostedE8 : unsigned(s.endedAt) && s.endedAt > 0 && s.endedAt <= s.asOf && !s.heldE8 && !(s.postedE8 && s.settledNotPostedE8));
+}
+__name(valid, "valid");
+function wallet(db, p) {
+  return {
+    async publish(input2) {
+      const s = input2;
+      if (!valid(s, p, Date.now()))
+        return json({ error: "Invalid snapshot" }, 400);
+      const body8 = JSON.stringify(s);
+      await db.batch([
+        db.prepare(walletSchema),
+        db.prepare(
+          "INSERT INTO dev_wallet VALUES(1,?,?) ON CONFLICT(slot) DO UPDATE SET stamp=excluded.stamp, body=excluded.body WHERE excluded.stamp>dev_wallet.stamp"
+        ).bind(s.asOf, body8)
+      ]);
+      const saved = await db.prepare("SELECT body FROM dev_wallet WHERE slot=1").first();
+      return saved?.body === body8 ? json({ asOf: s.asOf }) : json({ error: "Snapshot superseded" }, 409);
+    },
+    async view(uid2, kind, range2 = "30", through = Date.now()) {
+      if (uid2 !== p.buyer_uid) return json({ error: "Forbidden" }, 403);
+      const accountId = p.account_id;
+      if (kind === "statement") return json({ state: "wallet", accountId });
+      try {
+        const row = await db.prepare("SELECT body FROM dev_wallet WHERE slot=1").first();
+        if (!row) return unavailable();
+        const s = JSON.parse(row.body);
+        if (!valid(s, p, Date.now())) return unavailable();
+        const {
+          currency,
+          asOf,
+          expiresAt,
+          prepaidE8,
+          heldE8,
+          settledNotPostedE8,
+          postedE8,
+          endedAt
+        } = s;
+        if (kind === "funding")
+          return json({
+            accountId,
+            currency,
+            asOf,
+            expiresAt,
+            revision: String(asOf),
+            state: "verified",
+            prepaidE8,
+            heldE8,
+            settledNotPostedE8,
+            availableE8: prepaidE8 - heldE8 - settledNotPostedE8
+          });
+        const day2 = /* @__PURE__ */ __name((ms) => new Date(ms).toISOString().slice(0, 10), "day");
+        const date = endedAt && day2(endedAt);
+        const end = Math.min(through, asOf);
+        const start2 = range2 === "all" ? "0001-01-01" : day2(end - (Number(range2) - 1) * 864e5);
+        return json({
+          version: 1,
+          accountId,
+          currency,
+          timeZone: "UTC",
+          through: end,
+          nextCursor: null,
+          days: date && date >= start2 && date <= day2(end) ? [
+            {
+              date,
+              computersMinor: (postedE8 + settledNotPostedE8) / 1e6,
+              tokensMinor: null,
+              backupsMinor: null,
+              accessMinor: null,
+              tokenUnits: null,
+              meters: [],
+              pending: settledNotPostedE8 > 0
+            }
+          ] : []
+        });
+      } catch {
+        return unavailable();
+      }
+    }
+  };
+}
+__name(wallet, "wallet");
+
 // worker/billing/dev-credit.ts
 var devOrderSchema = `CREATE TABLE IF NOT EXISTS dev_credit_order (
   slot INTEGER PRIMARY KEY CHECK(slot = 1),
@@ -4355,11 +4451,11 @@ var bad = /* @__PURE__ */ __name(() => json(
   409
 ), "bad");
 var money = /* @__PURE__ */ __name((n) => Number.isSafeInteger(n) && n > 0 && n <= Math.floor(Number.MAX_SAFE_INTEGER / 120), "money");
-function valid(q, p) {
+function valid2(q, p) {
   return Object.keys(q).length === fields.length && fields.every((k) => Object.hasOwn(q, k)) && q.account_id === p.account_id && q.buyer_uid === p.buyer_uid && q.box_id === p.box_id && q.order_id === p.order_id && typeof q.quote_id === "string" && /^[0-9a-f]{64}$/.test(q.quote_id) && q.currency === "AUD" && money(q.hourly_e8) && // Both the reviewed deployment and the wallet must support this exact rate.
   q.backup_hourly_e8 === (p.backup_hourly_e8 ?? null) && (q.backup_hourly_e8 === null || money(q.backup_hourly_e8)) && Number.isSafeInteger(q.available_e8) && q.available_e8 >= 0 && Number.isSafeInteger(q.duration_minutes) && q.duration_minutes >= 1 && q.duration_minutes <= 60 && Number.isSafeInteger(q.issued_ms) && Number.isSafeInteger(q.expires_ms) && q.issued_ms > 0 && q.expires_ms > q.issued_ms && q.expires_ms - q.issued_ms <= 9e5 && typeof q.server_label === "string" && q.server_label.trim() === q.server_label && /^[ -~]{1,64}$/.test(q.server_label);
 }
-__name(valid, "valid");
+__name(valid2, "valid");
 var active = /* @__PURE__ */ __name((q, now) => q.issued_ms <= now && q.expires_ms > now, "active");
 var state = /* @__PURE__ */ __name((row) => row.claimed_ms !== null ? "claimed" : row.requested_ms !== null ? "requested" : "offered", "state");
 function receipt(q, row) {
@@ -4381,11 +4477,12 @@ function ledger(db, p) {
     const row = await db.prepare("SELECT * FROM dev_credit_order WHERE slot=1").first();
     if (!row) return null;
     const q = JSON.parse(row.quote);
-    if (!valid(q, p)) throw Error("Credit order binding changed");
+    if (!valid2(q, p)) throw Error("Credit order binding changed");
     return { row, q };
   }
   __name(read2, "read");
   return {
+    wallet: wallet(db, p),
     async owner(uid2, input2) {
       if (uid2 !== p.buyer_uid) return bad();
       const current5 = await read2();
@@ -4427,7 +4524,7 @@ function ledger(db, p) {
     async runner(action3, input2) {
       if (action3 === "quote") {
         const q2 = input2;
-        if (!valid(q2, p) || !active(q2, Date.now())) return bad();
+        if (!valid2(q2, p) || !active(q2, Date.now())) return bad();
         const encoded = JSON.stringify(
           Object.fromEntries(fields.map((k) => [k, q2[k]]))
         );
@@ -24516,14 +24613,14 @@ var hour = /* @__PURE__ */ __name((ms) => {
   d.setUTCMinutes(0, 0, 0);
   return d;
 }, "hour");
-function unavailable() {
+function unavailable2() {
   return reject(503, "Credits provider unavailable");
 }
-__name(unavailable, "unavailable");
+__name(unavailable2, "unavailable");
 function single(reply2, requireCursor = false) {
   const data = at(reply2.data, "data");
   if (reply2.status !== 200 || !Array.isArray(data) || data.length > 1 || requireCursor && at(reply2.data, "next_page") !== null || at(reply2.data, "cursor") != null || at(reply2.data, "next_page") != null || data.length && !text(at(data[0], "id")))
-    unavailable();
+    unavailable2();
   return data[0];
 }
 __name(single, "single");
@@ -24548,7 +24645,7 @@ function checkContract(record3, customer, mc, now) {
   if (!Array.isArray(commits) || !Array.isArray(credits) || !Array.isArray(at(record3, "transitions")) || !Array.isArray(at(record3, "scheduled_charges")) || commits.some(
     (c) => at(c, "type") !== "PREPAID" || !noInvoiceSchedule(at(c, "invoice_schedule")) || at(c, "invoice_contract") != null
   ) || credits.some((c) => at(c, "invoice_schedule") != null))
-    unavailable();
+    unavailable2();
   if (!id4 || at(record3, "customer_id") !== customer || at(record3, "rate_card_id") !== mc.rate_card_id || !active2(record3, now) || [
     "archived_at",
     "minimum_config",
@@ -24571,12 +24668,12 @@ function checkContract(record3, customer, mc, now) {
   ].some(
     (k) => at(record3, k) != null && (!Array.isArray(at(record3, k)) || rows(at(record3, k)).length)
   ) || Object.values(at(record3, "has_more") ?? {}).some((v) => v !== false))
-    unavailable();
+    unavailable2();
   if (mc.usage_product_id) {
     const schedule = at(record3, "usage_statement_schedule");
     const anchor = text(at(schedule, "billing_anchor_date")) ?? "";
     if (!UUID.test(id4) || !Array.isArray(at(record3, "usage_filter")) || at(schedule, "minimum_config") != null || id4 === customer || !["MONTHLY", "monthly"].includes(text(at(schedule, "frequency")) ?? "") || !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.test(anchor) || !Number.isFinite(Date.parse(anchor)))
-      unavailable();
+      unavailable2();
   }
   return id4;
 }
@@ -24594,14 +24691,14 @@ async function checkEntitlement(metronome, customer, contract, mc, now) {
   );
   const data = at(reply2.data, "data");
   if (reply2.status !== 200 || !Array.isArray(data) || data.length !== 1 || at(reply2.data, "cursor") != null || at(reply2.data, "next_page") != null)
-    unavailable();
+    unavailable2();
   const row = data[0];
   const rate = at(row, "override_rate") ?? at(row, "list_rate");
   const noGroups = /* @__PURE__ */ __name((value) => value == null || typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0, "noGroups");
   if (at(row, "product_id") !== mc.usage_product_id || at(row, "rate_card_id") !== mc.rate_card_id || at(row, "entitled") !== true || !active2(row, now) || !noGroups(at(row, "pricing_group_values")) || !noGroups(at(rate, "pricing_group_values")) || at(row, "billing_frequency") !== void 0 && at(row, "billing_frequency") !== "MONTHLY" || at(row, "minimum_config") != null || at(rate, "rate_type") !== "FLAT" || at(rate, "price") !== 1 || at(rate, "minimum_config") != null || at(rate, "tiers") != null && (!Array.isArray(at(rate, "tiers")) || rows(at(rate, "tiers")).length) || at(rate, "credit_type", "id") !== mc.credit_type_id || !["AUD", "AUD (dollars)"].includes(
     text(at(rate, "credit_type", "name")) ?? ""
   ))
-    unavailable();
+    unavailable2();
 }
 __name(checkEntitlement, "checkEntitlement");
 async function ensureContract(db, metronome, mc, accountId, now) {
@@ -24627,22 +24724,22 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
   if (customer) {
     const aliases = at(found, "ingest_aliases");
     if (!Array.isArray(aliases) || aliases.length !== 1 || aliases[0] !== accountId || at(found, "archived_at") != null || row && row.metronome_customer_id !== customer)
-      unavailable();
+      unavailable2();
   } else {
-    if (row || pin) unavailable();
+    if (row || pin) unavailable2();
     const made = await metronome("POST", "/v1/customers", {
       name: accountId,
       ingest_aliases: [accountId]
     });
     customer = text(at(made.data, "data", "id"));
-    if (made.status !== 200 || !customer) unavailable();
+    if (made.status !== 200 || !customer) unavailable2();
   }
   if (mc.usage_product_id && !UUID.test(customer) || pin && customer !== pin.customer)
-    unavailable();
+    unavailable2();
   if (mc.usage_product_id && await db.prepare(
     "SELECT account_id FROM credit_accounts WHERE account_id <> ? AND (lower(trim(account_id)) = ? OR lower(trim(metronome_customer_id)) = ?) LIMIT 1"
   ).bind(accountId, accountId, customer).first())
-    unavailable();
+    unavailable2();
   const list3 = /* @__PURE__ */ __name(async () => single(
     await metronome("POST", "/v2/contracts/list", {
       customer_id: customer,
@@ -24652,7 +24749,7 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
   let record3 = await list3();
   let contract;
   if (!record3) {
-    if (pin || row?.metronome_contract_id) unavailable();
+    if (pin || row?.metronome_contract_id) unavailable2();
     const starting_at = hour(now).toISOString();
     const made = await metronome("POST", "/v1/contracts/create", {
       customer_id: customer,
@@ -24671,21 +24768,21 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
     });
     if (made.status === 200) {
       contract = text(at(made.data, "data", "id"));
-      if (!contract) unavailable();
-    } else if (made.status !== 409) unavailable();
+      if (!contract) unavailable2();
+    } else if (made.status !== 409) unavailable2();
     if (mc.usage_product_id || !contract) record3 = await list3();
   }
   if (record3 || mc.usage_product_id || !contract) {
     const checked3 = checkContract(record3, customer, mc, now);
-    if (contract && checked3 !== contract) unavailable();
+    if (contract && checked3 !== contract) unavailable2();
     contract = checked3;
   }
   if (!contract || pin && pin.contract !== contract || row?.metronome_contract_id && row.metronome_contract_id !== contract)
-    unavailable();
+    unavailable2();
   if (mc.usage_product_id)
     await checkEntitlement(metronome, customer, contract, mc, now);
   if (pin && (rows(at(record3, "commits")).length || rows(at(record3, "credits")).length))
-    unavailable();
+    unavailable2();
   if (!row?.metronome_contract_id) {
     const statement2 = mc.usage_product_id ? db.prepare(
       `INSERT INTO credit_accounts(account_id, metronome_customer_id, metronome_contract_id)
@@ -24712,11 +24809,11 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
   }
   const saved = await link();
   if (saved?.metronome_customer_id !== customer || saved.metronome_contract_id !== contract)
-    unavailable();
+    unavailable2();
   if (mc.usage_product_id && await db.prepare(
     "SELECT account_id FROM credit_accounts WHERE account_id <> ? AND (lower(trim(metronome_contract_id)) = ? OR lower(trim(metronome_customer_id)) = ?) LIMIT 1"
   ).bind(accountId, contract, customer).first())
-    unavailable();
+    unavailable2();
   return { customer, contract };
 }
 __name(resolveContract, "resolveContract");
@@ -24967,13 +25064,13 @@ __name(signedBody, "signedBody");
 
 // worker/billing/credit-sandbox.ts
 var card = "cdf72c4a-ffd1-436c-8450-280717703301";
-function unavailable2() {
+function unavailable3() {
   throw new Error("Credit sandbox unavailable");
 }
-__name(unavailable2, "unavailable");
+__name(unavailable3, "unavailable");
 async function readSandboxProviders(b2) {
   if (!/^acct_[A-Za-z0-9]+$/.test(b2.stripeAccount) || !/^(sk|rk)_test_[a-zA-Z0-9]+$/.test(b2.stripeKey) || !b2.metronomeSandboxKey?.trim() || /^(?:sk|rk|pk)_(?:test|live)_/.test(b2.metronomeSandboxKey.trim()))
-    unavailable2();
+    unavailable3();
   const stripe = new stripe_esm_worker_default(b2.stripeKey, {
     httpClient: stripe_esm_worker_default.createFetchHttpClient(
       (url, init) => fetch(url, { ...init, redirect: "error" })
@@ -24982,7 +25079,7 @@ async function readSandboxProviders(b2) {
     timeout: 1e4
   });
   if ((await stripe.accounts.retrieveCurrent()).id !== b2.stripeAccount)
-    unavailable2();
+    unavailable3();
   const metronome = metronomeClient(b2.metronomeSandboxKey);
   const result = await metronome(
     "POST",
@@ -24991,7 +25088,7 @@ async function readSandboxProviders(b2) {
   );
   const data = result.data;
   if (result.status !== 200 || data?.data?.id !== card || data.data.archived_at)
-    unavailable2();
+    unavailable3();
   return { stripe, metronome };
 }
 __name(readSandboxProviders, "readSandboxProviders");
@@ -25175,12 +25272,12 @@ function prepaidOrder(trial, orders, quote) {
     return actor.account === account2 && actor.uid === uid2;
   }
   __name(belongs, "belongs");
-  function valid2(actor) {
+  function valid3(actor) {
     requireProof(
       belongs(actor) && account2 === quote.account && order === quote.order && Number.isSafeInteger(quote.hourlyE8) && quote.hourlyE8 > 0 && Number.isSafeInteger(quote.holdE8) && quote.holdE8 >= quote.hourlyE8 && quote.holdE8 <= 1818e6 && Number.isSafeInteger(quote.expires) && quote.expires === trial.expires && orders !== trial.trialStore
     );
   }
-  __name(valid2, "valid");
+  __name(valid3, "valid");
   async function intent() {
     return orders.prepare(
       `SELECT o.agent_name AS name,o.paid_at AS paid,r.stage,r.state FROM checkout_orders o
@@ -25195,7 +25292,7 @@ function prepaidOrder(trial, orders, quote) {
     // provider evidence. They never stand in for payment or a wallet hold.
     async fundingReferences(id4) {
       if (id4 !== order) return null;
-      valid2({ account: account2, uid: uid2 });
+      valid3({ account: account2, uid: uid2 });
       const receipt3 = await intent();
       if (!receipt3?.paid || receipt3.paid < trial.start || receipt3.paid >= trial.expires)
         return null;
@@ -25217,7 +25314,7 @@ function prepaidOrder(trial, orders, quote) {
       } : null;
     },
     async webhook(request) {
-      valid2({ account: account2, uid: uid2 });
+      valid3({ account: account2, uid: uid2 });
       const response = await receivePayg(
         trial,
         request,
@@ -25249,7 +25346,7 @@ function prepaidOrder(trial, orders, quote) {
       return response;
     },
     async status(actor) {
-      valid2(actor);
+      valid3(actor);
       const current5 = await intent();
       const claim3 = current5 && !current5.paid ? await trial.trialStore.prepare(
         "SELECT session_id,paid_at,failed_at FROM credit_topups WHERE id=? AND account_id=? AND created_by=?"
@@ -25271,7 +25368,7 @@ function prepaidOrder(trial, orders, quote) {
       };
     },
     async start(actor, id4, name) {
-      valid2(actor);
+      valid3(actor);
       const previous2 = await intent();
       requireProof(
         id4 === order && /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(name) && Date.now() >= trial.start && Date.now() + (previous2 ? 15 : 46) * 6e4 <= trial.expires
@@ -29565,7 +29662,9 @@ async function handleRunner(request, env, deps = {}) {
     return await readStaffBoxBuild(db, preview[1], account2);
   }
   try {
-    const dev = /^\/api\/runner\/dev-credit\/(quote|intent|claim)$/.exec(path2);
+    const dev = /^\/api\/runner\/dev-credit\/(quote|intent|claim|wallet)$/.exec(
+      path2
+    );
     if (dev) {
       const ledger2 = devCredit(env);
       if (!ledger2) return json({ error: "not found" }, 404);
@@ -29579,6 +29678,8 @@ async function handleRunner(request, env, deps = {}) {
       }
       if (request.method !== "POST" || url.search)
         return json({ error: "invalid credit request" }, 400);
+      if (action3 === "wallet")
+        return await ledger2.wallet.publish(await body2(request));
       return await ledger2.runner(action3, await body2(request));
     }
     if (path2 === "/api/runner/reef-diagnostics" && deps.reef)
@@ -32518,13 +32619,13 @@ async function digest(code) {
   );
 }
 __name(digest, "digest");
-function unavailable3() {
+function unavailable4() {
   return new HttpError(
     404,
     "Support code is invalid, expired, or already used."
   );
 }
-__name(unavailable3, "unavailable");
+__name(unavailable4, "unavailable");
 async function issueChatwootClaim(db, reader, ref2, now = Date.now()) {
   const current5 = await reader.conversation(ref2).catch((error) => {
     if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
@@ -32577,7 +32678,7 @@ async function issueChatwootClaim(db, reader, ref2, now = Date.now()) {
 __name(issueChatwootClaim, "issueChatwootClaim");
 async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
   const code = input2.code.trim().toLowerCase();
-  if (!CODE.test(code)) throw unavailable3();
+  if (!CODE.test(code)) throw unavailable4();
   const codeDigest = await digest(code);
   const stored = await db.prepare(
     `
@@ -32586,7 +32687,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
        WHERE code_digest = ? AND expires_at > ? AND claimed_ticket_id IS NULL
     `
   ).bind(codeDigest, now).first();
-  if (!stored) throw unavailable3();
+  if (!stored) throw unavailable4();
   const ref2 = {
     accountId: stored.account_id,
     inboxId: stored.inbox_id,
@@ -32594,11 +32695,11 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
   };
   const current5 = await reader.conversation(ref2).catch((error) => {
     if (error instanceof ChatwootApiError && [400, 404].includes(error.status))
-      throw unavailable3();
+      throw unavailable4();
     throw error;
   });
   if (current5.contactId !== stored.contact_id || chatwootExternalChannel(current5.channel) !== stored.channel || !current5.externalAddress || stored.address_proof !== await digest(JSON.stringify([code, current5.externalAddress])))
-    throw unavailable3();
+    throw unavailable4();
   const destinationProof = await reader.destinationProof(ref2, current5);
   if (!destinationProof)
     throw new ChatwootApiError(
@@ -32612,10 +32713,10 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
       code
     ).catch((error) => {
       if (error instanceof ChatwootApiError && [400, 404, 409].includes(error.status))
-        throw unavailable3();
+        throw unavailable4();
       throw error;
     });
-    if (!confirmed) throw unavailable3();
+    if (!confirmed) throw unavailable4();
   }
   const ticket = newTicketId();
   const claimedAt = Math.max(now, Date.now());
@@ -32669,7 +32770,7 @@ async function claimChatwootTicket(db, reader, input2, now = Date.now()) {
     `
     ).bind(crypto.randomUUID(), claimedAt, codeDigest, ticket)
   ]);
-  if (take?.meta.changes !== 1) throw unavailable3();
+  if (take?.meta.changes !== 1) throw unavailable4();
   return { id: ticket };
 }
 __name(claimChatwootTicket, "claimChatwootTicket");
@@ -34384,8 +34485,8 @@ async function support(req, env, account2, box5, path2) {
     return json({ agent: agent2, job: job2, revision: revision2, question, guide });
   }
   const { job, revision, draft } = body8;
-  const valid2 = /* @__PURE__ */ __name((s, max) => typeof s === "string" && !!s.trim() && s.length <= max, "valid");
-  if (Object.keys(body8).length !== 4 || !valid2(job, 256) || !valid2(revision, 256) || !valid2(draft, 4e3))
+  const valid3 = /* @__PURE__ */ __name((s, max) => typeof s === "string" && !!s.trim() && s.length <= max, "valid");
+  if (Object.keys(body8).length !== 4 || !valid3(job, 256) || !valid3(revision, 256) || !valid3(draft, 4e3))
     return invalid2();
   return await runtime.complete(account2, box5, {
     job,
@@ -35846,7 +35947,7 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
       })
     );
     const refreshed = await access.visible(identity3, accountId);
-    const valid2 = gathered.flatMap((entry) => {
+    const valid3 = gathered.flatMap((entry) => {
       if (!entry) return [];
       const { grant: prior, evidence } = entry;
       const matches2 = refreshed.filter((g) => g.computerId === prior.computerId);
@@ -35868,20 +35969,20 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
       enabled: enabled2,
       actorId,
       accountId,
-      grants: valid2.map((e) => e.grant),
-      inventory: valid2.map((e) => e.evidence.inventory),
-      runtime: valid2.flatMap(
+      grants: valid3.map((e) => e.grant),
+      inventory: valid3.map((e) => e.evidence.inventory),
+      runtime: valid3.flatMap(
         (e) => e.evidence.runtime ? [e.evidence.runtime] : []
       ),
       now: Date.now()
     };
-    return { read: read3, valid: valid2 };
+    return { read: read3, valid: valid3 };
   }
   __name(read2, "read");
   return {
     async list(identity3, accountId, search = "") {
-      const { read: scope4, valid: valid2 } = await read2(identity3, accountId);
-      const machines = valid2.flatMap(
+      const { read: scope4, valid: valid3 } = await read2(identity3, accountId);
+      const machines = valid3.flatMap(
         ({ grant: grant3, evidence }) => systems(
           {
             ...scope4,
@@ -35900,7 +36001,7 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
         (row) => row.agents.map((agent2) => ({
           ...agent2,
           label: agent2.upstreamAgentId,
-          canOpen: valid2.some(
+          canOpen: valid3.some(
             (e) => e.grant.computerId === agent2.computerId && e.canOpen
           )
         }))
@@ -35909,7 +36010,7 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
         accountId,
         actorId: identity3.uid,
         grantRevision: JSON.stringify(
-          valid2.filter((e) => listed.has(e.grant.computerId)).map((e) => e.grant.grantRevision)
+          valid3.filter((e) => listed.has(e.grant.computerId)).map((e) => e.grant.grantRevision)
         ),
         agents,
         machines
@@ -35917,9 +36018,9 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
     },
     async resolve(identity3, accountId, selector) {
       if (selector?.scope !== "agent") return { code: "invalid" };
-      const { read: scope4, valid: valid2 } = await read2(identity3, accountId, selector);
-      if (valid2.length !== 1) return { code: "not_found" };
-      const { evidence, canOpen } = valid2[0];
+      const { read: scope4, valid: valid3 } = await read2(identity3, accountId, selector);
+      if (valid3.length !== 1) return { code: "not_found" };
+      const { evidence, canOpen } = valid3[0];
       const { computerId, gatewayId, generation } = evidence.inventory.computer;
       const host = { computerId, gatewayId, generation, nodeId: null };
       if (!evidence.permits(host, "discover"))
@@ -38429,8 +38530,8 @@ function archiveBoxOnPath(path2) {
 }
 __name(archiveBoxOnPath, "archiveBoxOnPath");
 function archiveBoxes(value) {
-  const valid2 = new RegExp(`^${BOX6}$`);
-  return new Set((value ?? "").split(",").filter((box5) => valid2.test(box5)));
+  const valid3 = new RegExp(`^${BOX6}$`);
+  return new Set((value ?? "").split(",").filter((box5) => valid3.test(box5)));
 }
 __name(archiveBoxes, "archiveBoxes");
 function archiveStatus(row) {
@@ -38937,16 +39038,22 @@ function shadowRoute(reader = legacyReader) {
       throw new HttpError(404, "not found");
     await authorize(ctx.dir, ctx.identity, match[1], "billing.manage");
     const env = ctx.checkout;
+    if (match[2] === "statement" && match[1] === devAccount && env && (env.DEV_CREDIT_DB !== void 0 || env.DEV_CREDIT_SETTINGS !== void 0)) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      const pilot2 = devCredit(env);
+      return pilot2 ? pilot2.wallet.view(ctx.identity.uid, "statement") : json({ error: "Wallet unavailable" }, 503);
+    }
     const pilot = pilotFor(match[1], env?.BILLING_SHADOW);
     if (!env || !pilot) throw new HttpError(404, "not found");
     if (request.method !== (portal ? "POST" : "GET"))
       return json({ error: "method not allowed" }, 405);
-    const unavailable5 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
+    const unavailable6 = /* @__PURE__ */ __name(() => json({ error: "Billing unavailable" }, 503), "unavailable");
     try {
       const source = reader(env, pilot.live);
-      if (!ctx.data || !source) return unavailable5();
+      if (!ctx.data || !source) return unavailable6();
       if (portal) {
-        if (pilot.live || !("openMethod" in source)) return unavailable5();
+        if (pilot.live || !("openMethod" in source)) return unavailable6();
         const text6 = await request.text();
         const body8 = text6.trim() ? JSON.parse(text6) : {};
         if (ctx.url.search || !body8 || typeof body8 !== "object" || Array.isArray(body8) || Object.keys(body8).length)
@@ -38956,7 +39063,7 @@ function shadowRoute(reader = legacyReader) {
           pilot,
           source
         );
-        if (inventory.state !== "observed") return unavailable5();
+        if (inventory.state !== "observed") return unavailable6();
         await authorize(
           ctx.dir,
           ctx.identity,
@@ -38968,7 +39075,7 @@ function shadowRoute(reader = legacyReader) {
         return json({ url });
       }
       if (match[2] !== "reconciliation") {
-        if (!("invoices" in source)) return unavailable5();
+        if (!("invoices" in source)) return unavailable6();
         return await statement(
           await ctx.data.forAccount(pilot.accountId),
           pilot,
@@ -38985,7 +39092,7 @@ function shadowRoute(reader = legacyReader) {
         )
       );
     } catch {
-      return unavailable5();
+      return unavailable6();
     }
   };
 }
@@ -41246,36 +41353,36 @@ async function pruneFiles(db, now = Date.now()) {
 __name(pruneFiles, "pruneFiles");
 
 // worker/routes/support-draft.ts
-function unavailable4() {
+function unavailable5() {
   throw new HttpError(409, "Continue with human support.");
 }
-__name(unavailable4, "unavailable");
+__name(unavailable5, "unavailable");
 async function provisioned(ctx, agent2) {
   const matches2 = parseClaws(await ctx.claws.get("claws")).filter(
     (r) => r.name === agent2
   );
   if (typeof agent2 !== "string" || ctx.supportDraftBox && agent2 !== ctx.supportDraftBox || matches2.length !== 1 || matches2[0].account !== ctx.staffAccount)
-    unavailable4();
+    unavailable5();
   return agent2;
 }
 __name(provisioned, "provisioned");
 async function context(ctx, id4) {
-  if (!ctx.data || !ctx.dir) unavailable4();
+  if (!ctx.data || !ctx.dir) unavailable5();
   const t = await getTicket(ctx.data.system(), id4);
   if (!t || t.state !== "open" || t.source !== "console" || t.channel || t.originBox || !await ctx.dir.roleOf(t.account, t.openedBy) || t.box && (ctx.usesVersionedGrants?.(t.account) || ctx.grantPolicy || await blockedFrom(ctx.dir, t.account, t.box, t.openedBy)))
-    unavailable4();
+    unavailable5();
   if (t.box) {
     const boxes = parseClaws(await ctx.claws.get("claws")).filter(
       (r) => r.name === t.box
     );
-    if (boxes.length !== 1 || boxes[0].account !== t.account) unavailable4();
+    if (boxes.length !== 1 || boxes[0].account !== t.account) unavailable5();
   }
   const db = await ctx.data.forAccount(t.account);
   const m = await db.prepare(
     "SELECT id,author_uid,author_kind,body FROM support_messages WHERE ticket_id=? ORDER BY at DESC,id DESC LIMIT 1"
   ).bind(id4).first();
   if (!m || m.author_kind !== "customer" || m.author_uid !== t.openedBy || !m.body.trim() || m.body.length > BODY_MAX)
-    unavailable4();
+    unavailable5();
   return {
     scope: await platformContactIdentifier(
       t.account,
@@ -41312,7 +41419,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
     const agent2 = await provisioned(ctx, body8.agent);
     const b3 = await runtime.bindAgent(account2, agent2);
     if (b3.staffAccount !== account2 || b3.agent !== agent2 || b3.mode !== "isolated-drafts" || !b3.revision)
-      unavailable4();
+      unavailable5();
     await audit(ctx, account2, "support.agent.connect", agent2);
     return json({ connected: true, agent: agent2 });
   }
@@ -41321,7 +41428,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
   if (req.body) await readBody(req, [], "No draft parameters allowed.");
   const b2 = await runtime.binding(account2);
   if (!b2 || b2.staffAccount !== account2 || b2.mode !== "isolated-drafts" || !b2.revision)
-    unavailable4();
+    unavailable5();
   await provisioned(ctx, b2.agent);
   const input2 = await context(ctx, match[1]);
   const recheck = /* @__PURE__ */ __name(async () => {
@@ -41329,12 +41436,12 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
     await provisioned(ctx, b2.agent);
     const current5 = await runtime.binding(account2);
     if (!current5 || current5.revision !== b2.revision || current5.agent !== b2.agent || current5.staffAccount !== account2 || current5.mode !== b2.mode || JSON.stringify(await context(ctx, input2.ticket)) !== JSON.stringify(input2))
-      unavailable4();
+      unavailable5();
   }, "recheck");
   if (match[2]) {
     const portal = ctx.draftPortal;
     const desk = ctx.chatwootClaims?.();
-    if (!portal || !desk?.provision || !runtime.guidedDraft) unavailable4();
+    if (!portal || !desk?.provision || !runtime.guidedDraft) unavailable5();
     const db = ctx.data.system();
     const lookup = /* @__PURE__ */ __name(() => db.prepare(
       `SELECT l.conversation_id,l.contact_id,d.remote_message_id,t.account_id,t.opened_by
@@ -41344,7 +41451,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
       AND m.image_data IS NULL AND d.remote_message_id IS NOT NULL AND d.draft_attempted_at IS NULL`
     ).bind(input2.ticket, input2.message, desk.accountId, desk.platformInboxId).first(), "lookup");
     const row = await lookup();
-    if (!row) unavailable4();
+    if (!row) unavailable5();
     const link = {
       accountId: desk.accountId,
       inboxId: desk.platformInboxId,
@@ -41359,7 +41466,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
     try {
       await desk.reader.checkDraft(link, row.remote_message_id, input2.question);
       const article = await guide();
-      if (!article) unavailable4();
+      if (!article) unavailable5();
       await recheck();
       const draft2 = await runtime.guidedDraft(b2, {
         question: input2.question,
@@ -41380,7 +41487,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
         message: row.remote_message_id
       });
       if (typeof draft2 !== "string" || !draft2.trim() || draft2.length > BODY_MAX || JSON.stringify(await guide()) !== JSON.stringify(article))
-        unavailable4();
+        unavailable5();
       const id4 = await desk.reader.privateDraft(
         link,
         row.remote_message_id,
@@ -41424,7 +41531,7 @@ var supportDraft = /* @__PURE__ */ __name(async (req, ctx) => {
   }
   const draft = await runtime.draft(b2, input2);
   if (typeof draft !== "string" || !draft.trim() || draft.length > BODY_MAX)
-    unavailable4();
+    unavailable5();
   await recheck();
   return json({ draft, message: input2.message });
 }, "supportDraft");
@@ -42772,18 +42879,21 @@ async function computerDays(db, account2, range2, now) {
 }
 __name(computerDays, "computerDays");
 var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/(spend|billing\/usage)$/.exec(
+  const m = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/(spend|billing\/usage|billing\/funding)$/.exec(
     ctx.url.pathname
   );
   if (!m) return null;
   if (!ctx.dir) throw new HttpError(404, "not found");
   await authorize(ctx.dir, ctx.identity, m[1], "billing.manage");
   const usage2 = m[2] === "billing/usage";
-  if (usage2 && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
+  const funding = m[2] === "billing/funding";
+  const env = ctx.checkout;
+  const dev = m[1] === devAccount && env && (env.DEV_CREDIT_DB !== void 0 || env.DEV_CREDIT_SETTINGS !== void 0);
+  if (funding && !dev) throw new HttpError(404, "not found");
+  if (usage2 && !dev && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
     throw new HttpError(404, "not found");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
-  if (!ctx.data) return json({ error: "Usage unavailable" }, 503);
   const range2 = ctx.url.searchParams.get("range") ?? "30";
   if (!["7", "30", "90", "all"].includes(range2))
     return json({ error: "Invalid range" }, 400);
@@ -42795,6 +42905,16 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
       return json({ error: "Invalid cursor" }, 400);
     now = cursor2 - 1;
   }
+  if (dev && (usage2 || funding)) {
+    const pilot = devCredit(env);
+    return pilot ? pilot.wallet.view(
+      ctx.identity.uid,
+      funding ? "funding" : "usage",
+      range2,
+      now
+    ) : json({ error: "Wallet unavailable" }, 503);
+  }
+  if (!ctx.data) return json({ error: "Usage unavailable" }, 503);
   const account2 = await ctx.data.forAccount(m[1]);
   if (usage2 && ctx.sharedUsage) {
     try {
@@ -43493,11 +43613,11 @@ async function handleSystems(request, ctx, pilot) {
     return json({ error: "not found" }, 404);
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
-  const unavailable5 = /* @__PURE__ */ __name(() => json({ error: "inventory unavailable" }, 503), "unavailable");
+  const unavailable6 = /* @__PURE__ */ __name(() => json({ error: "inventory unavailable" }, 503), "unavailable");
   try {
     const role = await authorize(dir, identity3, accountId, "boxes.read");
     const raw = await ctx.claws.get("claws");
-    if (!raw) return unavailable5();
+    if (!raw) return unavailable6();
     const records = parseClaws(raw, accountId);
     const mine = records.filter((r) => r.account === accountId);
     const ids2 = /* @__PURE__ */ new Set();
@@ -43509,7 +43629,7 @@ async function handleSystems(request, ctx, pilot) {
     const computers = [];
     for (const { name: computerId, label } of mine) {
       if (!/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(computerId) || duplicates.has(computerId))
-        return unavailable5();
+        return unavailable6();
       if (role !== "owner" && await blockedFrom(dir, accountId, computerId, identity3.uid))
         continue;
       if (role === "member" && !(await dir.boxUsers(accountId, computerId)).some(
@@ -43526,14 +43646,14 @@ async function handleSystems(request, ctx, pilot) {
       });
     }
     if (await authorize(dir, identity3, accountId, "boxes.read") !== role)
-      return unavailable5();
+      return unavailable6();
     return json({
       accountId,
       computers: computers.sort((a, b2) => a.label.localeCompare(b2.label))
     });
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    return unavailable5();
+    return unavailable6();
   }
 }
 __name(handleSystems, "handleSystems");

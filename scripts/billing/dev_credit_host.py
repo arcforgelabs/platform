@@ -9,7 +9,7 @@ reconciliation. Never release a hold based on elapsed time or a Console flag.
 from uuid import UUID
 
 from dev_staff_credit import staff_credit
-from dev_credit import ACCOUNT, DevCredit
+from dev_credit import ACCOUNT, ROOT, DevCredit
 from manual_funding import ManualFunding
 from prepaid_wallet import Wallet
 from router_runtime import require
@@ -84,3 +84,41 @@ class DevHost:
         if ticket is None:
             return None
         return self.authority.launch_once(self.order, ticket)
+
+    def publish_wallet(self):
+        """Publish one dedicated grant, no quote, order, payment or launch."""
+        self._refresh()
+        p, r = self.order, self.runner
+        with r.wallet.runtime._write():
+            now = r._now()
+            require(self.authority.authoritative_time(now) is True)
+            proof, free = r._balance(now)
+            observed = proof.observed_at
+            expires = min(proof.expires, observed + 30000)
+            held = pending = posted = 0
+            ended = None
+            # This pilot has one award and one compute order. Never report
+            # incomplete usage when another consumer shares the grant.
+            for row in r.db.execute("SELECT * FROM holds WHERE grant_id=?", (p.grant_id,)):
+                require(row["request"] == p.order_id and row["policy"] == "dev_credit"
+                        and row["service"] == "compute" and p.backup_hourly_e8 is None)
+                if row["receipt"] is None:
+                    require(not row["reflected"])
+                    held = row["outstanding"]
+                else:
+                    life = r.db.execute("SELECT absent FROM dev_lifetime WHERE reservation=?",
+                                        (row["reservation"],)).fetchone()
+                    require(life and life[0] and life[0] <= observed)
+                    ended = life[0]
+                    if row["reflected"]:
+                        posted = row["outstanding"]
+                    else:
+                        pending = row["outstanding"]
+            require(proof.remaining_e8 + posted == self.source.pin.cents * 1000000)
+            require(proof.remaining_e8 - held - pending == free and observed <= r._now() < expires)
+            data = dict(account_id=ACCOUNT, buyer_uid=p.buyer_uid, order_id=p.order_id, box_id=p.box_id,
+                        currency="AUD", asOf=observed, expiresAt=expires, prepaidE8=proof.remaining_e8,
+                        heldE8=held, settledNotPostedE8=pending, postedE8=posted, endedAt=ended)
+        reply = self.call("POST", self.base + ROOT + "wallet", self.headers, data)
+        require(reply == dict(asOf=observed))
+        return observed

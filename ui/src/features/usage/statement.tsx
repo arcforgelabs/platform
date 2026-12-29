@@ -28,6 +28,7 @@ type Invoice = {
   hosted: boolean
 }
 type Statement =
+  | { state: 'wallet'; accountId: string }
   | { state: 'review' }
   | {
       state: 'observed'
@@ -174,6 +175,8 @@ export function OrganisationStatement({
     )
   const pages = query.data.pages
   const first = pages[0]
+  if (first.state === 'wallet' && first.accountId === accountId)
+    return <Credits key={accountId} account={accountId} compact />
   if (
     first.state !== 'observed' ||
     pages.some((p) => p.state !== 'observed' || p.accountId !== accountId)

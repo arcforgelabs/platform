@@ -2,8 +2,12 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import { ordersFrom } from '../routes/accounts'
+import { handleBilling } from '../routes/billing'
+import type { RouteContext } from '../routes/context'
+import { handleSpend } from '../routes/spend'
 import { handleRunner } from '../runner'
-import { devAccount, devOrderSchema } from './dev-credit'
+import { devCredit, devAccount, devOrderSchema } from './dev-credit'
+import { walletSchema } from './dev-wallet'
 
 it.each([false, true])(
   'pins one owner selection and reconciles claims with backup eligibility %s',
@@ -36,7 +40,11 @@ it.each([false, true])(
           ddl
             .replace('TABLE dev_credit_order', 'TABLE console.dev_credit_order')
             .replaceAll('_ms INTEGER', '_ms BIGINT') +
-            ' GRANT SELECT, INSERT, UPDATE ON console.dev_credit_order TO console_system;'
+            walletSchema
+              .replace('EXISTS dev_wallet', 'EXISTS console.dev_wallet')
+              .replace('stamp INTEGER', 'stamp BIGINT') +
+            ';' +
+            ' GRANT SELECT, INSERT, UPDATE ON console.dev_wallet, console.dev_credit_order TO console_system;'
         )
       expect(devOrderSchema).toBe(
         ddl
@@ -86,6 +94,69 @@ it.each([false, true])(
         )
       }
       const now = Date.now()
+      const walletView = devCredit(env)!.wallet
+      const snapshot = {
+        ...pin,
+        currency: 'AUD',
+        asOf: now - 100,
+        expiresAt: now + 29000,
+        prepaidE8: 1000000000,
+        heldE8: 100000000,
+        settledNotPostedE8: 0,
+        postedE8: 0,
+        endedAt: null,
+      }
+      expect(
+        (await runner('wallet', { ...snapshot, account_id: 'cmanat' })).status
+      ).toBe(400)
+      expect(
+        (await runner('wallet', { ...snapshot, heldE8: 1000000001 })).status
+      ).toBe(400)
+      expect((await runner('wallet', snapshot)).status).toBe(200)
+      const read = (path: string, role = 'owner', uid = pin.buyer_uid) => {
+        const url = new URL(
+          'https://platform.example/api/accounts/' +
+            devAccount +
+            '/billing/' +
+            path
+        )
+        const ctx = {
+          url,
+          checkout: env,
+          identity: { uid },
+          dir: { roleOf: async () => role },
+        } as unknown as RouteContext
+        return (path === 'statement' ? handleBilling : handleSpend)(
+          new Request(url),
+          ctx
+        )
+      }
+      await expect(read('funding', 'member')).rejects.toMatchObject({
+        status: 403,
+      })
+      expect((await read('funding', 'owner', 'other'))?.status).toBe(403)
+      expect(await (await read('statement'))?.json()).toEqual({
+        state: 'wallet',
+        accountId: devAccount,
+      })
+      expect(await (await read('funding'))?.json()).toMatchObject({
+        availableE8: 900000000,
+      })
+      expect(
+        (
+          await runner('wallet', {
+            ...snapshot,
+            asOf: now,
+            heldE8: 0,
+            settledNotPostedE8: 50000000,
+            endedAt: now,
+          })
+        ).status
+      ).toBe(200)
+      expect((await runner('wallet', snapshot)).status).toBe(409)
+      expect(await (await read('usage?range=7'))?.json()).toMatchObject({
+        days: [{ computersMinor: 50, pending: true }],
+      })
       const quote = {
         ...pin,
         quote_id: 'a'.repeat(64),
@@ -182,6 +253,7 @@ it.each([false, true])(
         409
       )
       clock.mockReturnValue(quote.expires_ms + 1)
+      expect((await walletView.view(pin.buyer_uid, 'funding')).status).toBe(503)
       for (let i = 0; i < 2; i++)
         expect(await (await runner('claim', claim)).json()).toEqual({
           ...claim,

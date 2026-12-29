@@ -1,6 +1,7 @@
 import { devCreditData, type DataEnv } from '../data'
 import type { ConsoleDb } from '../db'
 import { json } from '../routes/context'
+import { wallet } from './dev-wallet'
 
 // Only the authenticated runner's first valid quote can initialize the dedicated
 // database. Keep the schema in lockstep with dev-credit.sql (verified in tests).
@@ -140,6 +141,7 @@ function ledger(db: ConsoleDb, p: Pin) {
     return { row, q }
   }
   return {
+    wallet: wallet(db, p),
     async owner(uid: string, input?: Input) {
       if (uid !== p.buyer_uid) return bad()
       const current = await read()

@@ -21,6 +21,40 @@ describe('Usage page', () => {
 describe('Usage page before usage is connected', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it('shows the exact wallet hold without offering another purchase', async () => {
+    const accountId = 'c7k2mq'
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.endsWith('/statement'))
+        return Response.json({ state: 'wallet', accountId })
+      if (url.endsWith('/funding'))
+        return Response.json({
+          state: 'verified',
+          accountId,
+          currency: 'AUD',
+          revision: '1',
+          asOf: Date.now() - 10,
+          expiresAt: Date.now() + 25000,
+          prepaidE8: 1000000000,
+          heldE8: 51,
+          settledNotPostedE8: 0,
+          availableE8: 999999949,
+        })
+      return Response.json({}, { status: 404 })
+    })
+    const s = await renderRoute('/billing', {
+      claws: [],
+      me: {
+        email: 'owner@example.test',
+        accounts: [{ id: accountId, role: 'owner', name: 'Acme' }],
+      },
+    })
+    await expect.element(s.getByText('A$9.99999949')).toBeVisible()
+    await expect.element(s.getByText('Reserved A$0.00000051')).toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Add credits' }))
+      .not.toBeInTheDocument()
+  })
+
   it('shows sandbox credits and paid invoices without a sample card', async () => {
     const accountId = 'c7k2mq'
     vi.stubGlobal('fetch', async (url: string) => {

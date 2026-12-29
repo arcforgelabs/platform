@@ -52,6 +52,12 @@ const aud = (n: number) =>
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })
+const exactAud = (e8: number) =>
+  'A$' +
+  (e8 / 100000000).toLocaleString('en-AU', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 8,
+  })
 function useSnapshot<T extends Snapshot>(account: string, kind: string) {
   const query = useQuery({
     queryKey: ['credit-preview', kind, account],
@@ -229,13 +235,17 @@ export function Credits({
           </h2>
           <p className='mt-1 text-2xl font-semibold tabular-nums'>
             {valid
-              ? aud(b.availableE8 / 1e6)
+              ? exactAud(b.availableE8)
               : loading
                 ? 'Loading…'
                 : b?.state === 'pending'
                   ? 'Pending'
                   : 'Unavailable'}
           </p>
+          {valid && b.heldE8 > 0 && <p>Reserved {exactAud(b.heldE8)}</p>}
+          {valid && b.settledNotPostedE8 > 0 && (
+            <p>Awaiting posting {exactAud(b.settledNotPostedE8)}</p>
+          )}
         </div>
         {compact && valid && validOptions(b.purchaseOptions) && (
           <Dialog>

@@ -1,5 +1,6 @@
 """Private local wallet and synthetic provider boundary."""
 import unittest
+from decimal import Decimal
 from pathlib import Path
 import runpy
 from types import SimpleNamespace
@@ -40,6 +41,7 @@ class TestLifetime(unittest.TestCase):
         host.a.arm.side_effect = self.life.arm
         host.a.armed.side_effect = self.life.armed
         host.a.launch_once.side_effect = self.life.launch_once
+        host.provider.credit.update(balance=50)
         self.h = host.host()
         self.h.offer()
 
@@ -259,3 +261,15 @@ class TestLifetime(unittest.TestCase):
         self.assertTrue(self.life.settle(receipt))
         self.assertFalse(self.restart().settle(receipt))
         self.assertEqual(self.host.w.db.execute("SELECT outstanding FROM holds").fetchone()[0], 15)
+
+        self.host.a.now_ms.return_value += 1
+        self.h.publish_wallet()
+        self.assertEqual(self.host.snapshot["settledNotPostedE8"], 15)
+        self.assertEqual(self.host.snapshot["heldE8"], 0)
+        self.host.a.now_ms.return_value += 1
+        self.host.provider.credit.update(balance=Decimal("49.99999985"))
+        self.host.a.confirmed_ids.return_value = (self.life.key,)
+        self.h.publish_wallet()
+        self.assertEqual(self.host.snapshot["settledNotPostedE8"], 0)
+        self.assertEqual(self.host.snapshot["postedE8"], 15)
+        self.assertEqual(self.host.snapshot["prepaidE8"], 4999999985)
