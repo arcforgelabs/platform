@@ -1,14 +1,16 @@
-<!-- replica:begin -->
+<!-- eraser-replica:begin -->
 
 # Sign-in · Staff and customers
 
-[Editable Replica source](map.replica.json) · 14 views · 54 flows
+[Download interactive HTML](https://github.com/arcforgelabs/platform/raw/refs/heads/eraser-replica/sign-in-architecture/docs/architecture/maps/sign-in/index.html) and open it in a browser to play the saved flows. Click a diagram to open its live view on this computer with Eraser Replica running on port 4301.
+
+[Editable Eraser Replica source](map.eraser-replica.json) · 14 views · 54 flows
 
 ## A · Private Staff
 
 Play the migration to move through all three diagrams. Stack icons open detail.
 
-![Diagram 1](views/01.png)
+[![Diagram 1](views/01.png)](http://127.0.0.1:4301/?player=identityAtlas&view=legacyNet)
 
 - **Play migration · A → B → C** — Open Linode → Use private Staff → Require fresh touch → Sign the assertion → Open Cloud Manager
 - **Privileged access** — Request one role → Use private Staff → Require fresh touch → Apply role policy
@@ -19,7 +21,7 @@ Play the migration to move through all three diagrams. Stack icons open detail.
 
 28 Dec · Linode switched. OpenBao pilot has no policy grants.
 
-![Diagram 2](views/02.png)
+[![Diagram 2](views/02.png)](http://127.0.0.1:4301/?player=identityAtlas&view=liveNet)
 
 - **Live → target** — Open Linode → Redirect to Access → Identify staff in Google → Check the key policy → Sign the assertion → Open Cloud Manager
 - **Privileged access** — Request one role → Use private Staff → Require fresh touch → Apply role policy
@@ -30,7 +32,7 @@ Play the migration to move through all three diagrams. Stack icons open detail.
 
 Design only · Privileged operations need independent proof. Customer identity stays separate.
 
-![Diagram 3](views/03.png)
+[![Diagram 3](views/03.png)](http://127.0.0.1:4301/?player=identityAtlas&view=futureNet)
 
 - **Target · Linode** — Open Linode → Redirect to Access → Identify staff in Google → Check the key policy → Sign the assertion → Open Cloud Manager
 - **Privileged access** — Request one role → Map group membership → Independent verification → Approve exact scope → Apply role policy
@@ -41,7 +43,7 @@ Design only · Privileged operations need independent proof. Customer identity s
 
 Play the first flow to follow Linode through all three states. Open the stack icons for detail.
 
-![Diagram 4](views/04.png)
+[![Diagram 4](views/04.png)](http://127.0.0.1:4301/?player=identityAtlas&view=prior)
 
 - **Play migration · all three states** — Start at Linode → Redirect to private Staff → Verify the hardware key → Sign the email assertion → Enter Cloud Manager
 - **Trace privileged access** — Request a role → Authenticate privately → Require a fresh touch → Issue limited proof → Apply the role
@@ -52,7 +54,7 @@ Play the first flow to follow Linode through all three states. Open the stack ic
 
 28 Dec 2026 · Linode switched. OpenBao access still uses its existing gate.
 
-![Diagram 5](views/05.png)
+[![Diagram 5](views/05.png)](http://127.0.0.1:4301/?player=identityAtlas&view=current)
 
 - **Continue to target** — Open Cloud Manager → Identify staff with Google → Check the Access assignment → Apply the key policy → Return signed SAML
 - **Trace privileged access** — Identify the directory → Select the pilot → Read memberships → Compare permissions → Keep grants off
@@ -63,7 +65,7 @@ Play the first flow to follow Linode through all three states. Open the stack ic
 
 Proposed end state · Retire private Staff only after every dependent client passes.
 
-![Diagram 6](views/06.png)
+[![Diagram 6](views/06.png)](http://127.0.0.1:4301/?player=identityAtlas&view=target)
 
 - **Inspect the target** — Open Cloud Manager → Identify staff with Google → Check the Access assignment → Apply the key policy → Return signed SAML
 - **Trace privileged access** — Identify the operator → Map approved groups → Obtain independent proof → Evaluate the request → Release one scope
@@ -74,7 +76,7 @@ Proposed end state · Retire private Staff only after every dependent client pas
 
 The service provider stays put. The identity and policy checks move.
 
-![Diagram 7](views/07.png)
+[![Diagram 7](views/07.png)](http://127.0.0.1:4301/?player=identityAtlas&view=linode)
 
 - **Former sign-in** — Enter work email → Redirect the browser → Use the staff realm → Perform key verification → Accept signed SAML
 - **Switched sign-in** — Start at Linode → Use the Access application → Confirm the assigned identity → Check policy and key → Accept signed response
@@ -85,7 +87,7 @@ The service provider stays put. The identity and policy checks move.
 
 Isolated trial only. Neither sample establishes a maximum reuse period.
 
-![Diagram 8](views/08.png)
+[![Diagram 8](views/08.png)](http://127.0.0.1:4301/?player=identityAtlas&view=keyTrial)
 
 - **First check** — Identify staff → Require the key → Verify user presence → Observe the first check → Record initial success
 - **Repeat observation** — Use the isolated trial → Key no longer present → Observe a new request → Repeat was accepted → Keep the follow-up open
@@ -95,7 +97,7 @@ Isolated trial only. Neither sample establishes a maximum reuse period.
 
 Public Keycloak · accounts.arcforge.au · realm arcforge. The account decides when MFA is required.
 
-![Diagram 9](views/09.png)
+[![Diagram 9](views/09.png)](http://127.0.0.1:4301/?player=identityAtlas&view=customer)
 
 - **Registration** — Open the Console → Choose registration → Pass the signup challenge → Create the public identity → Resolve the account
 - **Returning user** — Open the account → Choose sign-in → Use an enrolled method → Apply the account rule → Return to the Console
@@ -106,7 +108,7 @@ Public Keycloak · accounts.arcforge.au · realm arcforge. The account decides w
 
 Customer boxes inherit account membership. Arc Forge’s own boxes use explicit lists.
 
-![Diagram 10](views/10.png)
+[![Diagram 10](views/10.png)](http://127.0.0.1:4301/?player=identityAtlas&view=roles)
 
 - **Owner or admin** — Find organisation → Read account role → Assign administer → Check exclusions → Allow administration
 - **Member** — Find organisation → Read membership → Grant operate → Check exclusions → Keep admin rights out
@@ -117,7 +119,7 @@ Customer boxes inherit account membership. Arc Forge’s own boxes use explicit 
 
 Application identity and privileged identity have separate grants. The routes show design boundaries.
 
-![Diagram 11](views/11.png)
+[![Diagram 11](views/11.png)](http://127.0.0.1:4301/?player=identityAtlas&view=apps)
 
 - **Staff admission** — Open the application → Verify the user → Use the selected connection → Check individual membership → Apply origin permissions
 - **Customer denied** — Use customer identity → Sign-in succeeds → Evaluate staff policy → No individual grant → Deny internal access
@@ -127,7 +129,7 @@ Application identity and privileged identity have separate grants. The routes sh
 
 Group sync is a pilot. Privileged release still requires independent verification.
 
-![Diagram 12](views/12.png)
+[![Diagram 12](views/12.png)](http://127.0.0.1:4301/?player=identityAtlas&view=privilege)
 
 - **Existing operator** — Request one role → Use the staff issuer → Verify the operator → Check subject and role → Apply limited policy
 - **Directory pilot** — Use the pilot directory → Read direct membership → Observe group data → Check equivalent scope → Keep policies detached
@@ -138,7 +140,7 @@ Group sync is a pilot. Privileged release still requires independent verificatio
 
 Target contract · independent approval for a specific deployment. No live operation is executed.
 
-![Diagram 13](views/13.png)
+[![Diagram 13](views/13.png)](http://127.0.0.1:4301/?player=identityAtlas&view=deploy)
 
 - **Review a change** — Start with reviewed source → Resolve exact revision → Check required results → Show scope to the operator → Confirm the operation
 - **Release one grant** — Read approval → Check current device status → Consume approval once → Release one operation → Collect receipt and expire
@@ -149,14 +151,14 @@ Target contract · independent approval for a specific deployment. No live opera
 
 Proposed acceptance checks. Private Staff remains until every dependency has a tested replacement.
 
-![Diagram 14](views/14.png)
+[![Diagram 14](views/14.png)](http://127.0.0.1:4301/?player=identityAtlas&view=cutover)
 
 - **Inventory** — List both realms → Check administrator recovery → Inventory CLI and mint → Include support and runner → Record each owner
 - **Client migration** — Record existing rights → Compare without granting → Move a single client → Prove access and denial → Revoke prior grants
 - **Rollback** — Detect regression → Stop affected writes → Reconcile memberships → Restore approved trust → Verify allowed and denied cases
 - **Final exit** — Check every dependency → Observe issuer traffic → Expire old access → Verify alternate recovery → Seek separate retirement approval
 
-<!-- replica:end -->
+<!-- eraser-replica:end -->
 
 ## Review context
 
