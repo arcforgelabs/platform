@@ -2569,15 +2569,25 @@ def observe():
         if idle and fields.get("UnitFileState") == "disabled" and "ro" in flags:
             return "fenced"
         return "conflict"
-    if root.is_symlink() or "rw" not in flags:
-        return "conflict"
-    if not os.path.lexists(root) or root.is_dir() and not any(root.iterdir()):
-        return "empty" if idle else "conflict"
+    if "rw" not in flags:
+        return "mount"
+    if root.is_symlink() or os.path.lexists(root) and not root.is_dir():
+        return "folder"
+    if not os.path.lexists(root) or not any(root.iterdir()):
+        return "empty" if idle else "writer"
     marker = root / ".arcforge-unarchive.json"
+    if not os.path.lexists(marker):
+        if not idle or fields.get("LoadState") != "not-found" or fields.get("UnitFileState"):
+            return "writer"
+        return "unmarked"
     if marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 4096:
-        return "conflict"
-    if json.loads(marker.read_text()) != {"namespace": namespace, "point": point, "sha256": digest}:
-        return "conflict"
+        return "marker"
+    try:
+        identity = json.loads(marker.read_text())
+    except (OSError, ValueError):
+        return "marker"
+    if identity != {"namespace": namespace, "point": point, "sha256": digest}:
+        return "generation"
     if idle:
         return "staged"
     if active:
@@ -2600,9 +2610,10 @@ def reef_forward_state(pair, run_env, namespace, point, digest, *, after=False):
                 DEPLOY_KEY, "arcforge@" + host, "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id && " + command]
         data = bounded_observation(args, run_env).splitlines()
         if (len(data) != 3 or data[:2] != [("prod-gw-cw42km-" + suffix).encode(), pair[slot]["server_id"].encode()]
-                or data[2] not in (b"fenced", b"empty", b"staged", b"verified", b"active", b"conflict", b"unknown")):
+                or data[2] not in (b"fenced", b"empty", b"staged", b"verified", b"active", b"conflict", b"unknown",
+                                  b"unmarked", b"mount", b"folder", b"writer", b"marker", b"generation")):
             raise ValueError("unexpected Reef observation")
-        allowed = (b"fenced",) if slot == "old" else ((b"verified",) if after else (b"empty", b"staged", b"active", b"verified"))
+        allowed = (b"fenced",) if slot == "old" else ((b"verified",) if after else (b"empty", b"staged", b"active", b"verified", b"unmarked"))
         # A running exact generation is reconciled in place. stage_archive
         # rechecks the marker and never extracts over a populated state.
         label = "active" if not after and data[2] == b"verified" else data[2].decode("ascii")
