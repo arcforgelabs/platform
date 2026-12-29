@@ -3209,7 +3209,12 @@ class ArchiveLifecycle(unittest.TestCase):
                   mock.patch.object(r, "archive_cut_plan", return_value=("stack", "plan", self.OLD, False)),
                   mock.patch.object(r, "read_archive_receipt", return_value=(self.POINT, self.DIGEST)),
                   mock.patch.object(r, "comment")):
-                r.archive_step(self.row("requested"), deps, INSTALLED_SHA)
+                with tempfile.TemporaryDirectory() as state, mock.patch.object(r, "STATE", state):
+                    with self.assertRaisesRegex(Refused, "independent"):
+                        r.archive_step(self.row("requested"), deps, INSTALLED_SHA)
+                    deps["archive_gateway"].assert_not_called()
+                    self.recovery_evidence(state)
+                    r.archive_step(self.row("requested"), deps, INSTALLED_SHA)
             deps["archive_gateway"].assert_called_once_with(
                 "archive-capture", self.BOX, INSTALLED_SHA, INSTALLED_SHA, f"archive-{ORDER_B}")
             deps["api"].report_archive.assert_called_once_with(
@@ -3406,6 +3411,48 @@ class ArchiveLifecycle(unittest.TestCase):
             with self.assertRaisesRegex(Refused, "approved Platform archive"):
                 r.archive_plan_gate(["reject", f"box-{self.BOX}", "/root/tfplan", "", ""])
 
+    def recovery_evidence(self, state, source=INSTALLED_SHA):
+        plan = dict(namespace=f"archive-{ORDER_B}", account_id=self.ACCOUNT, box_id=self.BOX,
+                    source_server_id=self.OLD, target_server_id=self.NEW, source=source,
+                    job=ORDER_A, expires=int(time.time()) + 300)
+        proof = dict(plan=plan, point=self.POINT, sha256=self.DIGEST, observed_server_id=self.NEW,
+                     result="ok", inspection="independent-restore", files_verified=True,
+                     worktrees_restored=True, isolated=True, private_reply=True)
+        for kind, record in (("target", plan), ("restored", proof)):
+            r.archive_write_json(os.path.join(state, f"archive-{ORDER_B}-{kind}.json"), record)
+        return plan, proof
+
+    def test_archive_recovery_requires_independent_exact_and_current_evidence(self):
+        with tempfile.TemporaryDirectory() as state, mock.patch.object(r, "STATE", state):
+            def check():
+                r.require_archive_recovery(self.row("verified"), self.OLD, INSTALLED_SHA, self.POINT, self.DIGEST)
+
+            with self.assertRaises(Refused):
+                check()
+            plan, proof = self.recovery_evidence(state)
+            check()
+            for field, value in (("source_server_id", self.NEW), ("target_server_id", self.OLD),
+                                 ("expires", 0), ("account_id", "other"), ("source", "f" * 40)):
+                with self.subTest(field=field), self.assertRaises(Refused):
+                    bad = {**plan, field: value}
+                    r.archive_write_json(os.path.join(state, f"archive-{ORDER_B}-target.json"), bad)
+                    r.archive_write_json(os.path.join(state, f"archive-{ORDER_B}-restored.json"),
+                                         dict(proof, plan=bad, observed_server_id=bad["target_server_id"]))
+                    check()
+            self.recovery_evidence(state)
+            path = os.path.join(state, f"archive-{ORDER_B}-restored.json")
+            for field, value in (("plan", dict(plan, job=ORDER_B)), ("point", "other"), ("sha256", "b" * 64),
+                                 ("inspection", "storage"), ("observed_server_id", self.OLD),
+                                 ("files_verified", 1), ("worktrees_restored", False),
+                                 ("isolated", False), ("private_reply", False)):
+                with self.subTest(field=field), self.assertRaises(Refused):
+                    r.archive_write_json(path, {**proof, field: value})
+                    check()
+            self.recovery_evidence(state)
+            os.chmod(path, 0o644)
+            with self.assertRaises(Refused):
+                check()
+
     def test_only_the_runners_saved_plan_can_be_approved(self):
         plan = {"resource_changes": [self.host_change("delete")], "planned_values": {
             "outputs": {"gateways": {"value": {self.BOX: {"server_id": None}}}}}}
@@ -3428,9 +3475,15 @@ class ArchiveLifecycle(unittest.TestCase):
                     with self.assertRaisesRegex(Refused, "approval window ended"):
                         r.archive_plan_offered(saved, INSTALLED_SHA, reviewing=True)
                 r.sys.stdin.seek(0)
+                for action in ("preview", "approve", "check"):
+                    with self.assertRaisesRegex(Refused, "independent"):
+                        r.archive_plan_gate([action, stack, saved, INSTALLED_SHA, first["nonce"]])
+                    r.sys.stdin.seek(0)
+                self.recovery_evidence(state, "a" * 40)
                 with self.assertRaisesRegex(Refused, "installed source differ"):
                     r.archive_plan_gate(["approve", stack, saved, "a" * 40, first["nonce"]])
                 r.sys.stdin.seek(0)
+                self.recovery_evidence(state)
                 with self.assertRaisesRegex(Refused, "changed after the operator reviewed"):
                     r.archive_plan_gate(["approve", stack, saved, INSTALLED_SHA, "b" * 32])
                 r.sys.stdin.seek(0)

@@ -611,7 +611,7 @@ class ArchiveCaptureAndStageTests(Fixture):
 
     def test_drills_all_three_components_without_the_source_server(self):
         (self.worktrees / "notes").write_text("must survive the restore")
-        self.capture()
+        receipt = self.capture()
         shutil.rmtree(self.source)
         shutil.rmtree(self.worktrees)
         self.service_calls.clear()
@@ -626,6 +626,7 @@ class ArchiveCaptureAndStageTests(Fixture):
         self.assertEqual(out[0]["knowledge_stores"], 1)
         self.assertEqual(out[0]["lossless"]["files"], 1)
         self.assertEqual(out[0]["worktree_entries"], 1)
+        self.assertEqual(out[0]["sha256"], receipt["sha256"])
         self.assertEqual(out[1]["reason"], "the offsite copy is missing the worktree payload")
         self.assertEqual(self.service_calls, [])
         self.assertFalse(self.source.exists())

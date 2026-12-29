@@ -621,7 +621,7 @@ def inspect_point(namespace: str, point: str, cli: list, *, portable: bool = Fal
     # Use a separate prefix so another restore job cannot remove an active inspection.
     with tempfile.TemporaryDirectory(prefix=".openclaw-inspect-", dir=HOME) as target:
         fetch_point(namespace, point, cli, target)
-        state, evidence = inspect_archive(target, portable=portable,
+        state, evidence = inspect_archive(target, portable=portable or inspect_worktrees,
                                           worktree_namespace=namespace if compare_live else None, transfer=namespace)
         if inspect_worktrees:
             payload = worktree_payload_path(state, namespace)
