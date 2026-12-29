@@ -330,6 +330,12 @@
       changed_when: platform_target2_prepared.stdout == 'prepared'
       no_log: true
 
+    - name: Show the pending Target 2 preparation in check mode
+      ansible.builtin.debug:
+        msg: The approved trial ledger and clock would be checked before startup.
+      changed_when: true
+      when: ansible_check_mode
+
     - name: Start the independent deadline check for the approved ledger
       ansible.builtin.systemd_service:
         name: platform-target2-clock.service
