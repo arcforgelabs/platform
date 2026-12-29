@@ -1827,6 +1827,165 @@ def sandbox_key(slot):
     raise Wait("sandbox Stripe slot unavailable")
 
 
+def trial_require(ok):
+    if not ok:
+        raise Refused("prepaid sandbox evidence unavailable")
+
+
+class TrialWallet:
+    """One isolated grant. No live wallet, subscriptions or shared credit.
+
+    The installed authority owns the immutable pins, private durable DB,
+    independent provider reads, teardown job and metering reconciliation.
+    None may come from an order, a candidate checkout or its environment.
+    The expiry worker uses a separate connection to the same ledger.
+    """
+
+    def __init__(self, authority, root):
+        self.auth, self.catalogue_root = authority, root
+        self.pin = dict(authority.pin)
+        p = self.pin
+        self.binding = {k: p[k] for k in ("order_id", "account_id", "buyer_uid", "sku", "candidate")}
+        trial_require(p["account_id"] == "cmanat" and p["sku"] == "personal"
+                      and all(UUID.fullmatch(p[k]) for k in ("order_id", "buyer_uid", "hold"))
+                      and len({p["order_id"], p["buyer_uid"], p["hold"]}) == 3
+                      and re.fullmatch("[0-9a-f]{40}", p["candidate"])
+                      and re.fullmatch("price_[A-Za-z0-9]+", p["price"])
+                      and re.fullmatch("acct_[A-Za-z0-9]+", p["stripe_account"])
+                      and all(type(p[k]) is int and p[k] > 0 for k in
+                              ("start", "expires", "hold_e8", "max_usd_cents"))
+                      and 0 < p["expires"] - p["start"] <= 3600
+                      and p["max_usd_cents"] <= 500 and p["hold_e8"] <= 1818000000)
+        self.key = json.dumps(p, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        self.db = authority.db
+
+    def arm(self):
+        """Called only during reviewed preparation. Never recreate state on admission."""
+        trial_require(self.auth.covered(dict(self.pin)) is True and time.time() < self.pin["expires"])
+        with self.db:
+            self.db.execute("""CREATE TABLE IF NOT EXISTS trial(
+                slot INTEGER PRIMARY KEY CHECK(slot=1), pin TEXT NOT NULL,
+                grant_key TEXT, box TEXT, stop TEXT, settled INTEGER)""")
+            self.db.execute("INSERT INTO trial(slot,pin) VALUES(1,?) ON CONFLICT DO NOTHING", (self.key,))
+            self._row()
+
+    def _row(self):
+        row = self.db.execute("SELECT grant_key,box,stop,settled FROM trial WHERE slot=1 AND pin=?",
+                              (self.key,)).fetchone()
+        trial_require(row is not None)
+        return tuple(row)
+
+    def _funds(self):
+        from decimal import Decimal
+        p = self.pin
+        topup = self.auth.topup(p["order_id"])
+        sid = topup["session_id"]
+        trial_require(topup["id"] == p["order_id"] and re.fullmatch("cs_test_[A-Za-z0-9]+", sid)
+                      and topup["account_id"] == p["account_id"] and topup["created_by"] == p["buyer_uid"]
+                      and topup["price_id"] == p["price"] and topup["failed_at"] is None
+                      and type(topup["paid_at"]) is int and p["start"] * 1000 <= topup["paid_at"] < p["expires"] * 1000)
+        stripe = self.auth.stripe
+        trial_require(stripe("/v1/account")["id"] == p["stripe_account"])
+        session = stripe("/v1/checkout/sessions/" + sid + "?expand[]=line_items&expand[]=payment_intent.latest_charge")
+        pi = session["payment_intent"]
+        charge = pi["latest_charge"]
+        item, = session["line_items"]["data"]
+        tax = session["total_details"]["amount_tax"]
+        trial_require(session["id"] == sid and session["client_reference_id"] == p["order_id"]
+                      and session["mode"] == "payment" and session["payment_status"] == "paid"
+                      and session["status"] == "complete" and not session.get("subscription")
+                      and all(r["livemode"] is False and r["currency"] == "aud" for r in (session, pi, charge))
+                      and all(r["metadata"]["account_id"] == p["account_id"]
+                              and r["metadata"]["topup_id"] == p["order_id"] for r in (session, pi))
+                      and session["line_items"]["has_more"] is False and item["quantity"] == 1
+                      and item["price"]["id"] == p["price"] and item["price"]["tax_behavior"] == "inclusive"
+                      and session["automatic_tax"]["status"] == "complete"
+                      and session["amount_total"] == item["amount_total"] == pi["amount_received"]
+                      == charge["amount_captured"] == 2000 and type(tax) is int and 0 <= tax < 2000
+                      and item["amount_tax"] == tax and topup["commit_cents"] == 2000 - tax
+                      and pi["status"] == "succeeded" and charge["payment_intent"] == pi["id"]
+                      and charge["paid"] is True and charge["captured"] is True
+                      and charge["refunded"] is False and charge["amount_refunded"] == 0
+                      and charge["disputed"] is False)
+        customer, contract, grant = (topup[k] for k in ("customer_id", "contract_id", "commit_id"))
+        trial_require(all(UUID.fullmatch(i) for i in (customer, contract, grant)))
+        data = self.auth.metronome("/v2/contracts/get", dict(customer_id=customer, contract_id=contract,
+                                                             include_balance=True))["data"]
+        commit, = data["commits"]
+        schedule = commit["access_schedule"]
+        line, = schedule["schedule_items"]
+        cents = 2000 - tax
+        trial_require(data["id"] == contract and data["customer_id"] == customer
+                      and data["rate_card_id"] == "cdf72c4a-ffd1-436c-8450-280717703301"
+                      and data["has_more"]["commits"] is False and data["has_more"]["credits"] is False
+                      and data["credits"] == [] and data.get("archived_at") is None
+                      and commit["id"] == grant and commit["type"] == "PREPAID"
+                      and commit["name"] == "Top-up " + p["order_id"]
+                      and commit["product"]["id"] == "b846d824-874b-4071-93c5-d276fc168314"
+                      and schedule["credit_type_id"] == "876f700e-bb2a-48d4-85e6-aa30f23fa150"
+                      and Decimal(str(line["amount"])) * 100 == cents
+                      and p["hold_e8"] <= Decimal(str(commit["balance"])) * 100000000 <= cents * 1000000
+                      and self.auth.exclusive(dict(p), data) is True)
+        return json.dumps([sid, pi["id"], charge["id"], cents, customer, contract, grant])
+
+    def reserve_or_read(self, binding, box):
+        p = self.pin
+        trial_require(binding == self.binding and (box is None or BOX_ID.fullmatch(box))
+                      and p["start"] <= time.time() < p["expires"])
+        grant = self._funds()
+        trial_require(self.auth.covered(dict(p)) is True)
+        with self.db:
+            changed = self.db.execute("""UPDATE trial SET grant_key=?,box=coalesce(box,?)
+                WHERE slot=1 AND pin=? AND stop IS NULL AND settled IS NULL
+                AND (grant_key IS NULL OR grant_key=?) AND (? IS NULL OR box IS NULL OR box=?)""",
+                                       (grant, box, self.key, grant, box, box))
+            trial_require(changed.rowcount == 1 and p["start"] <= time.time() < p["expires"])
+        return dict(binding=dict(binding), box=box, paid=True, reserved=True, livemode=False,
+                    hold=p["hold"], expires=p["expires"], max_usd_cents=p["max_usd_cents"], cleanup_armed=True)
+
+    def check_active(self, hold, box):
+        grant, target, stop, settled = self._row()
+        trial_require(grant and target == box and hold == self.pin["hold"] and stop is None
+                      and settled is None and self.pin["start"] <= time.time() < self.pin["expires"])
+
+    def verify_stop(self, binding, hold, box, rid):
+        trial_require(binding == self.binding and hold == self.pin["hold"] and UUID.fullmatch(rid)
+                      and BOX_ID.fullmatch(box))
+        with self.db:
+            changed = self.db.execute("""UPDATE trial SET stop=? WHERE slot=1 AND pin=? AND box=?
+                AND grant_key IS NOT NULL AND (stop IS NULL OR stop=?)""", (rid, self.key, box, rid))
+            trial_require(changed.rowcount == 1)
+        return True
+
+    def settle_stop(self, order, box, rid):
+        grant, target, stop, settled = self._row()
+        trial_require(order == self.pin["order_id"] and stop == rid and target == box and grant
+                      and UUID.fullmatch(rid) and BOX_ID.fullmatch(box))
+        if settled is None:
+            # The authority verifies absence, final usage and the same grant's debit.
+            # Reconcile the original settlement by ID after a missing response.
+            trial_require(self.auth.reconciled(dict(self.pin), json.loads(grant), box, rid) is True)
+            with self.db:
+                self.db.execute("UPDATE trial SET settled=1 WHERE slot=1 AND pin=? AND stop=?", (self.key, rid))
+        return self._row()[3] == 1
+
+    def expire(self):
+        """Independent of build status, Stripe, the runner halt and the buyer session.
+        Fence first. The only allowed effect is a durable scoped removal request.
+        The removal authority must reconcile by ID including an in-flight create.
+        """
+        p = self.pin
+        if time.time() < p["expires"]:
+            return
+        with self.db:
+            self.db.execute("UPDATE trial SET stop=coalesce(stop,?) WHERE slot=1 AND pin=?",
+                            (p["hold"], self.key))
+        grant, box, rid, settled = self._row()
+        if box is not None and settled is None:
+            trial_require(grant and BOX_ID.fullmatch(box) and UUID.fullmatch(rid))
+            trial_require(self.auth.ensure_removal(dict(self.binding), box, rid) is True)
+
+
 def prepaid_binding(row, deps, *, removal=False):
     """Only the installed test candidate plus an independent server reader.
 
@@ -2380,7 +2539,12 @@ def build_box(state: dict, deps: dict) -> dict:
             comment(gh, state["record"], f"Stage 4 builds at {sha}, the newest main: `{CUSTOMERS}/{account}.yaml` "
                     f"there is still the file merged at {state['merge']}.")
 
+    def check_deadline():
+        if "trial_hold" in state:
+            deps["prepaid_trial"].check_active(state["trial_hold"], box)
+
     def begin(stage):
+        check_deadline()
         state["stage"] = stage
         save()
 
@@ -2515,6 +2679,7 @@ def build_box(state: dict, deps: dict) -> dict:
                 state["monitoring_noted"] = True
                 save()
             raise Wait("waiting for the first successful Grafana gateway check after installation")
+    check_deadline()
     state["stage"] = 9
     state["done"] = sorted(done | {9})
     mark(state, "9", deps)
@@ -2530,6 +2695,7 @@ def build_box(state: dict, deps: dict) -> dict:
         *timing_lines(state.get("times", {})),
     ]))
     gh("PATCH", f"/repos/{TRACKER}/issues/{state['record']}", {"state": "closed", "state_reason": "completed"})
+    check_deadline()
     api.report(oid, "built", 9, box)
     return state
 
