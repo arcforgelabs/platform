@@ -3833,6 +3833,7 @@ def archive_plan_gate(argv):
     point = read_archive_receipt(box, f"archive-{ident}", server)
     if point != (row["backup_key"], row["backup_sha256"]):
         raise Refused("the operator plan names a different recovery point")
+    require_archive_recovery(row, server, source, *point)
     binding = archive_plan_offered(planfile, source, reviewing=action != "check")
     approval = archive_approval_path(STATE, ident)
     if action == "check":
@@ -3846,6 +3847,48 @@ def archive_plan_gate(argv):
         if preview_nonce != binding["nonce"]:
             raise Refused("the Archive plan changed after the operator reviewed it")
         record_archive_approval(approval, binding, planfile)
+
+
+def archive_recovery_record(row, kind):
+    # Only the trusted recovery controller may write these records. Never use
+    # the source host's capture directory for the independent restore.
+    path = os.path.join(STATE, f'archive-{row["id"]}-{kind}.json')
+    try:
+        with open(path, "rb", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+            item = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(item.st_mode) or item.st_uid != os.geteuid()
+                    or item.st_mode & 0o077 or item.st_nlink != 1 or item.st_size > 4096):
+                raise Refused("archive recovery evidence is not private")
+            record = json.loads(stream.read(4097))
+    except (OSError, ValueError, RecursionError):
+        raise Refused("missing or invalid independent archive recovery evidence") from None
+    if not isinstance(record, dict):
+        raise Refused("invalid independent archive recovery evidence")
+    return record
+
+
+def archive_recovery_target(row, server, code):
+    plan = archive_recovery_record(row, "target")
+    target = plan.get("target_server_id")
+    expires = plan.get("expires")
+    if (plan.get("namespace") != "archive-" + row["id"] or plan.get("box_id") != row["box_id"]
+            or plan.get("account_id") != row["account_id"] or plan.get("source_server_id") != server
+            or plan.get("source") != code or type(expires) is not int or expires <= time.time()
+            or not isinstance(target, str) or not SERVER_ID.fullmatch(target) or target == server
+            or not isinstance(plan.get("job"), str) or not UUID.fullmatch(plan["job"])):
+        raise Refused("the archive needs a current independent recovery target")
+    return plan
+
+
+def require_archive_recovery(row, server, code, point, digest):
+    plan = archive_recovery_target(row, server, code)
+    proof = archive_recovery_record(row, "restored")
+    if (proof.get("plan") != plan or proof.get("point") != point or proof.get("sha256") != digest
+            or proof.get("observed_server_id") != plan["target_server_id"]
+            or proof.get("result") != "ok" or proof.get("inspection") != "independent-restore"
+            or any(proof.get(check) is not True for check in
+                   ("files_verified", "worktrees_restored", "isolated", "private_reply"))):
+        raise Refused("the exact archive has no matching independent restore proof")
 
 
 def read_archive_receipt(box, namespace, server):
@@ -3954,6 +3997,8 @@ def archive_step(row, deps, main_sha, at_phase=lambda phase: None):
             deps["archive_ready"](box)
             at_phase("source-plan")
             _, _, server, _ = archive_cut_plan(deps, dest, row, label, "capture")
+            at_phase("recovery-target")
+            archive_recovery_target(row, server, code)
             at_phase("capture")
             deps["archive_gateway"]("archive-capture", box, code, main_sha, namespace)
             at_phase("backup-check")
@@ -3967,6 +4012,10 @@ def archive_step(row, deps, main_sha, at_phase=lambda phase: None):
         at_phase("result")
         report(archive_id, state, "restoring", point=point)
         return
+
+    if not restoring and not cancelling:
+        at_phase("independent-restore")
+        require_archive_recovery(row, server, code, point, digest)
 
     data_sha = main_sha
     if rendered != existing:
@@ -3995,6 +4044,7 @@ def archive_step(row, deps, main_sha, at_phase=lambda phase: None):
         deps["archive_gateway"]("archive-capture", box, code, data_sha, namespace)
         if read_archive_receipt(box, namespace, server) != (point, digest):
             raise Refused("the final recovery point changed while compute removal was pending")
+        require_archive_recovery(row, server, code, point, digest)
         at_phase("provider")
 
     at_phase("provider")

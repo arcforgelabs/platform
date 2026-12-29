@@ -473,3 +473,19 @@ the audit worker: the worker runs the ordinary-user Codex read-only probe
 before its journal read and adds `probe_exit` to the counts. Expected helper
 SHA-256 after the patch: `b49504fd24b318acabca14e78e62b59fed3473846cc6fb8aecaa489e0ec7b720`.
 Include it in the next combined release, after the c235hc patches.
+
+### Independent recovery before Archive removal
+
+The order runner requires a private target reservation before it stops a source.
+A separate controller must bind the approved test server, source server, box,
+account, archive namespace, installed commit, unique job and expiration. Only
+that controller may record the actual server identity, exact restored point,
+file digest, worktree extraction, isolation and private reply after recovery.
+The stopped source still repeats its own comparison immediately before removal.
+A local storage check alone cannot authorize the plan.
+
+The controller is not provisioned by this change. Until it is available,
+new archive captures stop before service shutdown. Existing storage-only
+archives cannot authorize removal. Cancel pending work to resume an intact
+original through the normal owner flow. Restoring an already archived box
+remains available. Never manufacture either record to unblock a job.
