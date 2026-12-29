@@ -2,6 +2,12 @@
 
 Source only. Keep the pinned release unchanged. The default entry leaves inventory methods off. No shared route or deployment is changed.
 
+## Read-only inventory
+
+The default export from [index.ts](../index.ts) accepts the optional private ARC_FORGE_INVENTORY binding described in [the deployment notes](../../../tofu/console/agent-services.md). Without this binding the default export has no inventory provider. To opt in from a trusted release entry point, pass [InventoryServices](inventory-access.ts) to `consoleWorker`. The owner must provide current Access decisions, a private registry reader, enrollment keys and an authenticated, caller-bound channel resolver. The services must be safe across concurrent callers. Never put a current actor or open channel in shared state. Keep both `enabled` and `customizeEnabled` off until these sources and the gateway methods are proven on the target generation.
+
+For a single customer membership with both switches on, `/api/me` advertises `inventoryAccount` without switching on the wider pilot. The only new reads use the authenticated account routes `GET /agents?view=customize` and `GET /customize`. The picker distinguishes permission to inspect an agent from having a verified gateway link. Only `agents.list`, `plugins.list` and exact-agent `skills.status` can reach the connector. The two-stage roster and Access checks still apply. A missing report leaves that section unavailable. Profile, version, desktop, node, settings, management and publication capabilities stay outside this path.
+
 ## Worker request
 
 Build [connectorBindings](connector-bindings.ts) once per authenticated request with its identity, account ID, AbortSignal and trusted services. Its result supplies the gateways and customize fields of ConsolePilot. Keep the pilot and Customize switches separate. Omit customizeEnabled to disable Customize. Leave versions, template references, desktops and unknown origins disabled until their owners verify them.

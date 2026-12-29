@@ -8,6 +8,7 @@ import seeds from './agent-avatars.json' with { type: 'json' }
 import colors from '../../vendor/openclaw-lobsterdex/shell-colors.json' with { type: 'json' }
 import { signedLab } from './agent-lab-signed.mjs'
 
+const vmAgents = process.argv.includes('--vm-agents')
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const ownerOf = id => id === 'bst234' ? 'c235hc' : 'c7k2mq'
 const hosts = new Map([
@@ -42,7 +43,7 @@ function localBridge(input) {
 }
 
 function gateway(input) {
-  if (process.argv.includes('--full-lab')) return localBridge(input)
+  if (vmAgents || process.argv.includes('--full-lab')) return localBridge(input)
   return new Promise((resolve, reject) => {
     const windows = process.platform === 'win32'
     const child = execFile(
@@ -116,6 +117,16 @@ export async function createAgentLab({
     )
   }
   let busy = false
+  const checks = new Map()
+  let snapshot
+  function probe(claws) {
+    const key=JSON.stringify(claws.map(c=>c.name))
+    if(snapshot?.key!==key || Date.now()-snapshot.at>10000) {
+      const result=Promise.all(claws.map(async ({name})=>[name,await client({agent:name}).catch(()=>null)])).then(Object.fromEntries)
+      snapshot={key,at:Date.now(),result}
+    }
+    return snapshot
+  }
   return {
     async launch(id, all) {
       if (
@@ -154,13 +165,37 @@ export async function createAgentLab({
         return new Response('Local gateway unavailable.', { status: 503 })
       }
     },
+    mapped(a) {
+      return hosts.has(a.id) && a.account === ownerOf(a.id) && a.host === hosts.get(a.id)
+    },
+    async inspect({id,host,account}, actorId) {
+      const connect = await signedLab({ load, system, client, accountId:account })
+      return connect({
+        id, host, actorId, inspectOnly:true,
+        signal:AbortSignal.timeout(30000),
+        authorize:async () => {
+          if (ownerOf(id)!==account || hosts.get(id)!==host) throw Error('Unmapped agent')
+          return 'owner'
+        },
+      })
+    },
     async list(claws) {
-      const rows = await client({}).catch(() => ({}))
+      // Probe independently so one unreachable VM cannot mask the others.
+      const sample = vmAgents && probe(claws)
+      const rows = sample
+        ? await sample.result
+        : await client({}).catch(() => ({}))
       const avatars = (await pg.query('SELECT * FROM fixture.agent_avatar'))
         .rows
       return claws.map((c) => {
         if (c.account !== ownerOf(c.name) || !hosts.has(c.name)) return c
         const row = rows?.[c.name]
+        const history = checks.get(c.name) ?? []
+        if (vmAgents && history.at(-1)?.at!==new Date(sample.at).toISOString()) {
+          history.push({at: new Date(sample.at).toISOString(), state: verified(c.name, row) ? 'ok' : 'unknown'})
+          if (history.length > 20) history.shift()
+          checks.set(c.name, history)
+        }
         const avatar = row?.avatar
         const saved =
           avatar &&
@@ -169,7 +204,9 @@ export async function createAgentLab({
               a.agent === c.name &&
               a.digest === createHash('sha256').update(avatar).digest('hex')
           )
+        // The current browser encoder produces different bytes than the original WebP export.
         const illustration = saved ? saved.palette : Object.keys(seeds).find(key => seeds[key] === avatar)
+          ?? (avatar && createHash('sha256').update(avatar).digest('hex') === 'f369c5c0cc64047387fb3e745222f4934f1a347fb8a4dd2f107654c00a0c73d8' ? 'watermelon' : undefined)
         return verified(c.name, row)
           ? {
               ...c,
@@ -190,12 +227,14 @@ export async function createAgentLab({
               url: row.url,
               connection: 'connected',
               status: 'online',
-              checks: [{ at: new Date().toISOString(), state: 'ok' }],
+              checks: vmAgents ? history : [{ at: new Date().toISOString(), state: 'ok' }],
             }
+          : vmAgents ? { ...c, connection: 'unknown', checks: history }
           : { ...c, connection: 'stale', status: 'offline', checks: [] }
       })
     },
     async rename(request, ctx, all) {
+      snapshot = undefined
       const id = /^\/api\/claws\/([a-z0-9]{6})\/(?:label|avatar)$/.exec(
         ctx.url.pathname
       )?.[1]

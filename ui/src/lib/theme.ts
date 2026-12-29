@@ -186,6 +186,7 @@ export function syncThemePaletteStylesheet(
 }
 
 type Typeface =
+  | 'arcforge-petch'
   | 'instrument-sans'
   | 'geist'
   | 'dm-sans'
@@ -212,7 +213,7 @@ const THEME_TYPEFACES: Record<ThemeName, { ui: Typeface; chat: Typeface }> = {
 
 // Load faces only when selected; retain them so switching never replaces an
 // already loaded stylesheet.
-function loadTypefaceStylesheet(face: Typeface): void {
+export function loadTypefaceStylesheet(face: Typeface): void {
   const id = `openclaw-typeface-${face}`
   if (document.getElementById(id)) return
   const link = document.createElement('link')

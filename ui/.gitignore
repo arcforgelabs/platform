@@ -52,3 +52,6 @@ e2e/report
 .crabbox/
 .preview-pg-*/
 .preview-export-*/
+
+# Private VM Console state
+.vm-pg-32888/

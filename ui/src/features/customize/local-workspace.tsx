@@ -44,18 +44,23 @@ export function CustomizeAgentMenu() {
       <Bot size={18} />
     )
   }
+  const selectedLabel =
+    agent &&
+    choices.some((a) => a.agentId !== agent.agentId && a.label === agent.label)
+      ? agent.label + ' · ' + agent.computerId
+      : agent?.label
   if (!choices.length && !canCreate) return null
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={agent ? 'Agent menu, ' + agent.label : 'Agent menu'}
-        title={agent?.label ?? 'Select agent'}
+        aria-label={agent ? 'Agent menu, ' + selectedLabel : 'Agent menu'}
+        title={selectedLabel ?? 'Select agent'}
         className='inline-flex h-9 max-w-44 shrink-0 items-center gap-1.5 rounded-xl bg-card ps-2 pe-3 text-sm transition-colors hover:bg-muted data-[state=open]:bg-muted'
       >
         <span className='grid size-7 place-items-center rounded-full bg-background'>
           {icon(agent?.agentId)}
         </span>
-        <span className='truncate'>{agent?.label ?? 'Agent'}</span>
+        <span className='truncate'>{selectedLabel ?? 'Agent'}</span>
         <ChevronDown className='size-3.5 shrink-0 text-muted-foreground' />
       </DropdownMenuTrigger>
       <DropdownMenuContent

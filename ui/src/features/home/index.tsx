@@ -1,10 +1,21 @@
-import { type CSSProperties, useContext, useState } from 'react'
+import { type CSSProperties, useContext, useState, useEffect } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight } from 'lucide-react'
+import {
+  ArrowRight,
+  Power,
+  WifiOff,
+  RefreshCw,
+  LoaderCircle,
+  PanelRight,
+} from 'lucide-react'
 import { useIllustration } from '@/lib/agent-palette'
 import { type Claw, homeAgent, demo, useMe, useClaws } from '@/lib/api'
-import { type Usage, useUsage } from '@/lib/console-api'
+import { type Usage, useUsage, useAgentStatuses } from '@/lib/console-api'
 import { money } from '@/lib/format'
+import {
+  useSelfHostedGateways,
+  type SelfHostedGateway,
+} from '@/lib/local-gateways-api'
 import { useScope } from '@/lib/organisation-context'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -17,11 +28,19 @@ import { Main } from '@/components/layout/main'
 import { useOrganisation } from '@/components/layout/use-organisation'
 import { MascotPreview } from '@/components/mascot-preview'
 import { MASCOTS, mascotOf } from '@/components/mascots'
+import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelGlyph } from '@/components/pixel-glyph'
-import { ClawStatus } from '@/features/claws/claw-card'
+import { agentPress } from '@/features/claws/agent-press'
+import {
+  GalleryLight,
+  GalleryTracking,
+} from '@/features/claws/gallery-tracking'
+import { useLocalPrimary } from '@/features/claws/local-primary'
+import { useGatewayAccess } from '@/features/claws/use-gateway-access'
 import { AgentPicker } from '@/features/gateways/agent-picker'
 import { GatewayContext } from '@/features/gateways/context'
 import { accountFeatures } from '../settings/components/account-features'
+import './agent-tile.css'
 import { HomeLobster } from './home-lobster'
 
 // Home, measured from the Blacksmith home (24 Nov 2026): an 845 px
@@ -47,15 +66,27 @@ export function Home() {
             </h1>
             {demo && <Badge variant='outline'>Demo data</Badge>}
           </div>
-          <div className='grid gap-3.5 md:grid-cols-2'>
-            {picker ? <AgentPicker data={picker} /> : <AgentTile />}
-            <SupportTile />
+          <div
+            className='home-tiles'
+            data-flow='Bubble'
+            data-pinpoints='true'
+            data-reveal='true'
+            data-distort='true'
+            data-trail-only='true'
+            data-pointer-glow='false'
+          >
+            <GalleryTracking>
+              <div className='grid gap-3.5 md:grid-cols-2'>
+                {picker ? <AgentPicker data={picker} /> : <AgentTile />}
+                <SupportTile />
+              </div>
+              <UsageRow />
+              {active &&
+                (active.role === 'owner' ||
+                  active.role === 'admin' ||
+                  accountFeatures(me, active.id)?.activity) && <ActivityRow />}
+            </GalleryTracking>
           </div>
-          <UsageRow />
-          {active &&
-            (active.role === 'owner' ||
-              active.role === 'admin' ||
-              accountFeatures(me, active.id)?.activity) && <ActivityRow />}
         </div>
       </Main>
     </>
@@ -73,6 +104,7 @@ const surface = 'rounded-md border bg-card'
 // A big card: the picture at the top right, the name and one main button at
 // the bottom left of the top part, a line, then one quieter link.
 function Tile({
+  accent,
   className,
   picture,
   title,
@@ -80,6 +112,7 @@ function Tile({
   action,
   foot,
 }: {
+  accent?: string
   className?: string
   picture: React.ReactNode
   title: string
@@ -89,14 +122,18 @@ function Tile({
 }) {
   return (
     <div
+      style={
+        accent ? ({ '--portrait-shell': accent } as CSSProperties) : undefined
+      }
       className={cn(
         'group/tile flex min-h-[300px] flex-col px-5',
         surface,
         className
       )}
     >
-      <div className='relative flex flex-1 items-end pt-7 pb-4'>
-        <div className='absolute top-7 right-2 transition-transform duration-300 group-hover/tile:-translate-y-1'>
+      <div className='home-surface group/main relative -mx-5 flex flex-1 items-end px-5 pt-7 pb-4'>
+        <GalleryLight />
+        <div className='absolute top-7 right-7 transition-transform duration-300 motion-safe:group-hover/main:-translate-y-1'>
           {picture}
         </div>
         <div className='relative grid min-w-0 gap-2.5'>
@@ -109,7 +146,10 @@ function Tile({
           <div>{action}</div>
         </div>
       </div>
-      <div className='border-t py-5'>{foot}</div>
+      <div className='home-surface border-t py-5'>
+        <GalleryLight />
+        {foot}
+      </div>
     </div>
   )
 }
@@ -165,7 +205,7 @@ function HomePortrait({ claw }: { claw: Claw }) {
 function AgentTile() {
   const { data: claws, isPending, refetch } = useClaws()
   const [retrying, setRetrying] = useState(false)
-  const claw = homeAgent(claws)
+  const claw = homeAgent(useAgentStatuses(claws))
 
   async function retry() {
     if (retrying) return
@@ -212,7 +252,10 @@ function AgentCard({
   retrying: boolean
   retry: () => void
 }) {
-  const { canCreate } = useOrganisation()
+  const { canCreate, active } = useOrganisation()
+  const primary = useLocalPrimary(active?.id)
+  const lookup = useSelfHostedGateways(primary.id && active ? [active] : [])
+  const local = lookup.gateways.find((g) => g.id === primary.id)
   const tint = 'bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))]'
   const foot = (
     <FootLink
@@ -222,7 +265,8 @@ function AgentCard({
       text='View members and agent access.'
     />
   )
-  if (isPending && !retrying)
+  if (local) return <LocalPrimary key={local.id} gateway={local} foot={foot} />
+  if ((isPending || lookup.pending) && !retrying)
     return (
       <Tile
         className={tint}
@@ -286,25 +330,202 @@ function AgentCard({
         foot={foot}
       />
     )
+  const status =
+    claw.status === 'updating'
+      ? 'Updating'
+      : claw.connection === 'stale' ||
+          claw.status === 'offline' ||
+          claw.status === 'off'
+        ? 'Offline'
+        : claw.status === 'online'
+          ? 'Online'
+          : 'Status unknown'
+  const action =
+    status === 'Offline' || status === 'Updating'
+      ? status
+      : claw.url
+        ? 'Open Agent'
+        : 'Agent details'
+  return <PrimaryTile claw={claw} foot={foot} status={status} action={action} />
+}
+
+function LocalPrimary({
+  gateway,
+  foot,
+}: {
+  gateway: SelfHostedGateway
+  foot: React.ReactNode
+}) {
+  const { remote, account, id, name } = gateway
+  const [now, setNow] = useState(Date.now)
+  const expiry = remote?.readyUntil
+  useEffect(() => {
+    if (!expiry || remote?.status !== 'ready') return
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.max(0, expiry - Date.now())
+    )
+    return () => window.clearTimeout(timer)
+  }, [expiry, remote?.status])
+  const state =
+    remote?.status === 'ready' && now >= (expiry ?? 0)
+      ? 'unavailable'
+      : (remote?.status ?? 'disabled')
+  const {
+    canOpen,
+    busy,
+    reconnect,
+
+    path,
+  } = useGatewayAccess(gateway, state)
+  const status = busy
+    ? 'Connecting'
+    : state === 'unavailable'
+      ? 'Offline'
+      : state === 'ready'
+        ? 'Online'
+        : state === 'paused'
+          ? 'Disconnected'
+          : 'Paired'
+  const action = busy
+    ? 'Connecting'
+    : canOpen
+      ? 'Open Agent'
+      : status === 'Offline'
+        ? status
+        : reconnect
+          ? 'Reconnect'
+          : 'Agent details'
+  return (
+    <>
+      <PrimaryTile
+        claw={{ name: id, label: name, account, url: path + '/open' }}
+        foot={foot}
+        local
+        status={status}
+        action={action}
+        perform={action === 'Reconnect' ? reconnect : undefined}
+      />
+    </>
+  )
+}
+
+const actions = {
+  'Open Agent': OpenClawMark,
+  Reconnect: Power,
+  Updating: RefreshCw,
+  Offline: WifiOff,
+  Connecting: LoaderCircle,
+  'Agent details': PanelRight,
+}
+function PrimaryTile({
+  claw,
+  foot,
+  local,
+  status,
+  action,
+  perform,
+}: {
+  claw: Claw
+  foot: React.ReactNode
+  local?: boolean
+  status: string
+  action: keyof typeof actions
+  perform?: () => void
+}) {
+  const Icon = actions[action]
+  const content = (
+    <>
+      {action === 'Open Agent' ? (
+        <OpenClawMark outline className='size-4 shrink-0' />
+      ) : (
+        <Icon
+          aria-hidden
+          className={cn(
+            'size-4 shrink-0',
+            action === 'Connecting' && 'motion-safe:animate-spin'
+          )}
+        />
+      )}
+      <span>{action}</span>
+    </>
+  )
+  const control = {
+    ...agentPress,
+    'aria-label': action,
+    className:
+      'home-agent-open agent-press inline-flex h-9 items-center rounded-full border px-[9px] text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring',
+  }
+  const palette = useIllustration(claw)
+  const accent =
+    claw.appearance?.style === 'pixel' ? 'var(--primary)' : palette.shell
   return (
     <Tile
-      className={tint}
+      accent={accent}
+      className='home-agent'
       picture={
         <span className='text-primary'>
-          <HomePortrait claw={claw} />
+          {local ? (
+            <AgentAvatar claw={claw} className='size-[108px]' />
+          ) : (
+            <HomePortrait claw={claw} />
+          )}
         </span>
       }
       title={claw.label}
-      tag={<ClawStatus claw={claw} />}
-      action={
-        <a
-          href={claw.url}
-          target='_blank'
-          rel='noopener noreferrer'
-          className={cn(pill, 'bg-primary text-primary-foreground')}
+      tag={
+        <span
+          role='status'
+          title={claw.version ? 'Version ' + claw.version : undefined}
+          className='flex shrink-0 items-center gap-1.5 rounded-md border bg-background px-2 py-0.5 text-xs text-strong'
         >
-          Open agent
-        </a>
+          <span
+            aria-hidden
+            className={cn(
+              'size-1.5 rounded-full',
+              status === 'Online'
+                ? 'bg-ok'
+                : status === 'Offline'
+                  ? 'bg-destructive'
+                  : status === 'Updating' || status === 'Connecting'
+                    ? 'bg-warn'
+                    : 'bg-muted-foreground'
+            )}
+          />
+          {status}
+        </span>
+      }
+      action={
+        perform || action === 'Connecting' ? (
+          <button
+            type='button'
+            {...control}
+            disabled={!perform}
+            onClick={perform}
+          >
+            {content}
+          </button>
+        ) : action === 'Open Agent' ? (
+          <a
+            {...control}
+            href={claw.url}
+            target='_blank'
+            rel='noopener noreferrer'
+          >
+            {content}
+          </a>
+        ) : (
+          <Link
+            {...control}
+            to='/agents'
+            search={{
+              account: claw.account ?? undefined,
+              ...(local ? { local: claw.name } : { cloud: claw.name }),
+            }}
+          >
+            {content}
+          </Link>
+        )
       }
       foot={foot}
     />
@@ -358,6 +579,7 @@ function WideRow({
 }) {
   const body = (
     <>
+      <GalleryLight />
       <span className='flex w-[72px] shrink-0 justify-center text-strong'>
         <PixelGlyph rows={[...glyph]} cell={8} hoverPulse={pulseGlyph} />
       </span>
@@ -380,7 +602,7 @@ function WideRow({
     </>
   )
   const box = cn(
-    'group flex min-h-[131px] items-center gap-5 px-5 outline-none',
+    'home-surface group flex min-h-[131px] items-center gap-5 px-5 outline-none',
     surface
   )
   return to ? (

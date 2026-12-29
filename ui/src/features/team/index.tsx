@@ -243,9 +243,14 @@ function People({
 }) {
   const { members, account, me } = team
   const accountId = account?.id
-  const activity = accountFeatures(useMe().data, accountId)?.activity
+  const viewer = useMe().data
+  const activity = accountFeatures(viewer, accountId)?.activity
   const manager = account?.role === 'owner' || account?.role === 'admin'
-  const inventory = useSystemAgents(manager ? accountId : undefined, me)
+  const inventory = useSystemAgents(
+    manager && !account?.versionedGrants ? accountId : undefined,
+    me,
+    !!accountId && accountId === viewer?.inventoryAccount
+  )
   const [openRow, setOpenRow] = useState<string | null>(null)
 
   const shown = members
@@ -264,7 +269,10 @@ function People({
   const person = manager
     ? members.find((m) => !m.invited && keyOf(m) === selected)
     : undefined
-  const groupsForPerson = person && systemAccess(team.claws, person, inventory)
+  const groupsForPerson =
+    person &&
+    !account?.versionedGrants &&
+    systemAccess(team.claws, person, inventory)
   const columns = manager
     ? '@lg:grid-cols-[minmax(0,1fr)_4.5rem_8.5rem_5.5rem] @2xl:grid-cols-[minmax(0,1.5fr)_6rem_minmax(0,1.2fr)_6rem]'
     : '@lg:grid-cols-[minmax(0,1fr)_6rem]'
@@ -306,7 +314,9 @@ function People({
                   const invite = manager && !!m.inviteId && !!accountId
                   const open = openRow === keyOf(m)
                   const editable = canEdit(m)
-                  const groups = systemAccess(team.claws, m, inventory)
+                  const groups =
+                    !account?.versionedGrants &&
+                    systemAccess(team.claws, m, inventory)
                   const row = (
                     <>
                       <span className='flex min-w-0 items-center gap-3'>
@@ -342,7 +352,21 @@ function People({
                           <span className='col-start-1 min-w-0 ps-11 @lg:col-start-auto @lg:ps-0'>
                             {!m.invited && (
                               <>
-                                {!groups ? (
+                                {account?.versionedGrants ? (
+                                  editable ? (
+                                    <button
+                                      type='button'
+                                      className='text-xs font-medium hover:underline'
+                                      onClick={() => select(keyOf(m))}
+                                    >
+                                      Computer access
+                                    </button>
+                                  ) : (
+                                    <span className='text-xs text-muted-foreground'>
+                                      —
+                                    </span>
+                                  )
+                                ) : !groups ? (
                                   <span className='text-xs text-muted-foreground'>
                                     Unavailable
                                   </span>

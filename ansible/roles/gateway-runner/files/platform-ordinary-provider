@@ -153,6 +153,11 @@ def reef_apply(argv):
             and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
 
 
+def access_apply(argv):
+    return (len(argv) == 3 and argv[:2] == ["apply", "tofu/clawrouter-access"]
+            and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
+
+
 def link_apply(argv):
     return (len(argv) == 3 and argv[:2] == ["apply", "tofu/tailscale"]
             and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
@@ -224,6 +229,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("reef-compare", digest, "reef-2779-compare"),
                           ("reef-start", digest, "reef-2779-start"),
                           ("reef-engine", digest, "reef-2779-runtime"),
+                          ("reef-home", digest, "reef-2779-home"),
                           ("reef-move", digest, "reef-2779-move"),
                           ("reef-snapshot", digest, "reef-2779-snapshot"),
                           ("reef-forward", digest, "reef-2779-forward"),
@@ -394,7 +400,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         raise ValueError("native authentication floor changed during admission")
     if hashlib.sha256(root_file(SSH_DROPIN).read_bytes()).hexdigest() != policy["ssh_policy_sha256"]:
         raise ValueError("native trust changed during admission")
-    if console_apply(argv) or reef_apply(argv) or link_apply(argv):
+    if console_apply(argv) or reef_apply(argv) or link_apply(argv) or access_apply(argv):
         # main() requires Samuel when the copied source is the reviewed cut.
         return account.pw_name
     if fleet_snapshot(argv):
@@ -452,6 +458,10 @@ def main(argv):
                     "149ee4057ced6f57e9d6fed56ac93de018b3255db54129f78a9d672479bc4e43"):
                 if admitted != "samuel":
                     raise ValueError("network release requires Samuel's hardware account")
+                env["SUDO_USER"] = admitted
+            if access_apply(argv):
+                if admitted != "samuel":
+                    raise ValueError("Access preparation requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted
             if console_release(argv, dest):
                 if admitted != "samuel":

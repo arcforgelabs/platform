@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react'
 import './lobster-portrait.css'
 
-// One pattern and clock per grid. Only the visible rain needs to animate.
-const rainStarts = new WeakMap<Element, number>()
+// Each column has the same phase across the gallery.
 const rain = Array.from({ length: 32 }, (_, i) => {
   const height = [4, 16, 27].includes(i) ? 104 : 35 + ((i * 43 + 17) % 66)
   return (
@@ -12,7 +11,7 @@ const rain = Array.from({ length: 32 }, (_, i) => {
         {
           left: ((i + 0.5) / 32) * 100 + '%',
           '--rise': -height + '%',
-          '--delay': ((i * 37) % 97) * 13 + 'ms',
+          '--delay': -((i * 37) % 97) * 13 + 'ms',
           '--duration':
             Math.round(height * 1.18 * (12 + ((i * 7 + 1) % 13))) + 'ms',
           '--steps': Math.round(height / 4),
@@ -49,18 +48,24 @@ export function LobsterPortrait({
   useEffect(() => {
     const stage = portrait.current!
     const card = stage.closest('[data-slot="card"]') ?? stage
-    const grid = card.parentElement ?? card
+    // Start on the document timeline, including on keyboard or profile
+    // selection. Hidden cards don't need to run 32 background animations.
+    const stream = stage.querySelector('.dex-rain')!
     function syncRain() {
-      const now = Number(document.timeline.currentTime ?? performance.now())
-      const start = rainStarts.get(grid) ?? now
-      rainStarts.set(grid, start)
-      stage.style.setProperty('--rain-elapsed', now - start + 'ms')
+      for (const animation of stream.getAnimations({ subtree: true })) {
+        if (animation.startTime !== 0) animation.startTime = 0
+      }
+    }
+    function onStart(event: Event) {
+      if (event.target === stream.firstElementChild) syncRain()
     }
     card.addEventListener('pointerenter', syncRain)
-    stage.addEventListener('focusin', syncRain)
+    card.addEventListener('focusin', syncRain)
+    stream.addEventListener('animationstart', onStart)
     return () => {
       card.removeEventListener('pointerenter', syncRain)
-      stage.removeEventListener('focusin', syncRain)
+      card.removeEventListener('focusin', syncRain)
+      stream.removeEventListener('animationstart', onStart)
     }
   }, [])
   return (

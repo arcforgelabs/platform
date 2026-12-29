@@ -25,7 +25,7 @@ export const lineColor: Record<LineState, string> = {
 export function agentNotice(agent: Claw) {
   if (agent.status === 'offline') return 'Gateway offline'
   if (agent.connection === 'stale') return 'Connection lost'
-  if (agent.connection === 'unknown') return 'Awaiting report'
+  if (agent.connection === 'unknown') return 'Status unknown'
   if (agent.nameUpdate?.state === 'failed') return 'Rename failed'
   return null
 }

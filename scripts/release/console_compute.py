@@ -76,7 +76,7 @@ def choose(get=read, *, reserved_cents, blocked=False, now=None):
                 return "github"
         except (ValueError, KeyError, TypeError, ArithmeticError, OSError, subprocess.SubprocessError):
             pass
-    return "blacksmith"
+    return "local"
 
 
 @dataclass(frozen=True)
@@ -107,6 +107,7 @@ class Ticket:
 
     def dispatch(self, now):
         self.validate(now)
+        require(self.provider in ("github", "local"))
         return dict(ref="main", inputs=dict(source=self.source, provider=self.provider,
                                             ticket=self.digest))
 
@@ -123,14 +124,10 @@ def reserve(scheduler, source, request):
             decision = scheduler.reserve_hosted(request, MINUTES)
             require(type(decision) is bool)
             if not decision:  # explicit capacity denial, no hosted reservation
-                provider = "blacksmith"
+                provider = "local"
             slot = HOSTED
-        if provider == "blacksmith":
-            # Only an independently qualified installation and a fresh reservation
-            # against the same allowance can admit the fallback. CI flags cannot.
-            require(scheduler.qualified_blacksmith(source, BLACKSMITH, BLACKSMITH_GROUP_ID) is True)
-            require(scheduler.reserve_blacksmith(request, BLACKSMITH, MINUTES) is True)
-            slot = BLACKSMITH
+        if provider == "local":
+            slot = scheduler.reserve_isolated(request, GROUP, LABELS)
         ticket = Ticket(source, request, provider, slot, int(time.time()) + MINUTES * 60)
         ticket.validate(time.time())
         require(scheduler.pin_once(ticket) is True)
@@ -265,6 +262,7 @@ if __name__ == "__main__":
             root = Path(__file__).resolve().parent
             sys.path[:0] = [str(root), str(root.parent), str(root.parent / "runner-canary")]
             # Fixed, reviewed installation only. Absent on unqualified runners.
+            require(os.environ["CONSOLE_PROVIDER"] in ("github", "local"))
             from approval import transport as console_runtime
             require(execute(console_runtime, os.environ) == "verified")
         except Exception:

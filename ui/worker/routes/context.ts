@@ -34,7 +34,7 @@ export type RouteContext = {
   checkout?: CheckoutEnv
   // The Arc Forge account ID (tofu/keycloak output internal_account_id).
   // Its members are staff; the staff roster owns its member list.
-  usesVersionedGrants?: (account: string) => boolean
+  usesVersionedGrants?: (account: string) => boolean | Promise<boolean>
   draftPortal?: { slug: string; locale: string }
   supportDraftBox?: string
   supportRuntime?: import('./support-draft').SupportRuntime

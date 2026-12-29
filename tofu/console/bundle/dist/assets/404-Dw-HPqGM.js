@@ -1,0 +1,1 @@
+import{g as _}from"./index-lbw90mRF.js";var $=_;export{$ as component};

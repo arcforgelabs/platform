@@ -1,0 +1,1 @@
+import{r as _}from"./general-ZHmvFfg4.js";var $=_;export{$ as component};

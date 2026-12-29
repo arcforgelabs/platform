@@ -22,10 +22,21 @@
 .row-open {
   --agent-artwork-surface: var(--card);
 }
-[data-slot='card']:is(:hover, :has(:focus-visible)) .row-open {
+[data-slot='card']:is(
+    :hover,
+    :has(:focus-visible),
+    :has(.gallery-menu[data-state='open']),
+    [data-selected]
+  )
+  .row-open {
   --agent-artwork-surface: color-mix(in srgb, var(--primary) 10%, var(--card));
 }
-[data-slot='card']:is(:hover, :has(:focus-visible)):has(.artwork-illustrated)
+[data-slot='card']:is(
+    :hover,
+    :has(:focus-visible),
+    :has(.gallery-menu[data-state='open']),
+    [data-selected]
+  ):has(.artwork-illustrated)
   :is(.artwork-illustrated, .row-open) {
   --agent-artwork-surface: color-mix(
     in srgb,
@@ -101,12 +112,26 @@
   .dex-portrait img {
     transition: translate 0.35s ease-out;
   }
-  [data-slot='card']:is(:hover, :has(:focus-visible)) .dex-rain i,
+  [data-slot='card']:is(
+      :hover,
+      :has(:focus-visible),
+      :has(.gallery-menu[data-state='open']),
+      [data-selected]
+    )
+    .dex-rain
+    i,
   .dex-stage:is(:hover, :has(:focus-visible)) .dex-rain i {
-    animation: dex-rise var(--duration) steps(var(--steps))
-      calc(var(--delay) - var(--rain-elapsed, 0ms)) infinite;
+    animation: dex-rise var(--duration) steps(var(--steps)) var(--delay)
+      infinite;
   }
-  [data-slot='card']:is(:hover, :has(:focus-visible)) .dex-portrait img {
+  [data-slot='card']:is(
+      :hover,
+      :has(:focus-visible),
+      :has(.gallery-menu[data-state='open']),
+      [data-selected]
+    )
+    .dex-portrait
+    img {
     animation: var(--dex-motion) ease-in-out infinite;
     translate: var(--dex-shift, 0px) 0;
   }

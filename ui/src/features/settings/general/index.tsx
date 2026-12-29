@@ -1,8 +1,10 @@
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
-import { useMe } from '@/lib/api'
+import { sendJson, useMe } from '@/lib/api'
 import { actionUrl } from '@/lib/me-account-api'
 import { useTheme } from '@/context/theme-provider'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { useSidebar } from '@/components/ui/sidebar'
 import { Switch } from '@/components/ui/switch'
 import { useOrganisation } from '@/components/layout/use-organisation'
@@ -57,7 +59,11 @@ export function AccountSettings() {
             }
             detail={a.profile.email}
           >
-            <Go href={actionUrl({ add: 'name' })}>Edit name</Go>
+            {a.localStaging ? (
+              <LocalName name={a.profile.firstName} />
+            ) : (
+              <Go href={actionUrl({ add: 'name' })}>Edit name</Go>
+            )}
           </Row>
         </Part>
       )}
@@ -122,5 +128,35 @@ function Preferences() {
         </Row>
       )}
     </Part>
+  )
+}
+
+function LocalName({ name }: { name: string }) {
+  const [error, failed] = useState(false)
+  return (
+    <form
+      className='flex flex-wrap gap-2'
+      onSubmit={async (e) => {
+        e.preventDefault()
+        try {
+          await sendJson('PUT', '/api/me/account/name', {
+            name: new FormData(e.currentTarget).get('name'),
+          })
+          window.location.reload()
+        } catch {
+          failed(true)
+        }
+      }}
+    >
+      <Input
+        aria-label='Display name'
+        name='name'
+        defaultValue={name}
+        required
+        maxLength={80}
+      />
+      <Button size='sm'>Save name</Button>
+      {error && <span role='alert'>Couldn’t save name.</span>}
+    </form>
   )
 }

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import shellColors from '../../vendor/openclaw-lobsterdex/shell-colors.json'
 import type { Claw } from './api'
+import { useAvatarAccent } from './avatar-accent'
 
 // The image and its backdrop share the same validated upstream palette.
 export function agentPalette(claw: Claw) {
@@ -14,6 +15,12 @@ export function agentPalette(claw: Claw) {
 export const illustrations = Object.keys(shellColors).filter(
   (id) => id !== 'ascii' && id !== 'pixel'
 )
+function isAvatarImage(value: string) {
+  return (
+    value.length <= 16000 &&
+    /^data:image\/(webp|png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(value)
+  )
+}
 const changed = 'console-illustration'
 function subscribe(callback: () => void) {
   window.addEventListener(changed, callback)
@@ -40,6 +47,10 @@ export function useIllustration(claw: Claw) {
   const stored = claw.appearance?.syncAvatar
     ? claw.appearance.illustration
     : local
+  const image =
+    !claw.appearance?.syncAvatar && local && isAvatarImage(local)
+      ? local
+      : undefined
   const fallback = agentPalette(claw).id
   const id =
     stored && illustrations.includes(stored)
@@ -47,12 +58,20 @@ export function useIllustration(claw: Claw) {
       : illustrations.includes(fallback)
         ? fallback
         : 'crimson'
+  const saved = !!image || (!!stored && illustrations.includes(stored))
+  const avatar = image ?? (!saved ? claw.appearance?.avatar : undefined)
+  const accent = useAvatarAccent(
+    avatar && isAvatarImage(avatar) ? avatar : undefined
+  )
   return {
     id,
-    saved: !!stored && illustrations.includes(stored),
-    shell: shellColors[id as keyof typeof shellColors],
+    image: avatar,
+    saved,
+    shell:
+      accent ??
+      (id === 'mood' ? '#7f77dd' : shellColors[id as keyof typeof shellColors]),
     choose(next: string) {
-      if (!illustrations.includes(next)) return false
+      if (!illustrations.includes(next) && !isAvatarImage(next)) return false
       try {
         localStorage.setItem(key, next)
         window.dispatchEvent(new Event(changed))

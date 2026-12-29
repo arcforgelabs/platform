@@ -1,0 +1,1 @@
+import{n as _}from"./support-desk-CvvTuyy4.js";var $=_;export{$ as component};

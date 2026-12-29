@@ -91,7 +91,11 @@ Require a successful end, fresh empty plan and close in the same journal.
 Preserve both journals and status lookups. Retire the one-use guard by
 reviewed full role update before another cut with the same policy file.
 
-### Retire Reef 01 only (#2779)
+### Historical Reef 01 retirement (#2779, never replay)
+
+The operator terminated the old server manually after the preview stopped.
+The following is historical evidence only. Preserve the journal and reconcile
+remaining resources separately. New work follows the [server retirement design](operations/server-retirement.md).
 
 Samuel ordered removal of the old 16 GB Sydney server. Do not wait for a
 Home repair. The previous migration used an accepted older restore point.
@@ -276,6 +280,27 @@ zero changes and zero deletions. The private samuel-direct-access-2377
 journal records a filtered summary. Read it again after execution. Reconcile
 any interruption or unexpected result without retrying. No plan file is
 saved. Applying changes needs a separate reviewed operation.
+
+### Reef Home sandbox requirement #2779
+
+The one-use Staff command
+`platform-role-direct reef-home <installed-sha> reef-2779-home` requires the
+successful runtime receipt and retained hold. Accept only the exact original or
+promoted inventory record. Neither selects the destination. Always use the
+fixed 02 build address and verify the hostname and recorded 02 instance ID
+before running the repair. Ordinary maintenance still requires promoted outputs.
+It cannot choose a different agent, session, sandbox mode or destination.
+Use the standard exclusive customer window with no concurrent turns. Confirm
+the running version and a working isolated conversation before approval.
+Test offline with `node tests/reef-home-fixture.mjs <installed-package-directory>`
+from the gateway-runner role using an isolated OpenClaw 2026.12.23 install.
+
+Only the existing Home entry is eligible. The installed SDK must expose
+the entire stored entry without omissions. Do not retry an incomplete receipt.
+Reconcile metadata, transcript continuity and the active writer before planning
+further work. Never roll back by dropping sandbox requirements. After success,
+reopen Home through its button, check earlier messages and get a fresh reply
+on 02 under the same operator role. A titled conversation is separate.
 
 ### Reef 02 sandbox selection #2779
 
@@ -652,6 +677,8 @@ surprise leaves the record open and stops that order; other orders go on. The
 third stopped order, bad data from the console or `platform-order-runner halt`
 sets the halt latch, and then no order runs. A reviewed pull request
 (`platform_order_runner_resume`) and a role run resume one order or the latch.
+
+Removing a paid box ends the service. [Retiring a server](operations/server-retirement.md) keeps that service and its subscription. Never submit a box removal to retire an old machine.
 
 **An Owner's box delete** (platform#819; Samuel's card, 26 November 2026:
 the Owner's confirmed delete is the order for that one box, with no go from

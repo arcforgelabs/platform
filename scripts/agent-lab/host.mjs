@@ -56,7 +56,7 @@ export default withInventory({
           agents,
           enrolledKey,
           capabilities: ["discover", "agent.open", ...(approved ? ["agent.edit"] : [])],
-          verified: ["agents.list", "profile.read", ...(approved ? [approved.action] : [])],
+          verified: ["agents.list", "profile.read", "plugins.list", "skills.status", ...(approved ? [approved.action] : [])],
         };
       },
       currentEnrollment() {

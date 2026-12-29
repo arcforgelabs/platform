@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, demo, getJson, useClaws, type Me } from './api'
+import { ApiError, demo, getJson, useClaws, type Claw, type Me } from './api'
 import { demoBackups, demoBilling, demoTeam, demoUsage } from './demo-data'
 import { useScope } from './organisation-context'
 
@@ -231,10 +231,22 @@ export function useBackups() {
       return rows.filter((b) => ids.has(b.claw))
     },
     queryKey: ['backups'],
-    queryFn: demoOr(demoBackups, '/api/backups'),
+    queryFn: async () => {
+      const rows = await demoOr(demoBackups, '/api/backups')()
+      if (!Array.isArray(rows)) throw new Error('Could not load backups.')
+      return rows
+    },
     // While a job runs on a claw, look again every 15 seconds.
     refetchInterval: (q) =>
-      !demo && q.state.data?.some((b) => b.job) ? 15_000 : false,
+      !demo &&
+      q.state.data?.some(
+        (b) =>
+          b.job || b.update?.state === 'running' || b.update?.state === 'queued'
+      )
+        ? 15_000
+        : demo
+          ? false
+          : 60_000,
   })
 }
 // A box's delete ask (worker/routes/removals.ts). The query fails (404)
@@ -319,4 +331,19 @@ export async function openBillingPortal(
     throw e
   }
   return { url: data.url }
+}
+
+export function isUpdating(backup?: ClawBackups) {
+  return (
+    backup?.job?.kind === 'update' ||
+    backup?.update?.state === 'queued' ||
+    backup?.update?.state === 'running'
+  )
+}
+export function useAgentStatuses(claws: Claw[] | undefined) {
+  const { data } = useBackups()
+  const updating = new Set(data?.filter(isUpdating).map((b) => b.claw))
+  return claws?.map((c) =>
+    updating.has(c.name) ? { ...c, status: 'updating' } : c
+  )
 }

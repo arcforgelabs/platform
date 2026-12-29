@@ -129,7 +129,10 @@ export async function consoleRoute(
     if (!('href' in result) || expiresAt <= Date.now()) return hidden()
     return json({ href: result.href })
   }
-  const { agents, machines } = await api.list(identity, accountId)
+  const inspect =
+    ctx.url.searchParams.get('view') === 'customize' &&
+    pilot.customize?.enabled(accountId) === true
+  const { agents, machines } = await api.list(identity, accountId, '', inspect)
   if (!grantRevision || expiresAt <= Date.now()) return hidden()
   return json({
     accountId,
@@ -138,7 +141,7 @@ export async function consoleRoute(
     expiresAt,
     agents,
     // No desktop control until the bridge can close revoked sessions.
-    machines: machines.map((row) => ({ ...row, desktop: null })),
+    machines: inspect ? [] : machines.map((row) => ({ ...row, desktop: null })),
     targets:
       ctx.grantPolicy && ctx.data && pilot.signals?.enabled
         ? machines.flatMap(({ target, agents }) => {

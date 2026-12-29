@@ -69,11 +69,12 @@ export function PixelRain({
       getComputedStyle(cv).getPropertyValue(v).trim() || '#888'
 
     function spawn(L: number, anywhere: boolean): Drop {
+      const { every } = LAYERS[L]
       return {
         L,
         x: rnd(cols),
         y: anywhere ? rnd(gridRows) : gridRows + rnd(gridRows),
-        k: rnd(LAYERS[L].every),
+        k: rnd(every),
         end:
           Math.random() < FADE_SHARE
             ? Math.floor(gridRows * (0.35 + Math.random() * 0.35))
@@ -164,6 +165,7 @@ export function PixelRain({
       if (level > 0) {
         layer(0, muted)
         layer(1, muted)
+        layer(2, accent)
       }
       // The mascot sits on the rain grid. At rest it is in the centre; while
       // the rain shows it rides the far layer, or follows the pointer.
@@ -211,7 +213,6 @@ export function PixelRain({
           )
         }
       })
-      if (level > 0) layer(2, accent) // near rain passes in front
       ctx!.globalAlpha = 1
     }
     function loop(now: number) {

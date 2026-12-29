@@ -87,6 +87,23 @@ function Disclosure({
 function Account({ a }: { a: MeAccount }) {
   const signOut = useSignOutDevice()
   const unlink = useUnlink()
+  if (a.localStaging)
+    return (
+      <Part
+        title='Local staging'
+        desc='This console uses your workstation account. Sign-in methods are managed outside this lab.'
+      >
+        {a.sessions.map((session) => (
+          <Row
+            key={session.id}
+            title={session.device}
+            detail={'Started ' + when(session.started)}
+          >
+            <Badge>Current session</Badge>
+          </Row>
+        ))}
+      </Part>
+    )
   const password = a.methods.find((m) => m.type === 'password')
   const recovery = a.methods.find((m) => m.type === 'recovery-authn-codes')
 

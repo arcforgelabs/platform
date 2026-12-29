@@ -120,3 +120,11 @@ The client accepts one JSON request on stdin. An empty object reads all four nam
 The preview's protected launch route may add `"launch":true` to a single-agent read. The result contains only the local OpenClaw chat URL with a one-time browser bootstrap fragment. Never log, store, or share that URL. The gateway authenticates the browser and removes the fragment. Only use trusted local browsers since the dashboard grants gateway control, including access to siblings on the same gateway.
 
 Run `bash scripts/agent-lab/lab stop` to stop all three units. Local state persists across starts. The launcher leaves unrelated gateways alone.
+
+## VM-only Console
+
+Use the non-demo Console build in ui/dist-local with the installed guest connector and the isolated gateway socket described in scripts/support-lab/lab. Run the Console as the unprivileged pilot on loopback, port 32888, with `node e2e/fixtures/preview.cjs --agent-lab --vm-agents --persist` from ui. Protect .vm-pg-32888 as private local state outside source control. Set VM_OWNER_EMAIL and optionally VM_MEMBER_EMAIL for the local directory. These are local display identities. This lab has no login boundary and must never be exposed to other hosts.
+
+Start observe.py as a separate supervisor service with access to the lab's pinned guest SSH transport. Provide a root-owned /run/arc-console-observations directory with group read and traverse for the pilot, umask 0027. Only resource counters, installed versions and hashed session identifiers with timestamps leave the guest. An absent session store yields no sessions. Unattributed sessions remain unknown. Stale observations expire after 125 seconds.
+
+To read the installed sandbox, start scripts/support-lab/start-billing and set LOCAL_BILLING_SANDBOX=1 for the Console. The account aliases are local to the private service. Support requests stay in the local database. No external desk delivery, sign-in provider, hosted backup service or team invitations are configured by this mode.

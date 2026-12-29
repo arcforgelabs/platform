@@ -9,6 +9,7 @@ import { MemberFeed } from './member-activity'
 
 type Choice = { id: string; name: string }
 export type SessionPage = {
+  partial?: boolean
   online?: { uid: string; since: number }[]
   sessions: {
     title?: string
