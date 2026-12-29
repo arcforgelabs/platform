@@ -23,6 +23,33 @@ PEM = "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----\n"
 
 
 class PlaceKeyTests(unittest.TestCase):
+    def test_private_trial_readers_never_replace_and_do_not_share_production_meter(self):
+        patch, out = unittest.mock.patch, io.StringIO()
+        with (patch.object(pk, "require_local_owner_slot") as approve,
+              patch.object(pk.getpass, "getpass") as prompt, redirect_stdout(out), redirect_stderr(out),
+              patch.object(sys.stdin, "isatty", return_value=True), patch.object(out, "isatty", return_value=True),
+              patch.dict(os.environ, SUDO_USER="samuel")):
+            for slot, token in ((pk.PAYG_STRIPE, "rk_test_" + "a" * 32), (pk.PAYG_METER, "m" * 48)):
+                self.assertTrue(pk.infrastructure_slot(slot))
+                args = [slot, "--private-terminal"]
+                for bad in ([slot], [slot, "--replace"], args + ["--replace"], args):
+                    with self.assertRaises(SystemExit):
+                        pk.main(bad, stdin=token, secrets=self.dir)
+                with patch.dict(os.environ, SUDO_USER="other"), self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                prompt.return_value = "rk_live_" + "b" * 32
+                with self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                prompt.return_value = token
+                pk.main(args, secrets=self.dir)
+                with self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+                pk.check_file(os.path.join(self.dir, slot))
+                self.assertNotIn(token, out.getvalue())
+            self.assertEqual(approve.call_count, 6)
+            with self.assertRaises(SystemExit):
+                pk.main(["billing/metronome-reader", "--private-terminal"], secrets=self.dir)
+
     def test_isolated_metronome_production_slots(self):
         events, out = [], io.StringIO()
         patch = unittest.mock.patch
