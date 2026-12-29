@@ -693,6 +693,124 @@ it('keeps a prepaid review pending for 30 full days and acknowledges only the du
   }
 })
 
+it('fences one failed Target 2 dispatch against replay, progress and late assignment', async () => {
+  const id = '66666666-6666-4666-8666-666666666666'
+  const hold = '77777777-7777-4777-8777-777777777777'
+  const candidate = 'a'.repeat(40)
+  const expires = Date.now() + 3000000
+  const pin = {
+    account: 'cmanat',
+    uid: BUYER,
+    order: id,
+    price: 'price_1',
+    usageProduct: UNPAID,
+    stripeAccount: 'acct_trial',
+    hourlyE8: 100,
+    holdE8: 200,
+    start: expires - 3600000,
+    expires,
+    candidate,
+  }
+  const trial = env({
+    PAYG_TEST_DB: {} as D1Database,
+    PAYG_TEST_SETTINGS: JSON.stringify(pin),
+  })
+  const endpoint = '/api/runner/orders/' + id
+  const data = {
+    order: {
+      order_id: id,
+      account_id: 'cmanat',
+      buyer_uid: BUYER,
+      livemode: false,
+      sku: 'personal',
+    },
+    box: 'cmanat',
+    build: 'standard',
+    stage: 4,
+    cut: candidate,
+    test_candidate: candidate,
+    trial_hold: hold,
+    halted: true,
+  }
+  const previous = JSON.stringify({ v: 1, data, mac: 'a'.repeat(64) })
+  const dispatch = {
+    removal_id: hold,
+    provider_id: '123',
+    retired_commit: 'b'.repeat(40),
+  }
+  const next = JSON.stringify({
+    v: 1,
+    data: { ...data, trial_dispatch: dispatch },
+    mac: 'b'.repeat(64),
+  })
+  const request = { previous, next }
+  const claim = endpoint + '/trial-claim'
+  await db
+    .prepare(
+      `INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,account_id,created_by,agent_name,paid_at,request_livemode,selection)
+    VALUES (?,'h','personal','price_1',1,'prepaid-sandbox','cmanat',?,'Trial',?,0,?)`
+    )
+    .bind(
+      id,
+      BUYER,
+      expires - 3100000,
+      JSON.stringify([
+        candidate,
+        pin.price,
+        pin.usageProduct,
+        pin.stripeAccount,
+        pin.hourlyE8,
+        pin.holdE8,
+        expires,
+      ])
+    )
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO runner_orders(order_id,state,stage,box_id,updated_at,progress) VALUES(?,'building',3,'cmanat',?,?)"
+    )
+    .bind(id, Date.now(), previous)
+    .run()
+  expect((await call(claim, 'POST', request)).status).toBe(404)
+  expect((await call(claim, 'POST', request, trial)).status).toBe(409)
+  await db
+    .prepare("UPDATE runner_orders SET state='halted' WHERE order_id=?")
+    .bind(id)
+    .run()
+  expect(
+    (await call(claim, 'POST', { previous: previous + ' ', next }, trial))
+      .status
+  ).toBe(409)
+  expect(
+    (
+      await call(
+        claim,
+        'POST',
+        { previous, next: next.replace('cmanat', 'c235hc') },
+        trial
+      )
+    ).status
+  ).toBe(409)
+  expect((await call(claim, 'POST', request, trial)).status).toBe(200)
+  expect((await call(claim, 'POST', request, trial)).status).toBe(409)
+  expect(
+    (await call(endpoint + '/progress', 'POST', { progress: previous })).status
+  ).toBe(404)
+  expect(
+    (
+      await call(endpoint, 'POST', {
+        state: 'built',
+        stage: 9,
+        box_id: 'cmanat',
+      })
+    ).status
+  ).toBe(409)
+  const saved = (await (await call(endpoint)).json()) as {
+    order: { progress: string }
+  }
+  expect(saved.order.progress).toBe('target2-claimed:' + next)
+})
+
 it('queues the same expired Target 2 box once and keeps the service actor distinct', async () => {
   const order = '66666666-6666-4666-8666-666666666666'
   const removal = '77777777-7777-4777-8777-777777777777'

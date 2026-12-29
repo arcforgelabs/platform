@@ -1681,6 +1681,7 @@ def blob_at(gh, path: str, ref: str) -> bytes:
 # What a signature does not stop: an old signed value sent again. That needs
 # the runner token or the Cloudflare account (the module docstring).
 
+TRIAL_CLAIM_PREFIX = "target2-claimed:"
 PROGRESS_FORM = 1
 PROGRESS_MAC = re.compile(r"[0-9a-f]{64}")
 MAX_PROGRESS = 24 * 1024
@@ -1715,7 +1716,8 @@ def seal(key: bytes, order_id: str, data: dict) -> str:
 def unseal(key: bytes, order_id: str, text: str, trust: bool = False) -> dict:
     import hmac
     try:
-        outer = json.loads(text)
+        claimed = isinstance(text, str) and text.startswith(TRIAL_CLAIM_PREFIX)
+        outer = json.loads(text.removeprefix(TRIAL_CLAIM_PREFIX) if claimed else text)
         data, mac = outer["data"], outer["mac"]
         ok = (isinstance(outer, dict) and set(outer) == {"v", "data", "mac"} and outer["v"] == PROGRESS_FORM
               and isinstance(data, dict) and isinstance(mac, str) and PROGRESS_MAC.fullmatch(mac) is not None)
@@ -1724,7 +1726,9 @@ def unseal(key: bytes, order_id: str, text: str, trust: bool = False) -> dict:
     if not ok:
         raise Refused("the order's progress in the console cannot be read")
     body = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    if not hmac.compare_digest(mac, _mac(key, order_id, body)) and not trust:
+    if claimed != ("trial_dispatch" in data):
+        raise Refused("trial dispatch marker mismatch")
+    if not hmac.compare_digest(mac, _mac(key, order_id, body)) and (claimed or not trust):
         raise Refused("the order's progress in the console fails its signature check")
     return data
 
@@ -1761,6 +1765,39 @@ class Progress:
                 raise Refused("the order's progress in the console cannot be read")
             return unseal(self.key, order_id, text, trust)
         return self.load_legacy(order_id)
+
+    def trial_claim(self, ask, identity, retirement, expected, *, dispatch):
+        """A lost write response is never permission to redispatch, including after replacement."""
+        order_id = ask["order_id"]
+        trial_require(ask["account"] == ask["box"] == "cmanat" and ask["build"] == STANDARD
+                      and UUID.fullmatch(order_id) and UUID.fullmatch(ask["removal_id"])
+                      and re.fullmatch("[1-9][0-9]{0,19}", identity)
+                      and re.fullmatch("[a-f0-9]{40}", retirement))
+        claim = dict(removal_id=ask["removal_id"], provider_id=identity, retired_commit=retirement)
+        self.forget(order_id)
+        row = self.api.order(order_id)
+        runner = row["runner"]
+        text = row["progress"]
+        state = unseal(self.key, order_id, text)
+        trial_require(row["order_id"] == order_id and runner["state"] in ("building", "halted")
+                      and runner["box_id"] == state["box"] == "cmanat" and 3 <= runner["stage"] < 9
+                      and state["order"]["order_id"] == order_id and state["order"]["account_id"] == "cmanat"
+                      and state["order"]["livemode"] is False and state["trial_hold"] == ask["removal_id"]
+                      and state["build"] == STANDARD and 4 <= state["stage"] < 9 and 9 not in state.get("done", []))
+        previous = {k: v for k, v in expected.items() if k != "trial_dispatch"}
+        wanted = dict(previous, trial_dispatch=claim)
+        if dispatch:
+            trial_require("trial_dispatch" not in expected and state == previous and text == seal(self.key, order_id, previous))
+            new = seal(self.key, order_id, wanted)
+            trial_require(len(TRIAL_CLAIM_PREFIX + new) <= MAX_PROGRESS)
+            reply = self.api.call("POST", self.api.base + "/api/runner/orders/" + order_id + "/trial-claim",
+                                  self.api.headers, dict(previous=text, next=new))
+            trial_require(reply == {"state": "claimed"})
+            return self.trial_claim(ask, identity, retirement, previous, dispatch=False)
+        trial_require(runner["state"] == "halted" and state == wanted
+                      and text == TRIAL_CLAIM_PREFIX + seal(self.key, order_id, wanted))
+        self.known[order_id] = text
+        return True
 
     def load_legacy(self, order_id: str) -> dict:
         if not self.legacy:
@@ -3196,6 +3233,8 @@ def resume(deps: dict, target: str) -> str:
         state = deps["progress"].load(target, trust=True)
         note = (f"; took progress that failed its signature check (stage {state.get('stage')}, "
                 f"box {state.get('box')}, journal {state.get('record')})")
+    if "trial_dispatch" in state:
+        raise Refused("a claimed trial removal cannot resume a build")
     state.pop("halted", None)
     if "order" in state:
         state["stopped"] = True
@@ -3941,6 +3980,7 @@ def sweep_prepaid_trial(wallet, deps):
         raise Wait("trial build is still in progress")
     try:
         ask = dict(box=box, account=p["account_id"], build=STANDARD, order_id=p["order_id"], removal_id=rid)
+        deps["progress"].forget(p["order_id"])
         state = load_state(deps, p["order_id"])
         trial_require(state and state["box"] == box and state.get("trial_hold") == rid
                       and state.get("cut") == state.get("test_candidate") == p["candidate"]
@@ -4000,12 +4040,12 @@ def sweep_prepaid_trial(wallet, deps):
                 trial_require(deps["provider_witness"](ask, identity, gone=False) == witness)
                 # External single-writer claim survives replacement. A missing
                 # response blocks replay until the same dispatch is reconciled.
-                trial_require(wallet.auth.claim_once(dict(ask), identity, data) is True)
+                trial_require(deps["progress"].trial_claim(dict(ask), identity, data, state, dispatch=True) is True)
                 removal_fence(folder, receipt_ask, identity, dispatch=True, witness=witness)
                 tofu(dest, stack, "apply", "-input=false", "-no-color", path)
                 trial_require(removal_host_id(saved()[1], box, STANDARD) is None)
             trial_require(verify_removed_host(folder, receipt_ask, deps["provider_witness"]) == identity)
-            trial_require(wallet.auth.claim_matches(dict(ask), identity, data) is True)
+            trial_require(deps["progress"].trial_claim(dict(ask), identity, data, state, dispatch=False) is True)
         recheck()
         trial_require(wallet.auth.finish_partial(dict(ask), identity, data) is True)
         trial_require(wallet.settle_stop(p["order_id"], box, rid))

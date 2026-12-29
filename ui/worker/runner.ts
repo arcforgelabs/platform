@@ -89,6 +89,8 @@ const SUPPORT_RECEIPT = new RegExp(
 const STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID}$`)
 const STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID}$`)
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
+const TRIAL_CLAIM = new RegExp(`^/api/runner/orders/${UUID}/trial-claim$`)
+const TRIAL_PREFIX = 'target2-claimed:'
 const TRIAL_EXPIRY = new RegExp(`^/api/runner/orders/${UUID}/trial-expiry$`)
 const FUNDING = new RegExp(`^/api/runner/orders/${UUID}/funding$`)
 const HEALTH = new RegExp(`^/api/runner/orders/${UUID}/health$`)
@@ -272,6 +274,26 @@ export async function handleRunner(
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
       return json({ orders: await openOrders(db), ...(await latch(db)) })
+    }
+    const claim = TRIAL_CLAIM.exec(path)
+    if (claim) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      if (
+        url.search ||
+        !env.PAYG_TEST_SETTINGS ||
+        !trialData(env) ||
+        env.SANDBOX_ORDER ||
+        env.SANDBOX_CHECKOUT_KEY ||
+        env.SANDBOX_WEBHOOK_SECRET
+      )
+        return json({ error: 'not found' }, 404)
+      return await claimPartial(
+        db,
+        claim[1],
+        JSON.parse(env.PAYG_TEST_SETTINGS),
+        await body(request, 4 * MAX_PROGRESS + MAX_BODY)
+      )
     }
     const expiry = TRIAL_EXPIRY.exec(path)
     if (expiry) {
@@ -935,6 +957,122 @@ async function oneOrder(db: ConsoleDb, orderId: string): Promise<Response> {
   })
 }
 
+// The gateway independently verifies both signatures and the retirement
+// approval. This compare-and-set is only a single-dispatch fence. Never
+// acknowledge a replay as permission to send another provider request.
+async function claimPartial(
+  db: ConsoleDb,
+  id: string,
+  pin: Record<string, unknown>,
+  value: Record<string, unknown>
+) {
+  only(value, ['previous', 'next'])
+  const { previous, next } = value
+  if (
+    typeof previous !== 'string' ||
+    typeof next !== 'string' ||
+    previous.length > MAX_PROGRESS ||
+    next.length + TRIAL_PREFIX.length > MAX_PROGRESS
+  )
+    throw new BadRequest('invalid claim')
+  const parse = (text: string) => {
+    try {
+      return JSON.parse(text)
+    } catch {
+      throw new BadRequest('invalid progress')
+    }
+  }
+  const before = parse(previous),
+    after = parse(next)
+  const data = before?.data,
+    dispatch = after?.data?.trial_dispatch
+  const now = Date.now()
+  const uuid = new RegExp('^' + UUID + '$')
+  const sha = /^[a-f0-9]{40}$/
+  if (
+    pin.account !== 'cmanat' ||
+    pin.order !== id ||
+    typeof pin.uid !== 'string' ||
+    !uuid.test(pin.uid) ||
+    typeof pin.candidate !== 'string' ||
+    !sha.test(pin.candidate) ||
+    typeof pin.start !== 'number' ||
+    typeof pin.expires !== 'number' ||
+    !Number.isSafeInteger(pin.start) ||
+    !Number.isSafeInteger(pin.expires) ||
+    pin.start > now ||
+    pin.expires - pin.start < 2760000 ||
+    pin.expires - pin.start > 3600000 ||
+    data?.order?.order_id !== id ||
+    data.order.buyer_uid !== pin.uid ||
+    data.order.account_id !== pin.account ||
+    data.order.livemode !== false ||
+    data.order.sku !== 'personal' ||
+    data.box !== 'cmanat' ||
+    data.build !== 'standard' ||
+    data.cut !== pin.candidate ||
+    data.test_candidate !== pin.candidate ||
+    typeof data.trial_hold !== 'string' ||
+    !uuid.test(data.trial_hold) ||
+    [id, pin.uid].includes(data.trial_hold) ||
+    'test_subscription' in data ||
+    'trial_dispatch' in data ||
+    !Number.isInteger(data.stage) ||
+    data.stage < 4 ||
+    data.stage >= 9 ||
+    (data.done === undefined
+      ? data.stage !== 4
+      : !Array.isArray(data.done) || data.done.includes(9)) ||
+    (now < pin.expires && data.halted !== true) ||
+    !dispatch ||
+    typeof dispatch.provider_id !== 'string' ||
+    !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) ||
+    typeof dispatch.retired_commit !== 'string' ||
+    !sha.test(dispatch.retired_commit) ||
+    dispatch.removal_id !== data.trial_hold ||
+    !/^[a-f0-9]{64}$/.test(after.mac) ||
+    after.v !== before.v ||
+    JSON.stringify({ ...after.data, trial_dispatch: undefined }) !==
+      JSON.stringify(data)
+  )
+    return json({ error: 'claim mismatch' }, 409)
+  const result = await db
+    .prepare(
+      `UPDATE runner_orders SET state='halted',progress=?1,updated_at=?2
+    WHERE order_id=?3 AND box_id='cmanat' AND progress=?4 AND stage BETWEEN 3 AND 8
+    AND (state='halted' OR (state='building' AND CAST(?2 AS BIGINT)>=CAST(?7 AS BIGINT)))
+    AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
+    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE box_id='cmanat' OR order_id=?3)
+    AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=?3)
+    AND EXISTS(SELECT 1 FROM checkout_orders WHERE id=?3 AND account_id='cmanat'
+      AND created_by=?5 AND sku='personal' AND origin='prepaid-sandbox'
+      AND request_livemode=0 AND paid_at>=?6 AND paid_at<?7 AND selection=?8 AND price_id=?9)`
+    )
+    .bind(
+      TRIAL_PREFIX + next,
+      now,
+      id,
+      previous,
+      pin.uid,
+      pin.start,
+      pin.expires,
+      JSON.stringify([
+        pin.candidate,
+        pin.price,
+        pin.usageProduct,
+        pin.stripeAccount,
+        pin.hourlyE8,
+        pin.holdE8,
+        pin.expires,
+      ]),
+      pin.price
+    )
+    .run()
+  return result.meta.changes === 1
+    ? json({ state: 'claimed' })
+    : json({ error: 'claim unavailable' }, 409)
+}
+
 // The runner's signed progress of one order it has started (a runner_orders
 // row). A built order keeps the progress it had: no change after built.
 async function saveProgress(
@@ -947,13 +1085,14 @@ async function saveProgress(
   if (
     typeof progress !== 'string' ||
     progress.length === 0 ||
+    progress.startsWith(TRIAL_PREFIX) ||
     progress.length > MAX_PROGRESS
   )
     throw new BadRequest('progress is one signed value')
   const done = await db
     .prepare(
       `UPDATE runner_orders SET progress = ?2, updated_at = ?3
-        WHERE order_id = ?1 AND state != 'built'`
+        WHERE order_id = ?1 AND state != 'built' AND substr(coalesce(progress,''),1,16) <> 'target2-claimed:'`
     )
     .bind(orderId, progress, Date.now())
     .run()
@@ -1029,7 +1168,8 @@ async function reportOrder(
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
          state = ?2, stage = ?3, box_id = COALESCE(?4, runner_orders.box_id), updated_at = ?5
-       WHERE (runner_orders.state != 'built'
+       WHERE substr(coalesce(runner_orders.progress,''),1,16) <> 'target2-claimed:'
+         AND (runner_orders.state != 'built'
               OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
     )
