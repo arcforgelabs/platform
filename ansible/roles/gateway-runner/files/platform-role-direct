@@ -33,6 +33,8 @@ ACCESS_ORDER = "clawrouter-2377-groups-plan-01"
 ACCESS_ACCOUNT = "samuel-direct-access-2377"
 ACCESS_DIAG = ("access-diagnose-2377", "access-diagnose-2377-status")
 DIAG_ORDER = "clawrouter-2377-groups-diagnose-01"
+FIELD_ORDER = "clawrouter-2377-groups-diagnose-02"
+FIELD_ACCOUNT = "samuel-direct-access-2377-fields"
 DIAG_ACCOUNT = "samuel-direct-access-2377-diagnose"
 ACCESS_DIGEST = "54c2d31117965c00759a23ea1d49ff1c1be0c519b758c54efd06727eafe3c0b1"
 ARCHIVE_TARGET = "arcforge-console-orders"
@@ -364,8 +366,8 @@ def parse_request(argv):
         raise ValueError("invalid fixed direct role argv")
     if len(argv) == 3 and argv[0] in ACCESS_PLAN and SHA.fullmatch(argv[1]) and argv[2] == ACCESS_ORDER:
         return argv[1], ACCESS_ORDER, None
-    if len(argv) == 3 and argv[0] in ACCESS_DIAG and SHA.fullmatch(argv[1]) and argv[2] == DIAG_ORDER:
-        return argv[1], DIAG_ORDER, None
+    if len(argv) == 3 and argv[0] in ACCESS_DIAG and SHA.fullmatch(argv[1]) and argv[2] in (DIAG_ORDER, FIELD_ORDER):
+        return argv[1], argv[2], None
     if (len(argv) == 3 and argv[0] in CONSOLE_PLAN and SHA.fullmatch(argv[1])
             and argv[2] == CONSOLE_ORDER):
         return argv[1], CONSOLE_ORDER, None
@@ -2083,6 +2085,8 @@ def access_plan(approval, launcher):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     diagnosis = approval.argv[0] in ACCESS_DIAG
     account, order = (DIAG_ACCOUNT, DIAG_ORDER) if diagnosis else (ACCESS_ACCOUNT, ACCESS_ORDER)
+    if diagnosis and approval.argv[2] == FIELD_ORDER:
+        account, order = FIELD_ACCOUNT, FIELD_ORDER
     approval.account = account
     role.host_lock(role.TOOLS_LOCK)
     role.host_lock("clawrouter-access")
@@ -2142,6 +2146,8 @@ def access_plan(approval, launcher):
         summary = []
         if result.returncode == 0:
             summary = guard.checked(result.stdout) if diagnosis else access_summary(result.stdout)
+            if order == FIELD_ORDER and not guard.complete(summary):
+                summary = []
         code = 0 if summary else 1
         receipt = dict(record, event="end", exit=code, provider_exit=result.returncode,
                        tail=summary or ["Access plan needs reconciliation"])

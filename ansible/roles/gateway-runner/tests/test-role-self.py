@@ -2080,6 +2080,52 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         self.assertFalse(guard.checked(b"private"))
         self.assertEqual(guard.checked(b'["no-stop-flags"]'), ["no-stop-flags"])
 
+    def test_access_staff_fields_and_linkage(self):
+        guard = rs.load("access_fields", os.path.join(HERE, "..", "files", "platform-access-diagnosis"))
+        email = "@".join(("samuel", "arcforge.au"))
+        staff = dict(account_id=guard.ACCOUNT, id="private", name="ClawRouter Console: Samuel via private Staff",
+                     decision="allow", session_duration="15m", include=[dict(email=dict(email=email))],
+                     require=[dict(saml=dict(identity_provider_id=guard.IDP, attribute_name="staff_username",
+                                             attribute_value="samuel")), dict(login_method=dict(id=guard.IDP))],
+                     app_count=1, reusable=True, approval_required=False, isolation_required=False,
+                     purpose_justification_required=False, exclude=[], approval_groups=None,
+                     connection_rules=None, mfa_config=None, purpose_justification_prompt=None)
+        app = dict(account_id=guard.ACCOUNT, id=guard.CONSOLE, type="self_hosted", name="ClawRouter Console",
+                   domain=guard.HOST + guard.PATHS[0], allowed_idps=[guard.IDP], session_duration="1h",
+                   http_only_cookie_attribute=True, app_launcher_visible=False,
+                   destinations=[dict(type="public", uri=guard.HOST + path) for path in guard.PATHS],
+                   policies=[dict(id="private", precedence=2), dict(id="gateway", precedence=1)])
+        def entry(name, obj):
+            return dict(address=guard.PREFIX + name, mode="managed", change=dict(actions=["no-op"], before=obj))
+        rows = [entry("policy.samuel[0]", staff), entry("application.console", app),
+                entry("policy.gateway", dict(account_id=guard.ACCOUNT, id="gateway"))]
+        drift = entry("policy.samuel[0]", dict(staff, app_count=0))
+        drift["change"].update(actions=["update"], after=staff.copy())
+        plan = dict(resource_changes=rows, resource_drift=[drift], variables=dict(samuel_email=dict(value=email)))
+        facts = guard.access_stop_reason(plan).split() + guard.readback(plan)
+        self.assertEqual(facts, ["resource_drift", "policy.samuel[0].app_count"] +
+                         [key + ".match" for key in guard.CHECKS])
+        self.assertTrue(guard.complete(guard.checked(json.dumps(facts))))
+        self.assertFalse(guard.complete(facts[:-1]))
+        self.assertFalse(guard.checked(json.dumps(facts + [email])))
+        with mock.patch.dict(drift["change"], before=staff.copy()):
+            self.assertEqual(guard.access_stop_reason(plan), "resource_drift policy.samuel[0].equal-json")
+        for obj, delta, label in [(staff, dict(require=[]), "staff"), (staff, dict(isolation_required=True), "controls"),
+                                  (app, dict(policies=app["policies"][:1]), "linkage"),
+                                  (app, dict(allowed_idps=[]), "console"), (staff, dict(app_count=2), "attachments")]:
+            with mock.patch.dict(obj, delta):
+                self.assertIn(label + ".different", guard.readback(plan))
+        with mock.patch.dict(rows[0]["change"], actions=["update"]):
+            self.assertIn("staff.unknown", guard.readback(plan))
+        with mock.patch.dict(staff):
+            del staff["mfa_config"]
+            self.assertIn("controls.unknown", guard.readback(plan))
+            staff["approval_required"] = True
+            self.assertIn("controls.different", guard.readback(plan))
+        with mock.patch.dict(staff, approval_required=True):
+            self.assertIn("refresh.different", guard.readback(plan))
+        self.assertTrue(guard.complete(guard.checked(json.dumps(["no-stop-flags"] + guard.readback(plan)))))
+
     def test_access_plan_only_once_at_the_reviewed_tree(self):
         d = rs.load("access_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
         order = "clawrouter-2377-groups-plan-01"
@@ -2172,6 +2218,24 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             a.argv[0] = d.ACCESS_DIAG[1]
             self.assertEqual(d.access_plan(a, launcher), 0)
             self.assertEqual(run.call_count, 2)
+            a.argv = [d.ACCESS_DIAG[0], SHA, d.FIELD_ORDER]
+            self.assertEqual(d.parse_request(a.argv), (SHA, d.FIELD_ORDER, None))
+            with self.assertRaises(ValueError):
+                d.parse_request([d.ACCESS_DIAG[0], SHA, d.FIELD_ORDER + "x"])
+            fields = []
+            j.journal_entries.return_value = fields
+            def field_record(account, row, *, durable):
+                self.assertEqual(account, d.FIELD_ACCOUNT)
+                self.assertTrue(durable)
+                fields.append(row)
+            j.journal_append.side_effect = field_record
+            run.return_value = mock.Mock(returncode=0, stdout=json.dumps(["no-stop-flags"] + guard.readback({})))
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            self.assertEqual([r["event"] for r in fields], ["open", "start", "end"])
+            self.assertEqual(fields[-1]["journal"], d.FIELD_ORDER)
+            self.assertEqual(diag[-1]["journal"], d.DIAG_ORDER)
+            with self.assertRaisesRegex(ValueError, "reconcile"):
+                d.access_plan(a, launcher)
 
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))

@@ -7,9 +7,15 @@ import sys
 FIELDS = frozenset("""
         account_id id name aud type domain destinations policies allowed_idps session_duration
         app_launcher_visible http_only_cookie_attribute include exclude require decision mfa_config
+        approval_groups approval_required connection_rules isolation_required
+        purpose_justification_prompt purpose_justification_required app_count reusable
         updated_at created_at last_seen_at last_used_at expires_at duration client_secret_version
         auto_redirect_to_identity enable_binding_cookie same_site_cookie_attribute
     """.split())
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def access_stop_reason(plan):
@@ -37,11 +43,111 @@ def access_stop_reason(plan):
             facts.add(label + ".shape")
             continue
         changed = {k for k in before.keys() | after.keys()
-                   if k not in before or k not in after or before[k] != after[k]}
+                   if k not in before or k not in after or canonical(before[k]) != canonical(after[k])}
         facts.update(label + "." + key for key in fields & changed)
-        if not changed or changed - fields:
+        if not changed:
+            facts.add(label + ".equal-json")
+        if changed - fields:
             facts.add(label + ".other")
     return " ".join(flags + sorted(facts))
+
+
+PREFIX = "cloudflare_zero_trust_access_"
+ACCOUNT = "fdc03af65091401927c0557d895df743"
+IDP = "dd1f6228-5a84-491c-93c5-5eb8e1668e66"
+CONSOLE = "5a041ac0-421f-42cb-9051-800d1ac097b8"
+HOST = "clawrouter.arcforge.au"
+PATHS = ("/dashboard/*", "/v1/session*", "/v1/playground/*", "/v1/admin/*", "/v1/oauth/callback")
+CHECKS = ("staff", "controls", "console", "linkage", "refresh", "attachments")
+
+
+def without_nulls(value):
+    if isinstance(value, dict):
+        return {k: without_nulls(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [without_nulls(v) for v in value]
+    return value
+
+
+def same_set(actual, expected):
+    return (isinstance(actual, list)
+            and sorted(map(canonical, without_nulls(actual))) == sorted(map(canonical, expected)))
+
+
+def readback(plan):
+    # Only compare refreshed objects. A planned replacement cannot stand in for a read.
+    result = dict.fromkeys(CHECKS, "unknown")
+    def mark(key, ok):
+        result[key] = "match" if ok else "different"
+
+    def current(suffix):
+        row, = [r for r in plan["resource_changes"] if r["address"] == PREFIX + suffix]
+        change = row["change"]
+        obj = change["before"]
+        if (row["mode"] != "managed" or change["actions"] != ["no-op"]
+                or obj["account_id"] != ACCOUNT or not isinstance(obj["id"], str) or not obj["id"]
+                or "previous_address" in row or row.get("deposed") or change.get("importing") is not None):
+            raise ValueError
+        return obj
+
+    try:
+        staff = current("policy.samuel[0]")
+        email = plan["variables"]["samuel_email"]["value"]
+        mark("staff", isinstance(email, str) and email.split("@") == ["samuel", "arcforge.au"]
+             and staff["name"] == "ClawRouter Console: Samuel via private Staff"
+             and staff["decision"] == "allow" and staff["session_duration"] == "15m"
+             and same_set(staff["include"], [{"email": {"email": email}}])
+             and same_set(staff["require"], [{"login_method": {"id": IDP}},
+                          {"saml": {"identity_provider_id": IDP, "attribute_name": "staff_username",
+                                    "attribute_value": "samuel"}}]))
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:
+        staff = current("policy.samuel[0]")
+        flags = ("approval_required", "isolation_required", "purpose_justification_required")
+        sets = ("exclude", "approval_groups")
+        unset = ("connection_rules", "mfa_config", "purpose_justification_prompt")
+        if (any(staff.get(k) is not None and staff[k] is not False for k in flags)
+                or any(staff.get(k) not in (None, []) for k in sets)
+                or any(staff.get(k) is not None for k in unset)):
+            mark("controls", False)
+        elif all(k in staff for k in flags + sets + unset):
+            # Explicit null matches an unset source field, not effective MFA.
+            mark("controls", True)
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:
+        app = current("application.console")
+        mark("console", app["id"] == CONSOLE and app["type"] == "self_hosted"
+             and app["name"] == "ClawRouter Console" and app["domain"] == HOST + PATHS[0]
+             and app["allowed_idps"] == [IDP] and app["session_duration"] == "1h"
+             and app["http_only_cookie_attribute"] is True and app["app_launcher_visible"] is False
+             and same_set(app["destinations"], [{"type": "public", "uri": HOST + path} for path in PATHS]))
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:
+        staff = current("policy.samuel[0]")
+        app = current("application.console")
+        gateway = current("policy.gateway")
+        links = [{"id": p["id"], "precedence": p["precedence"]} for p in app["policies"]]
+        mark("linkage", gateway["id"] != staff["id"] and same_set(links, [
+            {"id": gateway["id"], "precedence": 1}, {"id": staff["id"], "precedence": 2}]))
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:
+        staff = current("policy.samuel[0]")
+        mark("attachments", type(staff["app_count"]) is int and staff["app_count"] == 1
+             and staff["reusable"] is True)
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:
+        row, = plan["resource_drift"]
+        mark("refresh", row["mode"] == "managed" and row["address"] == PREFIX + "policy.samuel[0]"
+             and row["change"]["actions"] == ["update"]
+             and canonical(row["change"]["after"]) == canonical(current("policy.samuel[0]")))
+    except (KeyError, TypeError, ValueError):
+        pass
+    return [k + "." + v for k, v in result.items()]
 
 
 def checked(raw):
@@ -51,14 +157,25 @@ def checked(raw):
         labels = json.loads(raw)
         allowed = {"resource_drift", "errored", "deferred_changes", "complete=false",
                    "applyable=false", "unknown", "no-stop-flags"}
+        for check in CHECKS:
+            allowed.update(check + "." + outcome for outcome in ("unknown", "match", "different"))
         for resource in ("application.console", "policy.gateway", "policy.samuel[0]", "service_token.gateway"):
-            allowed.update(resource + "." + k for k in FIELDS | {"shape", "other"})
+            allowed.update(resource + "." + k for k in FIELDS | {"shape", "other", "equal-json"})
         if (isinstance(labels, list) and labels and len(set(labels)) == len(labels)
-                and set(labels) <= allowed and ("no-stop-flags" not in labels or len(labels) == 1)):
+                and set(labels) <= allowed and ("no-stop-flags" not in labels or labels == ["no-stop-flags"]
+                                              or labels[:-len(CHECKS)] == ["no-stop-flags"])):
             return labels
     except (TypeError, ValueError, RecursionError):
         pass
     return []
+
+
+def complete(labels):
+    if len(labels) <= len(CHECKS):
+        return False
+    facts, comparisons = labels[:-len(CHECKS)], labels[-len(CHECKS):]
+    return (not any(label.split(".")[0] in CHECKS for label in facts)
+            and [label.split(".")[0] for label in comparisons] == list(CHECKS))
 
 
 if __name__ == "__main__":
@@ -66,6 +183,7 @@ if __name__ == "__main__":
         plan = json.load(sys.stdin)
         if not isinstance(plan.get("resource_changes"), list):
             raise ValueError
-        print(json.dumps(access_stop_reason(plan).split() or ["no-stop-flags"]))
+        flags = access_stop_reason(plan).split() or ["no-stop-flags"]
+        print(json.dumps(flags + readback(plan)))
     except Exception:
         sys.exit("Access diagnosis unavailable")
