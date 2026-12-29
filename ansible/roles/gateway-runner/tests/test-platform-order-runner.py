@@ -2762,6 +2762,7 @@ class PromotedCut(unittest.TestCase):
                 api.rows[0].pop("subscription_id")
                 api.rows[0]["funding"] = "prepaid"
                 deps["prepaid_trial"] = prepaid
+                deps["router"] = lambda *args: self.fail("prepaid order used the shared router")
             deps["stripe"] = lambda path: self.fail("sandbox read reached live Stripe")
             deps["sandbox_reader"] = lambda path: subscription(id=SUB, livemode=False, latest_invoice=invoice)
             self.assertEqual(r.tick(deps, d, MAIN), 0)
@@ -2804,6 +2805,8 @@ class PromotedCut(unittest.TestCase):
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
             result, _ = self.run_build(d, tofu, candidate=lambda o: LATER_CUT, prepaid=trial)
             self.assertEqual(result["trial_hold"], ORDER_B)
+            self.assertEqual(trial.private_route.call_args_list,
+                             [mock.call(ORDER_B, self.BOX, phase) for phase in ("prepared", "installed")])
             self.assertNotIn("test_subscription", result)
             self.assertEqual(result["cut"], LATER_CUT)
             self.assertEqual([c.args[1] for c in trial.reserve_or_read.call_args_list], [None, self.BOX, self.BOX])
@@ -3945,7 +3948,7 @@ class SandboxWallet(unittest.TestCase):
         db = sqlite3.connect(work / "private.sqlite")
         self.addCleanup(db.close)
         import hashlib
-        pin = dict(self.w.pin, approval_source=MAIN, ai_project="proj_fixture", hourly_e8=3600000,
+        pin = dict(self.w.pin, approval_source=MAIN, ai_project="proj_1b1wJsNyXWbtiw1oTSPvnDE8", ai_key_id="key_fixture", hourly_e8=3600000,
                    usage_product="eb4743f0-04e1-4d47-ad7b-97faa1aa9281", metric="78f6a7d5-1f23-4650-a768-9d2ed8c506e4")
         deps = dict(api=mock.Mock(), halt=str(work / "halt"))
         auth = r.InstalledTrial(deps, lambda: self.dir.name, db, pin)
@@ -4000,6 +4003,32 @@ class SandboxWallet(unittest.TestCase):
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
             self.observe("ready", dict(self.ready, exclusive_sender=False))
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
+
+    def test_route_binds_project_key_wallet_and_installed_runtime(self):
+        a = self.runtime()
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',watched=1100,grant_key=?", (json.dumps([BUYER]),))
+        data = dict(account="cmanat", box="cmanat", grant=BUYER, order=ORDER_A, hold=ORDER_B,
+                    project=a.pin["ai_project"], key_id=a.pin["ai_key_id"], candidate=LATER_CUT,
+                    expires=1200, fallback=False, shared=False, responses_only=True, usage_recording=True,
+                    runtime_verified=True, credential_on_box=False, stop=None)
+        args = (ORDER_B, "cmanat", "installed")
+        self.observe("installed", data)
+        a.wallet.private_route(*args)
+        for change in (dict(grant=ORDER_B), dict(key_id="key_other"), dict(project="proj_other"),
+                       dict(runtime_verified=False), dict(credential_on_box=True), dict(fallback=True),
+                       dict(shared=True), dict(responses_only=False), dict(usage_recording=False)):
+            self.observe("installed", {**data, **change})
+            self.assertRaises(Refused, a.wallet.private_route, *args)
+        with a.db:
+            a.db.execute("UPDATE trial SET stop=?", (REMOVAL,))
+        self.observe("retired", dict(data, stop=REMOVAL, dispatch_disabled=True, drained=True))
+        a.wallet.private_route(ORDER_B, "cmanat", "retired")
+        self.assertRaises(Refused, a.wallet.private_route, *args)
+        with a.db:
+            a.db.execute("UPDATE trial SET settled=1")
+        with mock.patch.dict(a.deps, trial_observer=None):
+            a.wallet.private_route(ORDER_B, "cmanat", "retired")
 
     def test_expiry_refuses_lost_staff_receipt_after_local_stop(self):
         a = self.runtime()
@@ -4056,7 +4085,7 @@ class SandboxWallet(unittest.TestCase):
         a.removed = "456"
         self.assertRaises(Refused, a.final, a.pin, "cmanat", REMOVAL, "compute")
         a.removed = "123"
-        ai = dict(common, project="proj_fixture", source="b"*64, policy="box_cmanat", drained=True, requests=1, currency="AUD",
+        ai = dict(common, project=a.pin["ai_project"], key_id=a.pin["ai_key_id"], source="b"*64, policy="box_cmanat", drained=True, requests=1, currency="AUD",
                   exclusive=True, final_aud_e8=300)
         self.observe("ai", ai)
         scope = (a.pin, "cmanat", REMOVAL)
@@ -4420,6 +4449,8 @@ class RemoveBox(unittest.TestCase):
         tofu = FakeTofu({"tofu/customers@box-c7k2mq": [{"resource_changes": [host]}], "tofu/console": [console]})
         deps = self.deps(gh, tofu, RemovalAPI())
         trial = mock.Mock()
+        trial.pin = dict(hold=ORDER_B)
+        deps["retire_router"] = lambda *args: self.fail("retired the shared router")
         trial.verify_stop.return_value = trial.settle_stop.return_value = True
         original = deps["checkout"]
         deps.update(prepaid_trial=trial, candidate=lambda o: LATER_CUT, progress=mock.Mock(), gateway=mock.Mock(),
@@ -4441,6 +4472,7 @@ class RemoveBox(unittest.TestCase):
         r.remove_box(pending, deps, MAIN)
         deps["gateway"].assert_called_once_with("backup-now", box, LATER_CUT, MAIN)
         trial.settle_stop.assert_called_once_with(ORDER_A, box, REMOVAL)
+        trial.private_route.assert_called_once_with(ORDER_B, box, "retired")
         deps["sandbox_cancel"].assert_not_called()
         deps["stripe"].assert_not_called()
         self.assertEqual(self.cancelled, [])

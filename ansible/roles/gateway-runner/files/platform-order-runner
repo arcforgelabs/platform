@@ -2253,6 +2253,20 @@ class TrialWallet:
         trial_require(grant and target == box and hold == self.pin["hold"] and stop is None
                       and settled is None and self.pin["start"] <= time.time() < self.pin["expires"])
 
+    def private_route(self, hold, box, phase):
+        grant, target, stop, settled = self._row()
+        trial_require(phase in ("prepared", "installed", "retired") and target == box == "cmanat"
+                      and hold == self.pin["hold"] and grant)
+        if phase == "retired":
+            trial_require(stop and UUID.fullmatch(stop) and settled in (None, 1))
+            if settled == 1:
+                # A lost Console response after confirmed retirement and
+                # settlement does not need a second live observer.
+                return
+        else:
+            self.check_active(hold, box)
+        self.auth.route(phase, json.loads(grant)[-1], stop)
+
     def expiry_owner(self, row):
         # Resolve the real buyer only from the private, already stopped wallet.
         grant, box, stop, settled = self._row()
@@ -2967,7 +2981,12 @@ def build_box(state: dict, deps: dict) -> dict:
             begin(8)
             # The box's router policy, budget and key before its role run
             # (platform-clawrouter ensure-box). Off until its own activation.
-            note = deps["router"](box, account, order["sku"], dest) if "router" in deps else None
+            if "trial_hold" in state:
+                # Never mint a shared router policy, including on resume.
+                deps["prepaid_trial"].private_route(state["trial_hold"], box, "prepared")
+                note = None
+            else:
+                note = deps["router"](box, account, order["sku"], dest) if "router" in deps else None
             if note and not state.get("router_noted"):
                 state["router_noted"] = True
                 save()
@@ -3022,6 +3041,8 @@ def build_box(state: dict, deps: dict) -> dict:
                 state["monitoring_noted"] = True
                 save()
             raise Wait("waiting for the first successful Grafana gateway check after installation")
+    if "trial_hold" in state:
+        deps["prepaid_trial"].private_route(state["trial_hold"], box, "installed")
     check_deadline()
     state["stage"] = 9
     state["done"] = sorted(done | {9})
@@ -3901,7 +3922,8 @@ class InstalledTrial:
         self.wallet = TrialWallet(self, root)
         self.digest = hashlib.sha256(self.wallet.key.encode("ascii")).hexdigest()
         trial_require(re.fullmatch("[0-9a-f]{40}", pin["approval_source"])
-                      and re.fullmatch("proj_[A-Za-z0-9_-]{6,128}", pin["ai_project"])
+                      and pin["ai_project"] == "proj_1b1wJsNyXWbtiw1oTSPvnDE8"
+                      and re.fullmatch("(?!sk-)[A-Za-z0-9_-]{6,128}", pin["ai_key_id"])
                       and self.pin["usage_product"] == "eb4743f0-04e1-4d47-ad7b-97faa1aa9281"
                       and self.pin["metric"] == "78f6a7d5-1f23-4650-a768-9d2ed8c506e4"
                       and type(pin["hourly_e8"]) is int and 0 < pin["hourly_e8"] <= pin["hold_e8"])
@@ -3933,7 +3955,7 @@ class InstalledTrial:
                                                             "job", "staff_subject", "proof_sha256")))
 
     def proof(self, kind):
-        trial_require(kind in ("ready", "partial", "ai"))
+        trial_require(kind in ("ready", "partial", "ai", "prepared", "installed", "retired"))
         self.approved()
         # Only installed readers. Do not accept a file of caller-supplied
         # flags, a second signing service or a shared project aggregate.
@@ -3946,6 +3968,25 @@ class InstalledTrial:
                       and record["issued"] <= time.time() < record["until"]
                       and record["until"] - record["issued"] <= 3600)
         return record["data"]
+
+    def route(self, phase, grant, stop):
+        p = self.pin
+        route = self.proof(phase)
+        trial_require(phase in ("prepared", "installed", "retired") and UUID.fullmatch(grant)
+                      and route["grant"] == grant and route["order"] == p["order_id"]
+                      and route["box"] == route["account"] == "cmanat"
+                      and route["project"] == p["ai_project"] and route["key_id"] == p["ai_key_id"]
+                      and route["candidate"] == p["candidate"] and route["hold"] == p["hold"]
+                      and route["fallback"] is False and route["shared"] is False
+                      and route["stop"] == stop)
+        if phase == "retired":
+            trial_require(stop and route["dispatch_disabled"] is True and route["drained"] is True)
+        else:
+            trial_require(stop is None and route["responses_only"] is True
+                          and route["usage_recording"] is True and route["expires"] == p["expires"]
+                          and p["start"] <= time.time() < p["expires"])
+            if phase == "installed":
+                trial_require(route["runtime_verified"] is True and route["credential_on_box"] is False)
 
     def cleanup_ready(self, pin):
         ready = self.proof("ready")
@@ -3995,7 +4036,7 @@ class InstalledTrial:
     def finish_partial(self, ask, identity, data):
         self.api.orders()
         trial_require(self.api.latch is None and not os.path.lexists(self.deps["halt"]))
-        self.deps["retire_router"](ask["box"], ask["account"])
+        self.wallet.private_route(self.pin["hold"], ask["box"], "retired")
         return True
 
     def capture_compute(self, identity, rid, *, get=removal_get, reader=removal_token):
@@ -4041,7 +4082,8 @@ class InstalledTrial:
                       and raw["reconciled"] is True and re.fullmatch("[0-9a-f]{64}", raw["source"]))
         at = raw["at"]
         trial_require(type(at) is int and pin["start"] <= at < pin["expires"] and at <= time.time()
-                      and raw["project"] == pin["ai_project"] and raw["policy"] == "box_cmanat" and raw["drained"] is True
+                      and raw["project"] == pin["ai_project"] and raw["key_id"] == pin["ai_key_id"]
+                      and raw["policy"] == "box_cmanat" and raw["drained"] is True
                       and raw["currency"] == "AUD" and raw["exclusive"] is True
                       and type(raw["requests"]) is int and raw["requests"] >= 0)
         amount = raw["final_aud_e8"]
@@ -4436,7 +4478,11 @@ def remove_box(row: dict, deps: dict, main_sha: str) -> None:
     # Also repeat on stage 6/7 recovery. Never repeat the destructive apply.
     verify_removed_host(deps["state"], ask, deps["provider_witness"])
     recheck(moved=True)
-    deps["retire_router"](box, account)
+    if prepaid:
+        wallet = deps["prepaid_trial"]
+        wallet.private_route(wallet.pin["hold"], box, "retired")
+    else:
+        deps["retire_router"](box, account)
     with deps["console_lock"]() if "console_lock" in deps else contextlib.nullcontext():
         # The live console code with the newest customer files (stage 5 of
         # an order does the same), or this commit for one worker in tests.
