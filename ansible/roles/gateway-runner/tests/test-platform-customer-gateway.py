@@ -1210,6 +1210,12 @@ tofu() {
             with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
                 self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1, backup)
 
+    def test_trial_pipe_is_required_before_any_child(self):
+        with mock.patch.dict(os.environ, PLATFORM_TARGET2_SCOPE="a"*64), \
+                mock.patch.object(pcg.subprocess, "run") as run, mock.patch.object(pcg.sys, "stdin", io.StringIO()):
+            self.assertRaises(ValueError,pcg.run_gateway,"restore-test","cmanat",SHA)
+            run.assert_not_called()
+
     def test_trial_lease_uses_only_the_runner_pipe(self):
         import sys
         import time
@@ -1222,7 +1228,10 @@ tofu() {
             with os.fdopen(write,"wb") as stream:
                 stream.write(json.dumps(dict(scope=expected, lease=lease)).encode())
             with os.fdopen(read,"r") as stream, mock.patch.object(sys,"stdin",stream):
-                return pcg.trial_delivery(mode,client,client,sha,credentials or {})
+                result = pcg.trial_delivery(mode,client,client,sha,credentials or {})
+                if result:
+                    self.assertEqual(os.read(stream.fileno(), 1), b"")
+                return result
         with mock.patch.dict(os.environ, PLATFORM_TARGET2_SCOPE=scope):
             self.assertEqual(receive(), {"target2":lease})
             for bad in (dict(mode="check"), dict(client="c0test"), dict(sha="b"*40),
