@@ -36,7 +36,7 @@ limits the preview login only. It cannot restrict other existing principals.
 
 The order runner keeps its own write-capable token. Never copy that token
 into the preview profile. The Console switch `staff_preview_api` defaults
-to false and also requires the order API. It creates a separate Access
+to true and also requires the order API. It creates a separate Access
 application, policy and service token for `/api/runner/staff-preview`.
 The Worker checks both the preview audience and client ID. Only GET with
 an exact request ID and matching account header can read the record.
