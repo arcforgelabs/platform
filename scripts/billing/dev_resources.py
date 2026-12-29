@@ -71,6 +71,30 @@ class Resources:
                     and row["size_gb"] == 40 and row["block_type"] == "high_perf")
 
 
+def _checks(plan, prefix, creating):
+    pending = [check for check in plan.get("checks") or [] if check["status"] != "pass"]
+    if not pending:
+        return
+    # OpenTofu validates the freshly generated tunnel input during apply.
+    # Only that single deferred validation can be pending on a create.
+    check, = pending
+    name = "module.team_cloud.module.edge"
+    require(creating and check["status"] == "unknown" and check["address"] == dict(
+        kind="var", module=name, name="tunnel_secret", to_display=name + ".var.tunnel_secret"))
+    instance, = check["instances"]
+    edge = prefix + "module.edge"
+    require(instance["status"] == "unknown" and instance["address"] == dict(
+        module=edge, to_display=edge + ".var.tunnel_secret"))
+    args = plan["configuration"]["root_module"]["module_calls"]["team_cloud"]["module"][
+        "module_calls"]["edge"]["expressions"]
+    require(args["token_from_secret"]["constant_value"] is True and args["tunnel_secret"] == dict(
+        references=["random_bytes.tunnel_secret.base64", "random_bytes.tunnel_secret"]))
+    source, = (row for row in plan["resource_changes"] if row["address"] == prefix + "random_bytes.tunnel_secret")
+    require(source["type"] == "random_bytes" and source["change"]["actions"] == ["create"]
+            and source["change"]["after"]["length"] == 32 and source["change"]["after"].get("base64") is None
+            and source["change"]["after_unknown"]["base64"] is True)
+
+
 def check_plan(runner, pin, plan, *, sku, expected_digest, resources=None):
     """Use the installed order runner on the exact reviewed one-box saved plan.
 
@@ -85,9 +109,9 @@ def check_plan(runner, pin, plan, *, sku, expected_digest, resources=None):
         require(pin.account_id == ACCOUNT and pin.build and pin.backup_hourly_e8 is None)
         require(sku in runner.BUILDS[build]["plans"] and runner.grant_digest(plan) == expected_digest)
         require(not any(plan.get(k) for k in ("resource_drift", "errored", "action_invocations", "deferred_changes"))
-                and plan.get("complete") is not False and plan.get("applyable") is not False
-                and all(check["status"] == "pass" for check in plan.get("checks") or []))
+                and plan.get("complete") is not False and plan.get("applyable") is not False)
         prefix = 'module.team_cloud["' + box + '"].'
+        _checks(plan, prefix, resources is None)
         label = "prod-gw-" + box + "-01"
         if resources is None:
             runner.check_grant_plan(plan, box, build, sku)

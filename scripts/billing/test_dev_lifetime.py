@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 import runpy
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import test_dev_credit_host as fixtures
@@ -109,6 +109,36 @@ class TestLifetime(unittest.TestCase):
                         mod["resources"][i]["expressions"][field]["references"] = ["var.other"]
                     self.assertRaises(Held, check_plan, self.ops.runner, self.p, plan, sku=self.sku,
                                       expected_digest=self.ops.runner.grant_digest(plan))
+
+    def test_only_generated_tunnel_input_may_be_deferred(self):
+        from dev_resources import check_plan
+        plan = self.plan(self.p, self.life.key, "create")
+        prefix = 'module.team_cloud["' + self.p.box_id + '"].'
+        full = prefix + "module.edge"
+        path = "module.team_cloud.module.edge"
+        instance = dict(status="unknown", address=dict(module=full, to_display=full + ".var.tunnel_secret"))
+        check = dict(status="unknown", instances=[instance], address=dict(
+            kind="var", module=path, name="tunnel_secret", to_display=path + ".var.tunnel_secret"))
+        plan["checks"] = [check]
+        args = dict(token_from_secret=dict(constant_value=True), tunnel_secret=dict(
+            references=["random_bytes.tunnel_secret.base64", "random_bytes.tunnel_secret"]))
+        mod = plan["configuration"]["root_module"]["module_calls"]["team_cloud"]["module"]
+        mod["module_calls"] = dict(edge=dict(expressions=args))
+        source = dict(actions=["create"], after=dict(length=32), after_unknown=dict(base64=True))
+        plan["resource_changes"].append(dict(mode="managed", type="random_bytes",
+            address=prefix + "random_bytes.tunnel_secret", change=source))
+
+        def verify():
+            return check_plan(self.ops.runner, self.p, plan, sku=self.sku,
+                              expected_digest=self.ops.runner.grant_digest(plan))
+        self.assertEqual(verify(), self.ops.runner.box_state(self.p.box_id))
+        for target, key, value in [(check, "status", "fail"), (instance, "status", "fail"),
+                                   (check["address"], "name", "other"), (instance["address"], "module", "other"),
+                                   (source["after"], "length", 8), (source["after_unknown"], "base64", False),
+                                   (args, "tunnel_secret", dict(references=["var.other"])),
+                                   (plan, "checks", [check, check])]:
+            with patch.dict(target, {key: value}):
+                self.assertRaises(Held, verify)
 
     def test_changed_saved_file(self):
         self.ops.saved_plan.side_effect = lambda *args: (self.plan(*args), "d"*64)
