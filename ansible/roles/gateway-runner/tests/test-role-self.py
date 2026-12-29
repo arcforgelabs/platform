@@ -884,8 +884,8 @@ class RoleSelfTests(unittest.TestCase):
         row = dict(address="tailscale_acl.policy", mode="managed", type="tailscale_acl", change=change)
         plan = dict(resource_changes=[row])
         with mock.patch.object(direct, "link_policy_digest", side_effect={
-                "old": "480f6029cfee8f0b8ed086206f4302c86bb3ebcb7ec931fedb898612b1c399dd",
-                "new": "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432",
+                "old": "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432",
+                "new": "1df0321e4f68174b329ff5faa0e89c146d93656efdd4edf5e2fa833824d4da97",
                 "other": "f" * 64}.__getitem__):
             direct.link_plan(plan)
             with self.assertRaises(ValueError):

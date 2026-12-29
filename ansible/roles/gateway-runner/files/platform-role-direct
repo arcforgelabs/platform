@@ -561,8 +561,8 @@ def archive_stop_status(native, request_id):
 
 
 
-LINK_ACCOUNT = "samuel-direct-recovery-links"
-LINK_ORDER = "recovery-2059-links-2860"
+LINK_ACCOUNT = "samuel-direct-recovery-retire"
+LINK_ORDER = "recovery-2059-retire-2981"
 
 
 def link_policy_digest(text):
@@ -581,7 +581,7 @@ def link_policy_digest(text):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-LINK_BASE = "480f6029cfee8f0b8ed086206f4302c86bb3ebcb7ec931fedb898612b1c399dd"
+LINK_BASE = "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432"
 
 
 def link_equal(left, right):
@@ -594,7 +594,7 @@ def link_unknown(change):
 
 
 def link_refresh(plan, live):
-    """Only a representation change of the original #2627 ACL can join this cut."""
+    """Only a representation change of the installed witness ACL can join this cut."""
     drift = plan.get("resource_drift", [])
     if drift == []:
         return
@@ -636,7 +636,7 @@ def link_plan(plan):
             or link_unknown(change)
             or not link_equal(dict(before, acl=None), dict(after, acl=None))
             or link_policy_digest(before["acl"]) != LINK_BASE
-            or link_policy_digest(after["acl"]) != "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432"):
+            or link_policy_digest(after["acl"]) != "1df0321e4f68174b329ff5faa0e89c146d93656efdd4edf5e2fa833824d4da97"):
         raise ValueError("network order differs")
 
 
@@ -644,7 +644,7 @@ def link_receipt(journals, action, sha, digest, status):
     # Called under both stack and publication locks. A lost start stays spent.
     rows = journals.journal_entries(LINK_ACCOUNT, strict=True)
     events = ["open", "review", "start", "end", "verify", "close"]
-    record = dict(journal=LINK_ORDER, order="https://github.com/arcforgelabs/platform/pull/2860",
+    record = dict(journal=LINK_ORDER, order="https://github.com/arcforgelabs/platform/pull/2981",
                   source=sha, caller="samuel", target="tofu/tailscale", plan_sha256=digest,
                   job="links", command="platform-tofu apply tofu/tailscale " + sha,
                   operation="tailscale_acl.policy 0/1/0")
@@ -722,6 +722,8 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-target2-cleanup"
         if self.mode == ARC_RECOVERY or (argv[0] == "status" and self.journal == ARC_JOURNAL):
             self.account = "samuel-direct-arc-drill"
+        if argv == ["status", "recovery-2059-links-2860"]:
+            self.account = "samuel-direct-recovery-links"
         if argv == ["status", LINK_ORDER]:
             self.account = LINK_ACCOUNT
         if self.mode == REEF_ENGINE or argv == ["status", REEF_ENGINE_JOB]:
