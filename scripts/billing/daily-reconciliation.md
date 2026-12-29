@@ -93,3 +93,23 @@ source proof before a queued send or a recovery read.
 
 Stop the scheduler to suspend settlement. Preserve the wallet and unresolved
 holds. Do not restore a second active writer from a backup.
+
+## Dev compute and ClawRouter readback
+
+The optional server-pinned `dev_order` on OpenAICycle is for one dedicated
+manual grant and one backup-free dev server. Leave it unset on existing jobs.
+Run `publish_dev_wallet(api)` only from the protected serial writer with a
+verified runner connection. It refreshes the same grant, publishes a short-lived
+owner view and cannot offer or launch a machine. A dashboard read cannot
+authorize a request.
+
+The reader checks the final local receipt and verified absence before looking
+for a shared AUD compute event. Its transaction ID is the reservation, its UTC
+timestamp is the verified absence time to the second and its amount is the
+settled AUD E8. This reader never sends a compute event. Before activation,
+verify a single approved sender for that event and prove readback against the
+live invoice. Never reuse the AI sender for compute.
+
+If only part of a batch posts, keep admission closed. Recheck after the other
+charge posts. Escalate a missing event to the writer owner for reconciliation.
+Do not resend a charge or release a hold because a timer expired.
