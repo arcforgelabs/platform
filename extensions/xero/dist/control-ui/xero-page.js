@@ -33,11 +33,29 @@ function mount(container, { host }) {
     return a;
   }
   const callback = location.origin + "/xero/oauth/callback";
-  add(root, "small", "XERO   /   CONNECTION");
-  add(root, "h1", "Connect your organisation");
-  add(root, "p", "One Xero organisation per Gateway. Anyone with the right tools on this Gateway can use the connection. Review agent access before signing in.");
-  const status = add(root, "div", "Checking your connection…", "af-status");
+  const head = add(root, "header", "");
+  const mark = add(head, "span", "xero", "af-mark");
+  mark.setAttribute("aria-hidden", "true");
+  const title = add(head, "div", "");
+  add(title, "h1", "Xero");
+  add(title, "span", "Arc Forge Labs", "af-muted");
+  const badge = add(head, "span", "Checking…", "af-badge");
+  const card = add(root, "div", "", "af-card");
+  const status = add(card, "div", "Checking your connection…", "af-status");
   status.setAttribute("role", "status");
+  const facts = add(card, "dl", "");
+  facts.hidden = true;
+  function fact(label) {
+    const row = add(facts, "div", "");
+    add(row, "dt", label);
+    return add(row, "dd", "");
+  }
+  const org = fact("Organisation");
+  const access = fact("Access");
+  const actions = add(card, "div", "", "af-actions");
+  const pending = add(actions, "div", "");
+  const refresh = add(actions, "button", "Check connection");
+  add(root, "p", "Agents with Xero tools on this Gateway share one organisation. Xero roles and OpenClaw tool permissions still apply.", "af-muted");
   const setup = add(root, "div", "");
   setup.hidden = true;
   const guide = add(setup, "details", "");
@@ -95,13 +113,12 @@ function mount(container, { host }) {
     caption.append(text);
     choices[key] = input;
   }
-  add(form, "p", "Offline access keeps you connected. Xero roles and OpenClaw tool rules still apply. Review a matching preview and confirm each change before posting. Payroll is separate.");
-  const notice = add(form, "p", "Sign in with the same Xero account and select only your current organisation. Xero adds permissions. To reduce them, disconnect the app in Xero and ask your operator to reset the connection. Signing in again may invalidate the old login even if you cancel here.");
+  add(form, "p", "Approve one organisation in Xero to connect it automatically. Offline access keeps you connected. Review a matching preview and confirm each change before posting. Payroll is separate.");
+  const notice = add(form, "p", "Sign in with the same Xero account and select only your current organisation. Xero adds permissions. To reduce them, disconnect the app in Xero and ask your operator to reset the connection. Signing in again may invalidate the old login even if setup fails.");
   notice.hidden = true;
   let upgrading = false;
   const go = add(form, "button", "Connect to Xero", "af-primary");
-  const pending = add(root, "div", "");
-  const refresh = add(root, "button", "Check connection");
+
   refresh.disabled = true;
   let closed = false;
   let timer;
@@ -110,17 +127,36 @@ function mount(container, { host }) {
     const turn = ++revision;
     clearTimeout(timer);
     go.disabled = refresh.disabled = true;
+    refresh.hidden = true;
+    if (action !== "status") {
+      status.className = "af-status";
+      facts.hidden = true;
+      badge.textContent = "Checking…";
+      badge.className = "af-badge";
+      status.textContent = "Checking your connection…";
+      pending.replaceChildren();
+    }
     if (action === "start" || action === "upgrade") status.textContent = "Preparing secure sign-in…";
     try {
       const data = await host.request("xero.setup", action === "check" ? { action, redirect: callback } : { action, ...fields });
       if (closed || turn !== revision) return;
       const waiting = ["waiting", "busy"].includes(data.state);
-      if (!waiting) pending.replaceChildren();
+      refresh.hidden = waiting || data.state === "empty" || data.state === "confirm";
+      if (data.state !== "waiting") pending.replaceChildren();
+      badge.textContent = waiting ? "Connecting…" : data.state === "empty" ? "Not connected" : "Needs attention";
       if (data.state === "ready" || data.state === "retry") {
         setup.hidden = true;
-        status.textContent = "Connected · " + data.organisation + " · " + (levels[data.level] || "Check permissions") +
-          ". Organisation verified. Reports also require permission in Xero.";
         const retry = data.state === "retry";
+        if (!retry) {
+          org.textContent = data.organisation;
+          access.textContent = levels[data.level] || "Check permissions";
+          facts.hidden = false;
+          badge.className = "af-badge af-ok";
+          badge.textContent = "Connected";
+          status.textContent = "Connected to " + data.organisation + " · " + access.textContent;
+          status.hidden = false;
+          status.className = "af-status af-sr";
+        }
         if (retry) status.textContent = "Could not verify Xero. Check again or sign in to restore access for the same login and organisation.";
         if (data.level && (retry || data.level !== "full")) {
           const manage = add(pending, "button", retry ? "Sign in again" : "Manage permissions", "af-primary");
@@ -137,7 +173,9 @@ function mount(container, { host }) {
             go.textContent = "Continue to Xero sign-in";
           };
         } else if (data.level === "full") {
-          add(pending, "p", "To reduce permissions, disconnect in Xero Connected Apps and ask your operator to reset this connection.");
+          const help = add(pending, "details", "");
+          add(help, "summary", "Manage access");
+          add(help, "p", "Reports require permission in Xero. To reduce access, disconnect this app in Xero Connected Apps and ask your operator to reset the connection.");
         }
         client.value = email.value = "";
       } else if (data.state === "confirm") {
@@ -156,8 +194,8 @@ function mount(container, { host }) {
         status.textContent = "Xero credentials are already stored here. Their permissions may be broader than read only. Manage this connection with the operator CLI.";
       } else if (waiting) {
         setup.hidden = true;
-        root.scrollTop = 0;
-        status.textContent = data.state === "busy" ? "Checking connection…" : "Waiting for Xero. Select one organisation and return here within 10 minutes.";
+        if (action !== "status") root.scrollTop = 0;
+        status.textContent = data.state === "busy" ? "Checking connection…" : "Approve one organisation in Xero within 10 minutes. This page updates automatically.";
         if (data.url?.startsWith("https://login.xero.com/identity/connect/authorize?")) {
           pending.replaceChildren();
           link(pending, "Continue to Xero ↗", data.url).className = "af-primary";
@@ -177,7 +215,11 @@ function mount(container, { host }) {
         status.textContent = data.state === "empty" ? "Ready to set up" : errors[data.reason] || errors.failed;
       }
     } catch {
-      if (!closed && turn === revision) status.textContent = "Could not reach Xero setup. Check your Gateway connection and administrator access.";
+      if (!closed && turn === revision) {
+        refresh.hidden = false;
+        badge.textContent = "Unavailable";
+        status.textContent = "Could not reach Xero setup. Check your Gateway connection and administrator access.";
+      }
     } finally {
       if (!closed && turn === revision) go.disabled = refresh.disabled = false;
     }
@@ -189,8 +231,8 @@ function mount(container, { host }) {
       status.textContent = "Select an access level before continuing.";
       return;
     }
-    if (upgrading) void request("upgrade", { redirect: callback, level });
-    else void request("start", { client: client.value.trim(), email: email.value.trim(), redirect: callback, level });
+    if (upgrading) void request("upgrade", { redirect: callback, level, autoConnect: true });
+    else void request("start", { client: client.value.trim(), email: email.value.trim(), redirect: callback, level, autoConnect: true });
   };
   refresh.onclick = () => request("check");
   if (location.protocol === "https:") void request("check");
