@@ -313,7 +313,7 @@ export async function handleRunner(
       if (request.method !== 'POST' || url.search)
         return json({ error: 'invalid credit request' }, 400)
       if (action === 'wallet')
-        return await ledger.wallet.publish(await body(request))
+        return await ledger.wallet.publish(await body(request, MAX_LIST_BODY))
       return await ledger.runner(action, await body(request))
     }
     if (path === '/api/runner/reef-diagnostics' && deps.reef)

@@ -94,6 +94,7 @@ it.each([false, true])(
         )
       }
       const now = Date.now()
+      const day = Math.floor(now / 86400000)
       const walletView = devCredit(env)!.wallet
       const snapshot = {
         ...pin,
@@ -104,7 +105,7 @@ it.each([false, true])(
         heldE8: 100000000,
         settledNotPostedE8: 0,
         postedE8: 0,
-        endedAt: null,
+        usage: [],
       }
       expect(
         (await runner('wallet', { ...snapshot, account_id: 'cmanat' })).status
@@ -112,6 +113,25 @@ it.each([false, true])(
       expect(
         (await runner('wallet', { ...snapshot, heldE8: 1000000001 })).status
       ).toBe(400)
+      for (const usage of [
+        [[day, 'ai', 1, 0]],
+        [[day, 'unknown', 1, 0]],
+        [[day + 1, 'ai', 1, 0]],
+        [
+          [day, 'ai', 1, 0],
+          [day, 'ai', 1, 0],
+        ],
+      ]) {
+        expect(
+          (
+            await runner('wallet', {
+              ...snapshot,
+              usage,
+              settledNotPostedE8: 2,
+            })
+          ).status
+        ).toBe(400)
+      }
       expect((await runner('wallet', snapshot)).status).toBe(200)
       const read = (path: string, role = 'owner', uid = pin.buyer_uid) => {
         const url = new URL(
@@ -147,15 +167,41 @@ it.each([false, true])(
           await runner('wallet', {
             ...snapshot,
             asOf: now,
-            heldE8: 0,
-            settledNotPostedE8: 50000000,
-            endedAt: now,
+            heldE8: 100000000,
+            prepaidE8: 970000000,
+            settledNotPostedE8: 50015000,
+            postedE8: 30000000,
+            usage: [
+              [day, 'compute', 50000000, 0],
+              [day, 'ai', 15000, 10000000],
+              [day, 'storage', 0, 5000000],
+              [day, 'access', 0, 5000000],
+              [day - 10, 'ai', 0, 10000000],
+            ],
           })
         ).status
       ).toBe(200)
       expect((await runner('wallet', snapshot)).status).toBe(409)
       expect(await (await read('usage?range=7'))?.json()).toMatchObject({
-        days: [{ computersMinor: 50, pending: true }],
+        days: [
+          {
+            computersMinor: 50,
+            tokensMinor: 10.015,
+            backupsMinor: 5,
+            accessMinor: 5,
+            tokenUnits: null,
+            pending: true,
+          },
+        ],
+      })
+      expect(await (await read('funding'))?.json()).toMatchObject({
+        availableE8: 819985000,
+      })
+      expect(await (await read('usage?range=30'))?.json()).toMatchObject({
+        days: [
+          { tokensMinor: 10, pending: false },
+          { tokensMinor: 10.015, pending: true },
+        ],
       })
       const quote = {
         ...pin,

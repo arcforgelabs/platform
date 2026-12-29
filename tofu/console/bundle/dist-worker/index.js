@@ -4322,6 +4322,8 @@ __name(json, "json");
 
 // worker/billing/dev-wallet.ts
 var walletSchema = "CREATE TABLE IF NOT EXISTS dev_wallet (slot INTEGER PRIMARY KEY CHECK(slot=1), stamp INTEGER NOT NULL, body TEXT NOT NULL)";
+var services = ["ai", "compute", "storage", "access"];
+var DAY = 864e5;
 var unsigned = /* @__PURE__ */ __name((n) => Number.isSafeInteger(n) && n >= 0, "unsigned");
 var unavailable = /* @__PURE__ */ __name(() => json({ error: "Wallet unavailable" }, 503), "unavailable");
 function valid(s, p, now) {
@@ -4333,9 +4335,50 @@ function valid(s, p, now) {
     s.settledNotPostedE8,
     s.postedE8,
     s.prepaidE8 + s.postedE8
-  ].every(unsigned) && s.asOf <= now && now < s.expiresAt && s.expiresAt - s.asOf <= 3e4 && s.heldE8 + s.settledNotPostedE8 <= s.prepaidE8 && (s.endedAt === null ? !s.postedE8 && !s.settledNotPostedE8 : unsigned(s.endedAt) && s.endedAt > 0 && s.endedAt <= s.asOf && !s.heldE8 && !(s.postedE8 && s.settledNotPostedE8));
+  ].every(unsigned) && s.asOf <= now && now < s.expiresAt && s.expiresAt - s.asOf <= 3e4 && s.heldE8 + s.settledNotPostedE8 <= s.prepaidE8 && validUsage(s);
 }
 __name(valid, "valid");
+function validUsage(s) {
+  if (!Array.isArray(s.usage) || s.usage.length > 512) return false;
+  let pending2 = 0, posted = 0;
+  const seen = /* @__PURE__ */ new Set();
+  for (const row of s.usage) {
+    if (!Array.isArray(row) || row.length !== 4) return false;
+    const [day2, service, unposted, billed] = row;
+    if (!unsigned(day2) || day2 > Math.floor(s.asOf / DAY) || !services.includes(service) || !unsigned(unposted) || !unsigned(billed) || !unsigned(unposted + billed) || !(unposted + billed))
+      return false;
+    const key2 = day2 + "-" + service;
+    if (seen.has(key2)) return false;
+    seen.add(key2);
+    pending2 += unposted;
+    posted += billed;
+  }
+  return pending2 === s.settledNotPostedE8 && posted === s.postedE8;
+}
+__name(validUsage, "validUsage");
+function dailyUsage(s, range2, end) {
+  const last = Math.floor(end / DAY);
+  const first = range2 === "all" ? 0 : last - Number(range2) + 1;
+  const totals = /* @__PURE__ */ new Map();
+  for (const [day2, service, pending2, posted] of s.usage) {
+    if (day2 < first || day2 > last) continue;
+    const row = totals.get(day2) ?? { pending: false };
+    row.pending ||= pending2 > 0;
+    row[service] = (pending2 + posted) / 1e6;
+    totals.set(day2, row);
+  }
+  return [...totals].sort(([a], [b2]) => a - b2).map(([day2, row]) => ({
+    date: new Date(day2 * DAY).toISOString().slice(0, 10),
+    computersMinor: row.compute ?? null,
+    tokensMinor: row.ai ?? null,
+    backupsMinor: row.storage ?? null,
+    accessMinor: row.access ?? null,
+    tokenUnits: null,
+    meters: [],
+    pending: row.pending
+  }));
+}
+__name(dailyUsage, "dailyUsage");
 function wallet(db, p) {
   return {
     async publish(input2) {
@@ -4367,9 +4410,7 @@ function wallet(db, p) {
           expiresAt,
           prepaidE8,
           heldE8,
-          settledNotPostedE8,
-          postedE8,
-          endedAt
+          settledNotPostedE8
         } = s;
         if (kind === "funding")
           return json({
@@ -4384,29 +4425,16 @@ function wallet(db, p) {
             settledNotPostedE8,
             availableE8: prepaidE8 - heldE8 - settledNotPostedE8
           });
-        const day2 = /* @__PURE__ */ __name((ms) => new Date(ms).toISOString().slice(0, 10), "day");
-        const date = endedAt && day2(endedAt);
         const end = Math.min(through, asOf);
-        const start2 = range2 === "all" ? "0001-01-01" : day2(end - (Number(range2) - 1) * 864e5);
+        const days = dailyUsage(s, range2, end);
         return json({
           version: 1,
           accountId,
           currency,
           timeZone: "UTC",
           through: end,
-          nextCursor: null,
-          days: date && date >= start2 && date <= day2(end) ? [
-            {
-              date,
-              computersMinor: (postedE8 + settledNotPostedE8) / 1e6,
-              tokensMinor: null,
-              backupsMinor: null,
-              accessMinor: null,
-              tokenUnits: null,
-              meters: [],
-              pending: settledNotPostedE8 > 0
-            }
-          ] : []
+          nextCursor: days.length > 365 ? days[days.length - 365].date : null,
+          days: days.slice(-365)
         });
       } catch {
         return unavailable();
@@ -29679,7 +29707,7 @@ async function handleRunner(request, env, deps = {}) {
       if (request.method !== "POST" || url.search)
         return json({ error: "invalid credit request" }, 400);
       if (action3 === "wallet")
-        return await ledger2.wallet.publish(await body2(request));
+        return await ledger2.wallet.publish(await body2(request, MAX_LIST_BODY));
       return await ledger2.runner(action3, await body2(request));
     }
     if (path2 === "/api/runner/reef-diagnostics" && deps.reef)
@@ -33017,18 +33045,18 @@ function supported(d) {
   }
 }
 __name(supported, "supported");
-async function resolve(services, d) {
+async function resolve(services2, d) {
   if (!supported(d)) return null;
-  const role = await services.directory.roleOf(d.accountId, d.recipientId);
+  const role = await services2.directory.roleOf(d.accountId, d.recipientId);
   if (!role || !allowed(role, d.category === "billing" ? "billing.manage" : "account.read"))
     return null;
-  const p = await services.preference(d);
+  const p = await services2.preference(d);
   if (!p || p.version !== 1 || p.accountId !== d.accountId || p.recipientId !== d.recipientId || p.category !== d.category || p.channel !== d.channel || p.enabled !== true || p.preferenceRevision !== d.preferenceRevision)
     return null;
-  const destination = d.channel === "email" ? await services.destination(d.accountId, d.recipientId) : null;
+  const destination = d.channel === "email" ? await services2.destination(d.accountId, d.recipientId) : null;
   if (d.channel === "email" && (destination?.verified !== true || destination.bounced !== false || !destination.email.trim()))
     return null;
-  const audience = await services.audience(d);
+  const audience = await services2.audience(d);
   if (!audience || d.target && !visible(
     audience.scope,
     d.accountId,
@@ -33040,21 +33068,21 @@ async function resolve(services, d) {
   return { email: destination?.email };
 }
 __name(resolve, "resolve");
-function notifications(services) {
+function notifications(services2) {
   return {
     async enqueue(d) {
-      if (!services.enabled || !await resolve(services, d)) return null;
+      if (!services2.enabled || !await resolve(services2, d)) return null;
       const key2 = await keyFor(d);
-      await services.store.update(
+      await services2.store.update(
         key2,
         (existing) => existing ?? { delivery: envelope(d), state: "queued", attempts: 0 }
       );
       return key2;
     },
     async dispatch(key2) {
-      if (!services.enabled) return;
+      if (!services2.enabled) return;
       const claim3 = crypto.randomUUID();
-      const entry = await services.store.update(key2, (existing) => {
+      const entry = await services2.store.update(key2, (existing) => {
         return existing?.state === "queued" ? {
           ...existing,
           claim: claim3,
@@ -33067,10 +33095,10 @@ function notifications(services) {
       let state2 = "suppressed";
       let attempted = false;
       try {
-        const recipient = await keyFor(d) === key2 ? await resolve(services, d) : null;
+        const recipient = await keyFor(d) === key2 ? await resolve(services2, d) : null;
         if (recipient) {
           attempted = true;
-          const result = await services.send(
+          const result = await services2.send(
             recipient.email ? { key: key2, category: d.category, email: recipient.email } : {
               key: key2,
               category: d.category,
@@ -33088,7 +33116,7 @@ function notifications(services) {
       } catch {
         state2 = attempted ? "uncertain" : entry.attempts < 3 ? "queued" : "dead";
       }
-      await services.store.update(
+      await services2.store.update(
         key2,
         (current5) => current5?.state === "sending" && current5.claim === claim3 ? { ...current5, state: state2 } : current5
       );
@@ -35547,7 +35575,7 @@ async function restoreDraft(db, ctx, target, kind, documentId, version) {
 __name(restoreDraft, "restoreDraft");
 
 // worker/customize/route.ts
-async function scope(services, identity3, accountId, selected) {
+async function scope(services2, identity3, accountId, selected) {
   const actorId = identity3.uid;
   const hidden4 = {
     version: 1,
@@ -35558,9 +35586,9 @@ async function scope(services, identity3, accountId, selected) {
     inventory: null,
     access: null
   };
-  if (!actorId || !services.enabled(accountId))
+  if (!actorId || !services2.enabled(accountId))
     return { ...hidden4, enabled: false };
-  const grants = await services.grants(identity3, accountId);
+  const grants = await services2.grants(identity3, accountId);
   const candidates = grants.filter(
     (g) => g.accountId === accountId && g.actorId === actorId && g.computerId === selected.computerId
   );
@@ -35568,7 +35596,7 @@ async function scope(services, identity3, accountId, selected) {
   if (candidates.length !== 1 || !permits(candidates[0], target, "agent.open"))
     return hidden4;
   const access = candidates[0];
-  const inventory = await services.inventory(access);
+  const inventory = await services2.inventory(access);
   const read2 = {
     enabled: true,
     actorId,
@@ -35623,14 +35651,14 @@ function respond(result) {
   );
 }
 __name(respond, "respond");
-function customizeRoute(services) {
+function customizeRoute(services2) {
   return async (request, { url, identity: identity3 }) => {
     const match = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/customize(?:\/(preview|export|versions))?$/.exec(
       url.pathname
     );
     if (!match) return null;
     const [, accountId, action3] = match;
-    if (!services.enabled(accountId)) return json({ code: "not_found" }, 404);
+    if (!services2.enabled(accountId)) return json({ code: "not_found" }, 404);
     const saving = action3 === "versions" && request.method === "POST";
     if (saving && request.headers.get("origin") !== url.origin)
       return json({ code: "denied" }, 403);
@@ -35662,14 +35690,14 @@ function customizeRoute(services) {
         if (!bytes2) return json({ code: "invalid" }, 400);
       }
       const loaded = await loadCustomizeContext(
-        () => scope(services, identity3, accountId, selected),
+        () => scope(services2, identity3, accountId, selected),
         selected,
-        signedReader(services.source)
+        signedReader(services2.source)
       );
       if (!loaded.ok) return respond(loaded);
       const { view: view4, context: context2 } = loaded;
       if (action3 === "versions") {
-        if (!services.versions || !context2.access)
+        if (!services2.versions || !context2.access)
           return json({ code: "unavailable" }, 503);
         if (!view4.canDraftName || !view4.profile)
           return json({ code: "denied" }, 403);
@@ -35683,7 +35711,7 @@ function customizeRoute(services) {
         const version = get("version");
         if (kind !== "template" && kind !== "workshop" || !/^\d{1,10}$/.test(version) || !id4)
           return json({ code: "invalid" }, 400);
-        const store = services.versions(context2.access, view4.target);
+        const store = services2.versions(context2.access, view4.target);
         if (!store) return json({ code: "unavailable" }, 503);
         if (!saving)
           return respond(
@@ -35735,7 +35763,7 @@ function customizeRoute(services) {
       if (action3 === "export") {
         if (!view4.canDraftName || !view4.profile)
           return json({ code: "denied" }, 403);
-        const content = exportTemplate(view4.profile.data, services.publicIds);
+        const content = exportTemplate(view4.profile.data, services2.publicIds);
         if (!content) return json({ code: "unavailable" }, 503);
         return new Response(content, {
           headers: {
@@ -37290,14 +37318,14 @@ async function handleInbox(request, ctx) {
 __name(handleInbox, "handleInbox");
 
 // worker/signals/route.ts
-function notificationsRoute(services) {
+function notificationsRoute(services2) {
   return async (request, ctx) => {
     const path2 = new URL(request.url).pathname;
     const match = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/notifications(?:\/|$)/.exec(
       path2
     );
     if (!match) return null;
-    if (services.enabled !== true || !ctx.dir || !ctx.identity.uid || path2 !== ctx.url.pathname)
+    if (services2.enabled !== true || !ctx.dir || !ctx.identity.uid || path2 !== ctx.url.pathname)
       return Response.json(
         { code: "not_found" },
         { status: 404, headers: { "cache-control": "no-store" } }
@@ -37306,15 +37334,15 @@ function notificationsRoute(services) {
     const access = accessShadow({
       enabled: true,
       directory: ctx.dir,
-      load: services.load
+      load: services2.load
     });
     const authorize2 = inboxAudience(
       access,
       ctx.identity,
       accountId,
-      () => services.inventory(accountId, ctx.identity.uid)
+      () => services2.inventory(accountId, ctx.identity.uid)
     );
-    return handleInbox(request, { enabled: true, db: services.db, authorize: authorize2 });
+    return handleInbox(request, { enabled: true, db: services2.db, authorize: authorize2 });
   };
 }
 __name(notificationsRoute, "notificationsRoute");

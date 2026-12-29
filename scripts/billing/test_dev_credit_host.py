@@ -84,7 +84,7 @@ class Host(unittest.TestCase):
         self.a.now_ms.return_value += 1
         h.publish_wallet()
         self.assertEqual(self.snapshot["heldE8"], 51)
-        self.assertIsNone(self.snapshot["endedAt"])
+        self.assertEqual(self.snapshot["usage"], [])
 
     def test_prior_unexplained_spend_does_not_publish_empty_usage(self):
         with self.assertRaises(Held):

@@ -2,6 +2,8 @@
 from fractions import Fraction
 import json
 import unittest
+from types import SimpleNamespace
+from wallet_usage import summarize
 from unittest.mock import Mock
 
 import daily_fx
@@ -48,6 +50,29 @@ class Daily(unittest.TestCase):
         owner = mapping.Ownership(self.a.f.a, resource, window, "installed", True)
         inventory = mapping.Inventory(window, (owner,), self.a.b.inventory(172800).payers, True)
         return key_day.close(self.w, inventory, self.project, self.key, DAY)
+
+    def test_console_shared_day(self):
+        self.call(1)
+        self.call(2)
+        a = self.a
+        pin = SimpleNamespace(account_id=a.job["account"], customer=a.job["customer"],
+                              contract=a.job["contract"], purchase=a.job["purchase"],
+                              grant_id=a.job["grantId"], order_id="separate")
+        a.reserve(3, "compute", 1000)
+        a.reserve(4, "storage", 2000)
+        a.reserve(5, "access", 3000)
+        with self.w.runtime._write():
+            self.assertEqual(summarize(self.w.db, pin, DAY)["heldE8"], 80100)
+        for i in (4, 5):
+            self.w.settle(dict(a.cost, reservationId=f"hold{i}", sourceId=f"resource{i}",
+                               amountE8=i, micros=0))
+        self.assertTrue(self.close())
+        with self.w.runtime._write():
+            self.assertEqual(summarize(self.w.db, pin, DAY * 2),
+                             dict(heldE8=1000, settledNotPostedE8=15009, postedE8=0,
+                                  usage=[[1, "access", 5, 0], [1, "ai", 15000, 0], [1, "storage", 4, 0]]))
+            pin.account_id = "other"
+            self.assertRaises(Held, summarize, self.w.db, pin, DAY * 2)
 
     def test_two_holds_one_actual_one_delivery(self):
         self.call(1)
