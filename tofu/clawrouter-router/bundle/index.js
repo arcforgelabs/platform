@@ -55513,7 +55513,7 @@ async function cloudflareAccessSession(request, env) {
   const payload = await verifyAccessJwt(assertion, env.CLAWROUTER_ACCESS_TEAM_DOMAIN ?? "", env.CLAWROUTER_ACCESS_AUD ?? "", request.signal);
   const email = payload?.email ? normalizeEmail(payload.email) : null;
   if (!payload || !email) return null;
-  const role = adminRole(email, env) ? "admin" : "user";
+  const role = adminRole(email, env, payload) ? "admin" : "user";
   let user = (await resolveUsers(env, [email]))[0];
   if (!user) {
     user = await authorityCall(env, "/users/create", { email, record: { role: "user", tenantId: env.CLAWROUTER_ACCESS_DEFAULT_TENANT ?? "default", enabled: true, groups: [], contentRetentionDisabled: false } });
@@ -55629,7 +55629,15 @@ function publicSession(session) {
   const { contentRetentionDisabled: _, budgetOverrides: _overrides, ...visible } = session;
   return visible;
 }
-function adminRole(email, env) {
+function adminRole(email, env, payload) {
+  const roles = payload.custom?.clawrouter_roles;
+  const staff = payload.custom?.staff_username;
+  if (roles !== void 0) {
+    const groups = Array.isArray(roles) ? roles : [roles];
+    return staff === void 0 && payload.type === "app" && !!payload.sub && /^[^@\s]+@arcforge\.au$/.test(email) && groups.length <= 2 && groups.every((group) => group === "clawrouter-admins" || group === "clawrouter-viewers") && groups.includes("clawrouter-admins");
+  }
+  const legacy = Array.isArray(staff) && staff.length === 1 ? staff[0] : staff;
+  if (typeof legacy !== "string" || legacy !== email.split("@")[0]) return false;
   if (commaSet(env.CLAWROUTER_ACCESS_ADMIN_EMAILS).has(email)) return true;
   const domain = email.split("@")[1];
   return !!domain && commaSet(env.CLAWROUTER_ACCESS_ADMIN_DOMAINS).has(domain);
