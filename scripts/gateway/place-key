@@ -148,7 +148,7 @@ NAMES = (
     "TF_VAR_stripe_api_key",
     # tofu/console credit packs (CREDIT_PACKS), from tofu/stripe's output by
     # platform-console stripe-values; both console files.
-    "TF_VAR_credit_packs",
+    "TF_VAR_credit_packs", "TF_VAR_credits", "TF_VAR_credits_mode",
     # tofu/keycloak sign-in providers (identity-providers.tf): the OAuth app
     # that a person makes in the Google, Microsoft or GitHub console. Only
     # plan/keycloak.env and apply/keycloak.env accept these.
@@ -230,11 +230,14 @@ VALUE_RES["TF_VAR_gst_tax_rates"] = re.compile(r'^\{"exclusive":"txr_[A-Za-z0-9]
 VALUE_RES["TF_VAR_portal_configuration"] = re.compile(r'^bpc_[A-Za-z0-9]{1,64}$')
 # One JSON object: the three Metronome IDs, lowercase UUIDs, in this order,
 # then (platform-console metronome-values) the AI use and plan AI allowance
-# products, both or neither.
+# products together, or the shared prepaid usage product.
+VALUE_RES["TF_VAR_credits"] = re.compile(r"^(true|false)\Z")
+VALUE_RES["TF_VAR_credits_mode"] = re.compile(r"^live\Z")
 _UUID = r'"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"'
 VALUE_RES["TF_VAR_metronome_config"] = re.compile(
     r'^\{"rate_card_id":' + _UUID + r',"credit_product_id":' + _UUID + r',"credit_type_id":' + _UUID
-    + r'(,"ai_product_id":' + _UUID + r',"allowance_product_id":' + _UUID + r')?\}$')
+    + r'(,"ai_product_id":' + _UUID + r',"allowance_product_id":' + _UUID
+    + r'|,"usage_product_id":' + _UUID + r')?\}\Z')
 CONSOLE_STRIPE_NAMES = ("TF_VAR_payg_test_stripe", "TF_VAR_payg_test_signature", "TF_VAR_payg_test_meter", "TF_VAR_sandbox_checkout_key", "TF_VAR_sandbox_webhook_secret", "TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret", "TF_VAR_metronome_api_key")
 # https:// and one arcforge.au host name, with no path (tofu/keycloak-host output admin_api_origin).
 VALUE_RES["TF_VAR_keycloak_admin_origin"] = re.compile(r"^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.arcforge\.au$")
@@ -551,7 +554,7 @@ def check_name(target: str, name: str) -> None:
     if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates", "TF_VAR_portal_configuration",
                 "TF_VAR_metronome_config", "TF_VAR_self_hosted_pilot", "TF_VAR_local_gateways", "TF_VAR_harbor_owner") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
-    if name in ("TF_VAR_credit_packs", CHATWOOT_BRIDGE_CONFIG, SUPPORT_RUNTIME) and target not in CONSOLE_ENV_FILES:
+    if name in ("TF_VAR_credit_packs", "TF_VAR_credits", "TF_VAR_credits_mode", CHATWOOT_BRIDGE_CONFIG, SUPPORT_RUNTIME) and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
 
 
@@ -588,6 +591,12 @@ def check_value(target: str, name: str, value: str) -> None:
     elif name == CHATWOOT_BRIDGE_CONFIG:
         if not valid_chatwoot_bridge(value):
             die("stdin did not hold one Chatwoot Cloud account and approved inbox list")
+    elif name == "TF_VAR_metronome_config":
+        if not VALUE_RES[name].fullmatch(value):
+            die("Expected one Metronome configuration")
+        config = json.loads(value)
+        if "usage_product_id" in config and len(set(config.values())) != len(config):
+            die("Shared prepaid IDs must be distinct")
     elif name == "TF_VAR_credit_packs":
         if not credit_packs(value):
             die("stdin did not hold one CREDIT_PACKS line")
@@ -651,7 +660,7 @@ def remove_env(secrets: str, target: str, name: str) -> str:
     return "removed"
 
 
-def read_env_value(secrets: str, source: str, name: str) -> str:
+def read_env_value(secrets: str, source: str, name: str, *, missing_mode=False) -> str:
     """The value of one allowed name in another env file, never printed."""
     if name in ("TF_VAR_self_hosted_pilot", "TF_VAR_local_gateways", "TF_VAR_harbor_owner", *CHATWOOT_BRIDGE_FIELDS):
         check_name(source, name)
@@ -667,6 +676,8 @@ def read_env_value(secrets: str, source: str, name: str) -> str:
         die(f"no {path}")
     with open(path) as f:
         values = [line[len(name) + 1:] for line in f.read().splitlines() if line.startswith(f"{name}=")]
+    if not values and missing_mode and source in CONSOLE_ENV_FILES and name == "TF_VAR_credits_mode":
+        return "sandbox"
     if len(values) != 1:
         die(f"{source} must hold exactly one {name} line")
     return values[0]

@@ -1319,6 +1319,28 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
 
+    def test_shared_prepaid_inputs(self):
+        ids = [f"00000000-0000-4000-8000-{i:012d}" for i in range(1, 5)]
+        shared = ('{"rate_card_id":"%s","credit_product_id":"%s",'
+                  '"credit_type_id":"%s","usage_product_id":"%s"}') % tuple(ids)
+        for env in ("plan", "apply"):
+            target = env + "/console.env"
+            os.makedirs(os.path.join(self.dir, env), 0o700, exist_ok=True)
+            with open(os.path.join(self.dir, target), "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(os.path.join(self.dir, target), 0o600)
+            for name, value in (("TF_VAR_metronome_config", shared),
+                                ("TF_VAR_credits_mode", "live"), ("TF_VAR_credits", "true")):
+                code, out, err = self.run_main([target, name], value)
+                self.assertEqual(code, 0, err)
+                self.assertNotIn(shared, out + err)
+                with self.assertRaises(SystemExit):
+                    pk.check_name(env + "/stripe.env", name)
+            for name, value in (("TF_VAR_credits", "1"), ("TF_VAR_credits_mode", "production"),
+                                ("TF_VAR_metronome_config", shared.replace(ids[3], ids[1])),
+                                ("TF_VAR_metronome_config", shared[:-1] + ',"ai_product_id":"' + ids[0] + '"}')):
+                self.assertEqual(self.run_main([target, name, "--replace"], value)[0], 1)
+
     def test_credit_packs_are_one_json_line_in_the_console_files(self):
         import json
         for env in ("plan", "apply"):

@@ -4864,6 +4864,12 @@ case "$mode" in
 esac
 
 case "$mode" in
+  access-diagnose-2377)
+    [ "$#" -eq 0 ] && [ -z "${SUDO_USER:-}" ] || usage
+    role_shared
+    state_passphrase clawrouter-access "$tmp/state-passphrase"
+    credentials plan clawrouter-access "$tmp/provider.env"
+    sandbox access-diagnose tofu/clawrouter-access clawrouter-access "$(pwd -P)" ;;
   plan) plan "$@" ;;
   reef-support-apply) reef_support_apply "$@" ;;
   warp-profile-plan) warp_profile_plan "$@" ;;

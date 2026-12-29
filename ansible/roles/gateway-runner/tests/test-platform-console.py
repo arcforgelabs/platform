@@ -923,6 +923,58 @@ class MetronomeValues(unittest.TestCase):
         self.assertEqual(str(refused.exception), "Metronome answered 401 to /v1/credit-types/list")
         self.assertEqual(opened.call_args.args[0].get_header("Authorization"), "Bearer mtr-key-123456")
 
+    def shared(self):
+        f = self.metronome
+        card, usage = f.uuid(), f.uuid()
+        f.cards.append(dict(name="Arc Forge prepaid AUD", id=card, fiat_credit_type=dict(id=f.AUD)))
+        owner = Mock(PREPAID_PRODUCT=usage)
+        row = dict(product_id=usage, entitled=False, rate=dict(rate_type="FLAT", price=1, credit_type=dict(id=f.AUD)))
+
+        def call(path, body=None):
+            if path.endswith("/getRates"):
+                self.assertEqual(body["rate_card_id"], card)
+                return {"data": [row]}
+            return f(path, body)
+        return owner, row, call
+
+    def test_shared_setup_reuses_the_existing_card_and_creates_only_paid_credit(self):
+        owner, row, call = self.shared()
+        ids = m.shared_prepaid_setup(call, owner, self.NOW)
+        owner.prepaid_catalogue.assert_called_once()
+        self.assertEqual(owner.verify_aud_unit.call_args.args[1], self.metronome.AUD)
+        self.assertEqual(ids["usage_product_id"], row["product_id"])
+        self.assertEqual(ids["credit_product_id"], self.metronome.products[0]["id"])
+        self.assertEqual(ids, m.shared_prepaid_setup(call, owner, self.NOW))
+        self.assertEqual(self.metronome.writes, ["/v1/contract-pricing/products/create"])
+        self.assertTrue(m.place_key_forms().VALUE_RES["TF_VAR_metronome_config"].fullmatch(
+            json.dumps(ids, separators=(",", ":"))))
+
+    def test_shared_setup_refuses_wrong_rate_or_missing_card_without_legacy_writes(self):
+        owner, row, call = self.shared()
+        for price in [True, 0.01, 100]:
+            row["rate"]["price"] = price
+            with self.assertRaises(m.Refused):
+                m.shared_prepaid_setup(call, owner, self.NOW)
+        row["rate"]["price"] = 1
+        self.metronome.cards.clear()
+        with self.assertRaises(m.Refused):
+            m.shared_prepaid_setup(call, owner, self.NOW)
+        self.assertFalse(self.metronome.writes)
+
+    def test_live_setup_requires_both_files_and_current_installed_source(self):
+        rs, forms = Mock(PATH="/usr/bin"), Mock()
+        rs.installed_source.return_value.selected.return_value = "b" * 40
+        with patch.object(m, "place_key_forms", return_value=forms), patch.object(m, "metronome_values") as run, \
+             patch.dict(os.environ, SUDO_USER="samuel"):
+            for modes, head in [(["live", "sandbox"], "b"), (["live", "live"], "a")]:
+                forms.read_env_value.side_effect = modes
+                with self.assertRaises(m.Refused):
+                    m.dispatch(rs, ["metronome-values", head * 40], self.dest, [], None, head * 40)
+            run.assert_not_called()
+            forms.read_env_value.side_effect = ["live", "live"]
+            m.dispatch(rs, ["metronome-values", "b" * 40], self.dest, [], None, "b" * 40)
+            self.assertIs(run.call_args.kwargs["shared"], rs.load.return_value)
+
     def test_the_job_reads_the_key_from_the_apply_console_file_only(self):
         seen = []
 

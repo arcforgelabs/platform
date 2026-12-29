@@ -2912,15 +2912,21 @@ def reef_home_02(built, pair, env):
             or (built["server_id"], built["public_ips"], built["host"], built["ssh_hostname"]) not in (
                 (server, pair["new"]["public_ips"], "prod-gw-cw42km-02", dest),
                 (old["server_id"], old["public_ips"], "prod-gw-cw42km-01", "cw42km-ssh.arcforge.space"))):
+        print("Reef 02 Home binding", flush=True)
         raise ValueError("unexpected Reef Home binding")
     remote = shlex.join(["/usr/bin/sudo", "-n", "-u", "openclaw", "/usr/bin/python3", "-I", "-B", "-", server])
     remote = ('test "$(/usr/bin/hostnamectl --static)" = prod-gw-cw42km-02 && '
               'test "$(/usr/bin/cloud-init query instance_id)" = ' + server + ' && ' + remote)
     args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no", "-T", "-i",
             DEPLOY_KEY, "-l", "arcforge", dest, remote]
-    code, output = bounded_exchange(args, env, 150, 64, input_data=REEF_HOME_PROBE.encode())
-    if not re.fullmatch(rb"(required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
+    try:
+        code, output = bounded_exchange(args, env, 150, 64, input_data=REEF_HOME_PROBE.encode())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print("Reef 02 Home transport", flush=True)
+        raise
+    if not re.fullmatch(rb"(socket|groups|image|bridge|daemon|legacy|required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
                         rb"missing|history|conflict|projection|changed|reconcile|uncertain)\n", output):
+        print("Reef 02 Home runtime" if output else "Reef 02 Home transport", flush=True)
         raise ValueError("unrecognized Reef Home result")
     print("Reef 02 Home", output.strip().decode("ascii"), flush=True)
     return int(code != 0 or output not in (b"required\n", b"already-required\n"))
@@ -3614,7 +3620,12 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             else:
                 secrets, internal_identity = maintenance_inputs(dest, env, team=team)
         else:
-            outputs = customer_outputs(dest, env, client)
+            try:
+                outputs = customer_outputs(dest, env, client)
+            except Exception:
+                if home_repair:
+                    print("Reef 02 Home inventory", flush=True)
+                raise
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
             if built.get("account", account) != account:
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
@@ -3628,6 +3639,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             if prepare or transferring or inspect_reef or preserve or compare or standby or engine or home_repair:
                 if (repo != "arcforgelabs/platform" or approved.selected() != sha or args[2] != sha
                         or account != client or login != "arcforge" or job is None):
+                    if home_repair:
+                        print("Reef 02 Home source", flush=True)
                     raise ValueError("unverified Reef source")
                 with open(os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway"), "rb") as tool_file:
                     if tool_file.read() != INSTALLED_SOURCE:
@@ -3638,7 +3651,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
                 if engine or home_repair:
-                    operation, record = ("reef-home", "reef-2779-home-sdk") if home_repair else ("reef-engine", "reef-2779-runtime")
+                    operation, record = ("reef-home", "reef-2779-home-verify") if home_repair else ("reef-engine", "reef-2779-runtime")
                 if inspect_reef:
                     operation, record = "reef-inspect", "reef-2779-state"
                 if preserve:
@@ -3679,7 +3692,13 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     if entries:
                         raise ValueError("Reef engine already attempted")
                     if home_repair:
-                        return reef_home_02(built, direct.reef_home_binding(), ssh_env(outputs, env))
+                        try:
+                            pair = direct.reef_home_binding()
+                            environment = ssh_env(outputs, env)
+                        except Exception:
+                            print("Reef 02 Home owner", flush=True)
+                            raise
+                        return reef_home_02(built, pair, environment)
                     return reef_engine_02(built, direct.reef_engine_binding(), ssh_env(outputs, env))
                 if compare:
                     from pathlib import Path

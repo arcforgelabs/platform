@@ -1657,9 +1657,32 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-move", SHA, "reef-2779-copy"])
 
+    def test_reef_home_holds_both_locks_through_child_and_closes_on_error(self):
+        direct = rs.load("reef_locks", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        approval = mock.Mock(mode=direct.REEF_HOME)
+        role = approval.role
+        role.host_lock.side_effect = [101, 102]
+        calls = [mock.call(key, shared=True, wait=0) for key in (role.TOOLS_LOCK, role.ROLE_LOCK)]
+        with mock.patch.object(direct.os, "close") as close:
+            def inside(*args):
+                self.assertEqual(role.host_lock.call_args_list, calls)
+                close.assert_not_called()
+                raise ValueError("approval stopped")
+            with mock.patch.object(direct, "_prepare_reef", side_effect=inside), self.assertRaises(ValueError):
+                direct.prepare_reef(approval, None)
+            self.assertEqual(close.call_args_list, [mock.call(102), mock.call(101)])
+            close.reset_mock()
+            role.host_lock.side_effect = [104, BlockingIOError()]
+            with mock.patch.object(direct, "_prepare_reef") as launch, self.assertRaises(BlockingIOError):
+                direct.prepare_reef(approval, None)
+            launch.assert_not_called()
+            close.assert_called_once_with(104)
+
     def test_reef_home_needs_completed_runtime_and_distinct_approval(self):
         direct = rs.load("reef_home", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home-sdk"])[0], SHA)
+        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home-verify"])[0], SHA)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-home", SHA, "reef-2779-home-sdk"])
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-home", SHA, "reef-2779-home"])
         for mode, name in (("reef-engine", "reef-2779-home"), ("reef-home", "reef-2779-runtime")):
@@ -1671,7 +1694,13 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         rows[-1].update(result="done", exit=0)
         previous = [dict(event="start", at="2026-12-29T16:11:15Z", target=direct.TARGET, journal="reef-2779-home",
                          operation="reef-home", source="6ddfa77fe1d56207a3053db8b4b7a0842da29b58")]
-        direct.reef_rental_rows = mock.Mock(side_effect=lambda a: previous if a == direct.REEF_HOME_PRIOR else rows)
+        attempt = [dict(event="start", at="2026-12-29T22:49:38Z", target=direct.TARGET, journal="reef-2779-home-sdk",
+                        operation="reef-home", source="5edd03b2ed3f91b9c89620b71c7cc920852ca813")]
+        receipts = {direct.REEF_HOME_PRIOR: previous, direct.REEF_HOME_SDK: attempt, direct.REEF_ENGINE_ACCOUNT: rows}
+        direct.reef_rental_rows = mock.Mock(side_effect=receipts.__getitem__)
+        for drift in (dict(event="end"), dict(source=SHA), dict(at=""), dict(journal="reef-2779-home-verify")):
+            with mock.patch.dict(attempt[0], drift), self.assertRaises(ValueError):
+                direct.reef_home_binding()
         direct.reef_engine_binding = mock.Mock(return_value="pair")
         for drift in (dict(event="end"), dict(source=SHA), dict(journal="reef-2779-home-sdk")):
             with mock.patch.dict(previous[0], drift), self.assertRaises(ValueError):
@@ -2028,6 +2057,29 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                                     capture_output=True)
             self.assertEqual(result.returncode, status)
 
+    def test_access_diagnostic_discloses_only_fixed_labels(self):
+        guard = rs.load("access_guard", os.path.join(HERE, "..", "files", "platform-access-diagnosis"))
+        prefix = "cloudflare_zero_trust_access_"
+        drift = [dict(address=prefix + "service_token.gateway",
+                      change=dict(before={"last_seen_at": "private", "private": 1},
+                                  after={"last_seen_at": "different", "private": 2})),
+                 dict(address="private"), None]
+        for delta, expected in [
+            (dict(resource_drift=drift), "resource_drift service_token.gateway.last_seen_at "
+             "service_token.gateway.other unknown"),
+            (dict(errored=True), "errored"),
+            (dict(deferred_changes=["private"]), "deferred_changes"),
+            (dict(complete=False), "complete=false"),
+            (dict(applyable=False), "applyable=false"),
+            (dict(complete=False, errored=True), "errored complete=false"),
+        ]:
+            labels = guard.access_stop_reason(delta).split()
+            self.assertEqual(guard.checked(json.dumps(labels)), expected.split())
+        for bad in (["private"], ["no-stop-flags", "errored"], ["application.console.private"], {}, None):
+            self.assertFalse(guard.checked(json.dumps(bad)))
+        self.assertFalse(guard.checked(b"private"))
+        self.assertEqual(guard.checked(b'["no-stop-flags"]'), ["no-stop-flags"])
+
     def test_access_plan_only_once_at_the_reviewed_tree(self):
         d = rs.load("access_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
         order = "clawrouter-2377-groups-plan-01"
@@ -2091,6 +2143,35 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             a.argv[0] = d.ACCESS_PLAN[1]
             self.assertEqual(d.access_plan(a, launcher), 0)
             run.assert_called_once()
+            for verb in d.ACCESS_DIAG:
+                self.assertEqual(d.parse_request([verb, SHA, d.DIAG_ORDER]), (SHA, d.DIAG_ORDER, None))
+                for bad in ([verb, SHA, order], [verb, SHA, d.DIAG_ORDER, "apply"], [verb, SHA[:8], d.DIAG_ORDER]):
+                    with self.assertRaises(ValueError):
+                        d.parse_request(bad)
+            a.argv = [d.ACCESS_DIAG[0], SHA, d.DIAG_ORDER]
+            for name in ("platform-tofu-sandbox", "platform-access-diagnosis"):
+                for directory in (a.shelf / "libexec/platform-runner", Path(tmp, "ansible/roles/gateway-runner/files")):
+                    directory.mkdir(parents=True, exist_ok=True)
+                    (directory / name).write_text(name)
+            guard = rs.load("diag_guard", os.path.join(HERE, "..", "files", "platform-access-diagnosis"))
+            a.load.side_effect = lambda name, path: guard if name == "access_diagnosis" else mock.Mock()
+            diag = []
+            j.journal_entries.return_value = diag
+            def record(account, row, *, durable):
+                self.assertEqual(account, d.DIAG_ACCOUNT)
+                self.assertTrue(durable)
+                diag.append(row)
+            j.journal_append.side_effect = record
+            run.return_value = mock.Mock(returncode=0, stdout=b'["complete=false"]')
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            self.assertEqual(run.call_args.args[0], [str(a.shelf / "sbin/platform-tofu"), "access-diagnose-2377"])
+            self.assertEqual([r["event"] for r in diag], ["open", "start", "end"])
+            self.assertEqual(diag[-1]["tail"], ["complete=false"])
+            with self.assertRaisesRegex(ValueError, "reconcile"):
+                d.access_plan(a, launcher)
+            a.argv[0] = d.ACCESS_DIAG[1]
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            self.assertEqual(run.call_count, 2)
 
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))

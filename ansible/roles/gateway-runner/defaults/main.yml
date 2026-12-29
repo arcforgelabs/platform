@@ -264,6 +264,7 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-gateway-state-receipt, dir: libexec, dest: platform-gateway-state-receipt, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-stage-restore, dir: libexec, dest: platform-stage-restore, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-reef-plan-check, dir: libexec, dest: platform-reef-plan-check, mode: "0755"}
+  - {src: ansible/roles/gateway-runner/files/platform-access-diagnosis, dir: libexec, dest: platform-access-diagnosis, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-stack-keys, dir: libexec, dest: platform-stack-keys, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}

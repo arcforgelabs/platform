@@ -31,6 +31,9 @@ CONSOLE_PLAN_ROOT = "/run"
 ACCESS_PLAN = ("access-plan-2377", "access-plan-2377-status")
 ACCESS_ORDER = "clawrouter-2377-groups-plan-01"
 ACCESS_ACCOUNT = "samuel-direct-access-2377"
+ACCESS_DIAG = ("access-diagnose-2377", "access-diagnose-2377-status")
+DIAG_ORDER = "clawrouter-2377-groups-diagnose-01"
+DIAG_ACCOUNT = "samuel-direct-access-2377-diagnose"
 ACCESS_DIGEST = "54c2d31117965c00759a23ea1d49ff1c1be0c519b758c54efd06727eafe3c0b1"
 ARCHIVE_TARGET = "arcforge-console-orders"
 ARCHIVE_ACCOUNT = "samuel-direct-console"
@@ -184,8 +187,9 @@ REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
 REEF_HOME = "reef-home"
-REEF_HOME_JOB = "reef-2779-home-sdk"
-REEF_HOME_ACCOUNT = "samuel-direct-reef-home-sdk"
+REEF_HOME_JOB = "reef-2779-home-verify"
+REEF_HOME_ACCOUNT = "samuel-direct-reef-home-verify"
+REEF_HOME_SDK = "samuel-direct-reef-home-sdk"
 REEF_HOME_PRIOR = "samuel-direct-reef-home"
 REEF_ENGINE = "reef-engine"
 REEF_ENGINE_JOB = "reef-2779-runtime"
@@ -261,8 +265,12 @@ LOCAL_DELIVERIES = {
     LOCAL_HANDOFF: (LOCAL_JOURNAL, LOCAL_PAIRING, LOCAL_ACCOUNT),
     HARBOR_HANDOFF: (HARBOR_JOURNAL, HARBOR_PAIRING, HARBOR_ACCOUNT),
 }
+TRIAL = "vultr-retire"
+TRIAL_ACCOUNT = "samuel-direct-retirement"
+TRIAL_NAME = re.compile(r"trial-[a-f0-9]{12}-(?:setup|[a-f0-9]{32}|close|abort|check)")
 MODES = {
     HARBOR_HANDOFF: ("Seal Harbor connector to the keychain YubiKey", HARBOR_HANDOFF),
+    TRIAL: ("Approve the displayed Vultr test operation only", TRIAL),
     LOCAL_HANDOFF: ("Seal First Reply connector to the keychain YubiKey", LOCAL_HANDOFF),
     "console-d1-0055": ("Apply Console migrations 0044 through 0055", "console-d1-0055"),
     "console-d1-0055-reconcile": ("Verify Console migrations through 0055", "console-d1-0055-reconcile"),
@@ -307,6 +315,8 @@ MODES = {
 
 
 def parse_request(argv):
+    if argv and argv[0] == TRIAL and (len(argv) != 3 or not TRIAL_NAME.fullmatch(argv[2])):
+        raise ValueError("invalid trial selector")
     if argv and argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
         if argv[0] == PAYG_OWNER:
             if len(argv) != 8 or not re.fullmatch("[1-9][0-9]{9}", argv[7]):
@@ -360,6 +370,8 @@ def parse_request(argv):
         raise ValueError("invalid fixed direct role argv")
     if len(argv) == 3 and argv[0] in ACCESS_PLAN and SHA.fullmatch(argv[1]) and argv[2] == ACCESS_ORDER:
         return argv[1], ACCESS_ORDER, None
+    if len(argv) == 3 and argv[0] in ACCESS_DIAG and SHA.fullmatch(argv[1]) and argv[2] == DIAG_ORDER:
+        return argv[1], DIAG_ORDER, None
     if (len(argv) == 3 and argv[0] in CONSOLE_PLAN and SHA.fullmatch(argv[1])
             and argv[2] == CONSOLE_ORDER):
         return argv[1], CONSOLE_ORDER, None
@@ -936,6 +948,8 @@ class Approval(JournalOwner):
             self.account = REEF_RETIRE_ACCOUNT
         if argv == ["status", "reef-2779-engine"]:
             self.account = REEF_ENGINE_PRIOR
+        if argv == ["status", "reef-2779-home-sdk"]:
+            self.account = REEF_HOME_SDK
         if argv == ["status", "reef-2779-home"]:
             self.account = REEF_HOME_PRIOR
         if self.mode == REEF_HOME or argv == ["status", REEF_HOME_JOB]:
@@ -961,12 +975,15 @@ class Approval(JournalOwner):
         if self.mode in (REEF_PREPARE, REEF_COPY) or argv in (
                 ["status", "reef-2779-prepare"], ["status", "reef-2779-copy"]):
             self.account = REEF_STAGE_ACCOUNT
+        if self.mode == TRIAL or (argv[0] == "status" and TRIAL_NAME.fullmatch(self.journal)):
+            self.account = TRIAL_ACCOUNT
         self.approved = None
         self.rehearsal_finished = False
         self.session = None
         self.ledger = None
         self.prior_sha = None
         self.retry_of = None
+        self.trial_failed = False
 
     def admitted_session(self, native):
         if self.trusted(SWITCH).read_text(encoding="ascii") != TARGET + "\n":
@@ -1020,6 +1037,13 @@ class Approval(JournalOwner):
                 and a["target"] == b["target"] == TARGET and a["source"] == b["source"]
                 and a["command"] == f"{self.mode} {a['source']} {digest}" and b["exit"] == 1
                 for a, b in zip(used[::2], used[1::2]))
+        if self.mode == TRIAL and self.journal.endswith("-abort"):
+            batch = self.journal.removesuffix("abort")
+            self.trial_failed = any(
+                entry.get("event") == "end" and entry.get("operation") == TRIAL
+                and entry.get("result") == "reconcile" and entry.get("target") == TARGET
+                and entry.get("journal", "").startswith(batch) and TRIAL_NAME.fullmatch(entry["journal"])
+                for entry in entries)
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
@@ -1091,6 +1115,12 @@ class Approval(JournalOwner):
             ).get("status") != "ahead":
                 raise ValueError("Target 2 retry needs the same or newer approved source")
             self.retry_of = pending["journal"]
+        elif (pending is not None and self.mode == TRIAL and self.journal.endswith(("-abort", "-close"))
+              and pending["operation"] == TRIAL and pending["target"] == TARGET
+              and pending["journal"].startswith(self.journal.rsplit("-", 1)[0] + "-")
+              and TRIAL_NAME.fullmatch(pending["journal"])):
+            # A separate cleanup approval can never replay the interrupted action.
+            self.retry_of = pending["journal"]
         elif pending is not None:
             if (self.mode not in SURE_MODES or pending.get("operation") != self.mode
                     or pending["target"] != SURE_TARGET or not SHA.fullmatch(pending["source"])):
@@ -1130,6 +1160,8 @@ class Approval(JournalOwner):
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
                 if self.mode in PAYG_EVIDENCE:
                     print(self.evidence_scope, file=terminal)
+                if self.mode == TRIAL:
+                    print(self.trial_scope, "Preview SHA256 " + self.trial_digest, sep="\n", file=terminal)
                 if self.mode == PAYG_CLEANUP:
                     print(f"Server cmanat only. Order {self.argv[3]} buyer {self.argv[4]} hold {self.argv[5]}"
                           f"\nTrial SHA-256 {self.argv[6]}\nPreserve backups. No database removal.", file=terminal)
@@ -1153,6 +1185,8 @@ class Approval(JournalOwner):
                     print(f"Replacement for interrupted offline stage {self.retry_of}", file=terminal)
                 elif self.mode == STAGE_SERVICE:
                     print(f"Check private launch {STAGE_LAUNCH_JOB} at {STAGE_LAUNCH_SOURCE}", file=terminal)
+                elif self.mode == TRIAL and self.retry_of is not None:
+                    print(f"Separate cleanup after {self.retry_of}", file=terminal)
                 elif self.retry_of is not None:
                     print(f"Retry of Sure activation {self.retry_of}", file=terminal)
                 print(f"Open the staff Keycloak page with your YubiKey:\n{link}", file=terminal)
@@ -1175,6 +1209,9 @@ class Approval(JournalOwner):
             who["retry_of"] = self.retry_of
         if self.mode is not None:
             who["operation"] = self.mode
+        if self.mode == TRIAL:
+            who["preview_sha256"] = self.trial_digest
+            self.trial_deadline = receipt["deadline"]
         if self.mode == PAYG_OWNER:
             who["key_expiry"] = int(self.argv[7])
             who["placements"] = self.placements
@@ -1251,11 +1288,13 @@ class Approval(JournalOwner):
         return 0 if entries else 1
 
     def finish(self, result, recovery_receipt=None):
-        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode in (REEF_INSPECT, *PAYG_EVIDENCE)):
+        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode in (TRIAL, REEF_INSPECT, *PAYG_EVIDENCE)):
             journals, who = self.approved
             state = "done" if result == 0 else "rehearsal-failed"
             if result != 0 and self.mode in PAYG_EVIDENCE:
                 state = "evidence-unconfirmed"
+            if result != 0 and self.mode == TRIAL:
+                state = "reconcile"
             if result != 0 and self.mode == REEF_INSPECT:
                 state = "inspection-incomplete"
             if result != 0 and self.mode in SURE_MODES:
@@ -2078,16 +2117,18 @@ def access_summary(output):
 def access_plan(approval, launcher):
     """One attended preview. No caller path, plan file or provider output."""
     role, shelf, sha = approval.role, approval.shelf, approval.sha
-    approval.account = ACCESS_ACCOUNT
+    diagnosis = approval.argv[0] in ACCESS_DIAG
+    account, order = (DIAG_ACCOUNT, DIAG_ORDER) if diagnosis else (ACCESS_ACCOUNT, ACCESS_ORDER)
+    approval.account = account
     role.host_lock(role.TOOLS_LOCK)
     role.host_lock("clawrouter-access")
     role.host_lock(role.ROLE_LOCK, shared=True)
     if (SHELVES.parent / "current").resolve(strict=True) != shelf:
         raise ValueError("Access launcher changed")
     journals = approval.journal_owner()
-    rows = journals.journal_entries(ACCESS_ACCOUNT, strict=True)
-    if approval.argv[0] == ACCESS_PLAN[1]:
-        if any(r.get("journal") != ACCESS_ORDER or r.get("source") != sha for r in rows):
+    rows = journals.journal_entries(account, strict=True)
+    if approval.argv[0] in (ACCESS_PLAN[1], ACCESS_DIAG[1]):
+        if any(r.get("journal") != order or r.get("source") != sha for r in rows):
             raise ValueError("different Access order or source")
         print(json.dumps(rows))
         return 0
@@ -2108,6 +2149,12 @@ def access_plan(approval, launcher):
     for path in (launcher, tofu, native_path):
         if path.read_bytes() != (current / "ansible/roles/gateway-runner/files" / path.name).read_bytes():
             raise ValueError("installed Access tools differ")
+    if diagnosis:
+        folder = shelf / "libexec/platform-runner"
+        for name in ("platform-tofu-sandbox", "platform-access-diagnosis"):
+            if approval.trusted(folder / name).read_bytes() != (current / "ansible/roles/gateway-runner/files" / name).read_bytes():
+                raise ValueError("installed Access diagnostic differs")
+        guard = approval.load("access_diagnosis", folder / "platform-access-diagnosis")
     with tempfile.TemporaryDirectory(prefix="access-2377-", dir=CONSOLE_PLAN_ROOT) as dest:
         installed.checkout(sha, dest)
         target = "tofu/clawrouter-access"
@@ -2116,19 +2163,25 @@ def access_plan(approval, launcher):
         native = approval.load("access_native", native_path)
         if approval.admitted_session(native) != approval.session:
             raise ValueError("Access session changed")
-        record = dict(journal=ACCESS_ORDER, source=sha, target=target)
-        journals.journal_append(ACCESS_ACCOUNT, dict(record, event="open",
+        record = dict(journal=order, source=sha, target=target)
+        journals.journal_append(account, dict(record, event="open",
             order="https://github.com/arcforgelabs/platform/issues/2377"), durable=True)
-        record.update(job="group-plan", caller="samuel", command="platform-tofu plan " + target)
-        journals.journal_append(ACCESS_ACCOUNT, dict(record, event="start"), durable=True)
-        result = subprocess.run([str(tofu), "plan", target], cwd=dest, stdin=subprocess.DEVNULL,
+        args = [str(tofu), "plan", target]
+        if diagnosis:
+            args = [str(tofu), "access-diagnose-2377"]
+        record.update(job="group-diagnose" if diagnosis else "group-plan", caller="samuel",
+                      command="platform-tofu " + " ".join(args[1:]))
+        journals.journal_append(account, dict(record, event="start"), durable=True)
+        result = subprocess.run(args, cwd=dest, stdin=subprocess.DEVNULL,
                                 env={"PATH": role.PATH, "HOME": "/root", "LANG": "C.UTF-8"},
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        summary = access_summary(result.stdout) if result.returncode == 0 else []
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if diagnosis else subprocess.STDOUT)
+        summary = []
+        if result.returncode == 0:
+            summary = guard.checked(result.stdout) if diagnosis else access_summary(result.stdout)
         code = 0 if summary else 1
         receipt = dict(record, event="end", exit=code, provider_exit=result.returncode,
                        tail=summary or ["Access plan needs reconciliation"])
-        journals.journal_append(ACCESS_ACCOUNT, receipt, durable=True)
+        journals.journal_append(account, receipt, durable=True)
         print(json.dumps(receipt))
         return code
 
@@ -2869,6 +2922,11 @@ def reef_forward_history(rows, journal, sha):
 
 
 def reef_home_binding():
+    attempt = reef_rental_rows(REEF_HOME_SDK)
+    expected = dict(event="start", at="2026-12-29T22:49:38Z", target=TARGET, journal="reef-2779-home-sdk",
+                    operation=REEF_HOME, source="5edd03b2ed3f91b9c89620b71c7cc920852ca813")
+    if len(attempt) != 1 or any(attempt[0].get(k) != v for k, v in expected.items()):
+        raise ValueError("unexpected Reef Home SDK history")
     previous = reef_rental_rows(REEF_HOME_PRIOR)
     start = dict(event="start", at="2026-12-29T16:11:15Z", target=TARGET, journal="reef-2779-home",
                  operation=REEF_HOME, source="6ddfa77fe1d56207a3053db8b4b7a0842da29b58")
@@ -3188,6 +3246,23 @@ def copy_reef(approval, customer, binding, namespace=REEF_NAMESPACE):
 
 
 def prepare_reef(approval, launcher):
+    if approval.mode != REEF_HOME:
+        return _prepare_reef(approval, launcher)
+    # Hold both installation barriers from source selection through the
+    # attended wait and child completion. Never queue while holding one.
+    role = approval.role
+    tools = role.host_lock(role.TOOLS_LOCK, shared=True, wait=0)
+    try:
+        current = role.host_lock(role.ROLE_LOCK, shared=True, wait=0)
+        try:
+            return _prepare_reef(approval, launcher)
+        finally:
+            os.close(current)
+    finally:
+        os.close(tools)
+
+
+def _prepare_reef(approval, launcher):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     customer = shelf / "sbin/platform-customer-gateway"
     github = approval.load("reef_prepare_github", shelf / "libexec/platform-runner/platform-github-token")
@@ -3213,14 +3288,19 @@ def prepare_reef(approval, launcher):
                 raise ValueError("Reef Home already attempted")
             reef_home_binding()
             approval.authorize(TARGET, sha)
+            if selected.selected() != sha:
+                raise ValueError("Reef Home installation changed during approval")
             result = subprocess.run([customer, REEF_HOME, "cw42km", sha], stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     env={"PATH": role.PATH, "LANG": "C.UTF-8", "HOME": "/root"}, check=False)
             labels = [line for line in result.stdout.splitlines() if re.fullmatch(
-                rb"Reef 02 Home (required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
+                rb"Reef 02 Home (source|inventory|owner|transport|runtime|dispatch|binding|socket|groups|image|bridge|daemon|legacy|"
+                rb"required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
                 rb"missing|history|conflict|projection|changed|reconcile|uncertain)", line)]
             if len(labels) == 1:
                 print(labels[0].decode("ascii"), flush=True)
+            else:
+                print("Reef 02 Home dispatch", flush=True)
             if result.returncode or labels not in ([b"Reef 02 Home required"], [b"Reef 02 Home already-required"]):
                 raise ValueError("Reef Home requires reconciliation")
             approval.finish(0)
@@ -3698,9 +3778,48 @@ def roboforge_recovery(approval, launcher):
     return 0
 
 
+def vultr_retire(approval, started):
+    role, sha, shelf = approval.role, approval.sha, approval.shelf
+    role.host_lock("vultr-retire", wait=2)
+    role.host_lock(role.TOOLS_LOCK, shared=True, wait=2)
+    role.host_lock(role.ROLE_LOCK, shared=True, wait=2)
+    owner = role.installed_source()
+    repo = "arcforgelabs/platform"
+    if ((SHELVES.parent / "current").resolve(strict=True) != shelf
+            or json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo):
+        raise ValueError("inactive trial version")
+    source = owner.snapshot(sha)
+    if owner.verify_install(source, sha) != str(shelf):
+        raise ValueError("trial install mismatch")
+    github = approval.load("trial_github", shelf / "libexec/platform-runner/platform-github-token")
+    token = github.installation_token({"contents": "read"})
+    role.resolve(github.github, repo, token, sha, trains=False)
+    role.ci_gate_passed(repo, sha)
+    if approval.journal.endswith("-check"):
+        approval.journal_owner()
+    else:
+        approval.qualify(github.github, repo, token)
+    sys.dont_write_bytecode = True
+    root = Path(source) / "scripts/vultr"
+    core = approval.load("trial_core", root / "retirement.py")
+    gateway = approval.load("retirement_gateway", root / "gateway.py")
+    trial = approval.load("trial_owner", root / "disposable.py")
+    try:
+        result = gateway.execute(core, trial, approval, started)
+    except (gateway.Hold, trial.Hold, core.Refused) as error:
+        print("Trial held:", error, file=sys.stderr)
+        result = 1
+    except Exception as error:
+        print("Trial incomplete:", type(error).__name__, file=sys.stderr)
+        result = 1
+    approval.finish(result)
+    return result
+
+
 def main(argv):
     if os.geteuid() != 0 or (argv and argv[0] in SURE_MODES):
         return 2
+    started = time.monotonic()
     sha, _, _ = parse_request(argv)
     # Resolve the launcher once and pin the root-owned shelf it was loaded
     # from. A later role run may move current without changing these tools.
@@ -3720,6 +3839,8 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status"):
         return approval.status()
     approval.prepare()
+    if argv[0] == TRIAL:
+        return vultr_retire(approval, started)
     if argv[0] in PAYG_STORE or argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
         return target2_store(approval, launcher)
     if argv[0] in (STAGE_RESTORE, STAGE_SERVICE, STAGE_BROWSER):
@@ -3727,7 +3848,7 @@ def main(argv):
         return module.execute(approval, launcher)
     if argv[0] in LOCAL_DELIVERIES:
         return local_handoff(approval, launcher)
-    if argv[0] in ACCESS_PLAN:
+    if argv[0] in ACCESS_PLAN + ACCESS_DIAG:
         return access_plan(approval, launcher)
     if argv[0] in CONSOLE_PLAN:
         return console_plan(approval, launcher)
