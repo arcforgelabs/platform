@@ -29,7 +29,8 @@ before the console apply that must hold the account routes. A second run
 writes the same values again. Samuel approved this job on 14 November 2026
 ("Yes, all three (named go)").
 metronome-values: root reads the console's Metronome key in
-apply/console.env and finds or makes, by fixed name, the router_usage
+apply/console.env. Live mode verifies the shared prepaid catalogue and only
+creates the fixed Prepaid credit product if missing. Legacy mode finds or makes the router_usage
 metric, the products AI use, Prepaid credit and Plan AI allowance, and the
 AUD rate card with AI use at our cost (catalogue/router.json
 router_aud_per_usd per US$). It places the five IDs as
@@ -662,6 +663,46 @@ def metronome_setup(call, aud_per_usd, now):
     return ids
 
 
+def shared_prepaid_setup(call, owner, now):
+    """Verify the production usage product and AUD card before creating a paid-credit product."""
+    def read(path, body=None):
+        return call(path, json.loads(body) if body is not None else None)
+
+    owner.prepaid_catalogue(read)
+    usage = owner.PREPAID_PRODUCT
+    cards = [c for c in metronome_every(call, "/v1/contract-pricing/rate-cards/list", {})
+             if c.get("name") == "Arc Forge prepaid AUD"]
+    if len(cards) != 1 or cards[0].get("archived_at"):
+        raise Refused("expected one active shared prepaid rate card")
+    card = cards[0]["id"]
+    aud = (cards[0].get("fiat_credit_type") or {}).get("id")
+    if not all(isinstance(v, str) and UUID.fullmatch(v) for v in (card, aud, usage)) or len({card, aud, usage}) != 3:
+        raise Refused("invalid shared prepaid identifiers")
+    owner.verify_aud_unit(read, aud)
+    rates = metronome_every(call, "/v1/contract-pricing/rate-cards/getRates",
+                            {"rate_card_id": card, "at": now.strftime("%Y-%m-%dT%H:00:00.000Z")})
+    rate = (rates[0].get("rate") or {}) if len(rates) == 1 else {}
+    if (len(rates) != 1 or rates[0].get("product_id") != usage or rates[0].get("entitled") is not False
+            or rate.get("rate_type") != "FLAT" or type(rate.get("price")) not in (int, float)
+            or rate["price"] != 1 or (rate.get("credit_type") or {}).get("id") != aud
+            or rates[0].get("billing_frequency", "MONTHLY") != "MONTHLY"
+            or rate.get("tiers") not in (None, [])
+            or any(item.get("minimum_config") is not None or item.get("pricing_group_values") not in (None, {})
+                   for item in (rates[0], rate))):
+        raise Refused("unexpected shared prepaid rate")
+    name = METRONOME_NAMES["credit"]
+    products = [p for p in metronome_every(call, "/v1/contract-pricing/products/list",
+                                          {"archive_filter": "NOT_ARCHIVED"})
+                if (p.get("current") or {}).get("name") == name]
+    if len(products) > 1 or (products and (products[0].get("type") != "FIXED" or products[0].get("archived_at"))):
+        raise Refused("unexpected prepaid credit product")
+    credit = products[0]["id"] if products else call("/v1/contract-pricing/products/create",
+                                                     {"name": name, "type": "FIXED"})["data"]["id"]
+    if not isinstance(credit, str) or not UUID.fullmatch(credit) or credit in (card, usage, aud):
+        raise Refused("invalid credit product")
+    return dict(rate_card_id=card, credit_product_id=credit, credit_type_id=aud, usage_product_id=usage)
+
+
 def place_key_forms():
     """The installed place-key as a module: its value forms and its env file reader."""
     loader = importlib.machinery.SourceFileLoader("place_key_forms", PLACE_KEY)
@@ -670,7 +711,7 @@ def place_key_forms():
     return forms
 
 
-def metronome_values(dest, env, call=None, now=None):
+def metronome_values(dest, env, call=None, now=None, shared=None):
     with open(os.path.join(dest, "catalogue/router.json")) as stream:
         rate = json.load(stream).get("router_aud_per_usd")
     if not isinstance(rate, (int, float)) or isinstance(rate, bool) or not 0.5 <= rate <= 5:
@@ -679,7 +720,8 @@ def metronome_values(dest, env, call=None, now=None):
     if call is None:
         # place-key reads the one key line and stops if it is not there; the key stays in this process.
         call = metronome_https(forms.read_env_value(forms.SECRETS, "apply/console.env", "TF_VAR_metronome_api_key"))
-    ids = metronome_setup(call, rate, now or datetime.datetime.now(datetime.timezone.utc))
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    ids = shared_prepaid_setup(call, shared, now) if shared else metronome_setup(call, rate, now)
     line = json.dumps(ids, separators=(",", ":"))
     if not forms.VALUE_RES["TF_VAR_metronome_config"].match(line):
         raise Refused("the Metronome IDs are not in the form place-key takes; nothing changed")
@@ -687,7 +729,8 @@ def metronome_values(dest, env, call=None, now=None):
         if subprocess.run([PLACE_KEY, target, "TF_VAR_metronome_config", "--replace"], input=line.encode(), env=env, capture_output=True).returncode:
             raise Refused(f"place-key did not take TF_VAR_metronome_config in {target}; "
                           + ("nothing changed" if not number else "apply/console.env holds the new IDs: run the job again"))
-    print(f"platform-console: Metronome AI use at A${rate} per US$ of cost; rate card, products and AUD IDs placed in "
+    print("platform-console: Metronome shared prepaid IDs placed in both console files" if shared else
+          f"platform-console: Metronome AI use at A${rate} per US$ of cost; rate card, products and AUD IDs placed in "
           "both console files; run a console apply next", flush=True)
     return 0
 
@@ -993,7 +1036,7 @@ def main(argv, *, direct=None):
     # stack's lock, so this job must not hold it.
     # Tools-only installs share the role lock. Take the publication lock
     # first when the job must keep the active source fixed through its effect.
-    pin_active_source = direct is not None or argv[0] in ("local-pilot-handoff", "d1-history", "release-status", "staff-preview-token")
+    pin_active_source = direct is not None or argv[0] in ("local-pilot-handoff", "d1-history", "release-status", "staff-preview-token", "metronome-values")
     locks = [rs.host_lock(rs.TOOLS_LOCK)] if pin_active_source else []
     if argv[0] not in ("runner-token", "staff-preview-token", "pg-backup-key", "local-pilot-handoff"):
         locks.append(rs.host_lock("console"))
@@ -1002,7 +1045,9 @@ def main(argv, *, direct=None):
         repo = json.load(stream)["repo"]
     tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
     token = tt.installation_token({"contents": "read"})
-    if argv[0] in ("local-pilot-handoff", "d1-history", "release-status", "staff-preview-token"):
+    if argv[0] == "metronome-values" and repo != "arcforgelabs/platform":
+        raise Refused("Metronome configuration requires Platform")
+    if argv[0] in ("local-pilot-handoff", "d1-history", "release-status", "staff-preview-token", "metronome-values"):
         sha = rs.resolve(tt.github, repo, token, argv[1], trains=False)
     elif direct is None:
         sha = rs.resolve(tt.github, repo, token, argv[1])
@@ -1098,7 +1143,19 @@ def dispatch(rs, argv, dest, locks, stamp, sha):
     if argv[0] == "box-status-values":
         return box_status_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
     if argv[0] == "metronome-values":
-        return metronome_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+        if sha != argv[1] or rs.installed_source().selected() != sha:
+            raise Refused("Metronome configuration requires the active commit")
+        forms = place_key_forms()
+        modes = {forms.read_env_value(forms.SECRETS, target, "TF_VAR_credits_mode", missing_mode=True)
+                 for target in ("apply/console.env", "plan/console.env")}
+        shared = None
+        if modes == {"live"}:
+            if os.environ.get("SUDO_USER") != "samuel":
+                raise Refused("live prepaid setup requires the attended active source")
+            shared = rs.load("prepaid_owner", f"{TOOLS}/sbin/platform-order-setup")
+        elif modes != {"sandbox"}:
+            raise Refused("inconsistent Console credit mode")
+        return metronome_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, shared=shared)
     if argv[0] == "account-values":
         # The owner of the gateway's OpenBao certificate sign-in (openbao, kv_data).
         owner = rs.load("platform_gateway_deployment", f"{TOOLS}/sbin/platform-customer-gateway")
