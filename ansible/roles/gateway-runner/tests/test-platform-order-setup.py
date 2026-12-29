@@ -349,6 +349,12 @@ class OpenAIReport(unittest.TestCase):
         for field in ("api_key_id","project_id","model"):
             with patch.dict(usage,{field:"other"}):
                 self.assertRaises(m.Refused,report)
+        for field,value in (("input_cached_text_tokens",3),("output_audio_tokens",False),
+                            ("input_image_tokens",m.Decimal("0"))):
+            with patch.dict(usage,{field:value}):
+                self.assertRaises(m.Refused,report)
+        with patch.dict(values,usage=[],costs=[]):
+            self.assertRaises(m.TrialReportEmpty,report,dispatch=None)
         self.assertRaises(m.Refused,report,dispatch=(49,10,4))
         self.assertRaises(m.Refused,report,now=34*86400)
 

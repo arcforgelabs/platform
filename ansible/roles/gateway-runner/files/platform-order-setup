@@ -1811,6 +1811,10 @@ def _inventory(account, directory, mark):
     return "KEY_OWNER_UNVERIFIED"
 
 
+class TrialReportEmpty(Refused):
+    pass
+
+
 def trial_report_values(read, pin, now, dispatch):
     # No user-selected project, key, interval or cost. No rows prove nothing.
     project, key = pin["ai_project"], pin["ai_key_id"]
@@ -1824,7 +1828,8 @@ def trial_report_values(read, pin, now, dispatch):
         if (page["object"] != "page" or page["has_more"] is not False or page.get("next_page") is not None):
             raise Refused("incomplete Target 2 reporting page")
         bucket, = page["data"]
-        if (bucket["object"] != "bucket" or bucket["start_time"] != start or bucket["end_time"] != end
+        if (bucket["object"] != "bucket" or type(bucket["start_time"]) is not int
+                or type(bucket["end_time"]) is not int or bucket["start_time"] != start or bucket["end_time"] != end
                 or type(bucket["results"]) is not list):
             raise Refused("unexpected Target 2 day")
         if not bucket["results"]:
@@ -1836,11 +1841,13 @@ def trial_report_values(read, pin, now, dispatch):
             raise Refused("unmatched Target 2 report")
         if kind == "usage":
             values = tuple(row[k] for k in ("input_tokens", "output_tokens", "input_cached_tokens"))
+            cached_text = row.get("input_cached_text_tokens", values[2])
             if (row["batch"] is not False or row["model"] != "gpt-6-luna"
+                    or type(cached_text) is not int or cached_text != values[2]
                     or type(row["num_model_requests"]) is not int or row["num_model_requests"] != 1
                     or not all(type(n) is int and n >= 0 for n in values)
                     or values != dispatch or not 0 < values[1] <= 512 or values[2] > values[0]
-                    or any(row.get(k, 0) != 0 for k in ("input_audio_tokens", "output_audio_tokens",
+                    or any(type(row.get(k, 0)) is not int or row.get(k, 0) != 0 for k in ("input_audio_tokens", "output_audio_tokens",
                            "input_image_tokens", "output_image_tokens", "input_cached_audio_tokens",
                            "input_cached_image_tokens"))):
                 raise Refused("unmatched Target 2 text usage")
@@ -1853,7 +1860,7 @@ def trial_report_values(read, pin, now, dispatch):
                 raise Refused("unexpected Target 2 costs")
             totals["usd"] = str(cost)
     if len(totals) != 2:
-        raise Refused("Target 2 visibility unverified, matching usage and cost required")
+        raise TrialReportEmpty("Target 2 filters accepted but no matched usage and cost")
     return dict(start_utc=start, day_closed=now >= end, **totals)
 
 
@@ -1878,6 +1885,8 @@ def trial_report(token):
                     dispatch = tuple(row[8:])
             return trial_report_values(lambda *a, **kw: openai_page(token, *a, **kw),
                                        pin, int(time.time()), dispatch)
+    except TrialReportEmpty:
+        raise Refused("Target 2 filters accepted. Missing rows do not prove project visibility.") from None
     except Exception:
         pass
     raise Refused("Target 2 report unverified. Empty or incomplete evidence cannot confirm access.")
