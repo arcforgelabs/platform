@@ -1,8 +1,9 @@
 mock_provider "cloudflare" {}
 
 variables {
-  state_passphrase = "synthetic-example-only-for-local-test-000"
-  adopt_console    = false
+  prepare_workspace_console = false
+  state_passphrase          = "synthetic-example-only-for-local-test-000"
+  adopt_console             = false
 }
 
 run "owner_only_policy" {

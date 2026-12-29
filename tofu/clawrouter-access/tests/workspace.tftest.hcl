@@ -6,7 +6,8 @@ variables {
   samuel_email     = join("@", ["samuel", "arcforge.au"])
 }
 
-run "default_off" {
+run "withdraw_preparation" {
+  variables { prepare_workspace_console = false }
   command = plan
   assert {
     condition     = length(cloudflare_zero_trust_access_policy.workspace_console) == 0
@@ -14,9 +15,8 @@ run "default_off" {
   }
 }
 
-run "unattached_owner" {
+run "staging_only" {
   command = plan
-  variables { prepare_workspace_console = true }
   assert {
     condition = (
       length(cloudflare_zero_trust_access_application.console.policies) == 2 &&
@@ -79,6 +79,9 @@ run "additive_console" {
 
 run "no_attachment_before_preparation" {
   command = plan
-  variables { attach_workspace_console = true }
+  variables {
+    prepare_workspace_console = false
+    attach_workspace_console  = true
+  }
   expect_failures = [cloudflare_zero_trust_access_application.console]
 }
