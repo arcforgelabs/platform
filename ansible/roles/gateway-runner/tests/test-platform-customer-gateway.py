@@ -2757,6 +2757,11 @@ class ReefBuild(unittest.TestCase):
             for name in ("dist/index.js", "dist/entry.js", "openclaw.mjs"):
                 (root/name).touch()
                 self.assertEqual(package(root/name), root)
+            command = "{ path=/usr/bin/node ; argv[]=/usr/bin/node %s " + str(root/"dist/index.js") + " gateway --port 18789 ; }"
+            self.assertEqual(ns["home_package"](command % "--max-old-space-size=8192"), root)
+            for flag in ("--max-old-space-size=auto", "--max-old-space-size=1 --require=x", "--require=x"):
+                with self.assertRaises(SystemExit):
+                    ns["home_package"](command % flag)
             launcher = prefix/"openclaw-launcher.mjs"
             launcher.touch()
             slot = prefix/"lib/node_modules/openclaw"

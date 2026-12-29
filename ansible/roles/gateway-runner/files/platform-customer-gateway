@@ -2821,7 +2821,7 @@ def home_package(unit):
     # omit the npm bin directory or contain an unrelated CLI wrapper.
     import re
     check(unit.count("argv[]=") == 1, "unit")
-    match = re.search(r"argv\[\]=(/[A-Za-z0-9._+@/-]+/node) (/[A-Za-z0-9._+@/-]+) gateway(?: |;)", unit)
+    match = re.search(r"argv\[\]=(/[A-Za-z0-9._+@/-]+/node) (?:--max-old-space-size=[1-9][0-9]{0,8} )?(/[A-Za-z0-9._+@/-]+) gateway(?: |;)", unit)
     check(match and os.path.samefile(match[1], "/usr/bin/node"), "unit")
     entry = Path(match[2]).resolve(strict=True)
     if entry.name in ("index.js", "entry.js") and entry.parent.name == "dist":
