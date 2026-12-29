@@ -91,8 +91,11 @@ test('Maintenance exposes the Arc Forge icon and keeps its plugin and tool IDs',
  assert.ok(manifest.description)
  assert.equal(plugin.description,manifest.description)
  assert.equal(pkg.description,manifest.description)
- assert.deepEqual(readFileSync(new URL('assets/icon.png',root)),
-   readFileSync(new URL('../../../../docs/brand/icons/arc-forge-icon-dark-flat-192.png',import.meta.url)))
+ const {createHash}=await import('node:crypto')
+ // Black-on-white Arc Forge mark shared by extensions/*/assets/icon.png.
+ const icon=readFileSync(new URL('assets/icon.png',root))
+ assert.equal(createHash('sha256').update(icon).digest('hex'),
+   '1facdd69e26ae23f829875d14461cfbf55faac30ad3f3cf8f35ca6ea8bf0675f')
  let tool
  plugin.register({registerCommand:()=>{},registerTool:t=>{tool=t}})
  assert.equal(tool.name,'agent_maintenance')
