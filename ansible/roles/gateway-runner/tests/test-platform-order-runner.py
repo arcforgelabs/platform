@@ -3644,6 +3644,46 @@ class RemovalAPI(FakeAPI):
         self.removal_reports.append((state, stage))
 
 
+class RetentionReview(unittest.TestCase):
+    def test_gateway_replacement_and_failed_journal_do_not_lose_review(self):
+        self.assertEqual(r.PREPAID_RETENTION_MS, 2592000000)
+        row = dict(removal_id=REMOVAL, order_id=ORDER_A, account_id="cmanat", box_id="b4x9tz", removed_at=1000)
+        issue = dict(number=17, title="Deploy: order runner — delete box b4x9tz of account cmanat",
+                     body=r.removal_marker(REMOVAL), state="open")
+        broken = dict(number=18, title="unrelated", body=r.removal_marker(ORDER_B), state="closed")
+        writes = []
+
+        def gh(method, path, payload=None):
+            if "labels=" in path:
+                return [broken, issue]
+            if method == "GET":
+                return dict(issue if path.endswith("/17") else broken)
+            self.assertEqual((method, path), ("PATCH", f"/repos/{r.TRACKER}/issues/17"))
+            writes.append(payload)
+            issue.update(payload)
+            raise TimeoutError("lost reply")
+
+        api = mock.Mock(retention_reviews=[{**row, "removal_id": ORDER_B}, row])
+        due = (1000 + 2592000000) * 1000000
+        with mock.patch.object(time, "time_ns", return_value=due - 1):
+            r.retention_tick({"gh": gh, "api": api})
+            self.assertEqual(writes, [])
+        with mock.patch.object(time, "time_ns", return_value=due):
+            r.retention_tick({"gh": gh, "api": api})
+            api.report_removal.assert_not_called()
+            self.assertEqual(len(writes), 1)
+            self.assertTrue(issue["title"].startswith("Review retained backup"))
+            self.assertEqual(issue["state"], "open")
+        # A replacement gateway starts with no local files and finds the same durable receipt.
+        issue["state"] = "closed"
+        other = mock.Mock(retention_reviews=[row])
+        with mock.patch.object(time, "time_ns", return_value=due + 86400000000000):
+            r.retention_tick({"gh": gh, "api": other})
+        other.report_removal.assert_called_once_with(REMOVAL, "removed", 9)
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(issue["state"], "closed")
+
+
 class RemoveBox(unittest.TestCase):
     def test_require_provider_404_and_complete_inventory(self):
         for build, identity, field in [(r.STANDARD, "42", "data"), ("team-cloud", ORDER_B, "instances"),

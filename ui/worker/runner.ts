@@ -339,7 +339,13 @@ export async function handleRunner(
     if (path === '/api/runner/removals') {
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
-      return json({ removals: await openRemovals(db) })
+      const removals = await openRemovals(db)
+      if (url.searchParams.get('reviews') !== 'due') return json({ removals })
+      try {
+        return json({ removals, reviews: await dueReviews(db) })
+      } catch {
+        return json({ removals, reviews: null })
+      }
     }
     const removal = REMOVAL.exec(path)
     if (removal) {
@@ -650,6 +656,24 @@ async function openRemovals(db: ConsoleDb) {
   }))
 }
 
+// Stage 8 records removal. Stage 9 records review delivery only. Neither
+// endpoint can delete a backup or shorten the minimum retention period.
+const retentionMs = 30 * 86400 * 1000
+const prepaidRemoval = `EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
+ AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))`
+async function dueReviews(db: ConsoleDb) {
+  const rows = await db
+    .prepare(
+      `SELECT id AS removal_id,order_id,account_id,box_id,updated_at AS removed_at FROM box_removals
+ WHERE state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND ${prepaidRemoval}
+ ORDER BY updated_at,id`
+    )
+    .bind(Date.now() - retentionMs)
+    .all()
+  return rows.results
+}
+
 async function reportRemoval(
   db: ConsoleDb,
   id: string,
@@ -674,6 +698,17 @@ async function reportRemoval(
     .bind(id)
     .first<{ state: string }>()
   if (!row) return json({ error: 'not found' }, 404)
+  if (state === 'removed' && stage === 9) {
+    const result = await db
+      .prepare(
+        `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND ${prepaidRemoval}`
+      )
+      .bind(id, Date.now() - retentionMs)
+      .run()
+    return result.meta.changes === 1
+      ? json({ ok: true })
+      : json({ error: 'No due review' }, 409)
+  }
   if (!REMOVAL_MOVES[row.state]?.includes(state))
     return json({ error: `a ${row.state} removal cannot be ${state}` }, 409)
   await db

@@ -1,7 +1,7 @@
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AccessError, verifyService } from './access'
 import { handleRunner, type RunnerEnv } from './runner'
 
@@ -42,6 +42,7 @@ beforeAll(async () => {
     '0012_box_imports.sql',
     '0013_box_support_jobs.sql',
     '0018_runner_progress.sql',
+    '0024_box_removals.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -63,6 +64,7 @@ beforeEach(async () => {
   await db.batch([
     db.prepare('DELETE FROM backup_requests'),
     db.prepare('DELETE FROM account_audit'),
+    db.prepare('DELETE FROM box_removals'),
     db.prepare('DELETE FROM runner_orders'),
     db.prepare('DELETE FROM runner_halt'),
     db.prepare('DELETE FROM stripe_events'),
@@ -628,4 +630,57 @@ describe('runner progress: the rebuildable gateway', () => {
       expect((await halt(bad)).status).toBe(400)
     expect((await call('/api/runner/halt')).status).toBe(405)
   })
+})
+
+it('keeps a prepaid review pending for 30 full days and acknowledges only the due removal', async () => {
+  const trial = '66666666-6666-4666-8666-666666666666'
+  const rid = '77777777-7777-4777-8777-777777777777'
+  const removed = Date.now() - 30 * 86400000
+  await db
+    .prepare(
+      "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin,account_id,created_by,agent_name,paid_at,request_livemode) VALUES (?, 'h', 'personal','price_1',1,'prepaid-sandbox','cmanat',?,'Trial',100,0)"
+    )
+    .bind(trial, BUYER)
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO box_removals(id,account_id,box_id,order_id,state,stage,requested_by,requested_at,updated_at) VALUES (?,'cmanat','b4x9tz',?,'removed',8,?,1,?)"
+    )
+    .bind(rid, trial, BUYER, removed)
+    .run()
+  const reviews = async () =>
+    (
+      (await (await call('/api/runner/removals?reviews=due')).json()) as {
+        reviews: unknown[]
+      }
+    ).reviews
+  const acknowledge = () =>
+    call('/api/runner/removals/' + rid, 'POST', { state: 'removed', stage: 9 })
+  const clock = vi
+    .spyOn(Date, 'now')
+    .mockReturnValue(removed + 30 * 86400000 - 1)
+  try {
+    expect(await reviews()).toEqual([])
+    expect((await acknowledge()).status).toBe(409)
+    clock.mockReturnValue(removed + 30 * 86400000)
+    expect(await reviews()).toEqual([
+      {
+        removal_id: rid,
+        account_id: 'cmanat',
+        box_id: 'b4x9tz',
+        order_id: trial,
+        removed_at: removed,
+      },
+    ])
+    expect((await acknowledge()).status).toBe(200)
+    expect(await reviews()).toEqual([])
+    expect(
+      await db
+        .prepare('SELECT stage,updated_at FROM box_removals WHERE id=?')
+        .bind(rid)
+        .first()
+    ).toEqual({ stage: 9, updated_at: removed })
+  } finally {
+    clock.mockRestore()
+  }
 })
