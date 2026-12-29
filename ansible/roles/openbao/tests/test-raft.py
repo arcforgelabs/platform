@@ -43,6 +43,22 @@ class RaftTest(unittest.TestCase):
             values["openbao_seal_key_id"] = "synthetic"
             self.assertNotIn("retry_join {", template.render(values))
 
+    def test_ui_on_transit_main_only(self):
+        template = ENV.from_string((ROLE / "templates/openbao.hcl.j2").read_text())
+        for host, seal, expected in [
+            ("prod-forge-openbao", "transit", "true"),
+            ("prod-forge-openbao", "static", "false"),
+            ("prod-forge-openbao-unseal", "shamir", "false"),
+            ("prod-forge-openbao-drill", "transit", "false"),
+            *((f"prod-forge-openbao-{i}", "transit", "false") for i in range(2, 6)),
+        ]:
+            with self.subTest(host=host, seal=seal):
+                values = self.values(host)
+                values.update(openbao_seal=seal, openbao_seal_key_id="synthetic")
+                config = template.render(values)
+                self.assertEqual([row.split("=")[1].strip() for row in config.splitlines()
+                                  if row.startswith("ui ")], [expected])
+
     def test_raft_timing_line_only_when_set_below_the_default(self):
         # The default renders no line, so a role run leaves the file and the
         # voter untouched until the inventory asks for 1.

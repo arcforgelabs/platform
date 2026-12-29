@@ -50,6 +50,22 @@ Then run `scripts/openbao/gateway-bootstrap.sh` through `platform-openbao bootst
 The bootstrap creates `audit-writer.sops.yaml` only when the env file exists.
 Merge that pull request before the role run. Do not add an empty secret file.
 
+## Private web interface
+
+Only the transit-sealed main host serves the built-in UI at
+`https://prod-forge-openbao.tail652898.ts.net:8200/ui/`. It uses the existing
+HTTPS listener and the same access rules as the API. Anyone who can reach
+that listener can load the sign-in page. Enabling it grants no login rights.
+
+For #2059 require the main restart check below, a fresh verified backup and
+the Raft playbook preview. Stop on unrelated changes, any other restart or
+main becoming leader before the planned standby restart. Follow the existing
+Raft checks. Confirm all five voters are healthy, the main URL serves the
+sign-in screen and the other four still return 404 for `/ui/`. Keep the
+unlock and drill hosts outside the run. To undo, revert the UI setting and
+repeat the guarded rollout. Verify 404 on main and check cluster health again.
+Account setup and revocation require a separate attended operation.
+
 ## Transit token renewal evidence
 
 Before a planned main restart, use the reviewed fixed diagnostic on the gateway:
