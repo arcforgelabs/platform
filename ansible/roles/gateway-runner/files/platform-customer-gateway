@@ -2882,7 +2882,7 @@ def reef_home_02(built, pair, env):
     remote = ('test "$(/usr/bin/hostnamectl --static)" = prod-gw-cw42km-02 && '
               'test "$(/usr/bin/cloud-init query instance_id)" = ' + server + ' && ' + remote)
     args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no", "-T", "-i",
-            DEPLOY_KEY, "arcforge@cw42km-02-build.arcforge.space", remote]
+            DEPLOY_KEY, "-l", "arcforge", built["ssh_hostname"], remote]
     code, output = bounded_exchange(args, env, 150, 64, input_data=REEF_HOME_PROBE.encode())
     if not re.fullmatch(rb"(required|already-required|identity|profile|service|policy|engine|sdk|store|"
                         rb"missing|history|conflict|projection|changed|reconcile|uncertain)\n", output):

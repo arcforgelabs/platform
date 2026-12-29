@@ -2761,7 +2761,7 @@ class ReefBuild(unittest.TestCase):
             tx.assert_not_called()
             self.assertEqual(pcg.reef_home_02(target, pair, {}), 0)
             args = tx.call_args.args[0]
-            self.assertEqual(args[-2], "arcforge@cw42km-02-build.arcforge.space")
+            self.assertEqual(args[-4:-1], ["-l", "arcforge", "cw42km-02-build.arcforge.space"])
             self.assertIn(pair["new"]["server_id"], args[-1])
             self.assertNotIn(pair["old"]["server_id"], args[-1])
             self.assertEqual(tx.call_args.kwargs["input_data"], pcg.REEF_HOME_PROBE.encode())
