@@ -237,7 +237,7 @@ jobs:
           && contains(fromJSON('["fergus","artifact-review","hubspot","local-browser","maintenance","model-instructions","xero"]'), inputs.plugin)
           && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 15
     environment:
       name: clawhub-release
       url: https://github.com/arcforgelabs/platform/actions/runs/${{ github.run_id }}
@@ -349,12 +349,11 @@ jobs:
           --source-ref "$GITHUB_REF" --source-path "$source_path" \
           --manual-override-reason "A configured release reviewer approved this run's exact $PLUGIN version and tarball SHA-256" \
           --json > "$RUNNER_TEMP/package-submit.json"
-        python3 -I scripts/plugin-release/release.py follow --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN"
-    - name: Record definitive non-secret publication receipt
+    - name: Verify ClawHub delivery and record publication state
       if: inputs.resume == ''
       env:
         PLUGIN: ${{ inputs.plugin }}
-      run: python3 -I scripts/plugin-release/release.py receipt --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN" --publication "$RUNNER_TEMP/package-publish.json"
+      run: python3 -I scripts/plugin-release/release.py receipt --root "$RUNNER_TEMP/clawpack" --plugin "$PLUGIN" --publication "$RUNNER_TEMP/package-submit.json"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: always()
       with:
@@ -363,6 +362,6 @@ jobs:
           ${{ runner.temp }}/clawpack/approval.json
           ${{ runner.temp }}/clawpack/publication-receipt.json
           ${{ runner.temp }}/attempt.json
-          ${{ runner.temp }}/package-publish.json
+          ${{ runner.temp }}/clawpack/delivery-receipt.json
         if-no-files-found: error
         retention-days: 90

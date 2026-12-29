@@ -79,17 +79,23 @@ The workflow’s entire SHA-256 is pinned by `PROOF_SOURCES` in
 `platform-public-guard`; any workflow change needs that owner hash refreshed
 and fresh review. The other two proof-source hashes are unchanged.
 
-## Pending publications
+## Delivery and publication
 
-The release job submits once and saves the attempt ID in its log, summary and
-`attempt.json` in the publication artifact. It follows the same authenticated
-attempt for up to five minutes, retrying transient reads with backoff. Only
-confirmed publication can produce a receipt. A blocked, failed or expired
-attempt stops the job. Inspect the checks before deciding how to proceed.
+A green publish run means ClawHub accepted the exact submission. The runner
+does not wait for scans. Check the summary for the publication state.
 
-The five minutes cover the authenticated wait after upload. Builds, approval,
-upload and cleanup are separate. A timeout fails closed and saves the attempt.
-Do not retry the upload.
+- **Pending** means ClawHub returned a matching name, version, source commit,
+  release ID and attempt ID. The job saves a delivery receipt and a resume key.
+  Do not upload again. Wait for the workstation check or use the status action.
+- **Published** means ClawHub also confirmed publication in the initial reply.
+  Only that reply produces a publication receipt in the upload run.
+- **Failure** means a check failed, delivery was refused or the response could
+  not be verified. Inspect the run and registry before retrying. A network
+  error can happen after the registry received the upload.
+
+The artifact includes the approval, a filtered attempt record and the applicable
+receipts. The raw CLI response stays on the runner. A later scan verdict does
+not change the original delivery result.
 
 ### Automatic public checks outside Actions
 
@@ -98,7 +104,7 @@ Run `python3 -I scripts/plugin-release/watch.py /private/path/status.json` every
 GitHub CLI 2.50+ with Actions read access. Use a private, persistent folder and one instance at
 a time. Stop the schedule to disable checks. No release token is needed.
 The checker reads the last seven days of main release runs (up to 1,000),
-including cancelled runs with saved attempts. It checks each pending version
+including successful deliveries and cancelled runs with saved attempts. It checks each pending version
 against its registry digest, falling back to the approved archive digest.
 A different fingerprint requires review. The JSON records the public AI scan,
 not an authenticated receipt. A missing version may still be pending or blocked.

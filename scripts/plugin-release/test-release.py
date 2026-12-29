@@ -42,7 +42,7 @@ class Artifact(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.env = dict(os.environ, **ENV, GITHUB_STEP_SUMMARY=str(self.root / 'summary'))
+        self.env = dict(os.environ, **ENV, RUNNER_TEMP=str(self.root), GITHUB_STEP_SUMMARY=str(self.root / 'summary'))
         self.pack()
 
     def pack(self, name='@arcforgelabs/openclaw-fergus', version='0.1.4', extra=None):
@@ -153,7 +153,7 @@ class Artifact(unittest.TestCase):
 
     def test_definitive_receipt_only(self):
         self.run_mode('prepare')
-        published = dict(publicationStatus='published', name='@arcforgelabs/openclaw-fergus',
+        published = dict(status='published', publicationStatus='published', name='@arcforgelabs/openclaw-fergus',
                          version='0.1.4', commit='a' * 40, releaseId='synthetic-release')
         for key, value in [('publicationStatus', 'pending'), ('version', '0.1.3'),
                            ('name', 'other'), ('commit', 'b' * 40), ('releaseId', '')]:
@@ -164,6 +164,7 @@ class Artifact(unittest.TestCase):
         receipt = json.loads((self.root / 'publication-receipt.json').read_text())
         self.assertEqual(receipt['publication'], published)
         self.assertEqual(receipt['attempt'], '1')
+        self.assertEqual(release.read_json(self.root / 'delivery-receipt.json')['delivery'], published)
 
 
 def protected():
@@ -403,6 +404,11 @@ class Workflow(unittest.TestCase):
             " && github.ref == 'refs/heads/main' }}",
         )
         self.assertNotIn('--wait', publish)
+        self.assertNotIn('release.py follow', publish)
+        self.assertIn('release.py receipt', publish)
+        self.assertIn('--publication "$RUNNER_TEMP/package-submit.json"', publish)
+        self.assertIn('/clawpack/delivery-receipt.json', publish)
+        self.assertNotIn('package-submit.json', publish.split('if: always()')[-1])
         self.assertEqual(publish.count(' package publish '), 1)
         self.assertLess(publish.index('exec python3 -I scripts/plugin-release/release.py status'),
                         publish.index(' package publish '))
@@ -410,9 +416,9 @@ class Workflow(unittest.TestCase):
         self.assertIn("A configured release reviewer approved this run's exact $PLUGIN version and tarball SHA-256", publish)
         self.assertIn('name: clawhub-release', publish)
         self.assertEqual(text.count('secrets.CLAWHUB_RELEASE_TOKEN'), 1)
-        upload = publish.split('    - name: Upload approved', 1)[1].split('    - name: Record', 1)[0]
+        upload = publish.split('    - name: Upload approved', 1)[1].split('    - name: Verify ClawHub delivery', 1)[0]
         for required in ['umask 077', 'path.chmod(0o600)', "trap 'rm -f", "path.open('x')",
-                         '[ -n "$CLAWHUB_RELEASE_TOKEN" ]', 'release.py follow', 'exec python3 -I scripts/plugin-release/release.py status',
+                         '[ -n "$CLAWHUB_RELEASE_TOKEN" ]', 'exec python3 -I scripts/plugin-release/release.py status',
                          'release.py verify',
                          'node "$GITHUB_WORKSPACE/clawhub-source/packages/clawhub/bin/clawdhub.js"'
                          ' package publish "${packs[0]}"']:
@@ -442,8 +448,7 @@ class Publication(unittest.TestCase):
                                          CLAWHUB_CONFIG_PATH=str(self.root / 'config')))
         (self.root / 'config').write_text('{"token":"synthetic-secret"}')
         self.key = release.attempt_key(release.PACKAGE_NAMES['xero'], '2026.12.2', 'abc123')
-        self.result = dict(self.key, releaseId='id', commit='sha', publicationStatus='pending')
-        (self.root / 'package-submit.json').write_text(json.dumps(self.result))
+        self.result = dict(self.key, releaseId='id', commit='sha', publicationStatus='pending', status='pending-publication')
         self.pending = dict(self.result, status='pending_checks', terminal=False,
                             checks={k: dict(status='pending', summary='private text')
                                     for k in ('clawscan', 'trufflehog')})
@@ -458,52 +463,61 @@ class Publication(unittest.TestCase):
         self.assertEqual(release.read_json(self.root / 'attempt.json')['attemptId'], 'abc123')
         self.now += seconds
 
-    def test_recover_within_budget_after_network_failure(self):
-        self.fetch.side_effect = [self.pending] * 6 + [None, self.done]
-        release.follow(dict(self.key, source='sha'))
-        self.assertLess(self.now, 300)
-        self.assertEqual(release.read_json(self.root / 'package-publish.json'),
-                         dict(self.result, publicationStatus='published', status='published', artifactSha256='b' * 64))
-        self.assertEqual(set(c.args for c in self.fetch.call_args_list), {('abc123', 'synthetic-secret')})
+    def test_delivery_is_immediate_and_not_publication(self):
+        for plugin, name in release.PACKAGE_NAMES.items():
+            with self.subTest(plugin=plugin):
+                result = dict(self.result, name=name, artifactSha256='b' * 64, inspectorFindings='private text')
+                approved = dict(name=name, version=self.key['version'], source='sha', tarball_sha256='a' * 64)
+                release.record_delivery(self.root, approved, result)
+                receipt = release.read_json(self.root / 'delivery-receipt.json')
+                attempt = release.read_json(self.root / 'attempt.json')
+                self.assertEqual(receipt['delivery'], attempt)
+                self.assertEqual(attempt['publicationStatus'], 'pending')
+                self.assertEqual(attempt['artifactSha256'], 'b' * 64)
+                self.assertEqual(receipt['tarball_sha256'], 'a' * 64)
+                self.assertNotIn('inspectorFindings', attempt)
+                self.assertFalse((self.root / 'publication-receipt.json').exists())
+        self.fetch.assert_not_called()
+        self.assertEqual(self.now, 0)
         summary = (self.root / 'summary').read_text()
+        self.assertIn('Publication pending', summary)
+        self.assertIn('resume=2026.12.2@abc123', summary)
         self.assertNotIn('private text', summary)
-        self.assertNotIn('synthetic-secret', summary)
 
-    def test_pending_deadline_preserves_recovery_key_without_receipt(self):
-        self.fetch.return_value = self.pending
-        with self.assertRaisesRegex(ValueError, 'resume=2026.12.2@abc123'):
-            release.follow(dict(self.key, source='sha'))
-        self.assertEqual(self.now, 300)
-        self.assertFalse((self.root / 'package-publish.json').exists())
+    def test_failed_or_unconfirmed_delivery_never_gets_a_receipt(self):
+        for field, value in [('attemptId', ''), ('attemptId', '../bad'), ('releaseId', None),
+                             ('name', 'other'), ('version', '2.0.0'), ('commit', 'other'),
+                             ('artifactSha256', 'bad'), ('status', 'failed'),
+                             ('publicationStatus', 'blocked'), ('publicationStatus', 'failed'),
+                             ('publicationStatus', 'expired'), ('publicationStatus', None)]:
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                release.record_delivery(self.root, dict(self.key, source='sha'), dict(self.result, **{field:value}))
+        self.assertFalse((self.root / 'delivery-receipt.json').exists())
+        self.assertFalse((self.root / 'attempt.json').exists())
 
-    def test_stalled_read_still_leaves_attempt(self):
-        def stall(*_):
-            release.signal.raise_signal(release.signal.SIGALRM)
-
-        self.fetch.side_effect = stall
-        with mock.patch.object(release.signal, 'alarm') as alarm:
-            with self.assertRaisesRegex(ValueError, 'resume=2026.12.2@abc123'):
-                release.follow(dict(self.key, source='sha'))
-            self.assertEqual(alarm.call_args_list, [mock.call(300), mock.call(0)])
-        self.assertEqual(release.read_json(self.root / 'attempt.json'), self.key)
-        self.assertFalse((self.root / 'package-publish.json').exists())
+    def test_explicit_status_retries_only_transient_reads(self):
+        self.fetch.side_effect = [None, self.done]
+        release.observe(self.key, 'test')
+        self.assertEqual(self.now, 5)
+        self.assertEqual(release.read_json(self.root / 'attempt.json')['publicationStatus'], 'published')
+        self.assertFalse((self.root / 'publication-receipt.json').exists())
 
     def test_read_only_pending(self):
         self.fetch.return_value = self.pending
         release.observe(self.key, 'test')
         self.fetch.assert_called_once()
-        self.assertFalse((self.root / 'package-publish.json').exists())
+        self.assertFalse((self.root / 'publication-receipt.json').exists())
 
     def test_terminal_failure_or_wrong_identity(self):
         for state in ('failed', 'blocked', 'expired'):
             self.fetch.return_value = dict(self.pending, status=state, publicationStatus=state, terminal=True)
             with self.assertRaisesRegex(ValueError, 'stopped'):
-                release.follow(dict(self.key, source='sha'))
-        for field in ('attemptId', 'name', 'version', 'releaseId', 'terminal', 'status', 'artifactSha256'):
+                release.observe(self.key, 'test')
+        for field in ('attemptId', 'name', 'version', 'terminal', 'status', 'artifactSha256'):
             self.fetch.return_value = dict(self.done, **{field: 'wrong'})
             with self.assertRaises(ValueError):
-                release.follow(dict(self.key, source='sha'))
-        self.assertFalse((self.root / 'package-publish.json').exists())
+                release.observe(self.key, 'test')
+        self.assertFalse((self.root / 'publication-receipt.json').exists())
 
     def test_status_transport(self):
         with self.assertRaises(ValueError):
@@ -544,6 +558,33 @@ class Watch(unittest.TestCase):
             call.side_effect = HTTPError('url', 503, '', {}, None)
             with self.assertRaises(HTTPError):
                 self.watch.lookup(self.record)
+
+    def test_successful_delivery_is_discovered_and_checked_off_runner(self):
+        run = dict(databaseId=123, attempt=1, status='completed', conclusion='success',
+                   displayTitle='plugin-clawhub-release.yml [xero] publish', headSha='sha')
+        def answer(*args):
+            if args[1] == 'list':
+                return json.dumps([run])
+            root = Path(args[-1])
+            (root / 'clawpack').mkdir()
+            approval = dict(run='123', attempt='1', source='sha', name=self.record['name'],
+                            version='1.2.3', tarball_sha256=self.record['digest'])
+            (root / 'clawpack/approval.json').write_text(json.dumps(approval))
+            (root / 'attempt.json').write_text(json.dumps(dict(name=approval['name'], version='1.2.3',
+                publicationStatus='pending', attemptId='abc123')))
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / 'state.json'
+            with mock.patch.object(self.watch, 'gh', side_effect=answer), \
+                    mock.patch.object(self.watch.subprocess, 'check_output', return_value='{"total_count":1}') as listing, \
+                    mock.patch.object(self.watch, 'lookup', side_effect=['pending', 'published-clean']) as lookup, \
+                    mock.patch.object(sys, 'argv', ['watch', str(state)]):
+                for _ in range(3):
+                    self.watch.main()
+                self.assertEqual(lookup.call_count, 2)
+                listing.assert_called_once()
+                record = json.loads(state.read_text())['123.1']
+                self.assertEqual(record['status'], 'published-clean')
+                self.assertEqual(record['digest'], self.record['digest'])
 
     def test_bad_artifact_does_not_hide_next_plugin(self):
         runs = [dict(databaseId=i, attempt=1, status='completed', conclusion='failure',
