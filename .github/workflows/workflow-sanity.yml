@@ -27,7 +27,12 @@ permissions:
 jobs:
   actionlint:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ubuntu-slim
+    runs-on: >-
+      ${{ github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
+          github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on' &&
+          (github.event_name == 'push' ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
+          'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-slim' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
