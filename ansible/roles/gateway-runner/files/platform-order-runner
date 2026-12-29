@@ -1902,6 +1902,7 @@ class TrialReaders:
         trial_require(row["id"] == order and row["account_id"] == p["account_id"]
                       and row["created_by"] == p["buyer_uid"] and row["candidate"] == p["candidate"]
                       and row["usage_product"] == p["usage_product"] and row["price_id"] == p["price"]
+                      and type(row["hourly_e8"]) is int and row["hourly_e8"] == p["hourly_e8"]
                       and type(row["hold_e8"]) is int and row["hold_e8"] == p["hold_e8"]
                       and type(row["expires_ms"]) is int and row["expires_ms"] == p["expires"] * 1000)
         return row
@@ -2319,9 +2320,11 @@ class TrialWallet:
 def prepaid_binding(row, deps, *, removal=False):
     """Only the installed test candidate plus an independent server reader.
 
-    The production dependency factory deliberately supplies no such reader.
+    The installed reader opens only for the reserved prepaid test account.
     Never deserialize an authorization, expiry or paid flag from Console.
     """
+    if "trial_for" in deps and row.get("account_id") == "cmanat" and row.get("funding") == "prepaid":
+        deps["trial_for"](row.get("order_id"))
     reader = deps.get("prepaid_trial")
     uid = row.get("requested_by" if removal else "buyer_uid")
     if removal and uid == "target2-expiry":
@@ -3882,6 +3885,188 @@ def trial_database(folder=TRIAL_DIR, *, trusted_uid=0):
         raise
 
 
+class InstalledTrial:
+    """Root-pinned, isolated trial. No credentials or grants in evidence.
+
+    The approved installer supplies public verification keys. Independent
+    witnesses publish signed snapshots in the private ledger. The order
+    runner never enrolls a key, creates an approval or signs a receipt.
+    """
+    ROLES = {"ready": "control", "partial": "control", "compute": "usage",
+             "ai": "usage", "debit": "usage"}
+
+    def __init__(self, deps, root, db, pin):
+        import hashlib
+        self.deps, self.api, self.db, self.pin = deps, deps["api"], db, dict(pin)
+        self.wallet = TrialWallet(self, root)
+        self.digest = hashlib.sha256(self.wallet.key.encode("ascii")).hexdigest()
+        keys = self.pin["witness_keys"]
+        trial_require(set(keys) == {"control", "usage"} and len(set(keys.values())) == 2
+                      and all(re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", k) for k in keys.values())
+                      and self.pin["usage_product"] == "eb4743f0-04e1-4d47-ad7b-97faa1aa9281"
+                      and self.pin["metric"] == "78f6a7d5-1f23-4650-a768-9d2ed8c506e4"
+                      and type(pin["hourly_e8"]) is int and 0 < pin["hourly_e8"] <= pin["hold_e8"])
+
+    @staticmethod
+    def prepare(db):
+        TrialUsage.prepare(db)
+        with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS trial_evidence(
+                kind TEXT PRIMARY KEY CHECK(kind IN ('ready','partial','compute','ai','debit')),
+                payload TEXT NOT NULL, signature BLOB NOT NULL)""")
+
+    def proof(self, kind):
+        role = self.ROLES[kind]
+        row = self.db.execute("SELECT payload,signature FROM trial_evidence WHERE kind=?", (kind,)).fetchone()
+        if row is None:
+            raise Wait("Target 2 independent receipt pending")
+        text, sig = row
+        trial_require(type(text) is str and len(text) <= 16384 and type(sig) is bytes and 0 < len(sig) <= 2048)
+        verify_trial_signature(text.encode("ascii"), sig, role, self.pin["witness_keys"][role])
+        record = json.loads(text)
+        trial_require(json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False) == text
+                      and record["scope"] == self.digest and record["kind"] == kind
+                      and type(record["issued"]) is int and type(record["until"]) is int
+                      and record["issued"] <= time.time() < record["until"]
+                      and record["until"] - record["issued"] <= 3600)
+        return record["data"]
+
+    def cleanup_ready(self, pin):
+        ready = self.proof("ready")
+        trial_require(pin == self.pin and ready["until"] >= pin["expires"]
+                      and all(ready[k] is True for k in ("partial_authorized", "expiry_enabled",
+                          "exclusive_grant", "exclusive_sender", "isolated_sandbox", "receipts_enabled"))
+                      and ready["box"] == "cmanat" and not os.path.exists(self.deps["halt"]))
+        for table in ("trial_usage", "trial_evidence"):
+            self.db.execute("SELECT 1 FROM " + table + " LIMIT 1").fetchone()
+        return True
+
+    def exclusive(self, pin, data):
+        from decimal import Decimal
+        commit, = data["commits"]
+        item, = commit["access_schedule"]["schedule_items"]
+        trial_require(pin == self.pin and Decimal(str(commit["balance"])) == Decimal(str(item["amount"]))
+                      and self.proof("ready")["exclusive_grant"] is True)
+        return True
+
+    def ensure_removal(self, binding, box, rid):
+        # The stop column is the clock's durable queue. The sweep decides
+        # between the signed partial path and Console's completed order path.
+        grant, target, stop, settled = self.wallet._row()
+        trial_require(grant and target == box == "cmanat" and stop == rid and settled is None
+                      and binding == self.wallet.binding)
+        return True
+
+    def partial(self, ask):
+        p = self.pin
+        trial_require(ask == dict(account="cmanat", box="cmanat", build=STANDARD,
+                                  order_id=p["order_id"], removal_id=p["hold"])
+                      and self.wallet.due() and not os.path.exists(self.deps["halt"]))
+        result = self.proof("partial")
+        retired, current, gh = result["retired_commit"], self.deps["main"](), self.deps["gh"]
+        trial_require(result["target"] == ask and re.fullmatch("[a-f0-9]{40}", retired)
+                      and re.fullmatch("[a-f0-9]{40}", current))
+        path = CUSTOMERS + "/cmanat.yaml"
+        existing = blob_at(gh, path, retired)
+        if current != retired:
+            comparison = gh("GET", f"/repos/{REPO}/compare/{retired}...{current}?per_page=1")
+            trial_require(comparison["status"] == "ahead" and blob_at(gh, path, current) == existing)
+        trial_require(render_removal(existing.decode(), "cmanat", "cmanat", p["order_id"], p["hold"])[1] is False)
+        self.api.orders()
+        trial_require(self.api.latch is None and not os.path.lexists(self.deps["halt"]))
+        return result
+
+    def finish_partial(self, ask, identity, data):
+        self.api.orders()
+        trial_require(self.api.latch is None and not os.path.lexists(self.deps["halt"]))
+        self.deps["retire_router"](ask["box"], ask["account"])
+        return True
+
+    def final(self, pin, box, rid, service):
+        trial_require(service in ("compute", "ai") and pin == self.pin and box == "cmanat")
+        raw = self.proof(service)
+        grant, target, stop, settled = self.wallet._row()
+        trial_require(grant and target == box and stop == rid and settled is None
+                      and raw["grant"] == json.loads(grant)[-1] and raw["box"] == box
+                      and raw["removal"] == rid and raw["final"] is True
+                      and raw["reconciled"] is True and re.fullmatch("[0-9a-f]{64}", raw["source"]))
+        at = raw["at"]
+        trial_require(type(at) is int and pin["start"] <= at < pin["expires"] and at <= time.time())
+        if service == "compute":
+            # Round down once, to a hundred-millionth of one trial AUD.
+            end = raw["end"]
+            trial_require(type(end) is int and at <= end <= time.time()
+                          and re.fullmatch("[1-9][0-9]{0,19}", raw["provider_id"])
+                          and self.removed == raw["provider_id"] and raw["provider"] == "linode" and raw["removed"] is True)
+            amount = (min(end, pin["expires"]) - at) * pin["hourly_e8"] // 3600
+        else:
+            trial_require(raw["policy"] == "box_cmanat" and raw["drained"] is True
+                          and raw["currency"] == "AUD" and raw["exclusive"] is True
+                          and type(raw["requests"]) is int and raw["requests"] >= 0)
+            amount = raw["final_aud_e8"]
+            trial_require(type(amount) is int and amount >= 0 and (raw["requests"] > 0 or amount == 0))
+        return dict(source=raw["source"], at=at, amount_e8=amount)
+
+    def authorized(self, pin, box, rid, service, source, properties, stamp, grant, fingerprints):
+        from datetime import datetime, timezone
+        receipt = self.final(pin, box, rid, service)
+        evidence = self.proof(service)
+        trial_require(receipt["source"] == evidence["source"] == source and evidence["grant"] == grant
+                      and tuple(evidence["sender_reader"]) == fingerprints
+                      and properties == dict(service=service, amount_aud_1e8=str(receipt["amount_e8"]))
+                      and stamp == datetime.fromtimestamp(receipt["at"], timezone.utc).isoformat().replace("+00:00", "Z"))
+        return True
+
+    def reflected(self, pin, box, rid, grant, transactions, total):
+        observed = self.proof("debit")
+        trial_require(pin == self.pin and box == "cmanat" and type(observed["total_e8"]) is int
+                      and observed["complete"] is True
+                      and observed == dict(box=box, removal=rid, grant=grant, transactions=transactions,
+                                           total_e8=total, complete=True))
+        return True
+
+    def reconciled(self, pin, grant, box, rid):
+        trial_require(pin == self.pin and box == "cmanat" and json.loads(self.wallet._row()[0]) == grant)
+        ask = dict(box=box, account="cmanat", order_id=pin["order_id"], removal_id=rid, build=STANDARD)
+        progress = self.deps["progress"]
+        progress.forget(pin["order_id"])
+        state = progress.load(pin["order_id"])
+        if "trial_dispatch" in state:
+            ask["trial_retirement"] = state["trial_dispatch"]["retired_commit"]
+        observed = verify_removed_host(self.deps["state"], ask, self.deps["provider_witness"])
+        trial_require(self.proof("compute")["provider_id"] == observed)
+        self.removed = observed
+        return TrialUsage(self.wallet, self).settle(box, rid)
+
+
+def verify_trial_signature(body, signature, role, key):
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    trial_require(role in ("control", "usage") and re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", key))
+    with tempfile.TemporaryDirectory(prefix="target2-proof-") as folder:
+        allowed = Path(folder) / "allowed"
+        signed = Path(folder) / "receipt"
+        allowed.write_text(role + " " + key + "\n", encoding="ascii")
+        signed.write_bytes(signature)
+        result = subprocess.run([STAFF_CLAIM_SSH_KEYGEN, "-Y", "verify", "-f", str(allowed), "-I", role,
+                                 "-n", "arcforge-target2-" + role + "-v1", "-s", str(signed)],
+                                input=body, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        trial_require(result.returncode == 0)
+
+
+def installed_trial(stack, deps, root, order_id):
+    if "prepaid_trial" not in deps:
+        db, pin = trial_database()
+        stack.callback(db.close)
+        trial_require(pin["order_id"] == order_id)
+        runtime = InstalledTrial(deps, root, db, pin)
+        runtime.wallet._row()
+        deps["prepaid_trial"] = runtime.wallet
+    trial_require(deps["prepaid_trial"].pin["order_id"] == order_id)
+    return deps["prepaid_trial"]
+
+
 def trial_clock_tick(db, pin):
     """Fence a failed/expired order before network access, role locks or API calls."""
     key = json.dumps(pin, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -3911,7 +4096,7 @@ def trial_clock_tick(db, pin):
 
 
 def run_trial_clock():
-    """Root-only fixed unit. No provider token, checkout or build on this path."""
+    """Fence first, then invoke only the exact-order cleanup path outside the clock leases."""
     try:
         db, pin = trial_database()
         with contextlib.closing(db):
@@ -3920,9 +4105,10 @@ def run_trial_clock():
                 if phase == "done":
                     return 0
                 if phase == "due":
+                    partial = time.time() < pin["expires"]
                     # The independent partial-build executor handles an earlier
                     # failure. Console will only queue a confirmed built order.
-                    if time.time() >= pin["expires"]:
+                    if not partial:
                         rs = load_module("platform_role_self", ROLE_SELF)
                         with contextlib.ExitStack() as stack:
                             def locked(name, shared=False):
@@ -3938,7 +4124,10 @@ def run_trial_clock():
                                 api = RunnerAPI(json.load(stream))
                             phase, box = trial_clock_tick(db, pin)
                             if phase == "due":
-                                api.trial_expiry(pin, box, pin["hold"])
+                                partial = api.trial_expiry(pin, box, pin["hold"]) == "not-built"
+                    # Never retain the clock's host or account leases here.
+                    if partial:
+                        run_once(sweep_order=pin["order_id"])
                 time.sleep(10)
     except Exception as error:
         print("Target 2 clock needs reconciliation:", type(error).__name__, file=sys.stderr)
@@ -4041,6 +4230,7 @@ def sweep_prepaid_trial(wallet, deps):
                 # External single-writer claim survives replacement. A missing
                 # response blocks replay until the same dispatch is reconciled.
                 trial_require(deps["progress"].trial_claim(dict(ask), identity, data, state, dispatch=True) is True)
+                recheck()
                 removal_fence(folder, receipt_ask, identity, dispatch=True, witness=witness)
                 tofu(dest, stack, "apply", "-input=false", "-no-color", path)
                 trial_require(removal_host_id(saved()[1], box, STANDARD) is None)
@@ -5589,7 +5779,7 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
     return result
 
 
-def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff_cloud=False) -> int:
+def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff_cloud=False, sweep_order=None) -> int:
     """One worker's tick on prod-forge-gateway, once every gate holds (main)."""
     import secrets
     import subprocess
@@ -5692,10 +5882,11 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
                 token = json.load(f)
             api = RunnerAPI(token)
             progress = Progress(api, progress_key(token), STATE)
-            with open(STRIPE_KEY) as f:
-                key = f.read().strip()
-            stripe, cancel, resize = stripe_reader(key), stripe_writer(key), stripe_resizer(key)
-            del key
+            if sweep_order is None:
+                with open(STRIPE_KEY) as f:
+                    key = f.read().strip()
+                stripe, cancel, resize = stripe_reader(key), stripe_writer(key), stripe_resizer(key)
+                del key
 
         def owner(account, uid):
             try:
@@ -5861,6 +6052,13 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
             if archive_only:
                 return archive_tick(deps, main_sha)
             deps["candidate"] = lambda order: test_order_cut(order, approved, root)
+            deps["trial_for"] = lambda oid: installed_trial(stack, deps, root, oid)
+            if sweep_order is not None:
+                wallet = deps["trial_for"](sweep_order)
+                trial_require(wallet.due() and not os.path.exists(HALT))
+                trial_require(deps["candidate"](dict(wallet.binding, livemode=False)) == wallet.pin["candidate"])
+                sweep_prepaid_trial(wallet, deps)
+                return 0
             deps["sandbox_reader"] = lambda path: stripe_reader(sandbox_key("read"))(path)
             deps["sandbox_cancel"] = lambda sid: stripe_writer(sandbox_key("cancel"))(sid)
             return tick(deps, root, main_sha, pool=True)

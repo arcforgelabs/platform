@@ -1013,9 +1013,9 @@ class RunnerAPIClient(unittest.TestCase):
     def test_trial_references_do_not_authorize_changed_pins_or_other_provider_routes(self):
         api = r.RunnerAPI(dict(client_id="runner", client_secret="synthetic"), call=mock.Mock())
         pin = dict(account_id="cmanat", order_id=ORDER_A, buyer_uid=BUYER, candidate=LATER_CUT, usage_product=ORDER_B,
-                   price="price_test", hold_e8=10000000, expires=1200)
+                   price="price_test", hourly_e8=5000000, hold_e8=10000000, expires=1200)
         row = dict(id=ORDER_A, account_id="cmanat", created_by=BUYER, candidate=LATER_CUT, usage_product=ORDER_B,
-                   price_id="price_test", hold_e8=10000000, expires_ms=1200000)
+                   price_id="price_test", hourly_e8=5000000, hold_e8=10000000, expires_ms=1200000)
         api.call.return_value = row
         call = mock.Mock()
         readers = r.TrialReaders(api, pin, call)
@@ -3903,6 +3903,21 @@ class SandboxWallet(unittest.TestCase):
                          ["role", "order-" + ORDER_A, "order-account-cmanat"])
         api.trial_expiry.assert_called_once_with(self.w.pin, self.box, ORDER_B)
 
+    def test_clock_early_failure_only_dispatches_the_private_order_after_fence(self):
+        self.admit(self.w, self.box)
+        self.w.failed_build(ORDER_A, ORDER_B, self.box)
+        def run(*, sweep_order):
+            self.assertEqual(sweep_order, ORDER_A)
+            self.assertEqual(self.restart()._row()[2], ORDER_B)
+            with self.w.db:
+                self.w.db.execute("UPDATE trial SET settled=1")
+        with (mock.patch.object(r, "trial_database", return_value=(self.restart().db, self.w.pin)),
+              mock.patch.object(r, "run_once", side_effect=run) as dispatch,
+              mock.patch.object(r, "RunnerAPI") as api, mock.patch.object(time, "sleep")):
+            self.assertEqual(r.run_trial_clock(), 0)
+        dispatch.assert_called_once_with(sweep_order=ORDER_A)
+        api.assert_not_called()
+
     def test_clock_failed_build_and_idle_deadline(self):
         self.admit(self.w, self.box)
         self.w.failed_build(ORDER_A, ORDER_B, self.box)
@@ -3921,6 +3936,111 @@ class SandboxWallet(unittest.TestCase):
         self.assertEqual(r.trial_clock_tick(self.restart().db, self.w.pin), ("done", None))
         self.now.return_value = 1100
         self.assertRaises(Refused, self.admit, self.restart(), self.box)
+
+    def runtime(self):
+        import sqlite3
+        work = Path(self.dir.name)
+        db = sqlite3.connect(work / "private.sqlite")
+        self.addCleanup(db.close)
+        keys = {}
+        tool = shutil.which("ssh-keygen")
+        self.assertIsNotNone(tool)
+        patch = mock.patch.object(r, "STAFF_CLAIM_SSH_KEYGEN", tool)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for role in ("control", "usage"):
+            subprocess.run([tool, "-q", "-t", "ed25519", "-N", "", "-f", str(work / role)], check=True)
+            keys[role] = " ".join((work / (role + ".pub")).read_text().split()[:2])
+        pin = dict(self.w.pin, witness_keys=keys, hourly_e8=3600000,
+                   usage_product="eb4743f0-04e1-4d47-ad7b-97faa1aa9281", metric="78f6a7d5-1f23-4650-a768-9d2ed8c506e4")
+        deps = dict(api=mock.Mock(), halt=str(work / "halt"))
+        auth = r.InstalledTrial(deps, lambda: self.dir.name, db, pin)
+        auth.prepare(db)
+
+        def sign(kind, values, role=None, **options):
+            role = role or auth.ROLES[kind]
+            record = dict(kind=kind, scope=auth.digest, issued=1000, until=1300, data=values)
+            record.update(options)
+            text = json.dumps(record, sort_keys=True, separators=(",", ":"))
+            sig = subprocess.run([tool, "-Y", "sign", "-f", str(work / role), "-n",
+                                  "arcforge-target2-" + role + "-v1"], input=text.encode(),
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
+            with db:
+                db.execute("INSERT OR REPLACE INTO trial_evidence VALUES(?,?,?)", (kind, text, sig))
+        self.sign = sign
+        self.ready = dict(box="cmanat", until=1200, partial_authorized=True, expiry_enabled=True, exclusive_grant=True,
+                          exclusive_sender=True, isolated_sandbox=True, receipts_enabled=True)
+        sign("ready", self.ready)
+        auth.wallet.arm()
+        return auth
+
+    def test_installed_reader_is_lazy_bound_and_requires_separate_proofs(self):
+        a = self.runtime()
+        with contextlib.ExitStack() as stack, mock.patch.object(r, "trial_database", return_value=(a.db, a.pin)) as load:
+            self.assertRaises(Refused, r.installed_trial, stack, a.deps, None, ORDER_B)
+            wallet = r.installed_trial(stack, a.deps, lambda: self.dir.name, ORDER_A)
+            self.assertEqual(wallet.key, a.wallet.key)
+            self.assertTrue(wallet.auth.cleanup_ready(a.pin))
+            self.assertRaises(Refused, r.installed_trial, stack, a.deps, None, ORDER_B)
+            self.assertEqual(load.call_count, 2)
+            self.sign("ready", self.ready, role="usage")
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.sign("ready", self.ready, scope="foreign")
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.sign("ready", self.ready, until=1100)
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+            self.sign("ready", dict(self.ready, exclusive_sender=False))
+            self.assertRaises(Refused, a.cleanup_ready, a.pin)
+
+    def test_partial_requires_unchanged_retirement_and_fresh_halt_status(self):
+        a = self.runtime()
+        a.deps.update(main=lambda: MAIN, gh=mock.Mock(return_value=dict(status="ahead")), retire_router=mock.Mock())
+        a.api.latch = None
+        self.now.return_value = 1200
+        ask = dict(account="cmanat", box="cmanat", build=r.STANDARD, order_id=ORDER_A, removal_id=ORDER_B)
+        proof = dict(target=ask, retired_commit=MERGE)
+        self.sign("partial", proof)
+        tombstone = r.emit("cmanat", {}, removed={"cmanat": dict(order=ORDER_A, removal=ORDER_B)}).encode()
+        with mock.patch.object(r, "blob_at", return_value=tombstone) as read:
+            self.assertEqual(a.partial(ask), proof)
+            read.side_effect = [tombstone, b"changed"]
+            self.assertRaises(Refused, a.partial, ask)
+            read.side_effect = None
+            a.deps["gh"].return_value = dict(status="diverged")
+            self.assertRaises(Refused, a.partial, ask)
+            a.deps["gh"].return_value = dict(status="ahead")
+            a.api.latch = "manual"
+            self.assertRaises(Refused, a.partial, ask)
+            self.assertRaises(Refused, a.finish_partial, ask, "123", MERGE)
+            a.deps["retire_router"].assert_not_called()
+
+    def test_installed_compute_and_model_receipts_match_provider_assignment_and_stop(self):
+        a = self.runtime()
+        a.removed = "123"
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',stop=?,grant_key=?", (REMOVAL, json.dumps([ORDER_A])))
+        common = dict(box="cmanat", removal=REMOVAL, grant=ORDER_A, final=True, reconciled=True, at=1010,
+                      sender_reader=["sender", "reader"])
+        vm = dict(common, source="a"*64, end=1070, provider_id="123", removed=True, provider="linode")
+        ai = dict(common, source="b"*64, policy="box_cmanat", drained=True, requests=1, currency="AUD",
+                  exclusive=True, final_aud_e8=300)
+        self.sign("compute", vm)
+        self.sign("ai", ai)
+        scope = (a.pin, "cmanat", REMOVAL)
+        self.assertEqual(a.final(*scope, "compute")["amount_e8"], 60000)
+        self.assertEqual(a.final(*scope, "ai")["amount_e8"], 300)
+        self.assertRaises(Refused, a.final, a.pin, "b12345", REMOVAL, "ai")
+        for kind, row in [("compute", dict(vm, provider_id="124")), ("compute", dict(vm, end=999)),
+                          ("ai", dict(ai, grant=ORDER_B)), ("ai", dict(ai, policy="box_b12345")),
+                          ("ai", dict(ai, requests=0)), ("ai", dict(ai, drained=False)),
+                          ("ai", dict(ai, currency="USD"))]:
+            self.sign(kind, row)
+            self.assertRaises(Refused, a.final, *scope, kind)
+        self.sign("debit", dict(box="cmanat", removal=REMOVAL, grant=ORDER_A, total_e8=60300,
+                                 complete=True, transactions=["vm", "ai"]))
+        self.assertTrue(a.reflected(*scope, ORDER_A, ["vm", "ai"], 60300))
+        self.assertRaises(Refused, a.reflected, *scope, ORDER_A, ["vm", "ai"], 60301)
+        self.assertRaises(Refused, a.reflected, *scope, ORDER_A, ["vm"], 60300)
 
     def test_clock_opens_exact_existing_private_store_only(self):
         folder = Path(self.dir.name)
