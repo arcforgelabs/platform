@@ -53,3 +53,27 @@ the dedicated store operation. None of these transitions can delete D1.
 Run the offline checks with `python3 -I scripts/console/test-migrations.py`.
 Use a reviewed private provider plan to check real provider field shapes
 before any live approval. The offline fixtures cannot establish that match.
+
+## Durable handoff
+
+The reviewed authority owner provisions install_journal once offline in
+the shared dispatch_fence.Authority while idle. No alternate database or
+automatic initialization is supported. Reserve console-production with
+reservation(digest(scope), phase) before entering the owner. Pin the same
+private trial scope for all four steps. Use SwitchJournal methods on this
+live lease. Keep the lease through apply and independent verification.
+
+Only the installed Staff verifier may return the exact bound receipt,
+unique permit digest and integer issue and expiry times after authenticating
+the purpose, receipt and fence. The independent observer must verify the
+same binding and return its receipt, resulting state and unique proof digest.
+Both callbacks run outside the database transaction. Never accept either
+result from the buyer, plan or workflow. The final dispatch check also
+requires the live lease and unexpired permit. The sealed executor enforces
+the same lease at the provider boundary.
+
+A committed step with no observation is uncertain even if the process
+stopped before applying. Keep the fence, reconcile independently and never
+repeat the apply. Observation records do not release the shared writer.
+The existing independent supervisor must still verify retirement. No
+installed adapter, enrollment, recovery permission or release is added here.
