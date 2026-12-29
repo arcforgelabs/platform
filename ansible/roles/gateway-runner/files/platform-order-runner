@@ -4000,6 +4000,99 @@ def trial_database(folder=TRIAL_DIR, *, trusted_uid=0, readonly=False):
         raise
 
 
+def partial_snapshot(runtime, ask):
+    """Read the signed unfinished order under the existing order and account leases."""
+    p, api, deps = runtime.pin, runtime.api, runtime.deps
+    oid = p["order_id"]
+    runtime.approved()
+    grant, box, stop, settled = runtime.wallet._row()
+    trial_require(grant and box == p["account_id"] == "cmanat" and stop == p["hold"] and settled is None
+                  and ask == dict(order_id=oid, account=box, box=box, removal_id=stop, build=STANDARD)
+                  and runtime.wallet.due() and not os.path.lexists(deps["halt"])
+                  and not os.path.lexists("/var/lib/platform-customer-gateway/cmanat/archive-hold"))
+    api.orders()
+    trial_require(api.latch is None and not any(row.get("box_id") == box or row.get("order_id") == oid
+                                              for row in api.removals()))
+    row = api.order(oid)
+    runner = row["runner"]
+    state = unseal(deps["progress"].key, oid, row["progress"])
+    trial_require(row["order_id"] == oid and runner["box_id"] == state["box"] == box
+                  and runner["state"] in ("halted", "building") and 3 <= runner["stage"] < 9
+                  and 4 <= state["stage"] < 9 and 9 not in state.get("done", [])
+                  and (time.time() >= p["expires"] or (state.get("halted") is True and runner["state"] == "halted"))
+                  and state["trial_hold"] == stop and state["build"] == STANDARD
+                  and state["cut"] == state["test_candidate"] == p["candidate"]
+                  and state["order"]["livemode"] is False and "test_subscription" not in state
+                  and all(state["order"][k] == v for k, v in runtime.wallet.binding.items() if k != "candidate"))
+    return state
+
+
+def prepare_partial(runtime, ask, expected, held):
+    """Retire through the existing reviewed customer-file path. Never create or apply here."""
+    from hashlib import sha256
+    db, deps, p = runtime.db, runtime.deps, runtime.pin
+    state = partial_snapshot(runtime, ask)
+    trial_require(state == expected)
+    progress = dict(state)
+    claim = progress.pop("trial_dispatch", None)
+    stamp = sha256(seal(deps["progress"].key, p["order_id"], progress).encode()).hexdigest()
+    path, gh = CUSTOMERS + "/cmanat.yaml", deps["gh"]
+    current = deps["main"]()
+    original = blob_at(gh, path, state["merge"]).decode()
+    rendered, changed = render_removal(original, "cmanat", "cmanat", p["order_id"], p["hold"])
+    trial_require(changed and state.get("rendered") == original)
+    saved = db.execute("SELECT scope,progress,provider,base,retired FROM trial_retirement WHERE slot=1").fetchone()
+    if not saved:
+        trial_require(claim is None and blob_at(gh, path, current) == original.encode())
+        with deps["checkout"](p["candidate"], data=current) as dest:
+            identity = deps["removal_server"](dest, dict(account_id="cmanat", box_id="cmanat"), STANDARD)
+        trial_require(re.fullmatch("[1-9][0-9]{0,19}", identity)
+                      and deps["provider_witness"](ask, identity, gone=False))
+        # Stage 8 is the first possible agent install. After entry even an
+        # interrupted restore requires the same verified final copy.
+        if state["stage"] == 8 or 8 in state.get("done", []):
+            trial_require(deps["gateway"]("backup-now", "cmanat", p["candidate"], current) == 0)
+        trial_require(partial_snapshot(runtime, ask) == state)
+        with db:
+            db.execute("INSERT INTO trial_retirement VALUES(1,?,?,?,?,NULL)",
+                       (runtime.digest, stamp, identity, current))
+        saved = (runtime.digest, stamp, identity, current, None)
+    # backup-now takes this lock itself. From this point no other
+    # customer job may install a hold or change the unassigned host.
+    handle = deps["lease"]("customer-cmanat")
+    if handle is None:
+        raise Wait("Target 2 customer job still active")
+    held.append(handle)
+    trial_require(partial_snapshot(runtime, ask) == state)
+    scope, previous, identity, base, retired = saved
+    trial_require(scope == runtime.digest and previous == stamp)
+    if not retired:
+        trial_require(claim is None and partial_snapshot(runtime, ask) == state
+                      and blob_at(gh, path, current) in (original.encode(), rendered.encode())
+                      and deps["provider_witness"](ask, identity, gone=False))
+        retired = pull_request(gh, dict(order_id="removal-" + p["hold"], account_id="cmanat"),
+                               "cmanat", path, rendered, base,
+                               title="feat(customers): retire unassigned Target 2 trial (order runner)")
+        trial_require(re.fullmatch("[0-9a-f]{40}", retired)
+                      and blob_at(gh, path, retired) == rendered.encode())
+        with db:
+            updated = db.execute("UPDATE trial_retirement SET retired=? WHERE slot=1 AND scope=? AND retired IS NULL",
+                                 (retired, scope))
+            trial_require(updated.rowcount == 1)
+    runtime.retirement = (dict(ask), progress, identity, retired)
+
+
+def partial_observation(runtime, ask):
+    bound, expected, identity, retired = runtime.retirement
+    trial_require(bound == ask)
+    state = partial_snapshot(runtime, ask)
+    claim = state.pop("trial_dispatch", None)
+    trial_require(state == expected)
+    if claim is not None:
+        trial_require(claim == dict(provider_id=identity, retired_commit=retired, removal_id=ask["removal_id"]))
+    return dict(target=dict(ask), provider_id=identity, retired_commit=retired)
+
+
 def target2_placements(slots=("stripe", "meter", "ingest", "inference")):
     """Private file identities only. Never read a credential into an approval job."""
     from pathlib import Path
@@ -4077,6 +4170,9 @@ class InstalledTrial:
     def prepare(db):
         TrialUsage.prepare(db)
         with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS trial_retirement(
+                slot INTEGER PRIMARY KEY CHECK(slot=1), scope TEXT NOT NULL, progress TEXT NOT NULL,
+                provider TEXT NOT NULL, base TEXT NOT NULL, retired TEXT)""")
             db.execute("""CREATE TABLE IF NOT EXISTS trial_compute(
                 slot INTEGER PRIMARY KEY CHECK(slot=1), scope TEXT NOT NULL, provider TEXT NOT NULL,
                 removal TEXT NOT NULL, started INTEGER NOT NULL, last_seen INTEGER NOT NULL)""")
@@ -4147,7 +4243,10 @@ class InstalledTrial:
         self.approved()
         self.owner_eligibility(historical=True)
         self.verify_placements(settlement=True)
-        entries = trial_cleanup_entries("day")
+        try:
+            entries = trial_cleanup_entries("day")
+        except FileNotFoundError:
+            raise Wait("Target 2 attended supplier reconciliation pending") from None
         if not entries or len(entries) % 2 or entries[-1].get("result") != "done":
             raise Wait("Target 2 attended supplier reconciliation pending")
         args = " ".join((p["order_id"], p["buyer_uid"], p["hold"], self.digest))
@@ -4212,7 +4311,36 @@ class InstalledTrial:
             if phase == "installed":
                 trial_require(route["runtime_verified"] is True and route["credential_on_box"] is False)
 
+    def installed_ready(self, pin):
+        # Admission is reached only after the independent Stripe, grant,
+        # rate-card, contract and exact balance checks in TrialWallet._funds.
+        self.approved()
+        self.owner_eligibility()
+        self.wallet.watching()
+        self.verify_placements()
+        trial_require(pin == self.pin and pin["start"] <= time.time() < pin["expires"]
+                      and not os.path.lexists(self.deps["halt"])
+                      and not os.path.lexists("/var/lib/platform-customer-gateway/cmanat/archive-hold")
+                      and not os.path.lexists("/etc/arcforge/secrets/customers/cmanat-router.env")
+                      and self.deps["candidate"](dict(self.wallet.binding, livemode=False)) == pin["candidate"]
+                      and self.deps["owner"]("cmanat", pin["buyer_uid"]) is True)
+        for name in ("lease", "release", "checkout", "provider_witness", "removal_server", "gateway", "tofu"):
+            trial_require(callable(self.deps[name]))
+        for table in ("trial_usage", "trial_compute", "trial_retirement", "target2_call", "target2_day"):
+            trial_require(self.db.execute("SELECT 1 FROM " + table + " LIMIT 1").fetchone() is None)
+        _, billing = trial_client()
+        rate = billing.daily_fx.lookup(self.db, int(time.time()) * 1000)
+        trial_require(billing.daily_fx.aud_e8(billing.MAX_NANOS, rate, ceiling=True)
+                      <= pin["hold_e8"] - pin["hourly_e8"])
+        trial_require(self.wallet.readers._key("meter") != self.wallet.readers._key("ingest"))
+        self.api.orders()
+        trial_require(self.api.latch is None)
+        self.wallet.watching()
+        return True
+
     def cleanup_ready(self, pin):
+        if "trial_observer" not in self.deps:
+            return self.installed_ready(pin)
         self.owner_eligibility()
         ready = self.proof("ready")
         trial_require(pin == self.pin and ready["until"] >= pin["expires"]
@@ -4227,8 +4355,11 @@ class InstalledTrial:
         from decimal import Decimal
         commit, = data["commits"]
         item, = commit["access_schedule"]["schedule_items"]
-        trial_require(pin == self.pin and Decimal(str(commit["balance"])) == Decimal(str(item["amount"]))
-                      and self.proof("ready")["exclusive_grant"] is True)
+        trial_require(pin == self.pin and Decimal(str(commit["balance"])) == Decimal(str(item["amount"])))
+        if "trial_observer" not in self.deps:
+            # _funds already requires the one exact test grant and no other credits.
+            return self.installed_ready(pin)
+        trial_require(self.proof("ready")["exclusive_grant"] is True)
         return True
 
     def ensure_removal(self, binding, box, rid):
@@ -4244,7 +4375,8 @@ class InstalledTrial:
         trial_require(ask == dict(account="cmanat", box="cmanat", build=STANDARD,
                                   order_id=p["order_id"], removal_id=p["hold"])
                       and self.wallet.due() and not os.path.exists(self.deps["halt"]))
-        result = self.proof("partial")
+        result = (self.proof("partial") if "trial_observer" in self.deps
+                  else partial_observation(self, ask))
         retired, current, gh = result["retired_commit"], self.deps["main"](), self.deps["gh"]
         trial_require(result["target"] == ask and re.fullmatch("[a-f0-9]{40}", retired)
                       and re.fullmatch("[a-f0-9]{40}", current))
@@ -4526,6 +4658,29 @@ def trial_exchange(deps, token, rs):
         print("Target 2 exchange unavailable")
 
 
+def partial_receipt(key, grant, box, stop, provider, retired):
+    import hashlib
+    trial_require(box == "cmanat" and grant and UUID.fullmatch(stop)
+                  and re.fullmatch("[1-9][0-9]{0,19}", provider) and re.fullmatch("[0-9a-f]{40}", retired))
+    return hashlib.sha256(json.dumps([key, grant, box, stop, provider, retired],
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def record_partial_removal(wallet, grant, box, stop, identity, retired):
+    # Called only after matching the durable Console claim, private dispatch,
+    # provider absence and drained exchange. No inference about final charges.
+    db = wallet.db
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        trial_require(wallet._row() == (grant, box, stop, None) and stop == wallet.pin["hold"])
+        claim = db.execute("SELECT scope,provider,retired FROM trial_retirement WHERE slot=1").fetchone()
+        trial_require(claim == (wallet.auth.digest, identity, retired))
+        stamp = partial_receipt(wallet.key, grant, box, stop, identity, retired)
+        db.execute("CREATE TABLE IF NOT EXISTS trial_removed(slot INTEGER PRIMARY KEY CHECK(slot=1), receipt TEXT NOT NULL)")
+        db.execute("INSERT INTO trial_removed VALUES(1,?) ON CONFLICT(slot) DO NOTHING", (stamp,))
+        trial_require(db.execute("SELECT receipt FROM trial_removed WHERE slot=1").fetchone() == (stamp,))
+
+
 def trial_clock_tick(db, pin):
     """Fence a failed/expired order before network access, role locks or API calls."""
     key = json.dumps(pin, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -4540,6 +4695,12 @@ def trial_clock_tick(db, pin):
             "SELECT grant_key,box,stop,settled,failed FROM trial WHERE slot=1 AND pin=?", (key,)).fetchone()
         if settled == 1:
             return "done", None
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_removed'").fetchone():
+            provider, retired = db.execute("SELECT provider,retired FROM trial_retirement WHERE slot=1").fetchone()
+            stamp = partial_receipt(key, grant, box, stop, provider, retired)
+            trial_require(stop == pin["hold"] and
+                          db.execute("SELECT receipt FROM trial_removed WHERE slot=1").fetchone() == (stamp,))
+            return "removed-pending-reconciliation", box
         if stop is None and failed is None and now < pin["expires"]:
             db.execute("UPDATE trial SET watched=? WHERE slot=1 AND pin=?", (now, key))
             return "watch", None
@@ -4561,6 +4722,9 @@ def run_trial_clock():
         with contextlib.closing(db):
             while True:
                 phase, box = trial_clock_tick(db, pin)
+                if phase == "removed-pending-reconciliation":
+                    print("Target 2 partial host removal verified. Payment reconciliation pending.")
+                    return 0
                 if phase == "done":
                     return 0
                 if phase == "due":
@@ -4647,6 +4811,9 @@ def sweep_prepaid_trial(wallet, deps):
         # Only an independent signed preauthorization can retire the data
         # entry. Never synthesize a stage 9, a buyer request or a paid row.
         from copy import deepcopy
+        installed = isinstance(wallet.auth, InstalledTrial) and "trial_observer" not in deps
+        if installed:
+            prepare_partial(wallet.auth, ask, state, held)
         approval = deepcopy(wallet.auth.partial(dict(ask)))
         identity, data = approval["provider_id"], approval["retired_commit"]
         trial_require(approval["target"] == ask and re.fullmatch("[1-9][0-9]{0,19}", identity)
@@ -4656,10 +4823,11 @@ def sweep_prepaid_trial(wallet, deps):
 
         def recheck():
             trial_require(wallet._row() == (grant, box, rid, None) and wallet.due()
-                          and wallet.auth.partial(dict(ask)) == approval
-                          and all(approval[k] is True for k in (
-                              "authorized", "retired", "writer_fenced", "create_reconciled", "backup_preserved",
-                              "no_assignment", "no_hold", "halt_clear", "provider_bound", "exclusive")))
+                          and wallet.auth.partial(dict(ask)) == approval)
+            if not installed:
+                trial_require(all(approval[k] is True for k in (
+                    "authorized", "retired", "writer_fenced", "create_reconciled", "backup_preserved",
+                    "no_assignment", "no_hold", "halt_clear", "provider_bound", "exclusive")))
 
         recheck()
         tofu, stack, folder = deps["tofu"], box_state(box), deps["state"]
@@ -4700,6 +4868,9 @@ def sweep_prepaid_trial(wallet, deps):
             trial_require(deps["progress"].trial_claim(dict(ask), identity, data, state, dispatch=False) is True)
         recheck()
         trial_require(wallet.auth.finish_partial(dict(ask), identity, data) is True)
+        if installed:
+            record_partial_removal(wallet, grant, box, rid, identity, data)
+            return
         trial_require(wallet.settle_stop(p["order_id"], box, rid))
     finally:
         for handle in held:
