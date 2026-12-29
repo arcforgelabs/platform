@@ -118,14 +118,19 @@ export async function maintain(input, run=cli, verify=verifyRelease) {
   })
 }
 export default {
-  id:'agent-maintenance', name:'Approved plugin maintenance',
+  id:'agent-maintenance', name:'Maintenance',
+  description:'Check for plugin updates and approve them in chat.',
   register(api) {
     api.registerCommand(updateCommand({run:cli,exclusive,log:message=>api.logger.info(message)}))
     api.registerTool({
       name:'agent_maintenance',
-      description:'Use check_updates without a plugin to list installed updates. Tell the user to run /pluginupdates review <id> in chat. Never submit approval commands. For fixed maintenance packages, install a missing approved plugin, or repair its files and registry through an exact-version reinstall. Use status first. Omit plugin for status.',
+      description:'Find plugin updates for you to review and approve in chat. Install or repair supported plugins.',
       parameters:{type:'object',additionalProperties:false,required:['action'],
-        properties:{action:{type:'string',enum:[...actions,'check_updates']},plugin:{type:'string',enum:ids}}},
+        properties:{
+          action:{type:'string',enum:[...actions,'check_updates'],
+            description:'Use check_updates to list updates. Ask the user to run /pluginupdates review <id> in chat. Never submit approval commands. Use status before install or repair.'},
+          plugin:{type:'string',enum:ids,description:'Required for install and repair. Omit for status and check_updates.'}
+        }},
       async execute(_id,input) {
         let details
         try {

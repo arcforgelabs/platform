@@ -79,10 +79,24 @@ test('tool does not return CLI output on failure',async()=>{
  plugin.register({registerCommand:()=>{},registerTool:t=>{tool=t}})
  assert.equal((await tool.execute('id',{action:'unknown'})).details.ok,false)
 })
-test('tool is discoverable through the manifest',async()=>{
+test('Maintenance exposes the Arc Forge icon and keeps its plugin and tool IDs',async()=>{
  const {readFileSync}=await import('node:fs')
- const m=JSON.parse(readFileSync(new URL('../files/agent-maintenance/openclaw.plugin.json',import.meta.url)))
- plugin.register({registerCommand:()=>{},registerTool:t=>assert.ok(m.contracts.tools.includes(t.name))})
+ const root=new URL('../files/agent-maintenance/',import.meta.url)
+ const manifest=JSON.parse(readFileSync(new URL('openclaw.plugin.json',root)))
+ const pkg=JSON.parse(readFileSync(new URL('package.json',root)))
+ assert.equal(manifest.id,'agent-maintenance')
+ assert.equal(plugin.id,manifest.id)
+ assert.equal(manifest.name,'Maintenance')
+ assert.equal(plugin.name,manifest.name)
+ assert.ok(manifest.description)
+ assert.equal(plugin.description,manifest.description)
+ assert.equal(pkg.description,manifest.description)
+ assert.deepEqual(readFileSync(new URL('assets/icon.png',root)),
+   readFileSync(new URL('../../../../docs/brand/icons/arc-forge-icon-dark-flat-192.png',import.meta.url)))
+ let tool
+ plugin.register({registerCommand:()=>{},registerTool:t=>{tool=t}})
+ assert.equal(tool.name,'agent_maintenance')
+ assert.ok(manifest.contracts.tools.includes(tool.name))
 })
 
 test('missing files are distinguished from a healthy pinned receipt',async()=>{
