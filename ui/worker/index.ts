@@ -23,6 +23,12 @@
 import { AccessError, verifyAccess, type Identity } from './access'
 import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
+import {
+  connectTrial,
+  gatewayPath,
+  boxPath,
+  type RelayBindings,
+} from './billing/target2-relay'
 import { boxStatuses, type BoxStatusEnv } from './box-status'
 import { handleCancelFeedback } from './cancel-feedback'
 import { chatwootClaimsConfig } from './chatwoot-claims'
@@ -136,6 +142,8 @@ import {
   type SupportFilesEnv,
 } from './support-files'
 
+export { Target2Pair } from './billing/target2-relay'
+
 // The cutover's write freeze (db.ts): try again in a few minutes.
 const frozen = (env: { CONSOLE_WRITE_FREEZE?: string }) =>
   env.CONSOLE_WRITE_FREEZE === 'true'
@@ -169,6 +177,7 @@ export interface Env
     ErrorsEnv,
     KeycloakEnv,
     RunnerEnv,
+    RelayBindings,
     SelfHostedEnv,
     SignInEnv,
     SupportDeskEnv,
@@ -766,6 +775,8 @@ export default {
   ): Promise<Response> {
     const url = new URL(request.url)
     let res: Response
+    if (url.pathname === gatewayPath || url.pathname === boxPath)
+      return connectTrial(request, env)
     try {
       if (
         url.hostname === env.SELF_HOSTED_PUBLIC_HOST ||

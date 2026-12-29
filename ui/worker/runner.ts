@@ -210,6 +210,42 @@ function only(value: Record<string, unknown>, keys: string[]) {
     throw new BadRequest('unknown field')
 }
 
+// A private runner readiness check, also used before each trial frame.
+// Only the runner can read the global halt. Expose one boolean and no
+// database handle, caller-supplied lookup or account data to the relay.
+export async function target2Built(env: RunnerEnv) {
+  const db = consoleData(env)?.system()
+  if (!db || !env.PAYG_TEST_SETTINGS || !trialFrom(env)) return false
+  const p = JSON.parse(env.PAYG_TEST_SETTINGS)
+  return !!(await db
+    .prepare(
+      `SELECT 1 AS ok FROM checkout_orders o JOIN runner_orders r ON o.id=r.order_id
+    WHERE o.id=? AND o.account_id='cmanat' AND o.created_by=? AND o.origin='prepaid-sandbox'
+    AND o.request_livemode=0 AND o.sku='personal' AND o.price_id=? AND o.paid_at>=? AND o.paid_at<?
+    AND o.selection=? AND r.box_id='cmanat' AND r.state='built' AND r.stage=9
+    AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
+    AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=o.id)
+    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE order_id=o.id OR box_id='cmanat')`
+    )
+    .bind(
+      p.order,
+      p.uid,
+      p.price,
+      p.start,
+      p.expires,
+      JSON.stringify([
+        p.candidate,
+        p.price,
+        p.usageProduct,
+        p.stripeAccount,
+        p.hourlyE8,
+        p.holdE8,
+        p.expires,
+      ])
+    )
+    .first())
+}
+
 export async function handleRunner(
   request: Request,
   env: RunnerEnv,
