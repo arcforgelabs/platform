@@ -215,7 +215,7 @@ ARC_RECIPIENT = "cb30197bad4efcc2ae3821278788a5a14455ce9d72b4e346d98a7a427badde6
 ARC_BUCKET = "b2ka0z-gw-backups"
 ARC_NAMESPACE = "prod-gw-b2ka0z-01"
 STAGE_RESTORE = "stage-restore"
-STAGE_JOURNAL = "stage-2835-restore"
+STAGE_JOURNAL = "stage-2835-file"
 LOCAL_HANDOFF = "first-reply-handoff"
 LOCAL_JOURNAL = "first-reply-2819-delivery"
 LOCAL_PAIRING = "45150245-bc56-4729-8cc9-e25e0173f701"
@@ -238,7 +238,7 @@ MODES = {
     "console-d1-0041-reconcile": ("Read back Console D1 migrations through 0041", "console-d1-0041-reconcile"),
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
-    STAGE_RESTORE: ("Restore one encrypted archive offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
     REEF_FORWARD: ("Check the original fence and finish only Reef 02 from the pinned receipt. No cancellation", REEF_FORWARD),
     REEF_SNAPSHOT: ("Restore existing Reef 04:43 UTC point to 02 after checking it and stopping 01. Later writes lost", REEF_SNAPSHOT),
     REEF_HANDOVER: ("Check Reef online, fence 01, verify latest state and activate 02 before routing", REEF_HANDOVER),
@@ -650,7 +650,7 @@ class Approval(JournalOwner):
         self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043", "console-d1-0055")) else ACCOUNT
         if self.mode in SURE_MODES:
             self.account = SURE_ACCOUNT
-        if self.mode == STAGE_RESTORE or argv == ["status", STAGE_JOURNAL]:
+        if self.mode == STAGE_RESTORE or argv in (["status", STAGE_JOURNAL], ["status", "stage-2835-restore"]):
             self.account = "samuel-direct-stage-2835"
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
@@ -733,7 +733,18 @@ class Approval(JournalOwner):
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
-        if self.recovery_of is not None:
+        if self.mode == STAGE_RESTORE:
+            if (self.account != "samuel-direct-stage-2835" or self.journal != STAGE_JOURNAL
+                    or self.recovery_of is not None or len(entries) != 1 or pending is None or pending is not entries[0]
+                    or pending.get("operation") != STAGE_RESTORE or pending.get("target") != TARGET
+                    or pending.get("journal") != "stage-2835-restore"
+                    or pending.get("source") != "e15117157e44d5a2dc6e3344027ab0b53b38f9be"):
+                raise ValueError("reconcile the exact interrupted stage first")
+            comparison = github("GET", f"/repos/{repo}/compare/{pending['source']}...{self.sha}?per_page=1", token)
+            if comparison.get("status") != "ahead":
+                raise ValueError("workstation intake requires a newer reviewed source")
+            self.retry_of = pending["journal"]
+        elif self.recovery_of is not None:
             if pending is None or pending["journal"] != self.recovery_of:
                 raise ValueError("recovery must name the latest unresolved journal")
             prior_sha = pending["source"]
@@ -827,6 +838,8 @@ class Approval(JournalOwner):
                     print(f"Recovery of unresolved journal {self.recovery_of}\nPrior commit {self.prior_sha}", file=terminal)
                 if self.retry_of is not None and self.mode in PAYG_STORE:
                     print(f"Reconcile the same Target 2 operation {self.retry_of}", file=terminal)
+                elif self.mode == STAGE_RESTORE:
+                    print(f"Replacement for interrupted offline stage {self.retry_of}", file=terminal)
                 elif self.retry_of is not None:
                     print(f"Retry of Sure activation {self.retry_of}", file=terminal)
                 print(f"Open the staff Keycloak page with your YubiKey:\n{link}", file=terminal)

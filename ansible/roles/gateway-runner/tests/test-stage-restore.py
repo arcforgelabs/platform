@@ -43,6 +43,50 @@ def fixture():
 
 
 class Restore(unittest.TestCase):
+    @patch("subprocess.Popen")
+    def test_recognize_only_pinned_peer(self, popen):
+        customer = Mock(ROBOFORGE_SSH_ARGS="-o StrictHostKeyChecking=yes", DEPLOY_KEY="fixture")
+        meta = stage["binding"](fixture()[0])
+        customer.bounded_observation.return_value = b"other"
+        with self.assertRaises(ValueError):
+            stage["start_peer"](customer,meta,{})
+        popen.assert_not_called()
+        customer.bounded_observation.return_value = (stage["HOST"]+"\n"+meta["server"]+"\n").encode()
+        stage["start_peer"](customer,meta,{})
+        args = popen.call_args.args[0]
+        self.assertEqual(args[:-1],customer.bounded_observation.call_args.args[0][:-1])
+        self.assertIn("StrictHostKeyChecking=yes",args)
+        self.assertIn("arcforge@"+stage["BUILD"],args)
+        self.assertNotIn("useradd", args[-1])
+        compile(stage["REMOTE"],"<stage>","exec")
+
+    def test_only_interrupted_source_qualifies_once(self):
+        direct = runpy.run_path(str(FILES / "platform-role-direct"))
+        approval = direct["Approval"](None, None, None, ["stage-restore","a"*40,stage["ORDER"]])
+        ledger = Mock()
+        approval.journal_owner = lambda: ledger
+        github = Mock(return_value={"status":"ahead"})
+        start = dict(event="start", job="one", journal="stage-2835-restore",
+                     source="e15117157e44d5a2dc6e3344027ab0b53b38f9be", operation="stage-restore",
+                     target="prod-forge-gateway")
+        for records in ([], [dict(start,source="c"*40)], [dict(start,target="other")],
+                        [dict(start,operation="other")], [start,dict(start,event="end")],
+                        [start,dict(start,job="two",journal=stage["ORDER"])]):
+            ledger.journal_entries.return_value = records
+            with self.assertRaises(ValueError):
+                approval.qualify(github,"example","mock")
+        ledger.journal_entries.return_value = [start]
+        approval.qualify(github,"example","mock")
+        self.assertEqual(approval.retry_of,start["journal"])
+        github.return_value = {"status":"diverged"}
+        with self.assertRaises(ValueError):
+            approval.qualify(github,"example","mock")
+        with self.assertRaises(ValueError):
+            direct["parse_request"](["stage-restore","a"*40,start["journal"]])
+        for journal in (start["journal"],stage["ORDER"]):
+            status = direct["Approval"](None,None,None,["status",journal])
+            self.assertEqual(status.account,approval.account)
+
     def test_binding(self):
         state, rows = fixture()
         self.assertEqual(stage["binding"](state)["token_id"], "one")
@@ -76,31 +120,31 @@ class Restore(unittest.TestCase):
             stage["execute"](approval,None)
         approval.role.host_lock.assert_not_called()
 
-    def test_read_grant(self):
-        recipient = "age1"+"x"*58
-        descriptor = "test/offsite/source"
-        restore = stage["restore_config"]
-        for failed in (False, True):
-            mint, parent, child = Mock(ACCOUNT_ID="example"), Mock(), Mock()
-            mint.Api.side_effect = [parent,child]
-            parent.request.side_effect = [{"result":[]},{"result":{"id":"a"*32,"value":"test"}},{}]
-            child.request.return_value = {"result":dict(accessKeyId="test",secretAccessKey="test",sessionToken="test")}
-            send = Mock(side_effect=ValueError if failed else None)
-            with patch.dict(restore.__globals__, SOURCE_BINDING=hashlib.sha256(descriptor.encode()).hexdigest()):
-                if failed:
-                    with self.assertRaises(ValueError):
-                        restore(mint,descriptor,recipient,send)
-                else:
-                    restore(mint,descriptor,recipient,send)
-            parent.request.assert_called_with("DELETE","user/tokens/"+"a"*32)
-            body = child.request.call_args.args[2]
-            self.assertEqual(body["objects"],["offsite/stage-2835/"+recipient+".age"])
-            self.assertEqual(body["permission"],"object-read-only")
-            self.assertEqual(body["ttlSeconds"],5400)
-            child.close.assert_called_once()
-            parent.close.assert_called_once()
-        with self.assertRaises(ValueError):
-            restore(None,"other","test",None)
+    def test_workstation_relay(self):
+        import base64
+        content = b"age-encryption.org/v1\n" + b"x"*110000
+        frame = base64.b64encode(content)
+        src, dst = io.BytesIO(frame), io.BytesIO()
+        stage["relay"](lambda n: src.read(min(n,317)), dst, len(content))
+        self.assertEqual(dst.getvalue(),f"{len(content):012d}".encode()+content)
+        for bad in (frame[:-1], b"!" + frame[1:], base64.b64encode(b"a"*len(content))):
+            with self.assertRaises(ValueError):
+                stage["relay"](io.BytesIO(bad).read,io.BytesIO(),len(content))
+        self.assertNotIn("temp-access-credentials", (FILES/"platform-stage-restore").read_text())
+        self.assertNotIn("accept-new", (FILES/"platform-stage-restore").read_text())
+
+    def test_peer_size_and_eof(self):
+        body = b"example"
+        data = b"000000000007"+body
+        scope = dict(SEALED_SIZE=7)
+        exec("def fetch("+stage["REMOTE"].split("def fetch(",1)[1].split("def unpack(",1)[0],scope)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            for i, bad in enumerate((data+b"x",data[:-1],data[1:],b"000000000008"+body)):
+                with self.assertRaises(ValueError):
+                    scope["fetch"](io.BytesIO(bad),path/str(i))
+            scope["fetch"](io.BytesIO(data),path/"good")
+            self.assertEqual((path/"good").read_bytes(), body)
 
     def test_sealed_object(self):
         import tarfile
@@ -122,19 +166,6 @@ class Restore(unittest.TestCase):
             exec("def fetch("+code,scope)
             scope["unpack"](archive,root/"verified")
             self.assertEqual((root/"verified/history").read_text(),"sample message")
-            settings = dict(accountId="f"*32, bucket="test", prefix="private/export",
-                            accessKeyId="fixture-id",secretAccessKey="fixture-password",
-                            sessionToken="fixture-session")
-            request = {"object":"stage-2835/sample.age","settings":settings}
-            with patch("subprocess.run",return_value=SimpleNamespace(stdout=b"200")) as curl:
-                scope["fetch"](request,root/"output")
-                argv = curl.call_args.args[0]
-                self.assertTrue(argv[-1].endswith("/test/private/export/stage-2835/sample.age"))
-                self.assertNotIn("fixture-",str(argv))
-                self.assertIn(b"fixture-session",curl.call_args.kwargs["input"])
-                curl.return_value.stdout = b"403"
-                with self.assertRaises(ValueError):
-                    scope["fetch"](request,root/"output")
 
     def test_inventory(self):
         with tempfile.TemporaryDirectory() as d:
