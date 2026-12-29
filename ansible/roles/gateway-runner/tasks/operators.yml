@@ -273,6 +273,7 @@
     - /var/lib/platform-operator-journal/samuel-direct-console
     - /var/lib/platform-operator-journal/samuel-direct-recovery-links
     - /var/lib/platform-operator-journal/samuel-direct-console-release
+    - /var/lib/platform-operator-journal/samuel-direct-access-2377
     - /var/lib/platform-operator-journal/samuel-direct-sure
     - /var/lib/platform-operator-journal/samuel-direct-first-reply
     - /var/lib/platform-operator-journal/samuel-direct-roboforge

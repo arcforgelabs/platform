@@ -28,6 +28,10 @@ CONSOLE_ISSUE = "https://github.com/arcforgelabs/platform/issues/2766"
 CONSOLE_ACCOUNT = "samuel-direct-console-release"
 CONSOLE_PLAN = ("console-plan-2766", "console-plan-2766-status")
 CONSOLE_PLAN_ROOT = "/run"
+ACCESS_PLAN = ("access-plan-2377", "access-plan-2377-status")
+ACCESS_ORDER = "clawrouter-2377-groups-plan-01"
+ACCESS_ACCOUNT = "samuel-direct-access-2377"
+ACCESS_DIGEST = "54c2d31117965c00759a23ea1d49ff1c1be0c519b758c54efd06727eafe3c0b1"
 ARCHIVE_TARGET = "arcforge-console-orders"
 ARCHIVE_ACCOUNT = "samuel-direct-console"
 SURE_ACCOUNT = "samuel-direct-sure"
@@ -312,6 +316,8 @@ def parse_request(argv):
         raise ValueError("wrong Reef journal")
     if argv and argv[0].startswith("console-d1-0055") and argv[-1] != "console-2766-d1":
         raise ValueError("invalid fixed direct role argv")
+    if len(argv) == 3 and argv[0] in ACCESS_PLAN and SHA.fullmatch(argv[1]) and argv[2] == ACCESS_ORDER:
+        return argv[1], ACCESS_ORDER, None
     if (len(argv) == 3 and argv[0] in CONSOLE_PLAN and SHA.fullmatch(argv[1])
             and argv[2] == CONSOLE_ORDER):
         return argv[1], CONSOLE_ORDER, None
@@ -1781,6 +1787,93 @@ def console_2766_receipt(journals, action, digest, status, sha):
     journals.journal_append(CONSOLE_ACCOUNT, dict(record, event=action), durable=True)
 
 
+def access_digest(stack):
+    digest = hashlib.sha256()
+    if stack.is_symlink() or not stack.is_dir():
+        raise ValueError("invalid Access directory")
+    for path in sorted(stack.rglob("*"), key=lambda x: x.relative_to(stack).as_posix()):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError("invalid Access source")
+        if path.is_file():
+            digest.update(path.relative_to(stack).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def access_summary(output):
+    clean = re.sub(rb"\x1b\[[0-9;]*m", b"", output)
+    counts = re.findall(rb"^Plan: .*?$", clean, re.M)
+    expected = {
+        b'cloudflare_zero_trust_access_policy.workspace_console["admin"]',
+        b'cloudflare_zero_trust_access_policy.workspace_console["status"]',
+        b'cloudflare_zero_trust_access_application.workspace_status[0]',
+    }
+    rows = re.findall(rb"^  # (.+) will be created$", clean, re.M)
+    if (counts != [b"Plan: 3 to add, 0 to change, 0 to destroy."] or len(rows) != 3
+            or set(rows) != expected or b"Objects have changed outside" in clean
+            or b"Warning:" in clean or b"Error:" in clean):
+        return []
+    return ["add=3 change=0 destroy=0", *sorted(address.decode() for address in expected)]
+
+
+def access_plan(approval, launcher):
+    """One attended preview. No caller path, plan file or provider output."""
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
+    approval.account = ACCESS_ACCOUNT
+    role.host_lock(role.TOOLS_LOCK)
+    role.host_lock("clawrouter-access")
+    role.host_lock(role.ROLE_LOCK, shared=True)
+    if (SHELVES.parent / "current").resolve(strict=True) != shelf:
+        raise ValueError("Access launcher changed")
+    journals = approval.journal_owner()
+    rows = journals.journal_entries(ACCESS_ACCOUNT, strict=True)
+    if approval.argv[0] == ACCESS_PLAN[1]:
+        if any(r.get("journal") != ACCESS_ORDER or r.get("source") != sha for r in rows):
+            raise ValueError("different Access order or source")
+        print(json.dumps(rows))
+        return 0
+    if rows:
+        raise ValueError("reconcile the original Access journal")
+    repo = "arcforgelabs/platform"
+    if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
+        raise ValueError("unexpected Access repository")
+    github = approval.load("access_github", shelf / "libexec/platform-runner/platform-github-token")
+    role.resolve(github.github, repo, github.installation_token({"contents": "read"}), sha, trains=False)
+    role.ci_gate_passed(repo, sha)
+    installed = role.installed_source()
+    if installed.selected() != sha:
+        raise ValueError("Access preview requires the active source")
+    current = Path(installed.snapshot(sha))
+    tofu = approval.trusted(shelf / "sbin/platform-tofu")
+    native_path = approval.trusted(shelf / "sbin/platform-ordinary-provider")
+    for path in (launcher, tofu, native_path):
+        if path.read_bytes() != (current / "ansible/roles/gateway-runner/files" / path.name).read_bytes():
+            raise ValueError("installed Access tools differ")
+    with tempfile.TemporaryDirectory(prefix="access-2377-", dir=CONSOLE_PLAN_ROOT) as dest:
+        installed.checkout(sha, dest)
+        target = "tofu/clawrouter-access"
+        if access_digest(Path(dest, target)) != ACCESS_DIGEST:
+            raise ValueError("unexpected Access source")
+        native = approval.load("access_native", native_path)
+        if approval.admitted_session(native) != approval.session:
+            raise ValueError("Access session changed")
+        record = dict(journal=ACCESS_ORDER, source=sha, target=target)
+        journals.journal_append(ACCESS_ACCOUNT, dict(record, event="open",
+            order="https://github.com/arcforgelabs/platform/issues/2377"), durable=True)
+        record.update(job="group-plan", caller="samuel", command="platform-tofu plan " + target)
+        journals.journal_append(ACCESS_ACCOUNT, dict(record, event="start"), durable=True)
+        result = subprocess.run([str(tofu), "plan", target], cwd=dest, stdin=subprocess.DEVNULL,
+                                env={"PATH": role.PATH, "HOME": "/root", "LANG": "C.UTF-8"},
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        summary = access_summary(result.stdout) if result.returncode == 0 else []
+        code = 0 if summary else 1
+        receipt = dict(record, event="end", exit=code, provider_exit=result.returncode,
+                       tail=summary or ["Access plan needs reconciliation"])
+        journals.journal_append(ACCESS_ACCOUNT, receipt, durable=True)
+        print(json.dumps(receipt))
+        return code
+
+
 def console_plan(approval, launcher):
     role, shelf = approval.role, approval.shelf
     approval.account = CONSOLE_ACCOUNT
@@ -3099,6 +3192,8 @@ def main(argv):
         return module.execute(approval, launcher)
     if argv[0] == LOCAL_HANDOFF:
         return local_handoff(approval, launcher)
+    if argv[0] in ACCESS_PLAN:
+        return access_plan(approval, launcher)
     if argv[0] in CONSOLE_PLAN:
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):

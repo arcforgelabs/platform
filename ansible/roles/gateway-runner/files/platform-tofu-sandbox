@@ -296,6 +296,11 @@ fi
 # lock. PLAN_REFRESH=false (from the stack's plan keys): compare the code
 # with the state only, without reading the provider, for a stack whose plan
 # holds no provider key.
+# #2377 must observe live Access settings before the operator reviews the plan.
+if [ "$stack" = tofu/clawrouter-access ] && [ "${PLAN_REFRESH:-}" = false ]; then
+  echo 'ClawRouter Access requires live refresh' >&2
+  exit 1
+fi
 refresh=()
 [ "${PLAN_REFRESH:-}" = false ] && refresh=(-refresh=false)
 if [ "$mode" = warp-profile-plan ]; then

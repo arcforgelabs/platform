@@ -218,6 +218,24 @@ This refreshes the switch targets with read-only credentials. Compare the three
 service destinations and both tunnel settings. A difference or missing evidence
 requires reconciliation. This check cannot apply a plan or close the journal.
 
+### ClawRouter Access preview #2377
+
+Samuel can preview the two Workspace policies and the staging status app once
+from the installed main commit. Use the private hardware-backed session.
+Check the original journal first with the same arguments and the verb
+`access-plan-2377-status`. Stop if there is already a record.
+
+```
+sudo -n /usr/local/sbin/platform-role-direct access-plan-2377 <release-SHA> clawrouter-2377-groups-plan-01
+```
+
+The read-only sandbox checks the reviewed Access tree
+`2c5eb3bb48ca42b4d74e4aa8870707ce38f1699b`. Require three additions,
+zero changes and zero deletions. The private samuel-direct-access-2377
+journal records a filtered summary. Read it again after execution. Reconcile
+any interruption or unexpected result without retrying. No plan file is
+saved. Applying changes needs a separate reviewed operation.
+
 ### Console release #2766
 
 Use the full installed main commit containing the reviewed 958ead5e Console
