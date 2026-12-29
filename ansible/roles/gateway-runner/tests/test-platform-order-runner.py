@@ -1037,7 +1037,7 @@ class RunnerAPIClient(unittest.TestCase):
             self.assertRaises(Refused, readers.metronome, "/v2/contracts/get", query)
             self.assertEqual(call.call_count, 1)
             call.side_effect = [dict(data=dict(id=readers.CARD)), {"data": "verified"}]
-            self.assertEqual(readers.metronome("/v2/contracts/get", query), {"data": "verified"})
+            self.assertRaises(Refused, readers.metronome, "/v2/contracts/get", query)
 
     def test_token_headers_and_report_body(self):
         calls = []
@@ -3949,6 +3949,39 @@ class SandboxWallet(unittest.TestCase):
         path.chmod(0o644)
         self.assertRaises(Refused, r.trial_database, folder, trusted_uid=os.getuid())
         self.assertEqual(r.main(["runner", "target2-clock", "other"]), 2)
+
+    def test_independent_effective_contract_before_build(self):
+        product = "eb4743f0-04e1-4d47-ad7b-97faa1aa9281"
+        pin = dict(self.w.pin, usage_product=product, metric="78f6a7d5-1f23-4650-a768-9d2ed8c506e4")
+        call = mock.Mock()
+        reader = r.TrialReaders(self.auth.api, pin, call)
+        query = dict(customer_id=ORDER_B, contract_id=BUYER, include_balance=True)
+        data = self.auth.metronome.return_value["data"]
+        start = "1970-01-01T00:00:00Z"
+        data.update(starting_at=start, scheduled_charges=[], transitions=[], usage_filter=[],
+                    usage_statement_schedule=dict(frequency="MONTHLY", billing_anchor_date=start))
+        rate = dict(rate_type="FLAT", price=1,
+                    credit_type=dict(name="AUD", id="876f700e-bb2a-48d4-85e6-aa30f23fa150"))
+        active = dict(product_id=product, rate_card_id=reader.CARD, entitled=True, starting_at=start, list_rate=rate)
+        response = dict(data=[active])
+        def read():
+            call.side_effect = [dict(data=dict(id=reader.CARD)), dict(data=data), response]
+            with mock.patch.object(reader, "_key", return_value="synthetic"):
+                return reader.metronome("/v2/contracts/get", query)
+        self.assertEqual(read()["data"], data)
+        self.assertEqual(call.call_args.args[-1]["selectors"], [{"product_id": product}])
+        with mock.patch.dict(query, customer_id=BUYER), mock.patch.dict(data, customer_id=BUYER):
+            self.assertRaises(Refused, read)
+        for obj, change in [(data["usage_statement_schedule"], dict(frequency="Monthly")),
+                            (data["usage_statement_schedule"], dict(billing_anchor_date="2026-13-01T00:00:00Z")),
+                            (reader.pin, dict(metric=BUYER)), (data, dict(customer_id=BUYER)),
+                            (data, dict(recurring_credits=[{}])), (data, dict(usage_filter=[{}])),
+                            (self.commit, dict(invoice_contract=BUYER)), (rate, dict(price=True)),
+                            (rate, dict(price=2)), (active, dict(entitled=False)), (response, dict(cursor="more")),
+                            (active, dict(override_rate=dict(rate, price=2))),
+                            (active, dict(ending_before="1970-01-01T00:19:59Z"))]:
+            with self.subTest(field=list(change)), mock.patch.dict(obj, change):
+                self.assertRaises(Refused, read)
 
     def test_meter_reservation_is_exact(self):
         r.verify_trial_box("cmanat", "cmanat", True)
