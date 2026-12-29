@@ -1466,6 +1466,32 @@ def backup_keys(client: str, *, server=None, required_generation=False) -> dict:
     return keys
 
 
+def trial_delivery(mode, account, client, sha, credentials):
+    scope = os.environ.get("PLATFORM_TARGET2_SCOPE")
+    if scope is None and not (client == "cmanat" and mode == "restore-test"):
+        return {}
+    if (mode != "restore-test" or account != "cmanat" or client != account
+            or not re.fullmatch("[0-9a-f]{64}", scope or "") or "clawrouter_api_key" in credentials):
+        raise ValueError("Target 2 requires its own approved runner")
+    try:
+        if not stat.S_ISFIFO(os.fstat(sys.stdin.fileno()).st_mode):
+            raise ValueError()
+        raw = sys.stdin.buffer.read(4097)
+        handoff = json.loads(raw)
+        lease = handoff["lease"]
+        pin = lease["pin"]
+        if (len(raw) <= 4096 and handoff["scope"] == scope and pin["candidate"] == sha
+                and pin["account_id"] == account and pin["sku"] == "personal"
+                and pin["start"] <= time.time() < pin["expires"]
+                and set(lease) == {"access", "pin", "bearer"}
+                and set(lease["access"]) == {"client_id", "client_secret"}
+                and set(pin) == {"account_id", "sku", "order_id", "hold", "candidate", "start", "expires"}):
+            return {"target2": lease}
+    except Exception:
+        pass
+    raise ValueError("Target 2 binding unavailable")
+
+
 def router_key(client: str) -> dict:
     """The box's ClawRouter key from <box id>-router.env, or nothing.
 
@@ -3292,6 +3318,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 secrets = {"tunnel_token": tunnel_token(outputs, client), **keys,
                            **customer_backup(client, initialize=mode != "check" and not archive_job and not prepare and not standby),
                            **router_key(client), **twilio_box(client)}
+                secrets.update(trial_delivery(mode, account, client, sha, secrets))
             if mode != "users" and account == "c235hc" and client == "b2ka0z":
                 host = ((outputs.get("host_secrets") or {}).get("value") or {}).get(client) or {}
                 named_ssh_email = host.get("ssh_support_email")

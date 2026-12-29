@@ -2118,6 +2118,18 @@ class StopErrorLines(unittest.TestCase):
                          ["RUNNING HANDLER [openclaw-gateway : Restart ssh.socket]",
                           "fatal: [prod-gw-c235hc-01]: FAILED! Unable to start service ssh.socket: Job failed."])
 
+    def test_trial_pipe_excludes_lease_from_environment_and_arguments(self):
+        handoff = dict(pin=dict(candidate=MAIN), access=dict(client_secret="only-in-pipe"))
+        args = [r.GATEWAY_JOB,"restore-test","cmanat",MAIN]
+        env = {"PLATFORM_TARGET2_SCOPE":"b"*64}
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0,stdout=b"",stderr=b"")) as run:
+            self.assertEqual(r.gateway_run(args,env,"restore-test",handoff=handoff),0)
+            sent = run.call_args.kwargs
+            self.assertNotIn("only-in-pipe",str((run.call_args.args,sent["env"])))
+            self.assertEqual(json.loads(sent["input"])["lease"],handoff)
+            self.assertRaises(Refused,r.gateway_run,args,env,"apply",handoff=handoff)
+            run.assert_called_once()
+
     def test_a_failed_gateway_run_stops_with_its_lines_and_the_journal_keeps_all(self):
         import subprocess as sp
         failed = sp.CompletedProcess([], 2, stdout=self.ANSIBLE_OUT.encode(), stderr=b"")
@@ -4003,6 +4015,28 @@ class SandboxWallet(unittest.TestCase):
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
             self.observe("ready", dict(self.ready, exclusive_sender=False))
             self.assertRaises(Refused, a.cleanup_ready, a.pin)
+
+    def test_delivery_rechecks_scope_and_never_copies_wallet_or_model_identity(self):
+        a = self.runtime()
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',watched=1100,grant_key=?", (json.dumps([BUYER]),))
+        token = dict(order=ORDER_A, candidate=LATER_CUT, hold=ORDER_B,
+                     client_id="fixture-client.access", client_secret="x"*48)
+        def issue(digest=a.digest, **overrides):
+            import sqlite3
+            with mock.patch.object(r, "trial_database", side_effect=lambda:
+                    (sqlite3.connect(Path(self.dir.name)/"private.sqlite"), a.pin)):
+                return r.trial_box_lease(digest, LATER_CUT, lambda: dict(token, **overrides))
+        first = issue()
+        self.assertEqual(first,issue())
+        self.assertNotEqual(first["bearer"],token["client_secret"])
+        self.assertNotIn(a.pin["ai_key_id"], json.dumps(first))
+        self.assertNotIn(BUYER, json.dumps(first))
+        for change in (dict(order=ORDER_B), dict(hold=ORDER_A), dict(candidate="b"*40),
+                       dict(digest="f"*64), dict(client_secret="short"), dict(extra=True)):
+            self.assertRaises(Refused, issue, **change)
+        self.entries.pop()
+        self.assertRaises(Refused, issue)
 
     def test_route_binds_project_key_wallet_and_installed_runtime(self):
         a = self.runtime()

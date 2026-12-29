@@ -1210,6 +1210,29 @@ tofu() {
             with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
                 self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1, backup)
 
+    def test_trial_lease_uses_only_the_runner_pipe(self):
+        import sys
+        import time
+        scope = "a"*64
+        pin = dict(account_id="cmanat", sku="personal", order_id="order", hold="hold", candidate=SHA,
+                   start=int(time.time())-1, expires=int(time.time())+600)
+        lease = dict(pin=pin, bearer="a"*64, access=dict(client_id="fixture.access", client_secret="fixture"))
+        def receive(mode="restore-test", client="cmanat", sha=SHA, credentials=None, expected=scope):
+            read, write = os.pipe()
+            with os.fdopen(write,"wb") as stream:
+                stream.write(json.dumps(dict(scope=expected, lease=lease)).encode())
+            with os.fdopen(read,"r") as stream, mock.patch.object(sys,"stdin",stream):
+                return pcg.trial_delivery(mode,client,client,sha,credentials or {})
+        with mock.patch.dict(os.environ, PLATFORM_TARGET2_SCOPE=scope):
+            self.assertEqual(receive(), {"target2":lease})
+            for bad in (dict(mode="check"), dict(client="c0test"), dict(sha="b"*40),
+                        dict(credentials={"clawrouter_api_key":"fixture"}), dict(expected="f"*64)):
+                self.assertRaises(ValueError,receive,**bad)
+            pin["expires"]=0
+            self.assertRaises(ValueError,receive)
+        self.assertRaises(ValueError,receive)
+        self.assertEqual(receive(client="c0test"),{})
+
     def test_the_box_router_key_goes_to_the_secrets_file_only_when_the_router_made_one(self):
         for router, expect in ((None, None), ("CLAWROUTER_API_KEY=cr_synthetic-box-key\n", "cr_synthetic-box-key"),
                                ("CLAWROUTER_API_KEY=\n", "refused"), ("OTHER=x\n", "refused")):
