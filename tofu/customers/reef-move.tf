@@ -1,5 +1,9 @@
-# Only the three service names move. The original stays fenced with
-# its own build connection. The new build name still requires Access.
+# #2779. Keep the exact live ingress order and the original Access audience.
+# Only the first attended plan keeps 01 while detaching its unverified disk.
+variable "reef_detach_only" {
+  type    = bool
+  default = false
+}
 locals {
   reef_move     = terraform.workspace == "box-cw42km" ? { cw42km = "prod-gw-cw42km-02" } : {}
   reef_move_ssh = "cw42km-02-build.${var.zone_name}"
@@ -14,13 +18,13 @@ resource "random_bytes" "reef_move" {
       condition = try(
         local.cloud_boxes[each.key].account == each.key &&
         local.cloud_boxes[each.key].login == "arcforge" &&
-        local.cloud_boxes[each.key].plan == "vx1-m-2c-16g-120s" &&
-        try(local.cloud_boxes[each.key].instance, "01") == "01" &&
+        try(local.cloud_boxes[each.key].plan, "vx1-g-2c-8g-120s") == "vx1-g-2c-8g-120s" &&
+        local.cloud_boxes[each.key].instance == "02" &&
         local.cloud_boxes[each.key].access == "limited" &&
         local.cloud_boxes[each.key].hubspot &&
         var.runner_canary_access == null && local.build_token_id != "", false
       )
-      error_message = "Recheck the source, size, access and build identity before staging the second host."
+      error_message = "Check the Reef 02 identity, size and access before retiring 01."
     }
   }
 }
@@ -62,6 +66,8 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "reef_move" {
   config = {
     ingress = [
       { hostname = local.reef_move_ssh, service = "ssh://localhost:2222" },
+      { hostname = "cw42km-widgets.${var.zone_name}", service = "http://localhost:18790" },
+      { hostname = "cw42km-hooks.${var.zone_name}", path = "^/hubspot/webhook$", service = "http://localhost:18789" },
       {
         hostname = "cw42km.${var.zone_name}"
         service  = "http://localhost:18789"
@@ -73,8 +79,6 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "reef_move" {
           }
         }
       },
-      { hostname = "cw42km-widgets.${var.zone_name}", service = "http://localhost:18790" },
-      { hostname = "cw42km-hooks.${var.zone_name}", path = "^/hubspot/webhook$", service = "http://localhost:18789" },
       { service = "http_status:404" }
     ]
   }

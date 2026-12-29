@@ -91,7 +91,54 @@ Require a successful end, fresh empty plan and close in the same journal.
 Preserve both journals and status lookups. Retire the one-use guard by
 reviewed full role update before another cut with the same policy file.
 
-### Reef staging for #2779
+### Retire Reef 01 only (#2779)
+
+Samuel ordered removal of the old 16 GB Sydney server. Do not wait for a
+Home repair. The previous migration used an accepted older restore point.
+Deleting 01 destroys its root filesystem, including any later untransferred
+writes. There is no rollback of that data. Retain the separately billed 40 GB
+work disk because its contents have not been proven identical. Never log in
+to 01, restart it, write to its filesystem, or route traffic back to it.
+
+Use Gateway Deploy, the order and queue checks below, the approved installation,
+and Samuel's ordinary hardware SSH session. Keep the historical switch failure,
+recovery receipts and archive hold intact. Use one exact installed commit for
+both steps. No other customer work or tool publication may overlap. Verify a
+real 02 reply, service routes, files and the accepted recovery point before
+the deletion. Keep Grafana, backup keys and stored archives outside this cut.
+
+Each invocation of `sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA`
+shows **one** saved plan for independent review. Check its phase, private
+identity digest, commit and plan digest before the existing terminal prompt.
+The `samuel-direct-reef-retire` account records `reef-2779-retire` separately.
+A fresh full plan must agree before each write.
+
+1. **Detach** permits 0 additions, 1 update and 0 deletions. Only the original
+   work disk can detach, with live detach set. The published inventory and
+   private connector must select the existing 02 server and build SSH address.
+   Verify the empty full follow-up and both disks at Vultr. The old server
+   stays fenced. Stop if its disk is still attached or its identity differs.
+2. **Retire** requires the successful detach receipt on this source. It permits
+   0 additions, 0 updates and exactly 2 deletions. Only `prod-gw-cw42km-01`
+   and its single-use empty firewall qualify. Verify both absences, the
+   complete instance list, retained disk, working 02 and empty plan. Check
+   Access, protected services and a real reply again. Keep service records,
+   SSH Access and the original tunnel unchanged for separate edge review.
+
+Check `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-retire`
+after each step. Match the job, plan digest, identity digest and terminal exit.
+An interrupted start, failure or missing result requires read-only reconciliation
+of that journal and both provider inventories. Never replay a spent step.
+No confirmation or attempt authorizes a different plan. A new source needs
+a reviewed continuation if a step was attempted. Ordinary customer writes
+and diagnostics remain held by the archive hold. Verify monitoring for 02
+separately before any Grafana apply or customer role run. The inventory change
+selects a different per-host token and must not rotate it as a side effect here.
+
+### Reef staging for #2779 (historical, never replay)
+
+The following transfer and switch steps are historical. The same provider
+command now selects only the two retirement steps above.
 
 Use the activated main commit with the staging checks and the reviewed
 second host. Samuel uses the ordinary hardware SSH account. Keep the

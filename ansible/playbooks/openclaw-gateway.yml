@@ -26,7 +26,8 @@
   pre_tasks:
     - name: Check the Reef build identity before any role writes
       ansible.builtin.import_tasks: tasks/roboforge-instance-check.yml
-      when: reef_build | default(false) | bool
+      check_mode: false  # Both identity probes are read-only, including during --check.
+      when: reef_build | default(false) | bool or inventory_hostname == 'prod-gw-cw42km-02'
       tags: [always]
   roles:
     - openclaw-gateway
@@ -59,7 +60,8 @@
       ansible.builtin.assert:
         that:
           - gateway_monitoring_host == inventory_hostname
-          - ansible_host == security_agent_box ~ '-ssh.arcforge.space'
+          - ansible_host == ('cw42km-02-build.arcforge.space' if inventory_hostname == 'prod-gw-cw42km-02'
+              else security_agent_box ~ '-ssh.arcforge.space')
           - customer == security_agent_box
           - security_agent_customer_approved | bool
           - security_agent_grafana_env is defined

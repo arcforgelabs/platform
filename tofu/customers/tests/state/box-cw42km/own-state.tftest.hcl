@@ -53,6 +53,11 @@ mock_provider "linode" {
   }
 }
 mock_provider "tailscale" {}
+mock_provider "random" {
+  mock_resource "random_bytes" {
+    defaults = { base64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+  }
+}
 mock_provider "vultr" {
   mock_resource "vultr_bare_metal_server" {
     defaults = { id = "metal-0001", main_ip = "192.0.2.10" }
@@ -74,8 +79,9 @@ run "only_the_three_customer_services_join_build_ssh" {
     condition = (
       length(local.staff_stage) == 0 &&
       keys(output.gateways) == ["cw42km"] &&
-      output.gateways["cw42km"].host == "prod-gw-cw42km-01" &&
-      module.team_cloud["cw42km"].plan == "vx1-m-2c-16g-120s" &&
+      output.gateways["cw42km"].host == "prod-gw-cw42km-02" &&
+      output.gateways["cw42km"].ssh_hostname == "cw42km-02-build.arcforge.space" &&
+      module.team_cloud["cw42km"].host == null &&
       vultr_instance.reef_move["cw42km"].hostname == "prod-gw-cw42km-02" &&
       vultr_instance.reef_move["cw42km"].plan == "vx1-g-2c-8g-120s" &&
       vultr_block_storage.reef_move["cw42km"].size_gb == 40 &&
@@ -83,7 +89,7 @@ run "only_the_three_customer_services_join_build_ssh" {
       vultr_firewall_rule.reef_move[0].subnet == "192.0.2.1" &&
       vultr_firewall_rule.reef_move[0].subnet_size == 32
     )
-    error_message = "Keep the old 16 GB host as the only published Gateway and stage a separate 8 GB host and disk."
+    error_message = "Publish only the 8 GB host, its build SSH address and its own work disk."
   }
   assert {
     condition = (
@@ -92,11 +98,30 @@ run "only_the_three_customer_services_join_build_ssh" {
       one(cloudflare_zero_trust_access_policy.reef_move["cw42km"].include).service_token.token_id == "svc-token-shared" &&
       length(cloudflare_zero_trust_access_application.reef_move["cw42km"].policies) == 1 &&
       [for route in cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress : route.service] == [
-        "ssh://localhost:2222", "http://localhost:18789", "http://localhost:18790", "http://localhost:18789", "http_status:404"
+        "ssh://localhost:2222", "http://localhost:18790", "http://localhost:18789", "http://localhost:18789", "http_status:404"
       ] &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress[1].origin_request.access.required &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress[3].path == "^/hubspot/webhook$"
+      cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress[3].origin_request.access.required &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress[2].path == "^/hubspot/webhook$"
     )
     error_message = "Keep build SSH, customer Access and the exact signed hook route on the replacement."
+  }
+}
+
+run "detach_keeps_the_original_compute_until_the_next_plan" {
+  command = plan
+  variables {
+    reef_detach_only = true
+  }
+  assert {
+    condition = (
+      output.gateways["cw42km"].host == "prod-gw-cw42km-02" &&
+      output.gateways["cw42km"].server_id == vultr_instance.reef_move["cw42km"].id &&
+      output.gateways["cw42km"].tunnel_id == cloudflare_zero_trust_tunnel_cloudflared.reef_move["cw42km"].id &&
+      output.gateways["cw42km"].access_aud == module.team_cloud["cw42km"].access_aud &&
+      output.gateways["cw42km"].backup_bucket == "cw42km-gw-backups" &&
+      output.gateways["cw42km"].public_ips == [vultr_instance.reef_move["cw42km"].main_ip] &&
+      jsondecode(base64decode(output.host_secrets["cw42km"].tunnel_token)).s == random_bytes.reef_move["cw42km"].base64
+    )
+    error_message = "Even during detach, publish only 02 and the unchanged shared Access and backup identity."
   }
 }

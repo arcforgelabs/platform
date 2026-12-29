@@ -773,6 +773,8 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-recovery-links"
         if argv == ["status", LINK_ORDER]:
             self.account = LINK_ACCOUNT
+        if argv == ["status", REEF_RETIRE_ORDER]:
+            self.account = REEF_RETIRE_ACCOUNT
         if argv == ["status", "reef-2779-engine"]:
             self.account = REEF_ENGINE_PRIOR
         if self.mode == REEF_ENGINE or argv == ["status", REEF_ENGINE_JOB]:
@@ -1045,6 +1047,8 @@ class Approval(JournalOwner):
             print(json.dumps({"journal": self.journal, "archive_stop": archive_stop_status(native, archive[1])}))
             return 0
         keys = ("at", "event", "source", "target", "journal", "recovery_of", "result", "exit", "operation")
+        if self.account == REEF_RETIRE_ACCOUNT and self.journal == REEF_RETIRE_ORDER:
+            keys += ("job", "plan_sha256", "binding")
         status = {"journal": self.journal,
                   "entries": [{key: entry[key] for key in keys if key in entry} for entry in entries]}
         start = next((entry for entry in entries if entry["event"] == "start" and entry["journal"] == self.journal), None)
@@ -1366,19 +1370,30 @@ def reef_stop(reason):
     raise ValueError("Reef plan refused")
 
 
-def reef_vultr(kind, identity):
+def reef_vultr(kind, identity, *, absent=False):
     """Read one bound Vultr object without following redirects or printing responses."""
     import http.client
-    collection = {"instance": "instances", "block": "blocks"}[kind]
+    collection = {"instance": "instances", "block": "blocks", "firewall_group": "firewalls"}[kind]
     connection = http.client.HTTPSConnection("api.vultr.com", timeout=15)
     try:
-        connection.request("GET", f"/v2/{collection}/{identity}",
-                           headers={"Authorization": "Bearer " + os.environ["TF_VAR_vultr_api_key"]})
+        path = f"/v2/{collection}" + ("?per_page=500" if identity is None else "/" + identity)
+        connection.request("GET", path, headers={"Authorization": "Bearer " + os.environ["TF_VAR_vultr_api_key"]})
         response = connection.getresponse()
+        if absent:
+            if response.status != 404 or "not found" not in json.loads(response.read(4096))["error"].lower():
+                reef_stop("identity")
+            return None
         if response.status != 200:
             print("Reef read failed:", kind, response.status, file=sys.stderr)
             reef_stop("identity")
-        return json.loads(response.read(1048576))[kind]
+        data = json.loads(response.read(1048576))
+        if identity is not None:
+            return data[kind]
+        rows, meta = data[collection], data["meta"]
+        if (meta["links"]["next"] not in ("", None) or type(meta["total"]) is not int
+                or len(rows) != meta["total"] or len({r["id"] for r in rows}) != len(rows)):
+            reef_stop("identity")
+        return rows
     finally:
         connection.close()
 
@@ -2706,6 +2721,206 @@ def reef_engine_binding():
             != {"hold": "present", "receipt": "present"}):
         raise ValueError("Reef hold or receipt changed")
     return interrupted_reef(rows[:-3])
+
+
+REEF_RETIRE_ACCOUNT = "samuel-direct-reef-retire"
+REEF_RETIRE_ORDER = "reef-2779-retire"
+REEF_OLD = 'module.team_cloud["cw42km"].'
+REEF_SSH = "cw42km-02-build.arcforge.space"
+
+
+def reef_retire_phase(rows, sha):
+    # A failed or interrupted write is never permission for another attempt.
+    if not SHA.fullmatch(sha):
+        reef_stop("scope")
+    for phase in ("detach", "retire"):
+        if not rows:
+            return phase
+        first = rows[0]
+        if not PLAN_SHA.fullmatch(first["plan_sha256"]) or not PLAN_SHA.fullmatch(first["binding"]):
+            reef_stop("identity")
+        fixed = reef_retire_record(phase, sha, first["plan_sha256"], first["binding"])
+        if ([r["event"] for r in rows[:3]] != ["review", "start", "end"]
+                or any(r.get(k) != v for r in rows[:3] for k, v in fixed.items())
+                or rows[2].get("exit") != 0 or rows[2].get("result") != "done"):
+            raise ValueError("Reef retirement needs reconciliation")
+        rows = rows[3:]
+    raise ValueError("Reef retirement already spent")
+
+
+def reef_retire_record(phase, sha, digest, binding):
+    return dict(journal=REEF_RETIRE_ORDER, job="reef-2779-" + phase, source=sha,
+                plan_sha256=digest, binding=binding, caller="samuel", target=REEF_STAGE_STACK,
+                command="platform-tofu apply " + REEF_STAGE_STACK + " " + sha)
+
+
+def reef_retire_receipt(journals, action, phase, sha, digest, binding, status=0):
+    rows = journals.journal_entries(REEF_RETIRE_ACCOUNT, strict=True)
+    record = reef_retire_record(phase, sha, digest, binding)
+    prefix = {"review": [], "start": ["review"], "end": ["review", "start"]}[action]
+    count = 0 if phase == "detach" else 3
+    if (not PLAN_SHA.fullmatch(digest) or not PLAN_SHA.fullmatch(binding)
+            or reef_retire_phase(rows[:count], sha) != phase
+            or [r["event"] for r in rows[count:]] != prefix
+            or any(r.get(k) != v for r in rows[count:] for k, v in record.items())
+            or count and rows[0]["binding"] != binding):
+        reef_stop("conflict")
+    if action == "end":
+        record.update(exit=status, result="reconcile" if status else "done")
+    journals.journal_append(REEF_RETIRE_ACCOUNT, dict(record, event=action), durable=True)
+
+
+def reef_retire_routes(values, outputs, pair, promote):
+    edge = REEF_OLD + "module.edge."
+    tunnel = "cloudflare_zero_trust_tunnel_cloudflared"
+    old = values[edge + tunnel + ".gateway"]
+    new = values[REEF_BUILD_TUNNEL]
+    app = values[edge + "cloudflare_zero_trust_access_application.gateway"]
+    old_config = values[edge + tunnel + "_config.gateway"]
+    new_config = values[tunnel + '_config.reef_move["cw42km"]']
+    ssh = "cw42km-ssh.arcforge.space"
+    names = ["cw42km" + suffix + ".arcforge.space" for suffix in ("-widgets", "-hooks", "")]
+    if (not old["id"] or not new["id"] or new["id"] == old["id"]
+            or old_config["tunnel_id"] != old["id"] or new_config["tunnel_id"] != new["id"]
+            or old["name"] != "cw42km-gw" or new["name"] != "cw42km-02-build"
+            or not app["aud"] or app["domain"] != names[-1]
+            or values[edge + "cloudflare_r2_bucket.backups"]["name"] != "cw42km-gw-backups"):
+        reef_stop("tunnel")
+    reef_connections(new["connections"], pair["new"]["public_ips"][0])
+    for name in [*names, ssh, REEF_SSH]:
+        row = values['cloudflare_dns_record.reef_move["cw42km"]' if name == REEF_SSH
+                     else edge + 'cloudflare_dns_record.gateway["' + name + '"]']
+        target = old if name == ssh else new
+        if (row["name"] != name or row["type"] != "CNAME" or row["proxied"] is not True
+                or row["ttl"] != 1 or row["content"] != target["id"] + ".cfargotunnel.com"):
+            reef_stop("tunnel")
+    def routes(config):
+        return [(r.get("hostname") or "", r.get("path") or "", r["service"])
+                for r in config["config"]["ingress"]]
+    catch = ("", "", "http_status:404")
+    access = new_config["config"]["ingress"][3]["origin_request"]["access"]
+    if (routes(old_config) != [(ssh, "", "ssh://localhost:2222"), catch]
+            or routes(new_config) != [(REEF_SSH, "", "ssh://localhost:2222"),
+                                      (names[0], "", "http://localhost:18790"),
+                                      (names[1], "^/hubspot/webhook$", "http://localhost:18789"),
+                                      (names[2], "", "http://localhost:18789"), catch]
+            or access["required"] is not True or access["team_name"] != "arcforgelabs"
+            or access["aud_tag"] != [app["aud"]]):
+        reef_stop("tunnel")
+
+    # A promotion may change only the five machine fields and the private connector.
+    for key, change in outputs.items():
+        expected = "update" if promote and key in ("gateways", "host_secrets") else "no-op"
+        if change["actions"] != [expected] or not reef_known(change.get("after_unknown", False), change["after"]):
+            reef_stop("outputs")
+    gateway, secret = outputs["gateways"], outputs["host_secrets"]
+    if (secret["after_sensitive"] is not True or set(secret["after"]) != {"cw42km"}
+            or set(secret["after"]["cw42km"]) != {"tunnel_token"}
+            or set(gateway["before"]) != {"cw42km"}):
+        reef_stop("outputs")
+    before = gateway["before"]["cw42km"]
+    for side, slot, suffix, link, hostname in (
+            ("after", "new", "02", new, REEF_SSH),
+            ("before", "old", "01", old, ssh) if promote else ("before", "new", "02", new, REEF_SSH)):
+        expected = dict(before, account="cw42km", host="prod-gw-cw42km-" + suffix,
+                        server_id=pair[slot]["server_id"], public_ips=pair[slot]["public_ips"],
+                        ssh_hostname=hostname, tunnel_id=link["id"], access_app_id=app["id"],
+                        access_aud=app["aud"], backup_bucket="cw42km-gw-backups")
+        if gateway[side] != {"cw42km": expected}:
+            reef_stop("outputs")
+    token = json.loads(base64.b64decode(secret["after"]["cw42km"]["tunnel_token"], validate=True))
+    if token != dict(a=new["account_id"], t=new["id"], s=values['random_bytes.reef_move["cw42km"]']["base64"]):
+        reef_stop("outputs")
+    return [old["id"], new["id"], app["id"], app["aud"]]
+
+
+def reef_retire_plan(plan, phase, pair, *, after=False, read=reef_vultr, previous=None):
+    if (phase not in ("detach", "retire") or plan.get("errored") or plan.get("deferred_changes")
+            or plan.get("complete") is False or plan.get("format_version", "").split(".")[0] != "1"):
+        reef_stop("unknown")
+    disk = REEF_OLD + "vultr_block_storage.worktrees"
+    host = REEF_OLD + "vultr_instance.gateway"
+    firewall = REEF_OLD + "vultr_firewall_group.gateway"
+    detach = phase == "detach" and not after
+    gone = phase == "retire" and after
+    expected = {} if after else {disk: ["update"]} if detach else {host: ["delete"], firewall: ["delete"]}
+    changes, values = {}, {}
+    for row in plan["resource_changes"]:
+        addr, change = row["address"], row["change"]
+        if (row.get("previous_address") or row.get("deposed") or change.get("importing") is not None
+                or change.get("generated_config") or addr in changes):
+            reef_stop("scope")
+        if row["mode"] == "data" and change["actions"] in (["read"], ["no-op"]):
+            continue
+        if row["mode"] != "managed" or change["actions"] != expected.get(addr, ["no-op"]):
+            reef_stop("conflict")
+        if change["actions"] == ["delete"]:
+            if change["after"] is not None:
+                reef_stop("conflict")
+        elif not reef_known(change.get("after_unknown", False), change["after"]):
+            reef_stop("unknown")
+        elif change["actions"] == ["no-op"] and change["before"] != change["after"]:
+            reef_stop("conflict")
+        changes[addr] = change
+        values[addr] = change["before"]
+    if (not expected.keys() <= changes.keys() or gone and (host in changes or firewall in changes)
+            or any(r["change"]["actions"] != ["update"] or r["address"] not in values
+                   or r["change"]["after"] != values[r["address"]]
+                   or r["change"]["before"].get("id") != values[r["address"]].get("id")
+                   for r in plan.get("resource_drift", []))):
+        reef_stop("scope")
+
+    old, new = pair["old"], pair["new"]
+    ids = {slot[key] for slot in (old, new) for key in ("server_id", "disk_id")}
+    if (len(ids) != 4 or old["public_ips"] == new["public_ips"]
+            or any(not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", i) for i in ids)):
+        reef_stop("identity")
+    blocks = read("block", None)
+    attached_ids = {b["id"] for b in blocks if b["attached_to_instance"] == old["server_id"]}
+    if attached_ids != ({old["disk_id"]} if detach else set()):
+        reef_stop("identity")
+    group = values["vultr_firewall_group.reef_move[0]"]["id"]
+    old_group = previous["firewall"] if gone else values[firewall]["id"]
+    if (old_group == group or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", old_group)
+            or values["vultr_firewall_rule.reef_move[0]"]["firewall_group_id"] != group):
+        reef_stop("firewall")
+    for slot, number, cpu, machine, volume, fw in (
+            (new, "02", "vx1-g-2c-8g-120s", 'vultr_instance.reef_move["cw42km"]',
+             'vultr_block_storage.reef_move["cw42km"]', group),
+            (old, "01", "vx1-m-2c-16g-120s", host, disk, old_group)):
+        label = "prod-gw-cw42km-" + number
+        attached = slot["server_id"] if number == "02" or detach else ""
+        want = dict(id=slot["disk_id"], label=label + "-worktrees", attached_to_instance=attached,
+                    size_gb=40, region="syd", block_type="high_perf")
+        for actual in (values[volume], read("block", slot["disk_id"])):
+            if any(actual.get(k) != v for k, v in want.items()) or actual.get("bootable"):
+                reef_stop("identity")
+        if number == "01" and gone:
+            if (read("instance", slot["server_id"], absent=True) or read("firewall_group", fw, absent=True)
+                    or any(r["id"] == slot["server_id"] or r["label"] == label for r in read("instance", None))):
+                reef_stop("identity")
+            continue
+        want = dict(id=slot["server_id"], label=label, hostname=label, plan=cpu, region="syd",
+                    firewall_group_id=fw, main_ip=slot["public_ips"][0])
+        instance = read("instance", slot["server_id"])
+        if number == "02" and (instance["power_status"] != "running" or instance["status"] != "active"):
+            reef_stop("identity")
+        for actual in (values[machine], instance):
+            if any(actual.get(k) != v for k, v in want.items()):
+                reef_stop("identity")
+    if not gone:
+        # Vultr provider 2.33.2 has counts on its data source only. Require
+        # both counts directly from the API, tied to the plan's exact ID.
+        live_group = read("firewall_group", old_group)
+        if (live_group["id"] != old_group or live_group["instance_count"] != 1 or live_group["rule_count"] != 0
+                or live_group["description"] != values[firewall]["description"]
+                or live_group["description"] != "prod-gw-cw42km-01: no inbound rule (tofu/customers)"):
+            reef_stop("firewall")
+    if detach and (values[disk]["live"] is not True
+                   or changes[disk]["after"] != dict(values[disk], attached_to_instance="")):
+        reef_stop("identity")
+    routes = reef_retire_routes(values, plan["output_changes"], pair, detach)
+    return dict(pair=pair, firewall=old_group, replacement_firewall=group, routes=routes)
 
 
 def reef_forward(approval, customer, binding):
