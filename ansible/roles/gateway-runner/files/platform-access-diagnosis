@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Read a refreshed #2377 plan in the private unit. No values leave it."""
+import json
+import sys
+
+
+FIELDS = frozenset("""
+        account_id id name aud type domain destinations policies allowed_idps session_duration
+        app_launcher_visible http_only_cookie_attribute include exclude require decision mfa_config
+        updated_at created_at last_seen_at last_used_at expires_at duration client_secret_version
+        auto_redirect_to_identity enable_binding_cookie same_site_cookie_attribute
+    """.split())
+
+
+def access_stop_reason(plan):
+    """Only fixed labels. Never emit provider values, arbitrary keys or addresses."""
+    flags = [key for key in ("resource_drift", "errored", "deferred_changes") if plan.get(key)]
+    flags += [key + "=false" for key in ("complete", "applyable") if plan.get(key) is False]
+    drift = plan.get("resource_drift")
+    if not isinstance(drift, list):
+        return " ".join(flags)
+    prefix = "cloudflare_zero_trust_access_"
+    labels = {prefix + key: key for key in (
+        "application.console", "policy.gateway", "policy.samuel[0]", "service_token.gateway")}
+    fields = FIELDS
+    facts = set()
+    for row in drift:
+        if not isinstance(row, dict) or not isinstance(row.get("address"), str):
+            facts.add("unknown")
+            continue
+        label = labels.get(row["address"])
+        if label is None or not isinstance(row.get("change"), dict):
+            facts.add("unknown")
+            continue
+        before, after = (row["change"].get(side) for side in ("before", "after"))
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            facts.add(label + ".shape")
+            continue
+        changed = {k for k in before.keys() | after.keys()
+                   if k not in before or k not in after or before[k] != after[k]}
+        facts.update(label + "." + key for key in fields & changed)
+        if not changed or changed - fields:
+            facts.add(label + ".other")
+    return " ".join(flags + sorted(facts))
+
+
+def checked(raw):
+    if len(raw) > 8192:
+        return []
+    try:
+        labels = json.loads(raw)
+        allowed = {"resource_drift", "errored", "deferred_changes", "complete=false",
+                   "applyable=false", "unknown", "no-stop-flags"}
+        for resource in ("application.console", "policy.gateway", "policy.samuel[0]", "service_token.gateway"):
+            allowed.update(resource + "." + k for k in FIELDS | {"shape", "other"})
+        if (isinstance(labels, list) and labels and len(set(labels)) == len(labels)
+                and set(labels) <= allowed and ("no-stop-flags" not in labels or len(labels) == 1)):
+            return labels
+    except (TypeError, ValueError, RecursionError):
+        pass
+    return []
+
+
+if __name__ == "__main__":
+    try:
+        plan = json.load(sys.stdin)
+        if not isinstance(plan.get("resource_changes"), list):
+            raise ValueError
+        print(json.dumps(access_stop_reason(plan).split() or ["no-stop-flags"]))
+    except Exception:
+        sys.exit("Access diagnosis unavailable")

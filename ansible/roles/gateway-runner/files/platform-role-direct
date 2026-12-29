@@ -31,6 +31,9 @@ CONSOLE_PLAN_ROOT = "/run"
 ACCESS_PLAN = ("access-plan-2377", "access-plan-2377-status")
 ACCESS_ORDER = "clawrouter-2377-groups-plan-01"
 ACCESS_ACCOUNT = "samuel-direct-access-2377"
+ACCESS_DIAG = ("access-diagnose-2377", "access-diagnose-2377-status")
+DIAG_ORDER = "clawrouter-2377-groups-diagnose-01"
+DIAG_ACCOUNT = "samuel-direct-access-2377-diagnose"
 ACCESS_DIGEST = "54c2d31117965c00759a23ea1d49ff1c1be0c519b758c54efd06727eafe3c0b1"
 ARCHIVE_TARGET = "arcforge-console-orders"
 ARCHIVE_ACCOUNT = "samuel-direct-console"
@@ -361,6 +364,8 @@ def parse_request(argv):
         raise ValueError("invalid fixed direct role argv")
     if len(argv) == 3 and argv[0] in ACCESS_PLAN and SHA.fullmatch(argv[1]) and argv[2] == ACCESS_ORDER:
         return argv[1], ACCESS_ORDER, None
+    if len(argv) == 3 and argv[0] in ACCESS_DIAG and SHA.fullmatch(argv[1]) and argv[2] == DIAG_ORDER:
+        return argv[1], DIAG_ORDER, None
     if (len(argv) == 3 and argv[0] in CONSOLE_PLAN and SHA.fullmatch(argv[1])
             and argv[2] == CONSOLE_ORDER):
         return argv[1], CONSOLE_ORDER, None
@@ -2076,16 +2081,18 @@ def access_summary(output):
 def access_plan(approval, launcher):
     """One attended preview. No caller path, plan file or provider output."""
     role, shelf, sha = approval.role, approval.shelf, approval.sha
-    approval.account = ACCESS_ACCOUNT
+    diagnosis = approval.argv[0] in ACCESS_DIAG
+    account, order = (DIAG_ACCOUNT, DIAG_ORDER) if diagnosis else (ACCESS_ACCOUNT, ACCESS_ORDER)
+    approval.account = account
     role.host_lock(role.TOOLS_LOCK)
     role.host_lock("clawrouter-access")
     role.host_lock(role.ROLE_LOCK, shared=True)
     if (SHELVES.parent / "current").resolve(strict=True) != shelf:
         raise ValueError("Access launcher changed")
     journals = approval.journal_owner()
-    rows = journals.journal_entries(ACCESS_ACCOUNT, strict=True)
-    if approval.argv[0] == ACCESS_PLAN[1]:
-        if any(r.get("journal") != ACCESS_ORDER or r.get("source") != sha for r in rows):
+    rows = journals.journal_entries(account, strict=True)
+    if approval.argv[0] in (ACCESS_PLAN[1], ACCESS_DIAG[1]):
+        if any(r.get("journal") != order or r.get("source") != sha for r in rows):
             raise ValueError("different Access order or source")
         print(json.dumps(rows))
         return 0
@@ -2106,6 +2113,12 @@ def access_plan(approval, launcher):
     for path in (launcher, tofu, native_path):
         if path.read_bytes() != (current / "ansible/roles/gateway-runner/files" / path.name).read_bytes():
             raise ValueError("installed Access tools differ")
+    if diagnosis:
+        folder = shelf / "libexec/platform-runner"
+        for name in ("platform-tofu-sandbox", "platform-access-diagnosis"):
+            if approval.trusted(folder / name).read_bytes() != (current / "ansible/roles/gateway-runner/files" / name).read_bytes():
+                raise ValueError("installed Access diagnostic differs")
+        guard = approval.load("access_diagnosis", folder / "platform-access-diagnosis")
     with tempfile.TemporaryDirectory(prefix="access-2377-", dir=CONSOLE_PLAN_ROOT) as dest:
         installed.checkout(sha, dest)
         target = "tofu/clawrouter-access"
@@ -2114,19 +2127,25 @@ def access_plan(approval, launcher):
         native = approval.load("access_native", native_path)
         if approval.admitted_session(native) != approval.session:
             raise ValueError("Access session changed")
-        record = dict(journal=ACCESS_ORDER, source=sha, target=target)
-        journals.journal_append(ACCESS_ACCOUNT, dict(record, event="open",
+        record = dict(journal=order, source=sha, target=target)
+        journals.journal_append(account, dict(record, event="open",
             order="https://github.com/arcforgelabs/platform/issues/2377"), durable=True)
-        record.update(job="group-plan", caller="samuel", command="platform-tofu plan " + target)
-        journals.journal_append(ACCESS_ACCOUNT, dict(record, event="start"), durable=True)
-        result = subprocess.run([str(tofu), "plan", target], cwd=dest, stdin=subprocess.DEVNULL,
+        args = [str(tofu), "plan", target]
+        if diagnosis:
+            args = [str(tofu), "access-diagnose-2377"]
+        record.update(job="group-diagnose" if diagnosis else "group-plan", caller="samuel",
+                      command="platform-tofu " + " ".join(args[1:]))
+        journals.journal_append(account, dict(record, event="start"), durable=True)
+        result = subprocess.run(args, cwd=dest, stdin=subprocess.DEVNULL,
                                 env={"PATH": role.PATH, "HOME": "/root", "LANG": "C.UTF-8"},
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        summary = access_summary(result.stdout) if result.returncode == 0 else []
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if diagnosis else subprocess.STDOUT)
+        summary = []
+        if result.returncode == 0:
+            summary = guard.checked(result.stdout) if diagnosis else access_summary(result.stdout)
         code = 0 if summary else 1
         receipt = dict(record, event="end", exit=code, provider_exit=result.returncode,
                        tail=summary or ["Access plan needs reconciliation"])
-        journals.journal_append(ACCESS_ACCOUNT, receipt, durable=True)
+        journals.journal_append(account, receipt, durable=True)
         print(json.dumps(receipt))
         return code
 
@@ -3793,7 +3812,7 @@ def main(argv):
         return module.execute(approval, launcher)
     if argv[0] in LOCAL_DELIVERIES:
         return local_handoff(approval, launcher)
-    if argv[0] in ACCESS_PLAN:
+    if argv[0] in ACCESS_PLAN + ACCESS_DIAG:
         return access_plan(approval, launcher)
     if argv[0] in CONSOLE_PLAN:
         return console_plan(approval, launcher)

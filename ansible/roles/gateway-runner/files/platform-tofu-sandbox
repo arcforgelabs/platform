@@ -20,7 +20,7 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-routing-plan|reef-support-plan|reef-support-save|reef-support-state|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
+case "$mode" in plan|outputs|access-diagnose|retire-state|warp-profile-plan|reef-routing-plan|reef-support-plan|reef-support-save|reef-support-state|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
@@ -48,6 +48,9 @@ if [ "$mode" = retire-state ] && { [ "$stack" != tofu/retire ] || [ -n "$workspa
 fi
 if [ "$mode" = reef-routing-plan ] && { [ "$stack" != tofu/customers ] || [ "$workspace" != box-cw42km ] || [ "$#" -ne 3 ]; }; then
   echo 'Reef routing requires the original box workspace' >&2
+  exit 2
+fi
+if [ "$mode" = access-diagnose ] && { [ "$stack" != tofu/clawrouter-access ] || [ "$#" -ne 2 ]; }; then
   exit 2
 fi
 unset TF_WORKSPACE
@@ -86,6 +89,14 @@ if [ "${PLAN_REFRESH:-}" = false ]; then
 fi
 
 cd "$work/$stack"
+if [ "$mode" = access-diagnose ]; then
+  [ "${PLAN_REFRESH:-}" != false ] || exit 1
+  guard="$(dirname -- "$(readlink -f -- "$0")")/platform-access-diagnosis"
+  tofu init -input=false -lockfile=readonly -no-color >"$top/init.log" 2>&1 || exit 1
+  tofu plan -input=false -lock=false -no-color -refresh=true -out="$top/access" >"$top/plan.log" 2>&1 || exit 1
+  tofu show -json -plan="$top/access" 2>"$top/show.log" | python3 -I "$guard"
+  exit
+fi
 if [ "$mode" = retire-state ]; then
   # No plan, refresh or provider call. Keep raw state and errors private.
   if ! tofu init -input=false -lockfile=readonly -no-color >"$top/init.log" 2>&1; then
