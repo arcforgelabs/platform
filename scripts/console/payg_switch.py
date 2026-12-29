@@ -8,6 +8,7 @@ No approval or provider evidence is accepted from the buyer.
 import hashlib
 import json
 import re
+import time
 from uuid import UUID
 
 ACCOUNT = "fdc03af65091401927c0557d895df743"
@@ -290,6 +291,7 @@ def execute(owner, phase):
                 check(owner.consume_staff_approval_once(*receipt) is True)
                 fresh()
                 check(saved.sha256 == receipt[2] and digest(saved.private_show()) == receipt[3])
+                check(owner.verify_dispatch(*receipt) is True)
                 check(saved.apply_exact(receipt[2]) is True)
                 check(owner.independent_readback(fingerprint, target) is True)
                 check(owner.close_verified(*receipt) is True)
@@ -297,3 +299,97 @@ def execute(owner, phase):
     except Exception:
         pass
     raise Held("Target 2 switch requires reconciliation")
+
+
+# The installed owner shares the Console dispatch fence. Never create a second
+# local lock or initialize a missing store on the way to a provider write.
+TARGET = "console-production"
+OPERATION = "target2-switch-814-v1"
+
+
+def reservation(fingerprint, phase):
+    check(phase in PHASES and re.fullmatch("[0-9a-f]{64}", fingerprint))
+    return digest([TARGET, OPERATION, fingerprint, phase])
+
+
+def install_journal(authority):
+    """Offline enrollment once, before the trial and outside dispatch."""
+    with authority.transaction() as (db, _):
+        check(db.execute("SELECT 1 FROM targets WHERE target=?", (TARGET,)).fetchone())
+        check(not db.execute("SELECT 1 FROM attempts WHERE released IS NULL").fetchone())
+        db.execute("""CREATE TABLE target2_switch(
+            step INTEGER PRIMARY KEY, generation INTEGER NOT NULL UNIQUE,
+            fingerprint TEXT NOT NULL, fence TEXT NOT NULL UNIQUE,
+            receipt TEXT NOT NULL UNIQUE, permit TEXT NOT NULL UNIQUE,
+            expiry INTEGER NOT NULL, observation TEXT UNIQUE)""")
+
+
+class SwitchJournal:
+    """Installed authority methods for execute. Both verifiers are trusted,
+    private in-process callbacks. Neither a plan nor an operator supplies proof.
+    """
+
+    def __init__(self, authority, lease, verify_staff, verify_observation):
+        self.authority, self.lease = authority, lease
+        self.verify_staff, self.verify_observation = verify_staff, verify_observation
+
+    def _current(self, db, pause, fingerprint, phase):
+        a = self.lease.attempt
+        check(a.target == TARGET and a.scope == reservation(fingerprint, phase))
+        check(self.authority.matches(db, pause, a))
+        check(self.lease.open is True and time.monotonic() < self.lease.until
+              and time.time() < a.deadline)
+
+    def _binding(self, fingerprint, phase, plan, show):
+        check(all(re.fullmatch("[0-9a-f]{64}", value) for value in (plan, show)))
+        a = self.lease.attempt
+        with self.authority.transaction() as (db, pause):
+            self._current(db, pause, fingerprint, phase)
+        return digest([reservation(fingerprint, phase), a.identity, plan, show])
+
+    @staticmethod
+    def _ready(db, step, fingerprint):
+        rows = db.execute("SELECT step,fingerprint,observation FROM target2_switch ORDER BY step").fetchall()
+        check(len(rows) == step and all(i == n and f == fingerprint and obs
+                                        for n, (i, f, obs) in enumerate(rows)))
+
+    def consume_staff_approval_once(self, fingerprint, phase, plan, show):
+        receipt = self._binding(fingerprint, phase, plan, show)
+        a = self.lease.attempt
+        step = list(PHASES).index(phase)
+        with self.authority.transaction() as (db, pause):
+            self._current(db, pause, fingerprint, phase)
+            self._ready(db, step, fingerprint)
+        # Verifier authenticates the exact purpose, receipt and fence.
+        bound, permit, issued, expires = self.verify_staff(OPERATION, receipt, a.identity)
+        check(bound == receipt and re.fullmatch("[0-9a-f]{64}", permit))
+        with self.authority.transaction() as (db, pause):
+            self._current(db, pause, fingerprint, phase)
+            check(type(issued) is type(expires) is int and
+                  issued <= time.time() < expires <= min(issued + 300, a.deadline))
+            self._ready(db, step, fingerprint)
+            db.execute("INSERT INTO target2_switch VALUES (?,?,?,?,?,?,?,NULL)",
+                       (step, a.generation, fingerprint, a.identity, receipt, permit, expires))
+        return True
+
+    def close_verified(self, fingerprint, phase, plan, show):
+        receipt = self._binding(fingerprint, phase, plan, show)
+        a = self.lease.attempt
+        target = PHASES[phase][1]
+        bound, state, proof = self.verify_observation(OPERATION, receipt, a.identity, target)
+        check(bound == receipt and state == target and re.fullmatch("[0-9a-f]{64}", proof))
+        with self.authority.transaction() as (db, pause):
+            self._current(db, pause, fingerprint, phase)
+            check(db.execute("""UPDATE target2_switch SET observation=?
+                WHERE generation=? AND fence=? AND receipt=? AND observation IS NULL""",
+                             (proof, a.generation, a.identity, receipt)).rowcount == 1)
+        return True
+
+    def verify_dispatch(self, fingerprint, phase, plan, show):
+        receipt = self._binding(fingerprint, phase, plan, show)
+        a = self.lease.attempt
+        with self.authority.transaction() as (db, pause):
+            self._current(db, pause, fingerprint, phase)
+            return db.execute("""SELECT 1 FROM target2_switch WHERE generation=? AND fence=?
+                AND receipt=? AND observation IS NULL AND expiry>?""",
+                              (a.generation, a.identity, receipt, time.time())).fetchone() == (1,)
