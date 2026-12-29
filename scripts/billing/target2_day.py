@@ -5,8 +5,6 @@ import re
 import time
 
 import daily_fx
-import openai_reconciliation
-import supplier_reader
 from target2_pair import MODEL, PROJECT, LIMIT, identifier, require
 
 # The single operation holds the entire existing per-grant AI allowance.
@@ -58,6 +56,8 @@ def digest(value):
 
 def closed_day(runtime, authority):
     """Match one completed request. Uncertain or absent dispatch is never priced as zero."""
+    import openai_reconciliation
+    import supplier_reader
     p, db = runtime.pin, runtime.db
     day = scope(runtime)
     encoded, box, stop, settled = runtime.wallet._row()

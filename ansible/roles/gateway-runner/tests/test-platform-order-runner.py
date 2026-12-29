@@ -4049,6 +4049,75 @@ class SandboxWallet(unittest.TestCase):
         self.entries.pop()
         self.assertRaises(Refused, issue)
 
+    def test_client_modules_are_fixed_from_the_same_private_shelf(self):
+        import sys
+        import shutil
+        import types
+        dest=Path(self.dir.name)/"libexec/platform-runner"
+        dest.mkdir(parents=True)
+        for suffix, name in (("fx", "daily_fx"),("pair", "target2_pair"),("day", "target2_day")):
+            path=dest/("platform-target2-"+suffix)
+            shutil.copyfile(FILES.parents[3]/"scripts/billing"/(name+".py"),path)
+            path.chmod(0o600)
+        real=Path.lstat
+        def owner(path):
+            info = real(path)
+            return types.SimpleNamespace(st_uid=0,st_nlink=info.st_nlink,st_mode=info.st_mode)
+        with mock.patch.object(r,"TOOLS",self.dir.name), mock.patch.object(Path,"lstat",owner):
+            pair, day = r.trial_client()
+            self.assertEqual(pair.MODEL,day.MODEL)
+            self.assertNotIn("target2_pair",sys.modules)
+            self.assertNotIn("supplier_reader",sys.modules)
+            path.chmod(0o644)
+            self.assertRaises(Refused,r.trial_client)
+
+    def test_exchange_requires_the_signed_completed_order_and_live_owner(self):
+        a = self.runtime()
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',watched=1100,grant_key=?", (json.dumps([BUYER]),))
+        self.observe("installed", dict(account="cmanat", box="cmanat", grant=BUYER, order=ORDER_A, hold=ORDER_B,
+                     project=a.pin["ai_project"], key_id=a.pin["ai_key_id"], candidate=LATER_CUT,
+                     expires=1200, fallback=False, shared=False, responses_only=True, usage_recording=True,
+                     runtime_verified=True, credential_on_box=False, stop=None))
+        a.api.latch = None
+        a.deps.update(progress=mock.Mock(key=KEY), candidate=lambda order:LATER_CUT, owner=lambda *args:True)
+        record = dict(order=dict(a.wallet.binding,livemode=False), trial_hold=ORDER_B, box="cmanat",
+                      stage=9,done=list(range(1,10)),build=r.STANDARD,cut=LATER_CUT,
+                      test_candidate=LATER_CUT,gateway_sha=LATER_CUT)
+        row = dict(order_id=ORDER_A,runner=dict(state="built",stage=9,box_id="cmanat"),
+                   progress=r.seal(KEY,ORDER_A,record))
+        a.api.order.return_value = row
+        r.exchange_ready(a)
+        for change in (dict(trial_hold=BUYER),dict(gateway_sha="b"*40),dict(box="c0test"),dict(stage=8)):
+            with mock.patch.dict(row,progress=r.seal(KEY,ORDER_A,dict(record,**change))):
+                self.assertRaises(Refused,r.exchange_ready,a)
+        with mock.patch.dict(row,progress=r.seal(b"z"*32,ORDER_A,record)):
+            self.assertRaises(Refused,r.exchange_ready,a)
+        with mock.patch.dict(a.deps,owner=lambda *args:False):
+            self.assertRaises(Refused,r.exchange_ready,a)
+        with mock.patch.dict(row["runner"],stage=8):
+            self.assertRaises(Refused,r.exchange_ready,a)
+        a.api.latch = "manual"
+        self.assertRaises(Refused,r.exchange_ready,a)
+
+    def test_no_exchange_without_explicit_watch_or_after_dispatch(self):
+        rs = mock.Mock()
+        with mock.patch.object(r,"TRIAL_ARM",self.dir.name+"/absent"):
+            r.trial_exchange({},None,rs)
+        rs.host_lock.assert_not_called()
+        a = self.runtime()
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',watched=1100,grant_key=?", (json.dumps([BUYER]),))
+            a.db.execute("CREATE TABLE target2_call(slot INTEGER PRIMARY KEY)")
+            a.db.execute("INSERT INTO target2_call VALUES(1)")
+        rs.host_lock.return_value=os.open(os.devnull,os.O_RDONLY)
+        with mock.patch.object(r,"TRIAL_ARM",self.dir.name), mock.patch.object(r,"trial_client") as client, \
+                mock.patch.object(r,"trial_database",return_value=(a.db,a.pin)):
+            r.trial_exchange(a.deps,{},rs)
+            rs.host_lock.assert_called_once_with("target2-exchange",wait=0)
+            client.assert_not_called()
+            a.api.order.assert_not_called()
+
     def test_route_binds_project_key_wallet_and_installed_runtime(self):
         a = self.runtime()
         with a.db:

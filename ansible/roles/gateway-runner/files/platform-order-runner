@@ -4297,6 +4297,84 @@ def trial_box_lease(scope, candidate, fetch):
         db.close()
 
 
+def trial_client():
+    """Import only fixed root-installed paths, never from the customer checkout."""
+    from pathlib import Path
+    folder = Path(TOOLS) / "libexec/platform-runner"
+    loaded = {}
+    try:
+        for name, suffix in (("daily_fx", "fx"), ("target2_pair", "pair"), ("target2_day", "day")):
+            path = folder / ("platform-target2-" + suffix)
+            info = path.lstat()
+            trial_require(name not in sys.modules and stat.S_ISREG(info.st_mode) and info.st_uid == 0
+                          and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600)
+            loaded[name] = sys.modules[name] = load_module(name, str(path))
+        return loaded["target2_pair"], loaded["target2_day"]
+    finally:
+        for name in loaded:
+            sys.modules.pop(name, None)
+
+
+def prepare_exchange():
+    import websocket
+    db, p = trial_database()
+    with contextlib.closing(db):
+        runtime = InstalledTrial({"api": None}, None, db, p)
+        runtime.approved()
+        pair, day = trial_client()
+        pair.prepare(db)
+        day.prepare(runtime)
+
+
+def exchange_ready(runtime):
+    p, deps, api = runtime.pin, runtime.deps, runtime.api
+    hold, box, oid = p["hold"], "cmanat", p["order_id"]
+    runtime.wallet.check_active(hold, box)
+    trial_require(not os.path.lexists(deps["halt"]))
+    api.orders()
+    trial_require(api.latch is None)
+    row = api.order(oid)
+    trial_require(row["order_id"] == oid and row["runner"] == dict(state="built", stage=9, box_id=box)
+                  and isinstance(row["progress"], str))
+    record = unseal(deps["progress"].key, oid, row["progress"])
+    trial_require(record["box"] == box and record["stage"] == 9 and 9 in record["done"]
+                  and record["trial_hold"] == hold and record["build"] == STANDARD
+                  and record["cut"] == record["test_candidate"] == record["gateway_sha"] == p["candidate"]
+                  and record["order"]["livemode"] is False and "test_subscription" not in record
+                  and all(record["order"][k] == v for k, v in runtime.wallet.binding.items() if k != "candidate")
+                  and deps["candidate"](dict(runtime.wallet.binding, livemode=False)) == p["candidate"]
+                  and deps["owner"]("cmanat", p["buyer_uid"]) is True)
+    runtime.wallet.private_route(hold, box, "installed")
+
+
+def trial_exchange(deps, token, rs):
+    # After normal work releases its order leases. At most one pool worker
+    # waits for a turn. Neither expiry nor teardown takes this peer lock.
+    if not os.path.exists(TRIAL_ARM):
+        return
+    try:
+        with contextlib.ExitStack() as stack:
+            stack.callback(os.close, rs.host_lock("target2-exchange", wait=0))
+            db, p = trial_database()
+            stack.callback(db.close)
+            runtime = InstalledTrial(deps, None, db, p)
+            grant, target, stop, settled = runtime.wallet._row()
+            if not grant or target != "cmanat" or stop or settled is not None or time.time() >= p["expires"]:
+                return
+            if db.execute("SELECT 1 FROM target2_call").fetchone():
+                return  # Includes an ambiguous dispatch.
+            exchange_ready(runtime)
+            pair, day = trial_client()
+            def checked_key(current, project, key_id):
+                # The peer may have waited for an interactive challenge.
+                exchange_ready(current)
+                return pair.custody(current, project, key_id)
+            pair.gateway(runtime, token, day.quote, checked_key)
+    except Exception:
+        # Suppress upstream details. No operation is replayed after a claim.
+        print("Target 2 exchange unavailable")
+
+
 def trial_clock_tick(db, pin):
     """Fence a failed/expired order before network access, role locks or API calls."""
     key = json.dumps(pin, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -6321,7 +6399,10 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
                 return 0
             deps["sandbox_reader"] = lambda path: stripe_reader(sandbox_key("read"))(path)
             deps["sandbox_cancel"] = lambda sid: stripe_writer(sandbox_key("cancel"))(sid)
-            return tick(deps, root, main_sha, pool=True)
+            result = tick(deps, root, main_sha, pool=True)
+            if result == 0:
+                trial_exchange(deps, token, rs)
+            return result
     except Exception as error:
         # Before any order started: GitHub, the lock, a key file. No halt;
         # the next tick tries again. Type only: errors can carry secrets.
@@ -6399,7 +6480,17 @@ def main(argv: list) -> int:
         try:
             raw = sys.stdin.buffer.read(4097)
             trial_require(len(raw) <= 4096)
-            print("prepared" if prepare_trial_watch(json.loads(raw)) else "unchanged")
+            changed = prepare_trial_watch(json.loads(raw))
+            if changed:
+                prepare_exchange()
+            else:
+                # An interrupted first preparation may need to finish pinning
+                # before admission. Never backfill a rate for a running trial.
+                db, p = trial_database()
+                with contextlib.closing(db):
+                    if db.execute("SELECT grant_key FROM trial WHERE slot=1").fetchone() == (None,) and time.time() < p["expires"]:
+                        prepare_exchange()
+            print("prepared" if changed else "unchanged")
             return 0
         except Exception as error:
             print("Target 2 preparation refused:", type(error).__name__, file=sys.stderr)

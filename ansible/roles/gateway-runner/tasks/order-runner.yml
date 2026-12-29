@@ -322,6 +322,11 @@
           - platform_order_candidate.commit == platform_target2_watch.offer.candidate
       no_log: true
 
+    - name: Install the WebSocket dependency only for the reviewed one-hour trial
+      ansible.builtin.apt:
+        name: python3-websocket
+        state: present
+
     - name: Check the Staff journal and prepare the private trial ledger once
       ansible.builtin.command:
         cmd: "{{ platform_libexec_dir }}/platform-order-runner target2-prepare"
