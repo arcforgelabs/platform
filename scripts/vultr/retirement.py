@@ -87,12 +87,12 @@ def validate(target, current):
         raise Refused("server: retirement blocked by " + ", ".join(failed))
 
 
-def preview(target, actor, version, observe):
+def preview(target, actor, version, observe, *, check=validate):
     start = time.time_ns()
     if not all(type(s) is str and s.strip() for s in (actor, version)):
         raise Refused("operation: missing actor or installed version")
     current = observe(target)
-    validate(target, current)
+    check(target, current)
     action = "destroy-root-keep-disks" if current.source_present else "record-absence"
     return Preview(uuid4(), actor, version, current, action, start)
 
@@ -104,7 +104,8 @@ def encoding(value):
 class Ledger:
     """One durable intent per immutable instance, even across worker restarts."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, check=validate):
+        self.check = check
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("""CREATE TABLE IF NOT EXISTS retirements (
@@ -119,7 +120,7 @@ class Ledger:
         if self.db.execute("SELECT 1 FROM retirements WHERE instance=?", (key,)).fetchone():
             raise Refused("server: existing intent, reconcile only")
         fresh = observe(target)
-        validate(target, fresh)
+        self.check(target, fresh)
         if fresh != plan.snapshot:
             changed = [f.name for f in fields(fresh)
                        if getattr(fresh, f.name) != getattr(plan.snapshot, f.name)]
@@ -149,7 +150,7 @@ class Ledger:
             return "verified"
         target = plan.snapshot.target
         current = observe(target)
-        validate(target, current)
+        self.check(target, current)
         if current.source_present:
             return "pending"
         if current.retained_disks != plan.snapshot.retained_disks:

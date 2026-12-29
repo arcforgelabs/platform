@@ -258,8 +258,12 @@ LOCAL_DELIVERIES = {
     LOCAL_HANDOFF: (LOCAL_JOURNAL, LOCAL_PAIRING, LOCAL_ACCOUNT),
     HARBOR_HANDOFF: (HARBOR_JOURNAL, HARBOR_PAIRING, HARBOR_ACCOUNT),
 }
+TRIAL = "vultr-trial"
+TRIAL_ACCOUNT = "samuel-direct-retirement"
+TRIAL_NAME = re.compile(r"trial-[a-f0-9]{12}-(?:setup|a|b|close|abort|check)")
 MODES = {
     HARBOR_HANDOFF: ("Seal Harbor connector to the keychain YubiKey", HARBOR_HANDOFF),
+    TRIAL: ("Approve the displayed Vultr test operation only", TRIAL),
     LOCAL_HANDOFF: ("Seal First Reply connector to the keychain YubiKey", LOCAL_HANDOFF),
     "console-d1-0055": ("Apply Console migrations 0044 through 0055", "console-d1-0055"),
     "console-d1-0055-reconcile": ("Verify Console migrations through 0055", "console-d1-0055-reconcile"),
@@ -303,6 +307,8 @@ MODES = {
 
 
 def parse_request(argv):
+    if argv and argv[0] == TRIAL and (len(argv) != 3 or not TRIAL_NAME.fullmatch(argv[2])):
+        raise ValueError("invalid trial selector")
     if argv and argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
         if argv[0] == PAYG_OWNER:
             if len(argv) != 8 or not re.fullmatch("[1-9][0-9]{9}", argv[7]):
@@ -933,6 +939,8 @@ class Approval(JournalOwner):
         if self.mode in (REEF_PREPARE, REEF_COPY) or argv in (
                 ["status", "reef-2779-prepare"], ["status", "reef-2779-copy"]):
             self.account = REEF_STAGE_ACCOUNT
+        if self.mode == TRIAL or (argv[0] == "status" and TRIAL_NAME.fullmatch(self.journal)):
+            self.account = TRIAL_ACCOUNT
         self.approved = None
         self.rehearsal_finished = False
         self.session = None
@@ -1055,6 +1063,12 @@ class Approval(JournalOwner):
             ).get("status") != "ahead":
                 raise ValueError("Target 2 retry needs the same or newer approved source")
             self.retry_of = pending["journal"]
+        elif (pending is not None and self.mode == TRIAL and self.journal.endswith(("-abort", "-close"))
+              and pending["operation"] == TRIAL and pending["target"] == TARGET
+              and pending["journal"] in [self.journal.rsplit("-", 1)[0] + "-" + step
+                                         for step in ("setup", "a", "b")]):
+            # A separate cleanup approval can never replay the interrupted action.
+            self.retry_of = pending["journal"]
         elif pending is not None:
             if (self.mode not in SURE_MODES or pending.get("operation") != self.mode
                     or pending["target"] != SURE_TARGET or not SHA.fullmatch(pending["source"])):
@@ -1094,6 +1108,8 @@ class Approval(JournalOwner):
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
                 if self.mode in PAYG_EVIDENCE:
                     print(self.evidence_scope, file=terminal)
+                if self.mode == TRIAL:
+                    print(self.trial_scope, "Preview SHA256 " + self.trial_digest, sep="\n", file=terminal)
                 if self.mode == PAYG_CLEANUP:
                     print(f"Server cmanat only. Order {self.argv[3]} buyer {self.argv[4]} hold {self.argv[5]}"
                           f"\nTrial SHA-256 {self.argv[6]}\nPreserve backups. No database removal.", file=terminal)
@@ -1117,6 +1133,8 @@ class Approval(JournalOwner):
                     print(f"Replacement for interrupted offline stage {self.retry_of}", file=terminal)
                 elif self.mode == STAGE_SERVICE:
                     print(f"Check private launch {STAGE_LAUNCH_JOB} at {STAGE_LAUNCH_SOURCE}", file=terminal)
+                elif self.mode == TRIAL and self.retry_of is not None:
+                    print(f"Separate cleanup after {self.retry_of}", file=terminal)
                 elif self.retry_of is not None:
                     print(f"Retry of Sure activation {self.retry_of}", file=terminal)
                 print(f"Open the staff Keycloak page with your YubiKey:\n{link}", file=terminal)
@@ -1139,6 +1157,9 @@ class Approval(JournalOwner):
             who["retry_of"] = self.retry_of
         if self.mode is not None:
             who["operation"] = self.mode
+        if self.mode == TRIAL:
+            who["preview_sha256"] = self.trial_digest
+            self.trial_deadline = receipt["deadline"]
         if self.mode == PAYG_OWNER:
             who["key_expiry"] = int(self.argv[7])
             who["placements"] = self.placements
@@ -1215,11 +1236,13 @@ class Approval(JournalOwner):
         return 0 if entries else 1
 
     def finish(self, result, recovery_receipt=None):
-        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode in (REEF_INSPECT, *PAYG_EVIDENCE)):
+        if self.approved is not None and (result == 0 or self.rehearsal_finished or self.mode in SURE_MODES or self.mode in (TRIAL, REEF_INSPECT, *PAYG_EVIDENCE)):
             journals, who = self.approved
             state = "done" if result == 0 else "rehearsal-failed"
             if result != 0 and self.mode in PAYG_EVIDENCE:
                 state = "evidence-unconfirmed"
+            if result != 0 and self.mode == TRIAL:
+                state = "reconcile"
             if result != 0 and self.mode == REEF_INSPECT:
                 state = "inspection-incomplete"
             if result != 0 and self.mode in SURE_MODES:
@@ -3662,9 +3685,47 @@ def roboforge_recovery(approval, launcher):
     return 0
 
 
+def vultr_trial(approval, started):
+    role, sha, shelf = approval.role, approval.sha, approval.shelf
+    role.host_lock("vultr-trial", wait=2)
+    role.host_lock(role.TOOLS_LOCK, shared=True, wait=2)
+    role.host_lock(role.ROLE_LOCK, shared=True, wait=2)
+    owner = role.installed_source()
+    repo = "arcforgelabs/platform"
+    if ((SHELVES.parent / "current").resolve(strict=True) != shelf or owner.selected() != sha
+            or json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo):
+        raise ValueError("inactive trial version")
+    source = owner.snapshot(sha)
+    if owner.verify_install(source, sha) != str(shelf):
+        raise ValueError("trial install mismatch")
+    github = approval.load("trial_github", shelf / "libexec/platform-runner/platform-github-token")
+    token = github.installation_token({"contents": "read"})
+    role.resolve(github.github, repo, token, sha, trains=False)
+    role.ci_gate_passed(repo, sha)
+    if approval.journal.endswith("-check"):
+        approval.journal_owner()
+    else:
+        approval.qualify(github.github, repo, token)
+    sys.dont_write_bytecode = True
+    root = Path(source) / "scripts/vultr"
+    core = approval.load("trial_core", root / "retirement.py")
+    trial = approval.load("trial_owner", root / "disposable.py")
+    try:
+        result = trial.execute(core, approval, started)
+    except (trial.Hold, core.Refused) as error:
+        print("Trial held:", error, file=sys.stderr)
+        result = 1
+    except Exception as error:
+        print("Trial incomplete:", type(error).__name__, file=sys.stderr)
+        result = 1
+    approval.finish(result)
+    return result
+
+
 def main(argv):
     if os.geteuid() != 0 or (argv and argv[0] in SURE_MODES):
         return 2
+    started = time.monotonic()
     sha, _, _ = parse_request(argv)
     # Resolve the launcher once and pin the root-owned shelf it was loaded
     # from. A later role run may move current without changing these tools.
@@ -3684,6 +3745,8 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status"):
         return approval.status()
     approval.prepare()
+    if argv[0] == TRIAL:
+        return vultr_trial(approval, started)
     if argv[0] in PAYG_STORE or argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
         return target2_store(approval, launcher)
     if argv[0] in (STAGE_RESTORE, STAGE_SERVICE):

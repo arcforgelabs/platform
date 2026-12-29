@@ -29,7 +29,7 @@ Samuel (console): each user's API access = the gateway's two addresses; owner ke
 | `wazuh-host` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/wazuh-host.env` as `VULTR_API_KEY` | `tofu/wazuh-host` (PR #189) |
 | `testbox` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/testbox.env` as `VULTR_API_KEY` | [`scripts/testbox`](../../testboxes/README.md), the Internal test-box sweep |
 | `customers-read` | `subscriptions_view` | `plan/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` plans that hold a team server |
-| `customers` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` applies: team server bare metal hosts (`tofu/modules/team-server`). No firewall ACL: bare metal has no firewall group |
+| `customers` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` applies: team server bare metal hosts and team cloud instances. The [disposable retirement trial](../../docs/operations/server-retirement.md) uses this installed identity for its own registered test resources |
 | `ci-runner-read` | `subscriptions_view` | `plan/ci-runner.env` as `VULTR_API_KEY` | [`tofu/ci-runner`](../ci-runner/README.md) plans |
 | `ci-runner` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/ci-runner.env` as `VULTR_API_KEY` | `tofu/ci-runner` applies: ci-runner-1 and its firewall group |
 | `chatwoot-host-read` | `subscriptions_view` | `plan/chatwoot-host.env` as `VULTR_API_KEY` | [`tofu/chatwoot-host`](../chatwoot-host/README.md) plans |

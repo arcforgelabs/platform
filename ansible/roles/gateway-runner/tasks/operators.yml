@@ -286,6 +286,7 @@
     - /var/lib/platform-operator-journal/samuel-direct-reef-runtime
     - /var/lib/platform-operator-journal/samuel-direct-reef-home
     - /var/lib/platform-operator-journal/samuel-direct-reef-home-sdk
+    - /var/lib/platform-operator-journal/samuel-direct-retirement
     - /var/lib/platform-operator-journal/samuel-direct-stage-2835
     - /var/lib/platform-operator-journal/samuel-direct-target2
     - /var/lib/platform-operator-journal/samuel-direct-target2-cleanup
