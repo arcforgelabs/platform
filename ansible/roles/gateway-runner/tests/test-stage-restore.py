@@ -149,6 +149,28 @@ class PrivateResumeAdmission(unittest.TestCase):
             self.qualify(self.entries+[self.entries[-1]])
         self.github.assert_not_called()
 
+    def test_browser_never_requests_build_token(self):
+        job_type = runpy.run_path(str(FILES / "platform-job-context"))["Job"]
+        job = job_type.__new__(job_type)
+        job.owner, job.sha = "/installed/platform-role-direct", self.argv[1]
+        job.authority = {"kind": "installed"}
+        job.owner_args = ["stage-browser-check", job.sha, "stage-2835-browser-check"]
+        job._policy(["staff-stage-check"], {})
+        for args in (["staff-stage-inputs"], ["staff-stage-check", "extra"]):
+            with self.assertRaises(ValueError):
+                job._policy(args, {})
+        job.owner_args = self.argv
+        with self.assertRaises(ValueError):
+            job._policy(["staff-stage-check"], {})
+        command = (FILES/"platform-tofu").read_text().split("  staff-stage-check)")[1].split(";;")[0]
+        self.assertNotIn("build_service_token",command)
+        self.assertIn("--check-only",command)
+        customer = Mock()
+        customer.keycloak_box_users.return_value = dict(users=[],administrators=["admin@example.invalid"])
+        with redirect_stdout(io.StringIO()):
+            stage["check_browser_membership"](customer)
+        customer.ssh_env.assert_not_called()
+
     def test_resume_only_uses_fixed_installed_inputs(self):
         native = runpy.run_path(str(FILES / "platform-ordinary-provider"))["native_admission"]
         job_type = runpy.run_path(str(FILES / "platform-job-context"))["Job"]

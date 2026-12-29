@@ -522,13 +522,16 @@ def run_pinned(approval, launcher, setup):
             env = {"PATH":role.PATH,"HOME":"/root","LANG":"C.UTF-8"}
             context = approval.load("stage_context",lib/"platform-job-context")
             with context.start(str(launcher),sha,source=dest,authority="installed") as job:
-                result = job.run([str(shelf/"sbin/platform-tofu"),"staff-stage-inputs"],cwd=dest,env=env,
+                mode = "staff-stage-check" if browser else "staff-stage-inputs"
+                result = job.run([str(shelf/"sbin/platform-tofu"),mode],cwd=dest,env=env,
                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
                 if result.returncode:
                     raise ValueError("binding failed")
             meta = json.loads(result.stdout)
             customer = approval.load("stage_customer",shelf/"sbin/platform-customer-gateway")
             if browser:
+                if meta != {"verified": True} or meta["verified"] is not True:
+                    raise ValueError("unexpected readiness output")
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 if approval.admitted_session(native) != approval.session:
                     raise ValueError("lost admission")
@@ -571,6 +574,9 @@ if __name__ == "__main__":
         state = json.load(sys.stdin)
         result = binding(state)
         verify_live(state, result)
+        if sys.argv[1:] == ["--check-only"]:
+            print(json.dumps({"verified": True}))
+            sys.exit(0)
         token = json.loads(Path(sys.argv[1]).read_bytes())
         data, = [r["values"] for r in state["values"]["root_module"]["resources"]
                  if r["mode"] == "data" and r["type"] == "cloudflare_zero_trust_access_service_tokens"
