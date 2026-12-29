@@ -8,7 +8,7 @@
               sudo place-key --migrate-openbao <plan|apply>/<stack>.env
     <pem>   | sudo place-key github-app.pem [--replace]
     <json>  | sudo place-key github-app.json [--replace]
-              sudo place-key billing/payg-test-stripe|billing/payg-test-meter --private-terminal
+              sudo place-key billing/payg-test-stripe|billing/payg-test-meter|billing/payg-test-ingest --private-terminal
               sudo place-key payg-checkout|payg-webhook|payg-meter --private-terminal
               sudo place-key sandbox-checkout|sandbox-webhook|sandbox-read|sandbox-cancel --private-terminal
     <value> | sudo place-key order-runner/stripe-restricted-key [--replace]
@@ -310,7 +310,9 @@ OPENAI_PROMPTS = {
 }
 PAYG_STRIPE = "billing/payg-test-stripe"
 PAYG_METER = "billing/payg-test-meter"
+PAYG_INGEST = "billing/payg-test-ingest"
 METRONOME_PROMPTS = {
+    PAYG_INGEST: "Staff approved. PAYG Metronome sandbox Ingest only (hidden): ",
     PAYG_METER: "Staff approved. PAYG Metronome sandbox Reader only (hidden): ",
     "billing/metronome-reader": "Staff approved. Metronome production Reader token (hidden): ",
     "billing/metronome-ingest": "Staff approved. Metronome production Ingest only token (hidden): ",
@@ -715,8 +717,8 @@ def place_key_file(secrets: str, target: str, text: str, replace: bool) -> str:
             if replace or not re.fullmatch(r"rk_test_[A-Za-z0-9]{20,200}", text):
                 die("expected first placement of a restricted Stripe test key")
         elif target in METRONOME_PROMPTS:
-            if target == PAYG_METER and text.startswith(("pk_", "sk_", "rk_", "whsec_", "sk-")):
-                die("expected a separate Metronome sandbox reader")
+            if target in (PAYG_METER, PAYG_INGEST) and text.startswith(("pk_", "sk_", "rk_", "whsec_", "sk-")):
+                die("expected a separate Metronome sandbox token")
             if replace or text.startswith(("sk-", "sk_", "rk_", "whsec_")) or not re.fullmatch(HEADER_VALUE, text):
                 die("expected first placement of one Metronome token")
         elif target == OPENAI_REPORTING:
@@ -1077,7 +1079,7 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     if "--private-terminal" in argv:
         if len(argv) != 2 or argv[0] not in PRIVATE_PROMPTS or argv[1] != "--private-terminal" or stdin is not None:
             die("private terminal is for first billing placement only")
-        if argv[0] in (PAYG_STRIPE, PAYG_METER) and os.environ.get("SUDO_USER") != "samuel":
+        if argv[0] in (PAYG_STRIPE, PAYG_METER, PAYG_INGEST) and os.environ.get("SUDO_USER") != "samuel":
             die("PAYG requires the attended operator terminal")
         data = private_billing_input(secrets, argv[0])
         action = place_key_file(secrets, argv[0], data, False)

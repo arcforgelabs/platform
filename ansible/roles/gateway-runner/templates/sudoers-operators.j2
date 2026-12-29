@@ -51,6 +51,9 @@ Defaults!/usr/local/sbin/platform-role-direct !use_pty, !log_input, !log_output
 # Four fixed test-only inputs. Existing hardware operator admission still applies.
 Cmnd_Alias ORDER_SANDBOX_PRIVATE = /usr/local/sbin/place-key ^sandbox-(read|cancel|webhook|checkout) --private-terminal$
 Defaults!ORDER_SANDBOX_PRIVATE !use_pty, !log_input, !log_output
+# Only the six attended Target 2 prompts. Existing operator admission still applies.
+Cmnd_Alias PAYG_SANDBOX_PRIVATE = /usr/local/sbin/place-key ^(payg-(checkout|webhook|meter)|billing/payg-test-(stripe|meter|ingest)) --private-terminal$
+Defaults!PAYG_SANDBOX_PRIVATE !use_pty, !log_input, !log_output
 Cmnd_Alias RUNNER_FIRST_PRIVATE = /usr/local/sbin/platform-openbao ^runner-first(-approval)? [0-9a-f]{40} [0-9a-f]{64}$
 Defaults!RUNNER_FIRST_PRIVATE !use_pty, !log_input, !log_output
 # Match the existing attended private-input transport. No new sudo grant.
