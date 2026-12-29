@@ -1031,8 +1031,9 @@ jobs:
       name: Test the YubiKey PIN window
       run: bash scripts/test-yubikey-pin-window
   security-fast:
-    needs: preflight
-    if: needs.preflight.outputs.security_fast == 'true'
+    needs: [preflight, security-policy]
+    # Run the other scans even when the separate policy proof fails.
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.security_fast == 'true' }}
     runs-on: ${{ github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1085,6 +1086,11 @@ jobs:
           cp .github/zizmor.yml "$policy"
         fi
         "$RUNNER_TEMP/z/bin/zizmor" --offline --config "$policy" .github/workflows
+    # Prior-CI attribution requires security-fast itself to pass independently.
+    - name: Require a passing policy proof
+      env:
+        POLICY_RESULT: ${{ needs.security-policy.result }}
+      run: test "$POLICY_RESULT" = success
   # This PR-side proof has no authority to set statuses or feed a privileged
   # job. Security Review independently stages its own trusted default branch.
   security-policy:
@@ -2451,7 +2457,7 @@ jobs:
       env:
         OPENCLAW_CI_JOB_RESULTS_JSON: ${{ toJSON(needs.*.result) }}
         OPENCLAW_CI_PREFLIGHT_RESULT: ${{ needs.preflight.result }}
-        OPENCLAW_CI_SECURITY_FAST_RESULT: ${{ needs.security-fast.result == 'success' && needs.security-policy.result || needs.security-fast.result }}
+        OPENCLAW_CI_SECURITY_FAST_RESULT: ${{ needs.security-fast.result }}
         GITHUB_TOKEN: ${{ github.token }}
         OPENCLAW_CI_PR_NUMBER: ${{ github.event.pull_request.number }}
         OPENCLAW_CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}

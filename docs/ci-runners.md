@@ -5,8 +5,8 @@ One repository variable, `PLATFORM_CI_RUNNER`, picks a paid or other runner for
 every runner. `PLATFORM_CI_BOX=on` overrides this value and sends the heavy lanes
 to our own box. `security-fast` then runs on GitHub.
 
-With Blacksmith selected, an operator can give Boat priority for all
-Blacksmith jobs after preflight by setting `PLATFORM_CI_BOAT_UNTIL` to a Unix timestamp in
+With Blacksmith selected, an operator can give Boat priority for the
+shared CI lanes after preflight by setting `PLATFORM_CI_BOAT_UNTIL` to a Unix timestamp in
 seconds up to ten minutes ahead. Renew only after checking included credit.
 Preflight stays on Blacksmith to check expiry before choosing a provider.
 Missing, invalid or expired timestamps keep new jobs on Blacksmith.
@@ -14,6 +14,14 @@ The firewall test and native package verification keep their GitHub requirements
 Connected hybrid slots keep their existing reservations. Retries and forks keep
 their existing hosted route. Delete
 the timestamp to stop this preference. Already assigned jobs stay put.
+The separate read-only security policy proof uses Blacksmith directly when
+selected, as do workflow lint, the native acceleration request, Cato checks,
+Console rehearsals, theme dry runs and the backlog diagnostic. These checks
+do not need a Boat lease. Security Review keeps status writes and app keys
+on GitHub and reads no policy artifact from CI. The policy proof must pass
+both the normal gate and the independent security-fast check used for
+prior-failure attribution. Claw Router staging enforces GitHub hosting itself.
+
 The workstation is the last resort. With Blacksmith selected, a protected
 operator dispatch with the exact main commit, zero hybrid slots and
 `recovery_provider=local` starts preflight on the restricted runner group.
