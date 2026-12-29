@@ -1853,19 +1853,19 @@ class TrialWallet:
                       and re.fullmatch("price_[A-Za-z0-9]+", p["price"])
                       and re.fullmatch("acct_[A-Za-z0-9]+", p["stripe_account"])
                       and all(type(p[k]) is int and p[k] > 0 for k in
-                              ("start", "expires", "hold_e8", "max_usd_cents"))
+                              ("start", "expires", "hold_e8"))
                       and 0 < p["expires"] - p["start"] <= 3600
-                      and p["max_usd_cents"] <= 500 and p["hold_e8"] <= 1818000000)
+                      and p["hold_e8"] <= 1818000000)
         self.key = json.dumps(p, sort_keys=True, separators=(",", ":"), allow_nan=False)
         self.db = authority.db
 
     def arm(self):
         """Called only during reviewed preparation. Never recreate state on admission."""
-        trial_require(self.auth.covered(dict(self.pin)) is True and time.time() < self.pin["expires"])
+        trial_require(self.auth.cleanup_ready(dict(self.pin)) is True and time.time() < self.pin["expires"])
         with self.db:
             self.db.execute("""CREATE TABLE IF NOT EXISTS trial(
                 slot INTEGER PRIMARY KEY CHECK(slot=1), pin TEXT NOT NULL,
-                grant_key TEXT, box TEXT, stop TEXT, settled INTEGER)""")
+                grant_key TEXT, box TEXT, stop TEXT, settled INTEGER, watched INTEGER, failed INTEGER)""")
             self.db.execute("INSERT INTO trial(slot,pin) VALUES(1,?) ON CONFLICT DO NOTHING", (self.key,))
             self._row()
 
@@ -1874,6 +1874,25 @@ class TrialWallet:
                               (self.key,)).fetchone()
         trial_require(row is not None)
         return tuple(row)
+
+    def watching(self):
+        # A setup receipt cannot substitute for a running independent watcher.
+        row = self.db.execute("SELECT watched FROM trial WHERE slot=1 AND pin=? AND stop IS NULL AND failed IS NULL",
+                              (self.key,)).fetchone()
+        trial_require(row and type(row[0]) is int and 0 <= time.time() - row[0] < 30)
+
+    def failed_build(self, order_id, hold, box):
+        # A terminal halt accelerates this trial's deadline. A transient Wait
+        # never calls this. The independent expiry still covers process death.
+        trial_require(order_id == self.pin["order_id"] and hold == self.pin["hold"] and BOX_ID.fullmatch(box))
+        with self.db:
+            self.db.execute("""UPDATE trial SET failed=1 WHERE slot=1 AND pin=? AND box=?
+                AND grant_key IS NOT NULL AND settled IS NULL""", (self.key, box))
+
+    def due(self):
+        row = self.db.execute("SELECT failed FROM trial WHERE slot=1 AND pin=?", (self.key,)).fetchone()
+        trial_require(row is not None)
+        return row[0] == 1 or time.time() >= self.pin["expires"]
 
     def _funds(self):
         from decimal import Decimal
@@ -1932,18 +1951,21 @@ class TrialWallet:
         p = self.pin
         trial_require(binding == self.binding and (box is None or BOX_ID.fullmatch(box))
                       and p["start"] <= time.time() < p["expires"])
+        self.watching()
         grant = self._funds()
-        trial_require(self.auth.covered(dict(p)) is True)
+        trial_require(self.auth.cleanup_ready(dict(p)) is True)
         with self.db:
             changed = self.db.execute("""UPDATE trial SET grant_key=?,box=coalesce(box,?)
                 WHERE slot=1 AND pin=? AND stop IS NULL AND settled IS NULL
                 AND (grant_key IS NULL OR grant_key=?) AND (? IS NULL OR box IS NULL OR box=?)""",
                                        (grant, box, self.key, grant, box, box))
+            self.watching()
             trial_require(changed.rowcount == 1 and p["start"] <= time.time() < p["expires"])
         return dict(binding=dict(binding), box=box, paid=True, reserved=True, livemode=False,
-                    hold=p["hold"], expires=p["expires"], max_usd_cents=p["max_usd_cents"], cleanup_armed=True)
+                    hold=p["hold"], expires=p["expires"], watching=True, cleanup_armed=True)
 
     def check_active(self, hold, box):
+        self.watching()
         grant, target, stop, settled = self._row()
         trial_require(grant and target == box and hold == self.pin["hold"] and stop is None
                       and settled is None and self.pin["start"] <= time.time() < self.pin["expires"])
@@ -1975,7 +1997,7 @@ class TrialWallet:
         The removal authority must reconcile by ID including an in-flight create.
         """
         p = self.pin
-        if time.time() < p["expires"]:
+        if not self.due():
             return
         with self.db:
             self.db.execute("UPDATE trial SET stop=coalesce(stop,?) WHERE slot=1 AND pin=?",
@@ -2012,7 +2034,7 @@ def prepaid_binding(row, deps, *, removal=False):
 
 def prepaid_order(row, deps, catalogue, test_accounts, *, box=None):
     """The reader verifies Stripe, Metronome, the exclusive wallet hold,
-    cost ceiling and durable teardown deadline together on every admission."""
+    single standard box and durable teardown deadline together on every admission."""
     binding = prepaid_binding(row, deps)
     if (binding["account_id"] not in test_accounts or binding["sku"] not in catalogue
             or build_of(binding["sku"], catalogue) != STANDARD
@@ -2024,7 +2046,7 @@ def prepaid_order(row, deps, catalogue, test_accounts, *, box=None):
             or receipt.get("livemode") is not False or receipt.get("paid") is not True
             or receipt.get("reserved") is not True or receipt.get("cleanup_armed") is not True
             or type(receipt.get("expires")) is not int or receipt["expires"] <= time.time()
-            or type(receipt.get("max_usd_cents")) is not int or not 0 < receipt["max_usd_cents"] <= 500
+            or receipt.get("watching") is not True
             or not isinstance(receipt.get("hold"), str) or not UUID.fullmatch(receipt["hold"])):
         raise Refused("prepaid funding or cleanup is not verified")
     order = {k: row.get(k) for k in ("order_id", "account_id", "buyer_uid", "sku", "agent_name")}
@@ -2839,6 +2861,12 @@ def halt_order(deps: dict, order_id: str, state: dict) -> None:
     """
     if state:
         state["halted"] = True
+        if ("trial_hold" in state and deps.get("prepaid_trial") is not None
+                and state.get("stage") != 9 and 9 not in state.get("done", [])):
+            try:
+                deps["prepaid_trial"].failed_build(order_id, state["trial_hold"], state["box"])
+            except Exception as error:
+                print("prepaid early stop pending:", type(error).__name__)
         # A resume line lets it go on; repin then takes the promoted cut of that time.
         state["stopped"] = True
         try:
@@ -3502,6 +3530,23 @@ def removal_fence(folder, ask, provider_id, *, dispatch=False, resume=False, wit
         os.close(directory)
 
 
+def watch_prepaid_trial(wallet, deps, sleep=time.sleep):
+    """Run outside the build pool, with a separately opened ledger connection.
+    The service manager must restart on error. No payment API is needed here.
+    """
+    while True:
+        if wallet.due():
+            sweep_prepaid_trial(wallet, deps)
+            _, box, _, settled = wallet._row()
+            if box is None or settled == 1:
+                return
+        else:
+            with wallet.db:
+                wallet.db.execute("UPDATE trial SET watched=? WHERE slot=1 AND pin=?",
+                                  (int(time.time()), wallet.key))
+        sleep(10)
+
+
 def sweep_prepaid_trial(wallet, deps):
     """An independent expiry worker. No new orders or normal runner tick here.
 
@@ -3512,7 +3557,7 @@ def sweep_prepaid_trial(wallet, deps):
     wallet.expire()
     p = wallet.pin
     grant, box, rid, settled = wallet._row()
-    if settled is not None or box is None or rid != p["hold"] or time.time() < p["expires"]:
+    if settled is not None or box is None or rid != p["hold"] or not wallet.due():
         return
     trial_require(grant and BOX_ID.fullmatch(box) and "lease" in deps and "release" in deps)
     held = leases(deps, wallet.binding, p["order_id"])
@@ -3539,7 +3584,7 @@ def sweep_prepaid_trial(wallet, deps):
         receipt_ask = dict(ask, trial_retirement=data)
 
         def recheck():
-            trial_require(wallet._row() == (grant, box, rid, None) and time.time() >= p["expires"]
+            trial_require(wallet._row() == (grant, box, rid, None) and wallet.due()
                           and wallet.auth.partial(dict(ask)) == approval
                           and all(approval[k] is True for k in (
                               "authorized", "retired", "writer_fenced", "create_reconciled", "backup_preserved",
