@@ -14,13 +14,18 @@
     fail_msg: "invalid backup job"
     quiet: true
 
+- name: Select the installed backup scheduler
+  ansible.builtin.import_tasks: backup-schedule.yml
+  when: openclaw_gateway_backup_job == 'on'
+
 # On: the 6-hourly schedule again (enable replaces the job, it never adds a
 # second one). The enabled marker keeps backups.yml from adding it again.
 - name: Turn on backups every 6 hours
   ansible.builtin.command:
     argv: >-
       {{ ['bash', '-c', '"$@" && rm -f ~/.openclaw/.arcforge-backup-off && touch ~/.openclaw/.arcforge-backup-enabled', 'openclaw-backup']
-         + openclaw_gateway_cli + ['backup', 'enable'] + openclaw_gateway_backup_args }}
+         + openclaw_gateway_cli + (['backup', 'disable', '--offsite'] if openclaw_gateway_capture_active | bool
+            else ['backup', 'enable'] + openclaw_gateway_backup_args) }}
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"

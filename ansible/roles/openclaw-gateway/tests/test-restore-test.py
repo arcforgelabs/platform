@@ -41,6 +41,20 @@ FAKE = textwrap.dedent("""\
         with open(seen + "/calls", "a") as f: f.write(" ".join(x) + "\\n")
     if a[:2] == ["backup", "create"]:
         log(*a)
+        if "--output" in a:
+            import io, tarfile
+            source = home + "/.openclaw"
+            state = "point/payload/posix/" + source.lstrip("/")
+            raw = json.dumps({"archiveRoot": "point", "createdAt": "2026-11-17T06:00:00Z",
+                              "assets": [{"kind": "state", "archivePath": state}],
+                              "postgresSnapshots": [], "sqliteSnapshots": [{"role": "global"},
+                                                                            {"role": "agent"}]}).encode()
+            with tarfile.open(a[a.index("--output")+1], "w:gz") as tar:
+                item = tarfile.TarInfo("point/manifest.json")
+                item.size = len(raw)
+                tar.addfile(item, io.BytesIO(raw))
+                tar.add(source + "/openclaw.json", arcname=state + "/openclaw.json")
+                tar.add(os.environ["FAKE_HISTORY"], arcname=state + "/agents/acme/agent/openclaw-agent.sqlite")
         if os.path.isfile(stopped):
             shutil.copyfile(stopped, saved)
         worktrees = os.path.join(home, ".openclaw", worktree_name)
@@ -212,6 +226,23 @@ class Fixture(unittest.TestCase):
 
 
 
+def seed_history(path):
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            CREATE TABLE session_nodes(session_key,current_session_id);
+            INSERT INTO session_nodes VALUES ('chat','s');
+            CREATE TABLE transcript_events(session_id,seq,event_json,event_zstd,message_role,created_at);
+            INSERT INTO transcript_events VALUES ('s',1,'private fixture',NULL,'user',1);
+            CREATE TABLE transcript_event_identities(session_id,seq,event_id,event_type,parent_id);
+            INSERT INTO transcript_event_identities VALUES ('s',1,'m','message',NULL);
+            CREATE TABLE session_transcript_active_events(
+                session_id,active_position,event_seq,message_position,context_eligible);
+            INSERT INTO session_transcript_active_events VALUES ('s',0,1,0,1);
+            CREATE TABLE session_transcript_archives(session_id);
+            CREATE TABLE session_transcript_cold_archives(session_id);
+        """)
+
+
 class HistoryChecks(Fixture):
     POINT = "20261117T060000Z-a1b2c3d4.tar.gz"
     NS = "prod-gw-c0test-01"
@@ -221,20 +252,7 @@ class HistoryChecks(Fixture):
         agent = rt.Path(rt.LIVE) / "agents/acme/agent"
         agent.mkdir(parents=True)
         self.db = agent / "openclaw-agent.sqlite"
-        with closing(sqlite3.connect(self.db)) as db:
-            db.executescript("""
-                CREATE TABLE session_nodes(session_key,current_session_id);
-                INSERT INTO session_nodes VALUES ('chat','s');
-                CREATE TABLE transcript_events(session_id,seq,event_json,event_zstd,message_role,created_at);
-                INSERT INTO transcript_events VALUES ('s',1,'private fixture',NULL,'user',1);
-                CREATE TABLE transcript_event_identities(session_id,seq,event_id,event_type,parent_id);
-                INSERT INTO transcript_event_identities VALUES ('s',1,'m','message',NULL);
-                CREATE TABLE session_transcript_active_events(
-                    session_id,active_position,event_seq,message_position,context_eligible);
-                INSERT INTO session_transcript_active_events VALUES ('s',0,1,0,1);
-                CREATE TABLE session_transcript_archives(session_id);
-                CREATE TABLE session_transcript_cold_archives(session_id);
-            """)
+        seed_history(self.db)
         self.copy = rt.Path(self.seen) / "history.sqlite"
         shutil.copyfile(self.db, self.copy)
         os.environ["FAKE_HISTORY"] = str(self.copy)
@@ -245,6 +263,34 @@ class HistoryChecks(Fixture):
         line = output.call_args.args[0]
         self.assertNotIn("private fixture", line)
         return rc, json.loads(line)
+
+    def test_schedule_captures_the_upload_without_restore_or_pruning(self):
+        self.assertEqual(self.audit("capture"), (0, {"result": "captured", "point": self.POINT,
+                                                    "history": {"status": "matched", "stores": 1, "messages": 1}}))
+        receipt = rt.history_receipt(self.NS, self.POINT).with_suffix(".capture")
+        saved = json.loads(receipt.read_text())
+        self.assertEqual(saved["creation"]["point"], self.POINT)
+        self.assertEqual(saved["creation"]["stored_bytes"], 500)
+        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(list(rt.Path(self.home).glob(".capture-*")))
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("backup create --verify --to offsite", self.calls()[0])
+        self.assertNotIn("--keep", self.calls()[0])
+
+    def test_schedule_rejects_a_changed_transcript_even_when_no_skips_reported(self):
+        with closing(sqlite3.connect(self.copy)) as db, db:
+            db.execute("UPDATE transcript_events SET event_json='changed'")
+        self.assertEqual(self.audit("capture")[0], 1)
+        self.assertFalse(rt.history_receipt(self.NS, self.POINT).with_suffix(".capture").exists())
+
+    def test_schedule_rejects_omitted_chats(self):
+        os.environ["FAKE_BAD_RECEIPT"] = json.dumps({
+            "verified": True, "location": {"key": self.POINT, "name": "offsite", "namespace": self.NS,
+                                            "storedBytes": 10},
+            "skipped": [{"sourcePath": "agent/sessions/private fixture.jsonl", "reason": "volatile"}]})
+        self.assertEqual(self.audit("capture")[0], 1)
+        self.assertFalse(rt.history_receipt(self.NS, self.POINT).with_suffix(".capture").exists())
+        self.assertFalse(list(rt.Path(self.home).glob(".capture-*")))
 
     def test_timer_restores_exactly_once_without_upload_or_gateway(self):
         rc, result = self.audit()
@@ -480,15 +526,59 @@ class NewMachineTests(Fixture):
         self.env_patch.start()
         self.addCleanup(self.env_patch.stop)
 
-    def invoke(self, **changes):
+    def invoke(self, transform=None, **changes):
         import io
-        stream = io.BytesIO(json.dumps(dict(self.job, **changes)).encode())
+        job = dict(self.job, **changes)
+        order = {k: v for k, v in job.items() if k != "reader"}
+
+        def exchange(recipient):
+            request = dict(job=job, recipient=recipient,
+                           pin=rt.hashlib.sha256(recipient["certificate"].encode()).hexdigest())
+            if transform:
+                return transform(request)
+            return rt.seal_delivery(request)
+
+        stream = io.BytesIO(json.dumps(order).encode())
         with (mock.patch.object(rt.sys, "stdin", mock.Mock(buffer=stream)),
+              mock.patch.object(rt, "exchange_recipient", side_effect=exchange),
               mock.patch.object(rt.os, "geteuid", return_value=1001),
               mock.patch("builtins.print") as output):
             rc = rt.main(["--restore-new-machine"])
         self.assertNotIn("private-fixture", str(output.call_args))
         return rc, json.loads(output.call_args.args[0])
+
+    def test_refuse_unpinned_changed_and_damaged_delivery(self):
+        for transform in (lambda r: rt.seal_delivery(dict(r, pin="a" * 64)),
+                          lambda r: rt.seal_delivery(dict(r, job=dict(r["job"], expires=r["job"]["expires"]+1))),
+                          lambda r: dict(rt.seal_delivery(r), sha256="0" * 64)):
+            self.assertEqual(self.invoke(transform)[0], 1)
+        self.assertFalse(self.stage.exists())
+
+    def test_private_start_requires_closed_reader_isolation_and_unchanged_stage(self):
+        self.assertEqual(self.invoke()[0], 0)
+        receipt = json.loads((self.stage / "staged.json").read_text())
+        request = dict(receipt, reader_closed=True, expires=self.job["expires"])
+        self.binary.write_text(self.binary.read_text().replace("assert 'ARC_RESTORE_SESSIONTOKEN' in",
+                                                              "assert 'ARC_RESTORE_SESSIONTOKEN' not in"))
+        with (mock.patch.object(rt.os, "geteuid", return_value=1001),
+              mock.patch.object(rt.socket, "if_nameindex", return_value=[(1, "lo")]) as interfaces):
+            with self.assertRaises(rt.Failed):
+                rt.private_boot(dict(request, reader_closed=False))
+            interfaces.return_value.append((2, "eth0"))
+            with self.assertRaises(rt.Failed):
+                rt.private_boot(request)
+            interfaces.return_value.pop()
+            with self.assertRaises(rt.Failed):
+                rt.private_boot(dict(request, sha256="0" * 64))
+            self.assertFalse((self.stage / "boot-attempt").exists())
+            self.assertEqual(rt.private_boot(request)["result"], "rpc-checked")
+            with self.assertRaises(FileExistsError):
+                rt.private_boot(request)
+        gateway = json.loads((rt.Path(self.seen) / "gateway.json").read_text())
+        self.assertFalse(gateway["config"]["plugins"]["enabled"])
+        self.assertNotIn("secrets", gateway["config"])
+        self.assertFalse(os.path.exists(gateway["env"]["OPENCLAW_STATE_DIR"]))
+        self.assertFalse(os.path.lexists(rt.LIVE))
 
     def test_exact_read_only_restore_leaves_private_copy_without_activation(self):
         self.assertEqual(self.invoke(), (0, {"result": "staged", "assets": 2, "history": "unverified"}))
@@ -535,6 +625,22 @@ class NewMachineTests(Fixture):
         self.assertEqual(self.invoke()[0], 1)
         self.assertFalse(os.path.lexists(rt.LIVE))
 
+    def test_exact_history_survives_sealed_restore(self):
+        root = rt.Path(self.seen)
+        db = root / "agents/acme/agent/openclaw-agent.sqlite"
+        db.parent.mkdir(parents=True)
+        seed_history(db)
+        (root / "openclaw.json").write_text(json.dumps(self.LIVE_CONFIG))
+        self.job["capture"]["history"] = rt.history_snapshot(root)
+        self.binary.write_text(self.binary.read_text().replace("import os\n", f"import os\nos.environ['FAKE_HISTORY']={str(db)!r}\n", 1))
+        self.assertEqual(self.invoke(), (0, {"result": "staged", "assets": 2, "history": "matched"}))
+        self.assertNotIn("private fixture", (self.stage / "staged.json").read_text())
+
+    def test_missing_captured_history_blocks_new_machine(self):
+        self.job["capture"]["history"] = dict(stores=1, messages=1, digest="f" * 64)
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertFalse((self.stage / "staged.json").exists())
+
     def test_different_manifest_cannot_be_published(self):
         self.job["capture"]["manifest_sha256"] = "e" * 64
         self.assertEqual(self.invoke()[0], 1)
@@ -561,7 +667,7 @@ class NewMachineTests(Fixture):
         self.assertEqual(len(self.calls()), 1)
 
     def test_identity_change_blocks_publication(self):
-        self.identity.side_effect = [(self.job["target"], self.job["target_id"]), ("other", self.job["source_id"])]
+        self.identity.side_effect = [(self.job["target"], self.job["target_id"])] * 2 + [("other", self.job["source_id"])]
         self.assertEqual(self.invoke()[0], 1)
         self.assertEqual([p.name for p in self.stage.iterdir()], ["attempt.json"])
         self.assertEqual(len(self.calls()), 1)
