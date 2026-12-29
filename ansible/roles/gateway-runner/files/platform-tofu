@@ -3805,10 +3805,11 @@ PY
     echo "Reef main, widgets and hooks to 02 and matching tunnel ingress. 01 SSH only. Both SSH names retained."
     echo "Plan SHA256 $reef_digest"
   elif [ "$stack" = tofu/tailscale ] &&
-      [ "$(sha256sum <policy.hujson)" = "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f  -" ]; then
+      { [ "$(sha256sum <policy.hujson)" = "42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f  -" ] ||
+        [ "$(sha256sum <policy.hujson)" = "90f79b992c3a41f632e6998e097eb496a568320c53699ac9517a1dfbc691c9a6  -" ]; }; then
     die "retired witness policy"
   elif [ "$stack" = tofu/tailscale ] &&
-      [ "$(sha256sum <policy.hujson)" = "a42c471be27971d74c6f4a25702aa5687626f5bca493e40473c63a66f058af6c  -" ]; then
+      [ "$(sha256sum <policy.hujson)" = "149ee4057ced6f57e9d6fed56ac93de018b3255db54129f78a9d672479bc4e43  -" ]; then
     [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
       die "attended network operator required"
     exec 6>"$LOCK_DIR/gateway-tools.lock"

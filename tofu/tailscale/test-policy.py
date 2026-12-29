@@ -157,15 +157,13 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual([g for g in rules["grants"] if "tcp:9445" in g.get("ip", [])], [route])
         target = "tag:writer-restore:9445"
         self.assertEqual([t["src"] for t in rules["tests"] if target in t.get("accept", [])], [address])
-        for other in ("tag:gateway", "tag:writer-signers", "tag:writer-proof", "tag:runner-canary-plan",
-                      "tag:console-delivery-2059"):
+        for other in ("tag:gateway", "tag:writer-signers", "tag:writer-proof", "tag:runner-canary-plan"):
             self.assertTrue(any(t["src"] == other and target in t.get("deny", []) for t in rules["tests"]))
 
     def test_proof_and_plan_tags_have_separate_routes(self) -> None:
         rules = policy()
         for tag, target, port in (("tag:writer-proof", "tag:writer-restore", "tcp:9444"),
-                                  ("tag:runner-canary-plan", "tag:openbao", "tcp:8200"),
-                                  ("tag:console-delivery-2059", "tag:openbao", "tcp:8200")):
+                                  ("tag:runner-canary-plan", "tag:openbao", "tcp:8200")):
             self.assertEqual(rules["tagOwners"][tag], ["autogroup:owner"])
             self.assertFalse(any(tag in owners for owners in rules["tagOwners"].values()))
             self.assertFalse(any(tag in g["dst"] or "*" in g["dst"] for g in rules["grants"]))

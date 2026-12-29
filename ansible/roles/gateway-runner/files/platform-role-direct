@@ -582,7 +582,7 @@ def link_policy_digest(text):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-LINK_BASE = "7f296e42a79eeb0a560eb35e8e4accd057e05fdb894d751df3ec8ba8258a6cdf"
+LINK_BASE = "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432"
 
 
 def link_equal(left, right):
@@ -637,7 +637,7 @@ def link_plan(plan):
             or link_unknown(change)
             or not link_equal(dict(before, acl=None), dict(after, acl=None))
             or link_policy_digest(before["acl"]) != LINK_BASE
-            or link_policy_digest(after["acl"]) != "4f7d6036d3a36e789ba5599993ee088539b5d0fb931033d6735d8b9c95446376"):
+            or link_policy_digest(after["acl"]) != "1df0321e4f68174b329ff5faa0e89c146d93656efdd4edf5e2fa833824d4da97"):
         raise ValueError("network order differs")
 
 
