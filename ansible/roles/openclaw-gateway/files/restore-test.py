@@ -4,6 +4,7 @@
     restore-test.py --namespace <host> --port <throwaway port> [--point <backup key> --switch]
     restore-test.py --namespace <host> --port <throwaway port> --archive <file> --switch
     restore-test.py --namespace <host> --point <backup key> --inspect-only
+    restore-test.py --restore-new-machine  (private job on stdin, no activation)
     restore-test.py --namespace archive-<request id> --point <backup key> --inspect-only --inspect-worktrees
     restore-test.py --namespace archive-<request id> --capture-archive
 
@@ -467,6 +468,42 @@ def check_history(root: Path, namespace: str, point: str | None, expected: dict 
     return {"status": status, "stores": actual["stores"], "messages": actual["messages"]}
 
 
+def recovery_inventory(target, namespace, point):
+    # Retain only roles and a manifest fingerprint, never database paths or credentials.
+    manifests = list(Path(target).glob("*/manifest.json"))
+    if len(manifests) != 1:
+        raise Failed("one recovery manifest is required")
+    path = restored_path(Path(target), manifests[0].relative_to(target))
+    raw = path.read_bytes()
+    manifest = json.loads(raw)
+    snapshots = manifest.get("sqliteSnapshots")
+    if (manifest.get("postgresSnapshots") != [] or manifest.get("postgresAnchors", []) != []
+            or manifest.get("profile") is not None or not isinstance(snapshots, list)):
+        return None
+    roles = {entry.get("role") for entry in snapshots if isinstance(entry, dict)}
+    if not {"global", "agent"}.issubset(roles):
+        return None
+    return {"namespace": namespace, "point": point, "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+            "postgresSnapshots": [], "sqliteSnapshots": [{"role": "global"}, {"role": "agent"}]}
+
+
+def creation_evidence(upload, namespace, point):
+    # Volatile entries are only in the creation result, not necessarily in
+    # manifest.json. Do not retain any skipped path in the transfer receipt.
+    key, size = verified_upload(upload, namespace)
+    skipped = upload.get("skipped")
+    if key != point or not isinstance(skipped, list):
+        return None
+    for item in skipped:
+        if not isinstance(item, dict) or not isinstance(item.get("sourcePath"), str):
+            return None
+        path = Path(item["sourcePath"])
+        if (item.get("reason") == "vanished"
+                or ("sessions" in path.parts and path.suffix == ".jsonl" and item.get("reason") != "covered")):
+            return None
+    return {"namespace": namespace, "point": point, "stored_bytes": size, "skipped_transcripts": 0}
+
+
 def audit_history(namespace: str, cli: list, *, create: bool) -> dict:
     if create:
         upload = json.loads(run(["backup", "create", "--verify", "--to", "offsite", "--namespace", namespace,
@@ -492,11 +529,21 @@ def audit_history(namespace: str, cli: list, *, create: bool) -> dict:
         capture = []
         state, _, _ = state_asset(target, capture=capture)
         root = restored_path(Path(target).resolve(), Path(state).relative_to(target), directory=True)
-        return {"result": "ok", "history": check_history(root, namespace, point, capture=capture)}
+        checked = check_history(root, namespace, point, capture=capture)
+        inventory = recovery_inventory(target, namespace, point) if create else None
+        if inventory is not None and (creation := creation_evidence(upload, namespace, point)):
+            inventory["creation"] = creation
+            path = history_receipt(namespace, point)
+            write_archive_record(path.with_suffix(".capture"), inventory)
+        return {"result": "ok", "history": checked}
 
 
 def workspace_paths(root: Path) -> tuple:
-    config = json.loads(restored_path(root, Path("openclaw.json")).read_text(encoding="utf-8"))
+    return workspace_paths_from_source(restored_path(root, Path("openclaw.json")), root)
+
+
+def workspace_paths_from_source(config_path: Path, root: Path) -> tuple:
+    config = json.loads(config_path.read_text(encoding="utf-8"))
     agents = config.get("agents") or {}
     entries = [agents.get("defaults") or {}, *(agents.get("entries") or {}).values(),
                *(agents.get("list") or [])]
@@ -638,9 +685,140 @@ def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | No
     return root, evidence
 
 
-def fetch_point(namespace, point, cli, target, env=None):
+def fetch_point(namespace, point, cli, target, env=None, *, timeout=3600):
     run(["backup", "restore", "--from", "offsite", "--namespace", namespace,
-         point, "--target", target], cli=cli, env=env, timeout=3600)
+         point, "--target", target], cli=cli, env=env, timeout=timeout)
+
+
+def destination_identity():
+    import socket
+
+    instance = subprocess.run(["/usr/bin/cloud-init", "query", "instance_id"], check=True,
+                              capture_output=True, text=True, timeout=15)
+    return socket.gethostname(), instance.stdout.strip()
+
+
+def require_sqlite_capture(job):
+    # The trusted sender checks the captured point, not the source's current
+    # default. Native restore can import PostgreSQL BEFORE returning files.
+    record = job["capture"]
+    creation = record["creation"]
+    if (creation["namespace"] != job["namespace"] or creation["point"] != job["point"]
+            or type(creation["stored_bytes"]) is not int or creation["stored_bytes"] <= 0
+            or type(creation["skipped_transcripts"]) is not int or creation["skipped_transcripts"] != 0):
+        raise Failed("incomplete source capture")
+    binding = {key: job[key] for key in ("source_id", "namespace", "point", "account", "prefix")}
+    if (record.get("binding") != binding or record.get("namespace") != job["namespace"]
+            or record.get("point") != job["point"] or not SHA256.fullmatch(record["manifest_sha256"])
+            or record.get("postgresSnapshots") != []
+            or record.get("postgresAnchors", []) != [] or record.get("profile") is not None
+            or not isinstance(record.get("sqliteSnapshots"), list)
+            or not any(item["role"] == "agent" for item in record["sqliteSnapshots"])
+            or not any(item["role"] == "global" for item in record["sqliteSnapshots"])):
+        raise Failed("an exact SQLite-only capture is required")
+
+
+def restore_new_machine(job):
+    """Receive an already authorized, temporary reader. Never start or switch a Gateway."""
+    import uuid
+
+    source = job["namespace"]
+    match = re.fullmatch(r"prod-gw-([bc][0-9abcdefghjkmnpqrstvwxyz]{5})-[0-9]{2}", source)
+    target = job["target"]
+    point = job["point"]
+    if (os.geteuid() == 0 or not match or not POINT.fullmatch(point) or not point.isascii()
+            or not re.fullmatch(r"prod-gw-[bc][0-9abcdefghjkmnpqrstvwxyz]{5}-[0-9]{2}", target)
+            or target == source or job["source_id"] == job["target_id"]
+            or not re.fullmatch(r"[0-9a-f]{32}", job["account"])
+            or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", job["prefix"])
+            or type(job["expires"]) is not int or job["expires"] <= time.time()):
+        raise Failed("invalid new machine restore")
+    for key in ("job", "source_id", "target_id"):
+        if str(uuid.UUID(job[key])) != job[key]:
+            raise Failed("invalid restore identity")
+    require_sqlite_capture(job)
+    if destination_identity() != (target, job["target_id"]) or job["expires"] <= time.time():
+        raise Failed("wrong restore destination")
+    home = Path(HOME)
+    stage = home / ".arcforge-recovery"
+    if home.resolve() != home or os.path.lexists(LIVE) or os.path.lexists(stage):
+        raise Failed("new machine must be empty")
+
+    # Construct only the stock R2 location. Never load the source's plugins,
+    # pass a writer or interpolate credentials into argv or a saved manifest.
+    secrets = {}
+
+    def reference(field):
+        value = job["reader"][field]
+        if not isinstance(value, str) or not value.strip():
+            raise Failed("missing recovery secret")
+        name = "ARC_RESTORE_" + field.upper()
+        secrets[name] = value
+        return {"source": "env", "provider": "default", "id": name}
+
+    location = {"provider": "r2", "settings": {
+        "accountId": job["account"], "bucket": match[1] + "-gw-backups", "prefix": job["prefix"],
+        "accessKeyId": reference("accessKeyId"), "secretAccessKey": reference("secretAccessKey"),
+        "sessionToken": reference("sessionToken")}, "encryption": {"passphrase": reference("passphrase")}}
+    binary = shutil.which("openclaw")
+    if not binary or not os.path.isabs(binary):
+        raise Failed("OpenClaw is unavailable")
+
+    # mkdir reserves a single attempt. On interruption keep the directory
+    # for reconciliation. A partial restore never has a completed receipt.
+    stage.mkdir(mode=0o700)
+    write_archive_record(stage / "attempt.json", {"job": job["job"], "target_id": job["target_id"]})
+    sync_filesystem(stage)
+    with tempfile.TemporaryDirectory(dir=stage) as scratch:
+        config = Path(scratch) / "storage.json"
+        config.write_text(json.dumps({"storage": {"locations": {"offsite": location}}}))
+        env = dict(secrets, HOME=scratch, PATH=os.environ["PATH"], TMPDIR=scratch,
+                   OPENCLAW_CONFIG_PATH=str(config), OPENCLAW_STATE_DIR=str(Path(scratch) / "cli"), **QUIET)
+        extracted = Path(scratch) / "extracted"
+        remaining = job["expires"] - time.time()
+        if remaining <= 0:
+            raise Failed("restore expired")
+        fetch_point(source, point, [binary], str(extracted), env=env, timeout=min(3600, remaining))
+        paths = []
+        state, assets, outside = state_asset(str(extracted), paths, capture=[])
+        inventory = recovery_inventory(extracted, source, point)
+        if inventory is None or inventory != {k: v for k, v in job["capture"].items() if k not in ("binding", "creation")}:
+            raise Failed("restored manifest differs from the selected capture")
+        if outside or paths != [LIVE]:
+            raise Failed("unsupported source layout")
+        root = restored_path(extracted, Path(state).relative_to(extracted), directory=True)
+        digest = fingerprint(root, [root], allow_links=False)
+        config_path = restored_path(root, Path("openclaw.json"))
+        agents = agent_ids(str(config_path))
+        if len(agents) != 1 or not AGENT_ID.fullmatch(agents[0]):
+            raise Failed("one agent is required")
+        for workspace in workspace_paths_from_source(config_path, Path(LIVE)):
+            restored_path(root, workspace, directory=True)
+        if (destination_identity() != (target, job["target_id"]) or os.path.lexists(LIVE)
+                or job["expires"] <= time.time()):
+            raise Failed("restore target or authorization changed")
+        root.rename(stage / "state")
+    receipt = {key: job[key] for key in ("job", "namespace", "point", "source_id", "target", "target_id")}
+    receipt.update(result="staged", sha256=digest, assets=assets, history="unverified",
+                   account=job["account"], prefix=job["prefix"])
+    sync_filesystem(stage)
+    write_archive_record(stage / "staged.json", receipt)
+    sync_filesystem(stage)
+    return {"result": "staged", "assets": assets, "history": "unverified"}
+
+
+def new_machine_command():
+    try:
+        raw = sys.stdin.buffer.read(65537)
+        if len(raw) > 65536:
+            raise Failed("oversized restore request")
+        result = restore_new_machine(json.loads(raw))
+    except (Failed, OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        print(json.dumps({"result": "failed", "reason": "new machine recovery needs review"}))
+        return 1
+    print(json.dumps(result))
+    return 0
+
 
 
 def inspect_point(namespace: str, point: str, cli: list, *, portable: bool = False,
@@ -1347,6 +1525,8 @@ def on_signal(signum, frame):
 
 
 def main(argv: list) -> int:
+    if argv == ["--restore-new-machine"]:
+        return new_machine_command()
     p = argparse.ArgumentParser()
     p.add_argument("--namespace", required=True)
     p.add_argument("--port", type=int)

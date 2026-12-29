@@ -348,3 +348,64 @@ and moves to another machine without a receipt report `unreferenced`.
 Keep the existing recovery path for those points. The local receipt is neither
 an independent custody record nor proof of attachments, Knowledge or Lossless.
 Archive capture still compares the stopped state. No additional access is needed.
+
+## Restore one normal R2 backup on another machine
+
+Use the installed checker with `--restore-new-machine` for **private staging only**.
+It uses stock OpenClaw backup restore with the original namespace and exact key.
+It never creates a backup, lists other points, claims the source namespace,
+initializes storage, starts the agent or replaces live state. The usual restore
+switch first saves the current box. Do not use that switch for a read-only move.
+
+### Caller contract
+
+The trusted job owner must verify current owner or authorized admin approval,
+the source box and backup, the empty destination and its pinned provider identity,
+the installed version, the cost and expiry **before sending anything**. Hold the
+destination lock. Only use an approved private delivery mechanism. This command
+cannot authorize a transfer, issue credentials or create a new gateway route.
+Never put a job in a shell command, disk file, log, chat or support ticket.
+
+Run as the unprivileged service user on a clean, isolated managed machine with
+the same service home, a trusted OpenClaw executable on PATH and cloud-init.
+Send one JSON object on private standard input and close the stream. Fields are
+
+- `job`, `source_id`, `target_id` — job UUID and two distinct provider instance UUIDs
+- `target` — provisioned destination hostname, checked against the local machine
+- `namespace`, `point` — original managed hostname and exact timestamped backup key
+- `account`, `prefix` — R2 account ID and original single folder name. The bucket
+  is the source box ID followed by `-gw-backups`.
+- `expires` — integer UTC Unix seconds, no later than the job and reader deadlines
+- `capture` — trusted evidence for the exact, unchanged object. Its `binding` must
+  match `source_id`, `namespace`, `point`, `account` and `prefix`. Retain the
+  matching private `.capture` record from Back up now beside its history
+  receipt. It includes the namespace, point, manifest SHA-256, supported
+  database roles and a creation summary. Verify the original upload size
+  against storage and retain evidence outside the source. Only the creation
+  result lists volatile skips. Scheduled saves lacking that evidence are
+  ineligible. Add only the verified binding. Require shared and agent SQLite,
+  explicit empty PostgreSQL snapshots, no anchors and no companion profile.
+  Never infer this inventory from current settings or accept user assertions.
+  The sender must verify the immutable copy and restrict target network access
+  to R2 with no database connectivity. Native restore can import a PostgreSQL
+  export before returning. Stop before delivery if evidence or isolation is
+  missing. Older saves without this evidence are unsupported by this operation.
+- `reader` — temporary `accessKeyId`, `secretAccessKey`, `sessionToken` for read-only
+  access to the marker and selected object, plus the source `passphrase` from
+  recovery custody. The issuer must enforce this scope. Stop on a refused
+  storage probe. Before delivery the issuer must confirm the temporary
+  reader passes HeadBucket with the same two-object read limit. If this
+  fails, stop without expanding access. Never substitute a writer or create a replacement key.
+
+The first version accepts one agent in the normal state folder and refuses links,
+skipped session transcripts and assets outside that folder. A private directory
+`~/.arcforge-recovery` reserves the attempt. If it exists, reconcile the original
+job before any further action. A failed or interrupted job can leave sensitive
+partial data. Keep it isolated. Never retry automatically.
+
+Require successful exit and matching `staged.json` beside `state/`. The digest
+describes what was extracted. It does not prove source parity or chat coverage.
+The caller must close the reader, compare the expected files and history,
+replace credentials and validate dependencies before any private boot. Keep
+channels, jobs and external actions disabled. Verify a private reply after
+restart. Staging never permits a traffic switch or original server removal.
