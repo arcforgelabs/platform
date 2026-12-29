@@ -112,6 +112,20 @@ class MergeSecretsTests(unittest.TestCase):
             self.assertEqual(self.merge(home, given).returncode, 0)
             self.assertEqual(json.loads(new.read_text())["gateway"]["password"], "synthetic-made-once")
 
+    def test_target2_only_local_bearer(self):
+        given = {**PROVIDER, "backup_passphrase": "synthetic-custody",
+                 "target2": {"bearer": "a"*64, "access": {"client_secret": "excluded"}}}
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / ".arcforge/secrets.json"
+            result = self.merge(home, given)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(path.read_text())["target2"], {"apiKey":"a"*64})
+            self.assertNotIn("excluded", path.read_text())
+            before = path.read_bytes()
+            for other in ({"clawrouter_api_key":"cr_fixture"}, {"target2":{"bearer":"b"*64}}):
+                self.assertNotEqual(self.merge(home, {**given, **other}).returncode, 0)
+                self.assertEqual(path.read_bytes(), before)
+
     def test_router_key_is_set_replaced_and_kept_and_its_presence_reported(self):
         given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
         with tempfile.TemporaryDirectory() as home:

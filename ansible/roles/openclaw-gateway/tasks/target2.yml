@@ -1,0 +1,92 @@
+---
+# Transient, outbound only. No unit enablement, restart policy or persistent credential.
+- name: Reject alternate providers or a model override in the merged Target 2 configuration
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_identity.id == 'cmanat'
+      - openclaw_gateway_profile == 'customer'
+      - not openclaw_gateway_has_clawrouter_key
+      - not openclaw_gateway_has_openai_key
+      - want.models.mode == 'replace'
+      - want.models.providers.keys() | list == ['target2']
+      - want.models.providers.target2.baseUrl == 'http://127.0.0.1:18647/v1'
+      - want.models.providers.target2.api == 'openai-completions'
+      - want.models.providers.target2.apiKey == {'source':'file','provider':'main','id':'/target2/apiKey'}
+      - want.agents.defaults.model == {'primary':'target2/gpt-6-luna','fallbacks':[]}
+      - want.agents.defaults.decisionModel is not defined
+      - want.agents.list | default([]) | selectattr('model','defined') | list | length == 0
+  vars:
+    want: "{{ openclaw_gateway_config_want }}"
+  no_log: true
+
+- name: Install the Ubuntu WebSocket client for the single exchange
+  ansible.builtin.apt:
+    name: python3-websocket
+    state: present
+
+- name: Create the ephemeral Target 2 adapter directory
+  ansible.builtin.file:
+    path: /run/arc-target2
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the isolated clients in volatile storage
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../scripts/billing/{{ item }}"
+    dest: "/run/arc-target2/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - target2_box.py
+    - target2_pair.py
+
+- name: Limit the staged lease to service startup
+  block:
+    - name: Supply only the box lease and local bearer via systemd credentials
+      ansible.builtin.copy:
+        dest: /run/arc-target2/trial.json
+        content: "{{ openclaw_gateway_provider_secrets.target2 | to_json }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+
+    - name: Install the volatile single-turn unit
+      ansible.builtin.copy:
+        dest: /run/systemd/system/arc-target2.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Target 2 single exchange
+          [Service]
+          Type=notify
+          TimeoutStartSec=15
+          DynamicUser=yes
+          LoadCredential=trial.json:/run/arc-target2/trial.json
+          ExecStart=/usr/bin/python3 -EsB /run/arc-target2/target2_box.py
+          Restart=no
+          RuntimeMaxSec=3600
+          ProtectHome=yes
+          ProtectSystem=strict
+          PrivateTmp=yes
+          PrivateDevices=yes
+          NoNewPrivileges=yes
+          LimitCORE=0
+          StandardOutput=null
+          StandardError=null
+          RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+    - name: Start only for the active trial without enabling at boot
+      ansible.builtin.systemd_service:
+        name: arc-target2.service
+        daemon_reload: true
+        state: started
+  always:
+    - name: Drop the staged lease after systemd has loaded the private copy
+      ansible.builtin.file:
+        path: /run/arc-target2/trial.json
+        state: absent
