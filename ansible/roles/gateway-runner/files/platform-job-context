@@ -431,7 +431,7 @@ class Job:
         if (owner == "platform-role-direct" and args == ["staff-stage-inputs"]
                 and self.owner_args in (["stage-restore", self.sha, "stage-2835-part1"],
                                         ["stage-restore", self.sha, "stage-2835-part2"],
-                                        ["stage-launch", self.sha, "stage-2835-launch"])
+                                        ["stage-service", self.sha, "stage-2835-service"])
                 and self.authority.get("kind") == "installed"):
             return
         if (owner == "platform-role-direct" and args == ["output", "tofu/console"]

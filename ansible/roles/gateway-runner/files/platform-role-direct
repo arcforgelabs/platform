@@ -236,8 +236,10 @@ STAGE_TRANSFER_SOURCE = "4c1418283ae5413adea33305805ef942604fd76a"
 STAGE_BOOT_SOURCE = "15f38fbe2754378794facfba9e58583d183d73bc"
 STAGE_RESUME_JOB = "stage-2835-resume"
 STAGE_RESUME_SOURCE = "4cdaa4b0dea895cfbc58d0360fd989887eae85bb"
-STAGE_LAUNCH = "stage-launch"
 STAGE_LAUNCH_JOB = "stage-2835-launch"
+STAGE_LAUNCH_SOURCE = "6ddfa77fe1d56207a3053db8b4b7a0842da29b58"
+STAGE_SERVICE = "stage-service"
+STAGE_SERVICE_JOB = "stage-2835-service"
 STAGE_PARTS = ("stage-2835-part1", "stage-2835-part2")
 STAGE_HISTORY = {
     "stage-2835-restore": "e15117157e44d5a2dc6e3344027ab0b53b38f9be",
@@ -275,7 +277,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
-    STAGE_LAUNCH: ("Check prod-gw-brtnrg-01. Only if both stopped, repair six links and start a fresh private copy. No routing", STAGE_LAUNCH),
+    STAGE_SERVICE: ("Enable automatic private startup on prod-gw-brtnrg-01. Preserve history. No routing", STAGE_SERVICE),
     REEF_HOME: ("Reef 02 only. Require a sandbox on existing Home and verify retained history", REEF_HOME),
     REEF_ENGINE: ("Reef 02 only. Check Docker and select the verified rootless context only on reproduced failure", REEF_ENGINE),
     REEF_FORWARD: ("Check 01 stays stopped. Preserve idle unmarked 02 folder and finish 02 only from pinned receipt", REEF_FORWARD),
@@ -317,7 +319,7 @@ def parse_request(argv):
         return argv[1], argv[2], None
     if argv and argv[0] == STAGE_RESTORE and (len(argv) != 3 or argv[-1] not in STAGE_PARTS):
         raise ValueError("wrong isolated restore journal")
-    if argv and argv[0] == STAGE_LAUNCH and (len(argv) != 3 or argv[-1] != STAGE_LAUNCH_JOB):
+    if argv and argv[0] == STAGE_SERVICE and (len(argv) != 3 or argv[-1] != STAGE_SERVICE_JOB):
         raise ValueError("wrong private recovery journal")
     if argv and argv[0] in LOCAL_DELIVERIES and (len(argv) != 3 or argv[-1] != LOCAL_DELIVERIES[argv[0]][0]):
         raise ValueError("wrong Local delivery journal")
@@ -829,6 +831,30 @@ def interrupted_stage_resume(entries):
     return row
 
 
+def stage_launch_receipt(entries):
+    if len(entries) != 8:
+        raise ValueError("expected only the transfer, earlier starts and verified launch")
+    interrupted_stage_resume(entries[:-2])
+    for row in entries[:2]:
+        if not isinstance(row.get("proof_sha256"),str) or not PLAN_SHA.fullmatch(row["proof_sha256"]):
+            raise ValueError("missing prior receipt")
+    start, end = entries[-2:]
+    identity = ("operation", "journal", "target", "job", "source", "retry_of", "staff_subject", "proof_sha256")
+    if (start.get("event") != "start" or start.get("operation") != "stage-launch"
+            or start.get("journal") != STAGE_LAUNCH_JOB or start.get("target") != TARGET
+            or start.get("source") != STAGE_LAUNCH_SOURCE or start.get("command") != f"stage-launch {STAGE_LAUNCH_SOURCE}"
+            or start.get("retry_of") != STAGE_RESUME_JOB or any(k in start for k in ("exit", "result", "recovery_of"))
+            or not isinstance(start.get("job"), str) or not start["job"]
+            or not isinstance(start.get("staff_subject"), str) or not start["staff_subject"]
+            or not isinstance(start.get("proof_sha256"), str) or not PLAN_SHA.fullmatch(start["proof_sha256"])
+            or any(old.get("job") == start["job"] or old.get("proof_sha256") == start["proof_sha256"]
+                   for old in entries[:-2])
+            or end.get("event") != "end" or end.get("result") != "done"
+            or type(end.get("exit")) is not int or end["exit"] != 0 or "recovery_of" in end
+            or any(end.get(k) != start[k] for k in identity)):
+        raise ValueError("service installation needs a completed private launch")
+
+
 class JournalOwner:
     def __init__(self, role, trusted, account):
         self.role = role
@@ -853,8 +879,8 @@ class Approval(JournalOwner):
         self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043", "console-d1-0055")) else ACCOUNT
         if self.mode in SURE_MODES:
             self.account = SURE_ACCOUNT
-        if self.mode in (STAGE_RESTORE, STAGE_LAUNCH) or (
-                argv[0] == "status" and self.journal in (*STAGE_HISTORY, *STAGE_PARTS, STAGE_BOOT_JOB, STAGE_RESUME_JOB, STAGE_LAUNCH_JOB)):
+        if self.mode in (STAGE_RESTORE, STAGE_SERVICE) or (
+                argv[0] == "status" and self.journal in (*STAGE_HISTORY, *STAGE_PARTS, STAGE_BOOT_JOB, STAGE_RESUME_JOB, STAGE_LAUNCH_JOB, STAGE_SERVICE_JOB)):
             self.account = "samuel-direct-stage-2835"
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
@@ -966,15 +992,14 @@ class Approval(JournalOwner):
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
-        if self.mode == STAGE_LAUNCH:
+        if self.mode == STAGE_SERVICE:
             if (self.account != "samuel-direct-stage-2835" or self.recovery_of is not None
-                    or self.journal != STAGE_LAUNCH_JOB or self.sha == STAGE_RESUME_SOURCE
-                    or pending is not interrupted_stage_resume(entries)):
-                raise ValueError("private recovery needs a new reviewed source and interrupted start")
-            comparison = github("GET", f"/repos/{repo}/compare/{STAGE_RESUME_SOURCE}...{self.sha}?per_page=1", token)
+                    or self.journal != STAGE_SERVICE_JOB or self.sha == STAGE_LAUNCH_SOURCE or pending is not None):
+                raise ValueError("service installation needs a new source and closed launch")
+            stage_launch_receipt(entries)
+            comparison = github("GET", f"/repos/{repo}/compare/{STAGE_LAUNCH_SOURCE}...{self.sha}?per_page=1", token)
             if comparison.get("status") != "ahead":
-                raise ValueError("private recovery requires a reviewed descendant")
-            self.retry_of = STAGE_RESUME_JOB
+                raise ValueError("service installation requires a reviewed descendant")
         elif self.mode == STAGE_RESTORE:
             if (self.account != "samuel-direct-stage-2835" or self.recovery_of is not None
                     or pending is not stage_predecessor(entries, self.journal)):
@@ -1087,8 +1112,8 @@ class Approval(JournalOwner):
                     print(f"Reconcile the same Target 2 operation {self.retry_of}", file=terminal)
                 elif self.mode == STAGE_RESTORE:
                     print(f"Replacement for interrupted offline stage {self.retry_of}", file=terminal)
-                elif self.mode == STAGE_LAUNCH:
-                    print(f"Check interrupted private start {self.retry_of} at {STAGE_RESUME_SOURCE}", file=terminal)
+                elif self.mode == STAGE_SERVICE:
+                    print(f"Check private launch {STAGE_LAUNCH_JOB} at {STAGE_LAUNCH_SOURCE}", file=terminal)
                 elif self.retry_of is not None:
                     print(f"Retry of Sure activation {self.retry_of}", file=terminal)
                 print(f"Open the staff Keycloak page with your YubiKey:\n{link}", file=terminal)
@@ -3653,7 +3678,7 @@ def main(argv):
     approval.prepare()
     if argv[0] in PAYG_STORE or argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
         return target2_store(approval, launcher)
-    if argv[0] in (STAGE_RESTORE, STAGE_LAUNCH):
+    if argv[0] in (STAGE_RESTORE, STAGE_SERVICE):
         module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")
         return module.execute(approval, launcher)
     if argv[0] in LOCAL_DELIVERIES:
