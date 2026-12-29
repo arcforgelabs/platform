@@ -23,6 +23,40 @@ PEM = "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----\n"
 
 
 class PlaceKeyTests(unittest.TestCase):
+    def test_trial_inference_is_attended_first_placement_only(self):
+        patch, out = unittest.mock.patch, io.StringIO()
+        slot = pk.PAYG_AI
+        args = [slot, "--private-terminal"]
+        shared, dedicated = ["sk-proj-" + letter * 40 for letter in ("x", "y")]
+        pk.place_key_file(self.dir, "clawrouter/openai-boxes-key", shared, False)
+        self.assertTrue(pk.infrastructure_slot(slot))
+        with (patch.object(pk, "require_local_owner_slot") as approve,
+              patch.object(pk.getpass, "getpass") as prompt, redirect_stdout(out), redirect_stderr(out),
+              patch.object(sys.stdin, "isatty", return_value=True), patch.object(out, "isatty", return_value=True),
+              patch.dict(os.environ, SUDO_USER="samuel")):
+            for invalid in ([slot], args, args + ["--replace"]):
+                with self.assertRaises(SystemExit):
+                    pk.main(invalid, stdin=dedicated, secrets=self.dir)
+            with patch.dict(os.environ, SUDO_USER="other"), self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+            approve.assert_not_called()
+            with patch.object(pk, "require_local_owner_slot", side_effect=SystemExit), self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+            prompt.assert_not_called()
+            for bad in (shared, "sk-admin-" + "x"*40, "sk-" + "x"*40, dedicated + "\n"):
+                prompt.return_value = bad
+                with self.assertRaises(SystemExit):
+                    pk.main(args, secrets=self.dir)
+            prompt.return_value = dedicated
+            pk.main(args, secrets=self.dir)
+            pk.check_file(os.path.join(self.dir, slot))
+            prompt.reset_mock()
+            with self.assertRaises(SystemExit):
+                pk.main(args, secrets=self.dir)
+            prompt.assert_not_called()
+            self.assertNotIn(dedicated, out.getvalue())
+            self.assertNotIn(shared, out.getvalue())
+
     def test_private_trial_readers_never_replace_and_do_not_share_production_meter(self):
         patch, out = unittest.mock.patch, io.StringIO()
         with (patch.object(pk, "require_local_owner_slot") as approve,

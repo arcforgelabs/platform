@@ -1340,6 +1340,32 @@ If a README or script tells you to run a root-only form or to send a sudo
 password, it is stale. Do not run it; follow the routes above and fix the
 README in your pull request.
 
+## Target 2 Test inference custody (#814)
+
+Only the isolated Arc Forge Labs project Target 2 Test
+(`proj_1b1wJsNyXWbtiw1oTSPvnDE8`) is eligible. Verify the installed full role.
+For this single sandbox trial Samuel approved a project key owned by Samuel.
+Use **You**, the exact project above, the shortest suitable expiry and
+**Restricted**. Leave every permission at None except Responses write.
+Check the effective scope and expiry before issuance. The paid tenant service
+account policy is unchanged. Never represent a user as a service account.
+Stop if the provider would create a broad key first or cannot isolate the grant.
+Never use an admin, shared router, reporting or other project key.
+
+In the approved private operator terminal with recording off, run
+`sudo -n /usr/local/sbin/place-key billing/payg-test-inference --private-terminal`.
+Complete Staff approval and wait for the hidden project-specific prompt. Enter
+the newly issued value only there. Verify root 0600 and check the provider's
+public key ID, project, permissions and separation from the shared router key
+independently before enabling traffic.
+The prefix alone cannot establish ownership. Placement does not activate any
+route. Never copy this key to Console, the customer machine or a chat.
+
+On failure or teardown stop dispatch, reconcile outstanding requests, revoke
+the dedicated key at the provider and verify revocation by ID. Preserve the
+private usage receipts. A missing receipt blocks settlement. Never retry
+issuance after an uncertain result or replace the stored key.
+
 ## OpenAI service account custody (#2380)
 
 Use the reviewed full gateway role to install the register and tools. Verify
