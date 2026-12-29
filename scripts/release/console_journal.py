@@ -39,7 +39,7 @@ def install(authority):
         db.execute("""CREATE TABLE console_orders(
             generation INTEGER PRIMARY KEY, pause TEXT NOT NULL, scope TEXT UNIQUE NOT NULL,
             deploy TEXT UNIQUE NOT NULL, run INTEGER UNIQUE NOT NULL, plan TEXT UNIQUE NOT NULL,
-            body BLOB NOT NULL, permit TEXT UNIQUE, delivery_run INTEGER UNIQUE, job INTEGER UNIQUE,
+            body BLOB NOT NULL, approval TEXT UNIQUE, permit TEXT UNIQUE, delivery_run INTEGER UNIQUE, job INTEGER UNIQUE,
             challenge TEXT UNIQUE, proof TEXT UNIQUE, started INTEGER, result TEXT, verified TEXT, failed TEXT)""")
         db.execute("""CREATE TABLE console_reads(
             generation INTEGER NOT NULL, outcome TEXT NOT NULL, proof TEXT NOT NULL, baseline BLOB)""")
@@ -141,6 +141,32 @@ class Journal:
             return db.execute("""INSERT INTO console_orders(generation,pause,scope,deploy,run,plan,body)
                 VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""", (order.generation, pause, order.scope,
                 order.deploy, order.run, order.plan, encoded(asdict(order)))).rowcount == 1
+
+    def bind_approval(self, key, binding):
+        """Persist the immutable lookup reference before requesting a touch."""
+        require(re.fullmatch("[0-9a-f]{64}", binding))
+        with self.authority.transaction() as (db, pause):
+            self._match(db, pause, key)
+            self._live()
+            require(db.execute("""UPDATE console_orders SET approval=?
+                WHERE generation=? AND pause=? AND scope=? AND approval IS NULL AND started IS NULL""",
+                (binding, key.generation, pause, key.scope)).rowcount == 1)
+
+    def approval_binding(self, key):
+        with self.authority.transaction() as (db, pause):
+            self._match(db, pause, key)
+            row = db.execute("""SELECT approval FROM console_orders
+                WHERE generation=? AND pause=? AND scope=?""", (key.generation, pause, key.scope)).fetchone()
+            require(row and row[0] and re.fullmatch("[0-9a-f]{64}", row[0]))
+            return row[0]
+
+    def approval_receipt(self, key):
+        with self.authority.transaction() as (db, pause):
+            require(self._started(db, pause, key))
+            row = db.execute("SELECT permit FROM console_orders WHERE generation=?",
+                             (key.generation,)).fetchone()
+            require(row and row[0] and re.fullmatch("[0-9a-f]{64}", row[0]))
+            return row[0]
 
     def consume_and_start(self, order, key):
         """One transaction. The local verifier checks fresh Staff, state and runner evidence."""

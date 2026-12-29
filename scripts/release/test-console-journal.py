@@ -146,7 +146,12 @@ class Delivery(unittest.TestCase):
         self.engine.independent_readback.return_value = replace(
             failed, evidence=dict(failed.evidence, failure="6"*64))
         self.reopen()
+        self.engine.verify_completion.side_effect = lambda _, state: state == "verified"
+        with self.assertRaisesRegex(route.Refused, "unconfirmed failure"):
+            route.handoff_failure(self.engine, original)
+        self.engine.verify_completion.side_effect = lambda _, state: state == "reconciled"
         self.assertEqual("repair-required", route.handoff_failure(self.engine, original))
+        self.engine.verify_completion.side_effect = None
         self.engine.apply_saved.assert_called_once()
         with self.auth.transaction() as (db, _):
             self.assertEqual(db.execute("SELECT verified, length(failed) FROM console_orders").fetchone(),

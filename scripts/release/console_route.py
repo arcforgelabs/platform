@@ -228,6 +228,7 @@ class Engine(Protocol):
         """Atomically consume Staff approval, reserve the durable target fence and persist start."""
         ...
     def apply_saved(self, key: Attempt, saved: bytes) -> int: ...
+    def verify_completion(self, key: Attempt, expected: str) -> bool: ...
     def proof_verified(self, key: Attempt, kind: str, observation: Observation) -> bool: ...
     def independent_readback(self, order: Order, key: Attempt) -> Observation: ...
 
@@ -258,7 +259,7 @@ def prepare(engine: Engine, order: Order) -> str:
     return order.scope
 
 
-def apply(engine: Engine, order: Order) -> str:
+def start(engine: Engine, order: Order) -> None:
     """Reserve and journal before any effect. An uncertain exit permits readback only."""
     with engine.exclusive(TARGET):
         saved = inspect(engine, order)
@@ -271,6 +272,10 @@ def apply(engine: Engine, order: Order) -> str:
             status = None
         result = "applied" if type(status) is int and status == 0 else "uncertain"
         require(engine.journal.record_exit(key, result) is True, "reconcile required")
+
+
+def apply(engine: Engine, order: Order) -> str:
+    start(engine, order)
     return reconcile(engine, order)
 
 
@@ -294,6 +299,7 @@ def handoff_failure(engine: Engine, order: Order) -> str:
         require(all(re.fullmatch("[0-9a-f]{64}", probe.evidence.get(kind, ""))
                     and engine.proof_verified(key, kind, probe) is True for kind in (*EVIDENCE, "failure")),
                 "unverified failure")
+        require(engine.verify_completion(key, "reconciled") is True, "unconfirmed failure")
         require(engine.journal.handoff(key, probe) is True, "failure handoff refused")
         return "repair-required"
 
@@ -315,7 +321,7 @@ def reconcile(engine: Engine, order: Order) -> str:
                     and re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", probe.version)
                     and probe.traffic == {probe.version: 100}
                     and all(probe.checks.get(name) is True for name in POSTCHECKS))
-        outcome = "verified" if verified else "held"
+        outcome = "verified" if verified and engine.verify_completion(key, "verified") is True else "held"
         require(engine.journal.observe(key, outcome, digest(canonical(asdict(probe)))) is True,
                 "observation not recorded")
         return outcome
