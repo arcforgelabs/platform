@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,6 +17,7 @@ spec.loader.exec_module(m)
 class Migrations(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row
         self.entries = m.migrations(ROOT / m.FOLDER)
 
@@ -314,6 +315,97 @@ class StoreTests(unittest.TestCase):
         TrialStore(self.owner, *self.store.key[1:]).retire()
         self.assertEqual(self.actions.count("DELETE"), 1)
         self.owner.record_absent.assert_called_once_with(self.store.key, self.id)
+
+
+    def durable(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "private.db"
+        ledger = sqlite3.connect(self.path)
+        store.StoreOwner.provision(ledger, *self.store.key[1:])
+        ledger.close()
+        self.approval = Mock(return_value=True)
+        return self.restart()
+
+    def restart(self):
+        ledger = sqlite3.connect(self.path)
+        self.addCleanup(ledger.close)
+        owner = store.StoreOwner(ledger, self.approval, None)
+        owner._send = self.transport
+        return owner
+
+    def test_real_journal(self):
+        owner = self.durable()
+        self.assertEqual(owner.store.prepare(), self.id)
+        resumed = self.restart()
+        self.assertEqual(resumed.store.prepare(), self.id)
+        original = self.transport
+
+        def dispatch(method, path, body):
+            if method == "DELETE":
+                original(method, path, body)
+                raise TimeoutError
+            return original(method, path, body)
+
+        resumed._send = dispatch
+        self.assertRaises(TimeoutError, resumed.store.retire)
+        check = self.restart()
+        check._send = Mock(return_value={"result": [{"uuid": self.store.orders, "name": "orders"}],
+                                         "result_info": {"page": 1, "total_count": 2, "count": 1}})
+        self.assertRaises(ValueError, check.store.retire)
+        check._send.return_value["result_info"]["total_count"] = 1
+        check.store.retire()
+        self.assertEqual(check.state(self.store.key), ("absent", self.id))
+        self.assertEqual(self.actions.count("DELETE"), 1)
+        self.assertRaises(ValueError, check.store.prepare)
+
+    def test_no_replay_or_adoption(self):
+        owner = self.durable()
+        owner._send = Mock(side_effect=TimeoutError)
+        self.assertRaises(TimeoutError, owner.store.prepare)
+        resumed = self.restart()
+        self.assertRaises(ValueError, resumed.store.prepare)
+        self.assertRaises(ValueError, resumed.request, "POST", "/d1/database",
+                          {"name": self.store.name, "primary_location_hint": "oc"})
+        self.assertFalse(self.actions)
+
+    def test_journal_approval_and_path(self):
+        owner = self.durable()
+        self.approval.return_value = False
+        self.assertRaises(ValueError, owner.store.prepare)
+        self.assertFalse(self.actions)
+        self.approval.return_value = True
+        owner.store.prepare()
+        self.assertRaises(ValueError, owner.request, "GET", "/d1/database/" + self.store.orders, None)
+        self.assertRaises(ValueError, owner.request, "POST", "/d1/database/" + self.id + "/query",
+                          {"sql": "SELECT 1"})
+        self.approval.return_value = False
+        self.assertRaises(ValueError, owner.store.retire)
+        self.assertNotIn("DELETE", self.actions)
+
+
+    @patch("http.client.HTTPSConnection")
+    def test_transport(self, connect):
+        owner = self.durable()
+        del owner._send
+        owner.token = lambda: "fixture"
+        response = connect.return_value.getresponse.return_value
+        response.status = 302
+        self.assertRaises(ValueError, owner.store.prepare)
+        connect.assert_called_once_with("api.cloudflare.com", timeout=30)
+        client = connect.return_value
+        self.assertEqual(client.request.call_args.args[:2],
+                         ("POST", "/client/v4/accounts/" + m.ACCOUNT + "/d1/database"))
+        client.close.assert_called_once()
+        self.assertRaises(ValueError, owner.store.prepare)
+        client.request.assert_called_once()
+
+    def test_schema_approval_separate(self):
+        owner = self.durable()
+        self.approval.side_effect = lambda action, *unused: action == "create"
+        self.assertRaises(ValueError, owner.store.prepare)
+        self.assertEqual(self.actions, ["POST", "GET", "POST"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM sqlite_schema").fetchone()[0], 0)
 
 
 if __name__ == "__main__":
