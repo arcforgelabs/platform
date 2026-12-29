@@ -24833,6 +24833,19 @@ function packs(env) {
   return rows2;
 }
 __name(packs, "packs");
+function salePacks(env) {
+  const catalogue2 = packs(env);
+  if (env.CREDITS_MODE !== "live") return catalogue2;
+  if (!catalogue2.length) return [];
+  configured(env);
+  const reference2 = catalogue2.find((p) => p.sku === "credits-50");
+  if (!stripeTax(env) || !reference2 || reference2.price_cents !== 5e3)
+    return reject(503, "Credit price unavailable");
+  return [
+    { ...reference2, sku: purchasePrefix + "5000", label: "Pay as you go" }
+  ];
+}
+__name(salePacks, "salePacks");
 function configured(env) {
   let mc;
   try {
@@ -25162,19 +25175,19 @@ __name(addAllowance, "addAllowance");
 async function createTopUp(env, input2) {
   const { db, stripe, live: live2 } = configured(env);
   const quote = purchaseFromSku(input2.sku);
-  if (input2.sku.startsWith(purchasePrefix) && (!quote || live2 || !stripeTax(env)))
-    reject(400, "Invalid sandbox purchase");
-  const pack = packs(env).find(
+  if (input2.sku.startsWith(purchasePrefix) && (!quote || !stripeTax(env)))
+    reject(400, "Invalid credit purchase");
+  const pack = salePacks(env).find(
     (p) => p.sku === (quote ? purchasePrefix + "5000" : input2.sku)
   );
   if (!pack) reject(400, "Select an available credit pack");
   if (live2 && stripeTax(env) && !await australiaRegistered(stripe))
     reject(503, "Credits are not configured");
   const face = pack.sku === faceValueSku || !!quote;
-  if (face && (live2 !== false || !stripeTax(env) || pack.price_cents !== 5e3 || pack.commit_cents !== 5e3))
+  if (face && (live2 && !quote || !stripeTax(env) || pack.price_cents !== 5e3 || !live2 && pack.commit_cents !== 5e3))
     reject(503, "Credit price unavailable");
   const price = await stripe.prices.retrieve(pack.price_id);
-  if (price.livemode !== live2 || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents || face && (price.id !== pack.price_id || price.tax_behavior !== "exclusive"))
+  if (price.livemode !== live2 || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents || face && (price.id !== pack.price_id || price.tax_behavior !== (live2 ? "inclusive" : "exclusive")))
     reject(503, "Credit price unavailable");
   if (quote && (typeof price.product !== "string" || !/^prod_[A-Za-z0-9]+$/.test(price.product)))
     reject(503, "Credit product unavailable");
@@ -25279,7 +25292,7 @@ async function creditEvent(env, event2) {
       live2.amount_total
     ) : items.length === 1 && line?.price?.id === row.price_id && line.price.tax_behavior === "exclusive" && line.quantity === 1 && line.amount_subtotal === row.price_cents && line.amount_total === live2.amount_total;
     const tax = live2.total_details?.amount_tax;
-    if (mode !== false || !stripeTax(env) || row.commit_cents !== (quote?.amount ?? 5e3) || row.price_cents !== (quote?.subtotal ?? 5e3) || live2.id !== row.session_id || live2.client_reference_id !== row.id || live2.metadata?.account_id !== row.account_id || live2.status !== "complete" || live2.automatic_tax?.enabled !== true || live2.automatic_tax.status !== "complete" || live2.line_items?.has_more !== false || !validLines || live2.amount_subtotal !== row.price_cents || live2.total_details?.amount_discount !== 0 || live2.total_details.amount_shipping !== 0 || tax == null || !Number.isSafeInteger(tax) || tax < 0 || live2.amount_total !== row.price_cents + tax)
+    if (mode && !quote || !stripeTax(env) || row.commit_cents !== (quote?.amount ?? 5e3) || row.price_cents !== (quote?.subtotal ?? 5e3) || live2.id !== row.session_id || live2.client_reference_id !== row.id || live2.metadata?.account_id !== row.account_id || live2.status !== "complete" || live2.automatic_tax?.enabled !== true || live2.automatic_tax.status !== "complete" || live2.line_items?.has_more !== false || !validLines || live2.amount_subtotal !== row.price_cents || live2.total_details?.amount_discount !== 0 || live2.total_details.amount_shipping !== 0 || tax == null || !Number.isSafeInteger(tax) || tax < 0 || live2.amount_total !== row.price_cents + tax)
       reject(502, "Provider top-up mismatch");
   }
   const commit = face ? row.commit_cents : stripeTax(env) ? row.price_cents - (live2.total_details?.amount_tax ?? 0) : row.commit_cents;
@@ -40364,7 +40377,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
 var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 function topUpsFrom(env) {
   return {
-    packs: /* @__PURE__ */ __name(async () => packs(env).map(({ sku: sku2, label, price_cents }) => ({
+    packs: /* @__PURE__ */ __name(async () => salePacks(env).map(({ sku: sku2, label, price_cents }) => ({
       sku: sku2,
       label,
       price_cents
