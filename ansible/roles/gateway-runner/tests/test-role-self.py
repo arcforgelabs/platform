@@ -1709,6 +1709,79 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                                  ["open", "review", "start", "end"] + ([] if status else ["close"]))
                 self.assertEqual(rows[3]["exit"], status)
 
+    def test_access_plan_requires_provider_refresh(self):
+        sandbox = (Path(HERE).parent / "files/platform-tofu-sandbox").read_text()
+        guard = sandbox.split("# #2377 must observe", 1)[1].split("\n", 1)[1].split("refresh=()", 1)[0]
+        for stack, refresh, status in (("tofu/clawrouter-access", "false", 1),
+                                       ("tofu/clawrouter-access", "", 0), ("tofu/other", "false", 0)):
+            result = subprocess.run(["bash", "-c", guard], env={"stack": stack, "PLAN_REFRESH": refresh},
+                                    capture_output=True)
+            self.assertEqual(result.returncode, status)
+
+    def test_access_plan_only_once_at_the_reviewed_tree(self):
+        d = rs.load("access_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        order = "clawrouter-2377-groups-plan-01"
+        for verb in d.ACCESS_PLAN:
+            self.assertEqual(d.parse_request([verb, SHA, order]), (SHA, order, None))
+            for args in ([verb, SHA[:8], order], [verb, SHA, order, "apply"], [verb, SHA, d.CONSOLE_ORDER]):
+                with self.assertRaises(ValueError):
+                    d.parse_request(args)
+        plan = (b'  # cloudflare_zero_trust_access_policy.workspace_console["admin"] will be created\n'
+                b'  # cloudflare_zero_trust_access_policy.workspace_console["status"] will be created\n'
+                b'  # cloudflare_zero_trust_access_application.workspace_status[0] will be created\n'
+                b'    + name = "private"\nPlan: 3 to add, 0 to change, 0 to destroy.\n')
+        for bad in (plan * 2, plan.replace(b"admin", b"status"), plan.replace(b"0 to change", b"1 to change"),
+                    b"Warning: incomplete\n" + plan, b"Note: Objects have changed outside of OpenTofu\n" + plan):
+            self.assertFalse(d.access_summary(bad))
+        a = mock.Mock(argv=[d.ACCESS_PLAN[0], SHA, order], sha=SHA)
+        a.admitted_session.return_value = a.session
+        a.trusted.side_effect = Path
+        rows = []
+        j = a.journal_owner.return_value
+        j.journal_entries.return_value = rows
+        def append(account, row, *, durable):
+            self.assertTrue(durable)
+            self.assertEqual(account, "samuel-direct-access-2377")
+            rows.append(row)
+        j.journal_append.side_effect = append
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(d.subprocess, "run") as run:
+            d.CONSOLE_PLAN_ROOT = tmp
+            d.SHELVES = Path(tmp, "releases")
+            a.shelf = d.SHELVES / SHA
+            Path(tmp, "current").symlink_to(a.shelf)
+            a.role.CONFIG = Path(tmp, "config")
+            a.role.CONFIG.write_text('{"repo":"arcforgelabs/platform"}')
+            a.role.PATH = "/fixed"
+            installed = a.role.installed_source.return_value
+            installed.snapshot.return_value = tmp
+            installed.selected.return_value = SHA
+            for name in ("platform-role-direct", "platform-ordinary-provider", "platform-tofu"):
+                for directory in (a.shelf / "sbin", Path(tmp, "ansible/roles/gateway-runner/files")):
+                    directory.mkdir(parents=True, exist_ok=True)
+                    (directory / name).write_text(name)
+            launcher = a.shelf / "sbin/platform-role-direct"
+            stack = Path(tmp, "fixture")
+            stack.mkdir()
+            (stack / "main.tf").write_text("reviewed")
+            d.ACCESS_DIGEST = d.access_digest(stack)
+            def checkout(sha, dest):
+                shutil.copytree(stack, Path(dest, "tofu/clawrouter-access"))
+            installed.checkout.side_effect = checkout
+            with mock.patch.object(d, "ACCESS_DIGEST", "other"), self.assertRaisesRegex(ValueError, "Access source"):
+                d.access_plan(a, launcher)
+            self.assertFalse(rows)
+            run.assert_not_called()
+            run.return_value = mock.Mock(returncode=0, stdout=plan)
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            self.assertEqual(run.call_args.args[0], [str(a.shelf / "sbin/platform-tofu"), "plan", "tofu/clawrouter-access"])
+            self.assertEqual([r["event"] for r in rows], ["open", "start", "end"])
+            self.assertNotIn("private", str(rows))
+            with self.assertRaisesRegex(ValueError, "reconcile"):
+                d.access_plan(a, launcher)
+            a.argv[0] = d.ACCESS_PLAN[1]
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            run.assert_called_once()
+
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
         request = mock.Mock(argv=[direct.CONSOLE_PLAN[0], SHA, direct.CONSOLE_ORDER], sha=SHA)
