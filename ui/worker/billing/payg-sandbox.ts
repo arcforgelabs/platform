@@ -8,12 +8,13 @@ import { readSandboxProviders } from './credit-sandbox'
 import { signedBody } from './receiver'
 
 type Buyer = { account: string; uid: string }
-type Trial = Buyer &
+export type Trial = Buyer &
   Parameters<typeof readSandboxProviders>[0] & {
     trialStore: ConsoleDb
     origin: string
     order: string
     price: string
+    usageProduct: string
     signingSecret: string
     start: number
     expires: number
@@ -36,6 +37,10 @@ function enabled(b: Trial) {
   check(
     b &&
       b.trialStore &&
+      /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+        b.usageProduct
+      ) &&
+      !Object.values(config).includes(b.usageProduct) &&
       /^c[0-9a-hjkmnp-tv-z]{5}$/.test(b.account) &&
       typeof b.uid === 'string' &&
       b.uid.trim() &&
@@ -59,9 +64,43 @@ export async function beginPayg(b: Trial, actor: Buyer) {
   check(
     actor.account === b.account &&
       actor.uid === b.uid &&
-      b.expires - Date.now() >= 46 * 60000
+      b.expires - Date.now() > 15 * 60000
   )
   const { stripe, metronome } = await readSandboxProviders(b)
+  const savedRow = await db
+    .prepare('SELECT * FROM credit_topups WHERE id=?')
+    .bind(b.order)
+    .first<Row>()
+  if (savedRow?.session_id) {
+    check(
+      savedRow.account_id === b.account &&
+        savedRow.created_by === b.uid &&
+        savedRow.price_id === b.price &&
+        savedRow.sku ===
+          [sku, b.stripeAccount, b.usageProduct, b.expires].join(':') &&
+        !savedRow.paid_at &&
+        !savedRow.failed_at &&
+        !savedRow.commit_id &&
+        /^cs_test_[a-zA-Z0-9]+$/.test(savedRow.session_id)
+    )
+    const open = await stripe.checkout.sessions.retrieve(savedRow.session_id)
+    check(
+      open.id === savedRow.session_id &&
+        open.status === 'open' &&
+        open.payment_status === 'unpaid' &&
+        open.livemode === false &&
+        open.mode === 'payment' &&
+        open.client_reference_id === b.order &&
+        open.metadata?.topup_id === b.order &&
+        open.metadata.account_id === b.account &&
+        open.currency === 'aud' &&
+        open.amount_total === 2000 &&
+        open.url &&
+        new URL(open.url).origin === 'https://checkout.stripe.com'
+    )
+    return open.url
+  }
+  check(b.expires - Date.now() >= 46 * 60000)
   const price = await stripe.prices.retrieve(b.price)
   check(
     price.active &&
@@ -89,7 +128,9 @@ export async function beginPayg(b: Trial, actor: Buyer) {
   enabled(b)
   // The same order can replay only the identical Checkout request during
   // the short idempotency window. Reserve the last 15 minutes for webhooks.
-  const reservation = [sku, b.stripeAccount, b.expires].join(':')
+  const reservation = [sku, b.stripeAccount, b.usageProduct, b.expires].join(
+    ':'
+  )
   await db
     .prepare(
       'INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, 2000, 0, ?) ON CONFLICT(id) DO NOTHING'
@@ -125,8 +166,8 @@ export async function beginPayg(b: Trial, actor: Buyer) {
       adaptive_pricing: { enabled: false },
       payment_intent_data: { metadata },
       expires_at: Math.floor(b.expires / 1000) - 900,
-      success_url: b.origin + '/create-agent',
-      cancel_url: b.origin + '/create-agent',
+      success_url: b.origin + '/create-agent?account=' + b.account,
+      cancel_url: b.origin + '/create-agent?account=' + b.account,
     },
     { idempotencyKey: 'payg-' + b.order }
   )
@@ -199,7 +240,8 @@ export async function receivePayg(b: Trial, request: Request) {
         row.created_by === b.uid &&
         row.price_id === b.price &&
         row.price_cents === 2000 &&
-        row.sku === [sku, b.stripeAccount, b.expires].join(':') &&
+        row.sku ===
+          [sku, b.stripeAccount, b.usageProduct, b.expires].join(':') &&
         row.failed_at === null
     )
     if (row.commit_id) return reply(204)
@@ -280,7 +322,13 @@ export async function receivePayg(b: Trial, request: Request) {
       .first<Row>()
     check(paid && paid.paid_at && paid.commit_cents === 2000 - tax)
     if (!paid.commit_id)
-      await addCommit(db, metronome, config, paid, paid.paid_at)
+      await addCommit(
+        db,
+        metronome,
+        { ...config, usage_product_id: b.usageProduct },
+        paid,
+        paid.paid_at
+      )
     return reply(204)
   } catch {
     return reply(503)

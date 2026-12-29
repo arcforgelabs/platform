@@ -55,11 +55,44 @@ const ordersPath = (account?: string) =>
     ? `/api/accounts/${encodeURIComponent(account)}/orders`
     : '/api/orders'
 
+export type PrepaidOffer = {
+  account: string
+  order: string
+  hourlyE8: number
+  holdE8: number
+  expires: number
+  name: string | null
+  stage: number | null
+  creditedCents: number | null
+  state:
+    | 'offer'
+    | 'resume'
+    | 'recover'
+    | 'pending'
+    | 'building'
+    | 'stopped'
+    | 'ready'
+    | 'expired'
+}
+export const startPrepaid = (account: string, order: string, name: string) =>
+  postJson<{ url: string; order_id: string }>(ordersPath(account), {
+    sku: 'prepaid-sandbox',
+    request_id: order,
+    agent_name: name,
+  })
 export function useProducts(account?: string) {
   return useQuery({
-    queryKey: ['products', account ?? null],
-    queryFn: async () =>
-      (await getJson<{ products: Product[] }>(ordersPath(account))).products,
+    queryKey: ['order-offers', account ?? null],
+    queryFn: () =>
+      getJson<{ products: Product[]; prepaid?: PrepaidOffer }>(
+        ordersPath(account)
+      ),
+    refetchInterval: (q) =>
+      ['pending', 'building', 'resume', 'recover'].includes(
+        q.state.data?.prepaid?.state ?? ''
+      )
+        ? 3000
+        : false,
   })
 }
 

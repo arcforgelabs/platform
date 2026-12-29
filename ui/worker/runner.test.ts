@@ -371,6 +371,25 @@ describe('runner API access', () => {
 })
 
 describe('runner orders', () => {
+  it('projects a prepaid test receipt without a subscription', async () => {
+    const id = '33333333-3333-4333-8333-333333333333'
+    await db
+      .prepare(
+        "INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,account_id,created_by,agent_name,paid_at,request_livemode) VALUES (?,'h','personal','price_2',1,'prepaid-sandbox','cqrs00',?,'Beacon',200,0)"
+      )
+      .bind(id, BUYER)
+      .run()
+    const result = (await (await call('/api/runner/orders')).json()) as {
+      orders: Record<string, unknown>[]
+    }
+    expect(result.orders[0].subscription_id).toBe('sub_1')
+    expect(result.orders[1]).toMatchObject({
+      order_id: id,
+      sandbox: true,
+      funding: 'prepaid',
+    })
+    expect(result.orders[1]).not.toHaveProperty('subscription_id')
+  })
   it('lists paid orders with an account, oldest first, never an unpaid one', async () => {
     const res = await call('/api/runner/orders')
     expect(res.status).toBe(200)

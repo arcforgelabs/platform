@@ -28781,8 +28781,10 @@ async function webhook(request, env, accounts) {
   }
   if (!orderId || !subscriptionId) reject2(400, "Missing order reference");
   const order = await db.prepare(
-    "SELECT id, sku, request_livemode FROM checkout_orders WHERE id = ?"
+    "SELECT id, sku, origin, request_livemode FROM checkout_orders WHERE id = ?"
   ).bind(orderId).first();
+  if (order?.origin === "prepaid-sandbox")
+    reject2(400, "Invalid subscription order");
   if (order?.request_livemode != null && order.request_livemode !== Number(live))
     return reject2(400, "Wrong order mode");
   if (!order) reject2(400, "Unknown order");
@@ -34961,6 +34963,10 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
   if (request.method !== "GET" && request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
   await authorize(dir, ctx.identity, accountId, "boxes.buy");
+  const actor = { account: accountId, uid: ctx.identity.uid };
+  const prepaid = orders.prepaid?.belongs(actor) ? orders.prepaid : void 0;
+  if (request.method === "GET" && prepaid)
+    return json({ products: [], prepaid: await prepaid.status(actor) });
   if (request.method === "GET")
     return json({ products: await orders.products(accountId) });
   const input2 = await body2(request);
@@ -34974,6 +34980,13 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
     return json({ error: "Select an available product" }, 400);
   const agentName = agent(input2);
   if (!agentName) return json({ error: AGENT_ERROR }, 400);
+  if (prepaid || input2.sku === "prepaid-sandbox") {
+    if (!prepaid || input2.sku !== "prepaid-sandbox")
+      return json({ error: "Offer unavailable" }, 409);
+    const started = await prepaid.start(actor, input2.request_id, agentName);
+    await audit(ctx, accountId, "order.create", started.order_id);
+    return json(started, 201);
+  }
   const made = await orders.create({
     accountId,
     uid: ctx.identity.uid,
@@ -42303,7 +42316,7 @@ __name(handleRunner, "handleRunner");
 async function openOrders(db) {
   const rows2 = await db.prepare(
     `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
-              o.sku, o.agent_name, o.paid_at, o.request_livemode,
+              o.sku, o.agent_name, o.paid_at, o.request_livemode, o.origin,
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id,
@@ -42323,7 +42336,9 @@ async function openOrders(db) {
     agent_name: r.agent_name,
     paid_at: r.paid_at,
     ...r.request_livemode === 0 ? { sandbox: true } : {},
-    subscription_id: r.subscription_id ?? null,
+    ...r.origin === "prepaid-sandbox" ? {
+      funding: r.request_livemode === 0 && r.subscription_id == null ? "prepaid" : "invalid"
+    } : { subscription_id: r.subscription_id ?? null },
     runner: r.state === null || r.state === void 0 ? null : { state: r.state, stage: r.stage, box_id: r.box_id ?? null },
     progress: r.progress ?? null
   }));
@@ -42400,7 +42415,7 @@ __name(reportArchive, "reportArchive");
 async function openRemovals(db) {
   const rows2 = await db.prepare(
     `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
-              d.requested_by, d.requested_at, o.sku, o.request_livemode,
+              d.requested_by, d.requested_at, o.sku, o.request_livemode, o.origin,
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = d.order_id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id
@@ -42415,7 +42430,9 @@ async function openRemovals(db) {
     order_id: r.order_id,
     sku: r.sku,
     ...r.request_livemode === 0 ? { sandbox: true } : {},
-    subscription_id: r.subscription_id ?? null,
+    ...r.origin === "prepaid-sandbox" ? {
+      funding: r.request_livemode === 0 && r.subscription_id == null ? "prepaid" : "invalid"
+    } : { subscription_id: r.subscription_id ?? null },
     requested_by: r.requested_by,
     requested_at: r.requested_at,
     state: r.state,

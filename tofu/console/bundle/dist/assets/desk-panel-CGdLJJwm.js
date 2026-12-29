@@ -1,0 +1,1 @@
+import{n as _}from"./support-desk-D_mYG_jx.js";var $=_;export{$ as component};
