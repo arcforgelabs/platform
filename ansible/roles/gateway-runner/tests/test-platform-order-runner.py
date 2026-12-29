@@ -3778,6 +3778,93 @@ class SandboxWallet(unittest.TestCase):
         api.call.assert_called_once_with("POST", api.base + "/api/runner/orders/" + ORDER_A + "/trial-expiry",
                                          api.headers, dict(box=self.box, removal=ORDER_B, candidate=LATER_CUT, expires=1200000))
 
+    def test_claim_clock_stops_before_network_and_keeps_existing_owner(self):
+        self.admit(self.w, self.box)
+        self.assertEqual(r.trial_clock_tick(self.w.db, self.w.pin), ("watch", None))
+        self.now.return_value = 1200
+        self.assertEqual(r.trial_clock_tick(self.restart().db, self.w.pin), ("due", self.box))
+        self.assertEqual(self.restart()._row()[2], ORDER_B)
+        self.assertRaises(Refused, self.w.check_active, ORDER_B, self.box)
+        self.auth.api.assert_not_called()
+        self.auth.ensure_removal.assert_not_called()
+
+    def test_clock_service_commits_before_locks_and_dispatches_same_hold(self):
+        self.admit(self.w, self.box)
+        self.now.return_value = 1200
+        rs, api = mock.Mock(), mock.Mock()
+        held = []
+        def lock(name, **kwargs):
+            self.assertEqual(self.restart()._row()[2], ORDER_B)
+            fd = os.open(os.devnull, os.O_RDONLY)
+            held.append(fd)
+            return fd
+        rs.host_lock.side_effect = lock
+        rs.ROLE_LOCK = "role"
+        def finish(seconds):
+            for fd in held:
+                self.assertRaises(OSError, os.fstat, fd)
+            with self.w.db:
+                self.w.db.execute("UPDATE trial SET settled=1")
+        token = Path(self.dir.name, "auth.json")
+        token.write_text("{}")
+        with (mock.patch.object(r, "trial_database", return_value=(self.restart().db, self.w.pin)),
+              mock.patch.object(r, "load_module", return_value=rs),
+              mock.patch.object(r, "tools_moved", return_value=False),
+              mock.patch.object(r, "RUNNER_API_TOKEN", str(token)),
+              mock.patch.object(r, "RunnerAPI", return_value=api),
+              mock.patch.object(time, "sleep", side_effect=finish)):
+            self.assertEqual(r.run_trial_clock(), 0)
+        self.assertEqual([call.args[0] for call in rs.host_lock.call_args_list],
+                         ["role", "order-" + ORDER_A, "order-account-cmanat"])
+        api.trial_expiry.assert_called_once_with(self.w.pin, self.box, ORDER_B)
+
+    def test_clock_failed_build_and_idle_deadline(self):
+        self.admit(self.w, self.box)
+        self.w.failed_build(ORDER_A, ORDER_B, self.box)
+        self.assertEqual(r.trial_clock_tick(self.restart().db, self.w.pin), ("due", self.box))
+        self.assertEqual(self.w._row()[2], ORDER_B)
+
+    def test_clock_owner_wins(self):
+        self.admit(self.w, self.box)
+        self.w.verify_stop(self.w.binding, ORDER_B, self.box, REMOVAL)
+        self.now.return_value = 1200
+        self.assertEqual(r.trial_clock_tick(self.restart().db, self.w.pin), ("owner", self.box))
+        self.assertEqual(self.restart()._row()[2], REMOVAL)
+
+    def test_clock_closes_unused_slot(self):
+        self.now.return_value = 1200
+        self.assertEqual(r.trial_clock_tick(self.restart().db, self.w.pin), ("done", None))
+        self.now.return_value = 1100
+        self.assertRaises(Refused, self.admit, self.restart(), self.box)
+
+    def test_clock_opens_exact_existing_private_store_only(self):
+        folder = Path(self.dir.name)
+        path = folder / "trial.sqlite"
+        pin = dict(self.w.pin, database=REMOVAL)
+        watch = folder / "watch.json"
+        text = json.dumps(pin, sort_keys=True, separators=(",", ":"))
+        watch.write_text(text)
+        watch.chmod(0o600)
+        self.assertRaises(FileNotFoundError, r.trial_database, folder, trusted_uid=os.getuid())
+        self.assertFalse(path.exists())
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            self.w.db.backup(db)
+            with db:
+                db.execute("CREATE TABLE target2_store(slot,order_id,buyer,phase,store_id)")
+                db.execute("INSERT INTO target2_store VALUES(1,?,?,'ready',?)", (ORDER_A, BUYER, REMOVAL))
+                db.execute("UPDATE trial SET pin=?", (text,))
+        path.chmod(0o600)
+        db, opened = r.trial_database(folder, trusted_uid=os.getuid())
+        db.close()
+        self.assertEqual(opened, pin)
+        watch.write_text(json.dumps(dict(pin, hold=ORDER_A)))
+        self.assertRaises(Refused, r.trial_database, folder, trusted_uid=os.getuid())
+        watch.write_text(text)
+        path.chmod(0o644)
+        self.assertRaises(Refused, r.trial_database, folder, trusted_uid=os.getuid())
+        self.assertEqual(r.main(["runner", "target2-clock", "other"]), 2)
+
     def test_same_hold_after_restart_and_no_rebinding(self):
         self.assertEqual(self.admit(self.w)[2], ORDER_B)
         self.assertEqual(self.admit(self.restart(), self.box)[2], ORDER_B)

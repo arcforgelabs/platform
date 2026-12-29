@@ -3627,6 +3627,101 @@ def removal_fence(folder, ask, provider_id, *, dispatch=False, resume=False, wit
         os.close(directory)
 
 
+TRIAL_DIR = "/var/lib/platform-operator-journal/samuel-direct-target2"
+TRIAL_ARM = TRIAL_DIR + "/watch.json"
+
+
+def trial_database(folder=TRIAL_DIR, *, trusted_uid=0):
+    """Existing private journal only. A lost database never starts another trial."""
+    import sqlite3
+    from pathlib import Path
+    directory = Path(folder)
+    info = directory.lstat()
+    trial_require(stat.S_ISDIR(info.st_mode) and info.st_uid == trusted_uid and stat.S_IMODE(info.st_mode) == 0o700)
+    for path in (directory / "trial.sqlite", directory / "watch.json"):
+        info = path.lstat()
+        trial_require(stat.S_ISREG(info.st_mode) and info.st_uid == trusted_uid
+                      and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600)
+    with open(directory / "watch.json", encoding="ascii") as stream:
+        pin = json.loads(stream.read(4097))
+        trial_require(stream.tell() <= 4096 and isinstance(pin, dict))
+    db = sqlite3.connect((directory / "trial.sqlite").as_uri() + "?mode=rw", uri=True, timeout=3)
+    try:
+        db.execute("PRAGMA synchronous=FULL")
+        identity, = db.execute("SELECT order_id,buyer,phase,store_id FROM target2_store WHERE slot=1")
+        trial_require(identity == (pin["order_id"], pin["buyer_uid"], "ready", pin["database"])
+                      and UUID.fullmatch(pin["database"]) and pin["account_id"] == "cmanat")
+        key = json.dumps(pin, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        trial_require(db.execute("SELECT count(*) FROM trial WHERE slot=1 AND pin=?", (key,)).fetchone() == (1,))
+        return db, pin
+    except BaseException:
+        db.close()
+        raise
+
+
+def trial_clock_tick(db, pin):
+    """Fence a failed/expired order before network access, role locks or API calls."""
+    key = json.dumps(pin, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    now = int(time.time())
+    trial_require(pin["account_id"] == "cmanat" and pin["sku"] == "personal"
+                  and UUID.fullmatch(pin["hold"]) and UUID.fullmatch(pin["order_id"])
+                  and UUID.fullmatch(pin["buyer_uid"]) and type(pin["expires"]) is int
+                  and type(pin["start"]) is int and 0 < pin["expires"] - pin["start"] <= 3600)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        grant, box, stop, settled, failed = db.execute(
+            "SELECT grant_key,box,stop,settled,failed FROM trial WHERE slot=1 AND pin=?", (key,)).fetchone()
+        if settled == 1:
+            return "done", None
+        if stop is None and failed is None and now < pin["expires"]:
+            db.execute("UPDATE trial SET watched=? WHERE slot=1 AND pin=?", (now, key))
+            return "watch", None
+        # Never replace a removal ID chosen through the normal Owner path.
+        db.execute("UPDATE trial SET stop=coalesce(stop,?),watched=NULL WHERE slot=1 AND pin=?",
+                   (pin["hold"], key))
+    if box is None:
+        return "done", None
+    trial_require(grant and BOX_ID.fullmatch(box))
+    if stop is not None and stop != pin["hold"]:
+        return "owner", box
+    return "due", box
+
+
+def run_trial_clock():
+    """Root-only fixed unit. No provider token, checkout or build on this path."""
+    try:
+        db, pin = trial_database()
+        with contextlib.closing(db):
+            while True:
+                phase, box = trial_clock_tick(db, pin)
+                if phase == "done":
+                    return 0
+                if phase == "due":
+                    # The independent partial-build executor handles an earlier
+                    # failure. Console will only queue a confirmed built order.
+                    if time.time() >= pin["expires"]:
+                        rs = load_module("platform_role_self", ROLE_SELF)
+                        with contextlib.ExitStack() as stack:
+                            def locked(name, shared=False):
+                                fd = rs.host_lock(name, wait=0, shared=shared)
+                                stack.callback(os.close, fd)
+                                return fd
+                            locked(rs.ROLE_LOCK, shared=True)
+                            trial_require(not tools_moved())
+                            held = leases({"lease": locked, "release": lambda fd: None},
+                                          pin, pin["order_id"])
+                            trial_require(held is not None)
+                            with open(RUNNER_API_TOKEN) as stream:
+                                api = RunnerAPI(json.load(stream))
+                            phase, box = trial_clock_tick(db, pin)
+                            if phase == "due":
+                                api.trial_expiry(pin, box, pin["hold"])
+                time.sleep(10)
+    except Exception as error:
+        print("Target 2 clock needs reconciliation:", type(error).__name__, file=sys.stderr)
+        return 1
+
+
 def watch_prepaid_trial(wallet, deps, sleep=time.sleep):
     """Run outside the build pool, with a separately opened ledger connection.
     The service manager must restart on error. No payment API is needed here.
@@ -5600,13 +5695,15 @@ def main(argv: list) -> int:
     grant = len(argv) == 4 and argv[1] in ("grant", "staff-cloud") and UUID.fullmatch(argv[2]) and BOX_ID.fullmatch(argv[3])
     claimed_grant = len(argv) == 2 and argv[1] == "claim-grant"
     resuming = len(argv) == 3 and argv[1] == "resume" and (argv[2] in HALT_TAGS or UUID.fullmatch(argv[2]))
-    if not grant and not claimed_grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "archive", "status", "halt")):
+    if not grant and not claimed_grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "archive", "status", "halt", "target2-clock")):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     if os.geteuid() != 0:
         print("platform-order-runner: root only", file=sys.stderr)
         return 2
     mode = argv[1]
+    if mode == "target2-clock":
+        return run_trial_clock()
     if mode in ("halt", "status", "resume"):
         try:
             with open(RUNNER_API_TOKEN) as f:
