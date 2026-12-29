@@ -3939,11 +3939,18 @@ def prepare_trial_watch(config, *, folder=TRIAL_DIR, trusted_uid=0, candidate=OR
             runtime.wallet.prepare_slot()
             trial_require(runtime.wallet._row() == (None, None, None, None))
             trial_require(db.execute("SELECT watched,failed FROM trial WHERE slot=1").fetchone() == (None, None))
-        with tempfile.NamedTemporaryFile(mode="wb", dir=directory) as staged:
-            staged.write(runtime.wallet.key.encode("ascii"))
-            staged.flush()
-            os.fsync(staged.fileno())
-            os.link(staged.name, watch)
+        # Publish one name atomically. A crash cannot leave the active
+        # watch with two hard links or overwrite a competing decision.
+        import ctypes
+        with tempfile.TemporaryDirectory(dir=directory) as staging:
+            staged = Path(staging) / "pin"
+            with staged.open("xb") as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(runtime.wallet.key.encode("ascii"))
+                stream.flush()
+                os.fsync(stream.fileno())
+            rename = ctypes.CDLL(None, use_errno=True).renameat2
+            trial_require(rename(-100, os.fsencode(staged), -100, os.fsencode(watch), 1) == 0)
         fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY)
         try:
             os.fsync(fd)
@@ -6287,6 +6294,17 @@ def preflight(root: str = "/", *, grant=False) -> list:
 
 
 def main(argv: list) -> int:
+    if argv[1:] == ["target2-digest"]:
+        # Offline review only. No ledger access and no credential inputs.
+        try:
+            raw = sys.stdin.buffer.read(4097)
+            trial_require(len(raw) <= 4096)
+            pin = trial_configuration(**json.loads(raw))
+            print(InstalledTrial({"api": None}, None, None, pin).digest)
+            return 0
+        except Exception:
+            print("Invalid Target 2 configuration", file=sys.stderr)
+            return 1
     if (len(argv) == 7 and argv[1] == "archive-plan" and os.geteuid() == 0
             and argv[2] in ("pending", "approve", "preview", "check", "reject")):
         try:

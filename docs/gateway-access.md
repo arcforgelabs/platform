@@ -1340,6 +1340,32 @@ If a README or script tells you to run a root-only form or to send a sudo
 password, it is stale. Do not run it; follow the routes above and fix the
 README in your pull request.
 
+## Target 2 clock and cleanup decision (#814)
+
+Keep `platform_target2_watch` empty outside the single approved test.
+Use a reviewed JSON object with exactly four fields. The `offer` is the
+entire Console `payg_test` object, including its dedicated database ID,
+with UTC millisecond times. The `source` is the installed full commit for
+the Staff decision. The `hold` is a fresh UUIDv4. The `key_id` is the
+public identifier of the verified project key. Never include a secret.
+
+Before checkout, review these four fields privately. Pass the object on
+standard input to the matching reviewed checkout's
+`python3 -I ansible/roles/gateway-runner/files/platform-order-runner target2-digest`.
+Only the digest is printed. After D1 preparation and before clock activation,
+use the admitted Staff operation
+`payg-trial-cleanup SOURCE payg-trial-cleanup-814 ORDER BUYER HOLD DIGEST`.
+Verify the completed journal. This decision neither starts the service nor
+authorizes deletion of archives.
+
+Bind that same object and the matching one-order candidate through a reviewed
+full role. The clock verifies the private database, installed binding and
+completed approval. A retry keeps the existing deadline and never resets
+progress. Verify heartbeat and private observer independently before enabling
+the offer. A watch file alone proves neither. A later role omitting the
+object cannot cancel pending cleanup. After settlement verify the clock
+has exited before disconnecting the dedicated store.
+
 ## Target 2 Test inference custody (#814)
 
 Only the isolated Arc Forge Labs project Target 2 Test

@@ -4120,7 +4120,13 @@ class SandboxWallet(unittest.TestCase):
                      holdE8=p["hold_e8"], database=REMOVAL)
         config = dict(offer=offer, source=MAIN, hold=ORDER_B, key_id="key_fixture")
         pin = r.trial_configuration(**config)
-        self.assertEqual((pin["start"],pin["expires"]), (1000,4600))
+        self.assertEqual((pin["start"], pin["expires"]), (1000, 4600))
+        import hashlib
+        import sys
+        result = subprocess.run([sys.executable, "-I", r.__file__, "target2-digest"],
+                                input=json.dumps(config), text=True, capture_output=True, check=True)
+        expected = hashlib.sha256(json.dumps(pin, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(result.stdout, expected + "\n")
         for invalid in (dict(start=1000001), dict(expires=4601000), dict(extra=True)):
             self.assertRaises(Refused, r.trial_configuration, **dict(config, offer={**offer, **invalid}))
         def prepare(c=config):
