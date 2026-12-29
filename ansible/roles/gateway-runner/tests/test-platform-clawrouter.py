@@ -866,6 +866,23 @@ class Meter(unittest.TestCase):
         with self.assertRaises(c.Refused):
             c.usage_events(policy, {"2026-11-13": 5}, {"2026-11-13": 9}, self.NOW)
 
+    def test_target2_skips_only_reserved_policy_even_on_a_new_gateway(self):
+        policies = [{"policyId": "box_cmanat", "tenantId": "cmanat"},
+                    {"policyId": "box_c235hc", "tenantId": "cmanat"}]
+        for mode in ("fresh", "baseline"):
+            with tempfile.TemporaryDirectory() as d:
+                sent = []
+                start(d, mode)
+                for _ in range(2):
+                    fake = FakeRouter(policies, self.usage())
+                    c.meter(c.Router(CREDS, fake), sent.extend, d, self.NOW)
+                    self.assertNotIn("box_cmanat", json.loads(Path(d, "sent.json").read_text()))
+                self.assertEqual({event["properties"]["box"] for event in sent},
+                                 {"c235hc"} if mode == "fresh" else set())
+                wrong = [{"policyId": "box_cmanat", "tenantId": "c235hc"}]
+                with self.assertRaisesRegex(c.Refused, "owner changed"):
+                    c.meter(c.Router(CREDS, FakeRouter(wrong)), sent.extend, d, self.NOW)
+
     def test_only_box_policies_are_metered(self):
         fake = FakeRouter([TEMPLATE, {"policyId": "staff", "tenantId": "c235hc"}])
         with tempfile.TemporaryDirectory() as d:

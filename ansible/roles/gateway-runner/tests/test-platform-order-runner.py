@@ -3950,6 +3950,13 @@ class SandboxWallet(unittest.TestCase):
         self.assertRaises(Refused, r.trial_database, folder, trusted_uid=os.getuid())
         self.assertEqual(r.main(["runner", "target2-clock", "other"]), 2)
 
+    def test_meter_reservation_is_exact(self):
+        r.verify_trial_box("cmanat", "cmanat", True)
+        r.verify_trial_box("cmanat", "b12345", False)
+        self.assertRaises(Refused, r.verify_trial_box, "cmanat", "b12345", True)
+        self.assertRaises(Refused, r.verify_trial_box, "cmanat", "cmanat", False)
+        self.assertRaises(Refused, r.verify_trial_box, "c235hc", "cmanat", True)
+
     def test_same_hold_after_restart_and_no_rebinding(self):
         self.assertEqual(self.admit(self.w)[2], ORDER_B)
         self.assertEqual(self.admit(self.restart(), self.box)[2], ORDER_B)

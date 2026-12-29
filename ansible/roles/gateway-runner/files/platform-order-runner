@@ -1844,6 +1844,12 @@ def trial_require(ok):
         raise Refused("prepaid sandbox evidence unavailable")
 
 
+def verify_trial_box(account, box, prepaid):
+    # Only the fresh sandbox owner's first box is excluded from normal usage.
+    if box == "cmanat" or (prepaid and account == "cmanat"):
+        trial_require(prepaid and account == box == "cmanat")
+
+
 class TrialReaders:
     """Read only the installed test order through independently scoped readers."""
 
@@ -2385,6 +2391,9 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     if prepaid and state["build"] != STANDARD:
         raise Refused("prepaid order requires the standard build")
     box = state["box"]
+    # The fresh account's first box is its account ID. The normal router
+    # meter reserves exactly this pair, even after a gateway replacement.
+    verify_trial_box(order["account_id"], box, prepaid)
     state["stage"] = 2
     if "record" not in state:
         state["record"] = open_record(gh, order, box)
@@ -2763,6 +2772,7 @@ def build_box(state: dict, deps: dict) -> dict:
             if checked != order or candidate != state["cut"] or hold != state["trial_hold"]:
                 raise Refused("prepaid build no longer matches its reservation")
 
+    verify_trial_box(account, box, "trial_hold" in state)
     check_funding()
     done = set(state.get("done", []))
     cut = state.get("cut")
