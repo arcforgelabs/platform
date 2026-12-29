@@ -220,7 +220,7 @@ class TimerTests(unittest.TestCase):
             self.assertEqual(timer["diagnostic"](job,remote,ROLES.parents[1],{}, "key","proxy"),0)
             cmd = launch.call_args.args[0]
             self.assertIn("StrictHostKeyChecking=yes", cmd)
-            self.assertEqual(cmd[-2], "arcforge@cw42km-02-build.arcforge.space")
+            self.assertEqual(cmd[-4:-1], ["-l", "arcforge", "cw42km-02-build.arcforge.space"])
             argv = shlex.split(cmd[-1])
             self.assertEqual(json.loads(argv[6].split("=",1)[1]), ["bash","-lc",'exec openclaw "$@"',"openclaw"])
 
