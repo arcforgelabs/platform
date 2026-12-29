@@ -2199,45 +2199,38 @@ It grants no remote shell or generic support-root membership.
 See [the fixed action runbook](support-access.md#one-fixed-c235hc-git-repair-source-only)
 for installation, exact wires, honest notice failures and no-replay handling.
 
-## One offline restore for the Staff stage in #2835
+## One workstation file for the offline Staff stage in #2835
 
-After a full role installation, use the approved workstation launcher in a
-private foreground terminal. The named operator alone can run
-`sudo -n /usr/local/sbin/platform-role-direct stage-restore FULL_SHA stage-2835-restore`.
-Check the previous journal first. Use the active 40-character commit with
-passing CI. Supply only the private source descriptor at the hidden prompt.
-The SSH touch and Staff approval remain separate. Never send the backup
-passphrase. Unlock the backup locally on the original with its native
-restore operation. Stage only the reviewed data inventory in a private
-folder. Exclude host credentials, auth profiles and service configuration.
-Check the exact compressed archive digest and extracted file inventory
-against the reviewed pins before opening the attended session.
-
-Only the fixed box state and its live provider identities qualify. The setup
-host key uses first contact on the dedicated build route followed by strict
-pinning. The locked destination user generates a temporary age identity in
-private memory-backed storage. Use the public recipient printed on the trusted
-terminal to seal the compressed bundle on the original. Upload the ciphertext
-alone to `stage-2835/<public-recipient>.age` under the bound storage prefix.
-Confirm upload size and enter that same public recipient within 40 minutes.
-
-The gateway issues a 90-minute reader for that exact object and deletes its
-four-hour parent after download, including on handled transfer failure.
-The destination verifies the compressed archive hash before extraction
-under `/var/lib/stage-2835/offline`. Remove the temporary sealed object and
-source staging copies after verification. Keep the original backup.
-
-Compare the complete file and link digest and the database checks before
-accepting the receipt. The counts cover conversations, messages, summaries,
-events, archives, cold archives, memory chunks, memory files, agent sessions,
-CLI sessions, media, projects, knowledge files and assets, in order.
-A successful stage leaves all services and routing unchanged. A final sync
-and separate activation are required while the original continues receiving writes.
-
-If the connection breaks or a check fails, read
+Keep the original agent stopped. Preserve both machines and all earlier
+archives. The earlier restore is consumed. Check the old record with
 `sudo -n /usr/local/sbin/platform-role-direct status stage-2835-restore`.
-Treat a started journal as consumed. Reconcile the host pin, user, staging
-directory, temporary settings and any remaining reader with the platform
-owner. Confirm revocation or expiry. Keep the original running and preserve
-the evidence. A new attempt requires a reviewed journal and fresh approval.
-Remove this permission in the next role cleanup after reconciliation.
+Require exactly the interrupted start at e1511715. Confirm the prior reader
+was revoked or expired with the owner before proceeding. Never reuse its
+temporary settings or restore command.
+
+Compare the stopped source inventory and the offline workstation copy in
+the private request. Require a matching compressed digest, intact databases
+and matching receipt. Schedule the full reviewed release and a separate
+attended file window with Gateway Deploy. Check active source, floor, CI,
+pin and the new journal `stage-2835-file` first. Stop on any previous start.
+
+Run `python scripts/gateway/stage-file.py FULL_SHA` in the private Windows
+job terminal with the approved Ubuntu workspace present. The sender checks
+the exact archive before starting the installed gateway launcher. Its only
+remote command is `sudo -n /usr/local/sbin/platform-role-direct stage-restore FULL_SHA stage-2835-file`.
+The workstation touch and Staff approval are separate. The gateway checks
+the pinned instance and earlier locked account. It refuses any unexpected
+staging contents. It never requests access to object storage.
+
+Only the destination creates the temporary receiving identity. The sender
+seals the archive to its public recipient and streams printable frames
+through the attended session. No password or private key crosses the link.
+The receiver verifies the exact compressed hash before unpacking and checks
+the complete tree and SQLite copies in isolation. Compare the 14 receipt
+counts against the private record. No application startup or traffic
+change is included.
+
+On interruption or mismatch, stop. Read both job records, preserve the
+destination and reconcile with the owner. Never repeat a started job.
+Rollback removes the new command in a reviewed role release. Do not restore
+the previous spent permission or discard the evidence.
