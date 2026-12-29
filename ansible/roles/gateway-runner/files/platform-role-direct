@@ -170,6 +170,9 @@ REEF_INSPECT = "reef-inspect"
 REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
+REEF_MOVE = "reef-move"
+REEF_MOVE_JOB = "reef-2779-move"
+REEF_MOVE_NAMESPACE = "archive-4ef9c042-3608-4e9f-a460-752646cf75ce"
 REEF_START = "reef-start"
 REEF_START_JOB = "reef-2779-start"
 REEF_START_ACCOUNT = "samuel-direct-reef-start"
@@ -216,6 +219,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Restore one encrypted archive offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    REEF_MOVE: ("Stop Reef 01 and private trial, verify latest files and activate 02 before routing", REEF_MOVE),
     REEF_START: ("Start isolated Reef 02 from verified online backup, keep 01 serving", REEF_START),
     REEF_COMPARE: ("Compare Reef 01 with stopped backup in scratch, keep service online", REEF_COMPARE),
     REEF_FINAL: ("Pause Reef 01, verify final backup and restore privately to 02", REEF_FINAL),
@@ -233,6 +237,8 @@ def parse_request(argv):
         raise ValueError("wrong isolated restore journal")
     if argv and argv[0] == LOCAL_HANDOFF and (len(argv) != 3 or argv[-1] != LOCAL_JOURNAL):
         raise ValueError("wrong Local delivery journal")
+    if argv and argv[0] == REEF_MOVE and (len(argv) != 3 or argv[-1] != REEF_MOVE_JOB):
+        raise ValueError("wrong Reef move journal")
     if argv and argv[0] == REEF_START and (len(argv) != 3 or argv[-1] != REEF_START_JOB):
         raise ValueError("wrong Reef start journal")
     if argv and argv[0] == REEF_COMPARE and (len(argv) != 3 or argv[-1] != REEF_COMPARE_JOB):
@@ -607,7 +613,7 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-arc-drill"
         if argv == ["status", LINK_ORDER]:
             self.account = LINK_ACCOUNT
-        if self.mode == REEF_START or argv == ["status", REEF_START_JOB]:
+        if self.mode in (REEF_START, REEF_MOVE) or argv in (["status", REEF_START_JOB], ["status", REEF_MOVE_JOB]):
             self.account = REEF_START_ACCOUNT
         if self.mode == REEF_COMPARE or argv == ["status", REEF_COMPARE_JOB]:
             self.account = REEF_COMPARE_ACCOUNT
@@ -781,6 +787,8 @@ class Approval(JournalOwner):
         if (self.journal == "reef-2779-copy" and self.account == REEF_STAGE_ACCOUNT
                 and start is not None and start.get("operation") == REEF_COPY):
             status["archive_files"] = reef_copy_status(self.role)
+        if self.journal == REEF_MOVE_JOB and self.account == REEF_START_ACCOUNT and start is not None:
+            status["archive_files"] = reef_copy_status(self.role, REEF_MOVE_NAMESPACE)
         if self.journal == REEF_FINAL_JOB and self.account == REEF_INSPECT_ACCOUNT and start is not None:
             status["archive_files"] = reef_copy_status(self.role, REEF_FINAL_NAMESPACE)
         if start is not None and self.account == ACCOUNT:
@@ -2018,6 +2026,7 @@ def reef_switch_report(plan, expected, dns, route):
     """Explain the scope mismatch without exposing provider values or arbitrary keys."""
     labels = dict(zip(dns, ("main DNS", "widget DNS", "hook DNS"), strict=True))
     labels[route] = "02 ingress"
+    labels['module.team_cloud["cw42km"].module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway'] = "01 ingress"
     kinds = set("""cloudflare_zero_trust_access_policy cloudflare_zero_trust_access_application
         cloudflare_zero_trust_access_group cloudflare_zero_trust_tunnel_cloudflared
         cloudflare_zero_trust_tunnel_cloudflared_config cloudflare_dns_record cloudflare_r2_bucket
@@ -2074,7 +2083,8 @@ def reef_switch_plan(plan, *, empty=False):
     rows = plan["resource_changes"]
     changes = {row["address"] for row in rows if row["mode"] == "managed"
                and row["change"]["actions"] != ["no-op"]}
-    expected = set() if empty else {route, *dns}
+    retained = prefix + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway"
+    expected = set() if empty else {route, retained, *dns}
     if changes != expected:
         reef_switch_report(plan, expected, dns, route)
         reef_stop("conflict")
@@ -2107,8 +2117,18 @@ def reef_switch_plan(plan, *, empty=False):
     if not set(dns).issubset(observed):
         reef_stop("tunnel")
     rules = observed[route]["config"]["ingress"]
-    original = observed[prefix + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway"]["config"]["ingress"]
-    if (len(rules) != 5 or len(original) != 5 or rules[1:4] != original[:3]
+    ssh_only = observed[retained]["config"]["ingress"]
+    previous = next(row["change"]["before"] for row in rows if row["address"] == retained)
+    original = previous["config"]["ingress"]
+    if (observed[retained]["tunnel_id"] != old or previous["tunnel_id"] != old
+            or len(ssh_only) != 2 or ssh_only[0]["hostname"] != "cw42km-ssh.arcforge.space"
+            or ssh_only[0]["service"] != "ssh://localhost:2222" or ssh_only[0].get("path")
+            or ssh_only[1]["service"] != "http_status:404" or ssh_only[1].get("hostname")
+            or ssh_only[1].get("path") or original[-2:] != ssh_only
+            or len(rules) != 5 or (not empty and rules[1:4] != original[:-2])
+            or [rule["hostname"] for rule in rules[1:4]] != list(dns.values())
+            or [rule["service"] for rule in rules[1:4]] != [
+                "http://localhost:18789", "http://localhost:18790", "http://localhost:18789"]
             or rules[0]["hostname"] != "cw42km-02-build.arcforge.space"
             or rules[0]["service"] != "ssh://localhost:2222" or rules[-1]["service"] != "http_status:404"
             or rules[-1].get("hostname") or rules[1]["origin_request"]["access"]["required"] is not True
@@ -2124,6 +2144,11 @@ def reef_preview(entries, handoff):
             raise ValueError("Reef preview host mismatch")
         recovery = reef_rental_rows(REEF_INSPECT_ACCOUNT)
         reef_preserved(recovery[:6])
+        if len(recovery) == 7 and recovery[-1].get("source") == "8900b0502056858f54fb05f3fcd1f62bfabc4c63":
+            reef_stopped_comparison(recovery)
+            private = reef_rental_rows(REEF_START_ACCOUNT)
+            reef_private_ready(private[:2])
+            return len(private) == 2
         return len(recovery) == 6
     if not entries or entries[-1].get("journal") != "reef-2779-prepare":
         return False
@@ -2143,7 +2168,13 @@ def reef_switch_receipt(journals, action, sha, digest, status, handoff):
         binding = interrupted_reef(entries[:first])
         recovery = reef_rental_rows(REEF_INSPECT_ACCOUNT)
         reef_preserved(recovery[:6])
-        reef_completed(recovery[6:], REEF_FINAL, REEF_FINAL_JOB, sha)
+        if len(recovery) == 7:
+            reef_stopped_comparison(recovery)
+            private = reef_rental_rows(REEF_START_ACCOUNT)
+            reef_private_ready(private[:2])
+            reef_completed(private[2:], REEF_MOVE, REEF_MOVE_JOB, sha)
+        else:
+            reef_completed(recovery[6:], REEF_FINAL, REEF_FINAL_JOB, sha)
     else:
         reef_completed(entries[first-2:first], REEF_COPY, "reef-2779-copy", sha)
         binding = prepared_reef(entries[:first-2])
@@ -2240,13 +2271,17 @@ def reef_stopped_comparison(entries):
         raise ValueError("wrong Reef stopped capture")
 
 
+def reef_private_ready(rows):
+    reef_completed(rows, REEF_START, REEF_START_JOB, "39eccee8a61e2577e282f8478f47c8e1a73f0ee4")
+
+
 def copy_reef(approval, customer, binding, namespace=REEF_NAMESPACE):
     runner = approval.load("reef_transfer_reader", approval.shelf / "libexec/platform-runner/platform-order-runner")
     original = binding["old"]["server_id"]
     sha = approval.sha
 
     def invoke(action, suffix=""):
-        if namespace == REEF_FINAL_NAMESPACE and action == "archive-capture":
+        if namespace in (REEF_FINAL_NAMESPACE, REEF_MOVE_NAMESPACE) and action == "archive-capture":
             from collections import deque
             with subprocess.Popen([customer, action, "cw42km", sha, namespace, "--data", sha],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2271,7 +2306,7 @@ def copy_reef(approval, customer, binding, namespace=REEF_NAMESPACE):
             raise ValueError("capture incomplete")
         point, digest = runner.read_archive_receipt("cw42km", namespace, original)
     except (OSError, ValueError, runner.Refused):
-        if namespace == REEF_FINAL_NAMESPACE:
+        if namespace in (REEF_FINAL_NAMESPACE, REEF_MOVE_NAMESPACE):
             state = reef_copy_files(Path("/var/lib/platform-customer-gateway/cw42km"), namespace)
             if state["hold"] != "present":
                 raise ValueError("no matching final hold, reconcile original service") from None
@@ -2308,6 +2343,12 @@ def prepare_reef(approval, launcher):
                     source / "ansible/roles/gateway-runner/files" / live.name).read_bytes():
                 raise ValueError("Reef prepare tool does not match the installed source")
         approval.qualify(github.github, repo, token)
+        if approval.mode == REEF_MOVE:
+            reef_private_ready(approval.ledger[1])
+            reef_stopped_comparison(reef_rental_rows(REEF_INSPECT_ACCOUNT))
+            binding = interrupted_reef(reef_rental_rows())
+            approval.authorize(TARGET, sha)
+            return copy_reef(approval, customer, binding, REEF_MOVE_NAMESPACE)
         if approval.mode == REEF_START:
             if approval.ledger[1]:
                 raise ValueError("start already used")
@@ -2565,7 +2606,7 @@ def main(argv):
         return console_plan(approval, launcher)
     if argv[0] in (REEF_WRITE, REEF_CHECK):
         return reef_support(approval, launcher)
-    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START):
+    if argv[0] in (REEF_PREPARE, REEF_COPY, REEF_INSPECT, REEF_PRESERVE, REEF_FINAL, REEF_COMPARE, REEF_START, REEF_MOVE):
         return prepare_reef(approval, launcher)
     if argv[0] in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
         return roboforge_recovery(approval, launcher)

@@ -1282,7 +1282,14 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                     dict(hostname=names[1], service="http://localhost:18790"),
                     dict(hostname=names[2], service="http://localhost:18789", path="^/hubspot/webhook$")]
         row(prefix + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway",
-            dict(config=dict(ingress=services + [{}, {}])))
+            dict(id="old", tunnel_id="source", config=dict(ingress=services + [
+                dict(hostname="cw42km-ssh.arcforge.space", service="ssh://localhost:2222"),
+                dict(service="http_status:404")])))
+        retained = rows[-1]["change"]
+        original = retained["before"]
+        retained.update(actions=["update"], after=dict(original, config=dict(ingress=original["config"]["ingress"][-2:])))
+        with mock.patch.dict(retained, after=original), self.assertRaises(ValueError):
+            direct.reef_switch_plan(plan)
         before = dict(config["after"], id="config", tunnel_id="replacement")
         ssh, deny = before["config"]["ingress"]
         config.update(actions=["update"], before=before, after=dict(before, config=dict(ingress=[ssh, *services, deny])))
@@ -1330,6 +1337,20 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         for item in rows:
             item["change"].update(actions=["no-op"], before=item["change"]["after"])
         self.assertEqual(direct.reef_switch_plan(plan, empty=True), binding)
+
+    def test_reef_move_requires_exact_private_start_and_unused_journal(self):
+        direct = rs.load("reef_move_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        sha = "39eccee8a61e2577e282f8478f47c8e1a73f0ee4"
+        start = dict(operation="reef-start", journal="reef-2779-start", job="private",
+                     source=sha, target=direct.TARGET, event="start")
+        rows = [start, dict(start, event="end", result="done", exit=0)]
+        direct.reef_private_ready(rows)
+        for invalid in ([], rows[:1], rows + [start], [start, dict(rows[1], exit=1)]):
+            with self.assertRaises(ValueError):
+                direct.reef_private_ready(invalid)
+        self.assertEqual(direct.parse_request(["reef-move", SHA, "reef-2779-move"])[0], SHA)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-move", SHA, "reef-2779-copy"])
 
     def test_reef_copy_never_reopens_source_after_a_restore_attempt(self):
         direct = rs.load("reef_copy", os.path.join(HERE, "..", "files", "platform-role-direct"))

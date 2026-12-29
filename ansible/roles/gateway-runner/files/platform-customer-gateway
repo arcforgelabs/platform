@@ -2435,7 +2435,12 @@ def main():
     require(missing(Path("/var/lib/arcforge-archive-worktrees.json")))
     for suffix in (".pending.json", ".json", ".worktrees.tar"):
         require(missing(home / ".arcforge" / (namespace + suffix)))
-    if len(sys.argv) == 4 and sys.argv[3] in ("check", "compare"):
+    if len(sys.argv) == 4 and sys.argv[3] in ("check", "compare", "move"):
+        if sys.argv[3] == "move":
+            move = "archive-4ef9c042-3608-4e9f-a460-752646cf75ce"
+            for suffix in (".pending.json", ".json", ".worktrees.tar"):
+                require(missing(home / ".arcforge" / (move + suffix)))
+            require(missing(live / (move + ".state.tar")))
         for suffix in (".pending.json", ".json", ".worktrees.tar"):
             require(missing(home / ".arcforge" / ("archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac" + suffix)))
         phase = "service"
@@ -2444,7 +2449,12 @@ def main():
             phase = "folder"
             info = saved.lstat()
             require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
-                    and info.st_dev == home.stat().st_dev and any(saved.iterdir()) and missing(live))
+                    and info.st_dev == home.stat().st_dev and any(saved.iterdir()))
+            if not missing(live):
+                current = live.lstat()
+                require(sys.argv[3] == "move" and stat.S_ISDIR(current.st_mode)
+                        and current.st_uid == os.getuid() and current.st_dev == home.stat().st_dev
+                        and not current.st_mode & 0o077 and not any(live.iterdir()))
             phase = "worktrees"
             require(not any(work.iterdir()))
         else:
@@ -2469,7 +2479,7 @@ if __name__ == "__main__":
 """
 
 
-def reef_preserve_online(pair, run_env, dest, *, check=False, compare=False):
+def reef_preserve_online(pair, run_env, dest, *, check=False, compare=False, moving=False):
     import hashlib
     import shlex
     digest = hashlib.sha256((dest / "ansible/roles/openclaw-gateway/files/restore-test.py").read_bytes()).hexdigest()
@@ -2484,7 +2494,7 @@ def reef_preserve_online(pair, run_env, dest, *, check=False, compare=False):
         command = ('test "$(/usr/bin/hostnamectl --static)" = prod-gw-cw42km-' + suffix +
                    ' && test "$(/usr/bin/cloud-init query instance_id)" = ' + expected +
                    " && " + shlex.join(["/usr/bin/sudo", "-n", "-H", "-u", "openclaw", "/usr/bin/python3",
-                                       "-I", "-B", "-", suffix, digest] + (["compare" if compare else "check"] if check else [])))
+                                       "-I", "-B", "-", suffix, digest] + (["compare" if compare else "move" if moving else "check"] if check else [])))
         args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no",
                 "-T", "-i", DEPLOY_KEY, "arcforge@" + host, command]
         code, output = bounded_exchange(args, run_env, timeout=7800 if slot == "old" else 90,
@@ -2755,7 +2765,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         modes = (*modes, mode)
     archive_job = mode in ARCHIVE_MODES
     final = archive_job and point.partition(":")[0] == "archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac"
-    transferring = final or archive_job and point.partition(":")[0] == "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
+    moving = archive_job and point.partition(":")[0] == "archive-4ef9c042-3608-4e9f-a460-752646cf75ce"
+    transferring = moving or final or archive_job and point.partition(":")[0] == "archive-61968544-b6c0-4b47-bb3d-d9556fbbca32"
     if transferring and (client != "cw42km" or sha != data or "SUDO_USER" in os.environ or "SUDO_UID" in os.environ):
         raise SystemExit("invalid transfer")
     replacement = transferring and mode == "archive-restore"
@@ -3105,13 +3116,15 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     operation, record = "reef-start", "reef-2779-start"
                 if compare:
                     operation, record = "reef-compare", "reef-2779-compare"
+                if moving:
+                    operation, record = "reef-move", "reef-2779-move"
                 if final:
                     operation, record = "reef-final", "reef-2779-final"
                 if context.invocation(parent, launcher) != [operation, sha, record]:
                     raise ValueError("missing Reef approval owner")
                 direct = rs.load("reef_owner", launcher)
                 ledger = direct.REEF_INSPECT_ACCOUNT if inspect_reef or preserve or final else direct.REEF_STAGE_ACCOUNT
-                if standby:
+                if standby or moving:
                     ledger = direct.REEF_START_ACCOUNT
                 if compare:
                     ledger = direct.REEF_COMPARE_ACCOUNT
@@ -3152,6 +3165,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                         raise ValueError("unexpected Reef evidence")
                     direct.reef_stopped_comparison(direct.reef_rental_rows(direct.REEF_INSPECT_ACCOUNT))
                     binding = direct.interrupted_reef(direct.reef_rental_rows())
+                elif moving:
+                    direct.reef_private_ready(entries)
+                    direct.reef_stopped_comparison(direct.reef_rental_rows(direct.REEF_INSPECT_ACCOUNT))
+                    binding = direct.interrupted_reef(direct.reef_rental_rows())
                 elif final:
                     direct.reef_preserved(entries)
                     binding = direct.interrupted_reef(direct.reef_rental_rows())
@@ -3161,12 +3178,12 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     raise ValueError("original host changed")
                 if mode != "archive-cancel":
                     reef_keys = reef_prepare_inputs(built, binding, ssh_env(outputs, env), rs, mint=prepare)
-                if final and mode == "archive-capture":
+                if (final or moving) and mode == "archive-capture":
                     from pathlib import Path
-                    for namespace in (direct.REEF_NAMESPACE, direct.REEF_FINAL_NAMESPACE):
+                    for namespace in (direct.REEF_NAMESPACE, direct.REEF_FINAL_NAMESPACE, direct.REEF_MOVE_NAMESPACE):
                         if direct.reef_copy_files(Path(target_work), namespace) != {"hold": "absent", "receipt": "absent"}:
                             raise ValueError("Reef archive evidence changed")
-                    if reef_preserve_online(binding, ssh_env(outputs, env), Path(dest), check=True):
+                    if reef_preserve_online(binding, ssh_env(outputs, env), Path(dest), check=True, moving=moving):
                         raise ValueError("Reef final preflight failed")
                 if standby:
                     if reef_preserve_online(binding, ssh_env(outputs, env), Path(dest), check=True):
@@ -3174,7 +3191,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     built = {**built, **binding["new"]}
                 if replacement:
                     reader = rs.load("reef_verified_archive", f"{rs.LIBEXEC}/platform-order-runner")
-                    namespace = direct.REEF_FINAL_NAMESPACE if final else direct.REEF_NAMESPACE
+                    namespace = (direct.REEF_MOVE_NAMESPACE if moving else
+                                 direct.REEF_FINAL_NAMESPACE if final else direct.REEF_NAMESPACE)
                     pinned = reader.read_archive_receipt(client, namespace, built["server_id"])
                     if tuple(point.split(":")[1:]) != pinned:
                         raise ValueError("archive does not match its receipt")

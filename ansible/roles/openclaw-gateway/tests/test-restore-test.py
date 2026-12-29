@@ -34,10 +34,15 @@ FAKE = textwrap.dedent("""\
     namespace = a[a.index("--namespace") + 1] if "--namespace" in a else "other"
     worktree_name = f".arcforge-{namespace}-worktrees.tar"
     offsite_worktrees = os.path.join(seen, worktree_name)
+    supplement = namespace + ".state.tar"
+    stopped = os.path.join(home, ".openclaw", supplement)
+    saved = os.path.join(seen, supplement)
     def log(*x):
         with open(seen + "/calls", "a") as f: f.write(" ".join(x) + "\\n")
     if a[:2] == ["backup", "create"]:
         log(*a)
+        if os.path.isfile(stopped):
+            shutil.copyfile(stopped, saved)
         worktrees = os.path.join(home, ".openclaw", worktree_name)
         if os.path.isfile(worktrees) and not os.environ.get("FAKE_OMIT_WORKTREES"):
             shutil.copyfile(worktrees, offsite_worktrees)
@@ -66,6 +71,8 @@ FAKE = textwrap.dedent("""\
         root = "2026-11-04T12-00-00.000Z-openclaw-backup"
         state = os.path.join(root, "payload", "posix", source.lstrip("/"))
         os.makedirs(os.path.join(target, state, "workspace"))
+        if os.path.isfile(saved):
+            shutil.copyfile(saved, os.path.join(target, state, supplement))
         if os.path.isfile(offsite_worktrees):
             shutil.copyfile(offsite_worktrees, os.path.join(target, state, worktree_name))
         agents = json.loads(os.environ.get("FAKE_AGENTS", '{"acme": {}}'))
@@ -457,6 +464,30 @@ class ArchiveCaptureAndStageTests(Fixture):
             shutil.copytree(state, self.source, dirs_exist_ok=True)
         os.unlink(os.path.join(self.seen, "calls"))
 
+    def test_reef_move_preserves_latest_hidden_files_and_empty_folders(self):
+        folder = self.source / ".notes"
+        folder.mkdir()
+        (folder / "empty").mkdir()
+        (folder / "latest").write_text("newer than private boot")
+        (folder / "alias").symlink_to("latest")
+        os.link(folder / "latest", folder / "other")
+        with rt.stopped_state(rt.REEF_MOVE):
+            restored = rt.unpack_stopped(self.source)
+        self.assertFalse((self.source / rt.MOVE_FILE).exists())
+        self.assertEqual(rt.fingerprint(restored, [restored]), rt.fingerprint(self.source, [self.source]))
+        self.assertEqual((restored / ".notes/alias").read_text(), "newer than private boot")
+
+    def test_reef_move_refuses_escape_and_never_overwrites(self):
+        path = self.source / rt.MOVE_FILE
+        path.write_text("existing")
+        with self.assertRaises(FileExistsError), rt.stopped_state(rt.REEF_MOVE):
+            self.fail()
+        self.assertEqual(path.read_text(), "existing")
+        with rt.tarfile.open(path, "w") as tar:
+            tar.addfile(rt.tarfile.TarInfo("../escape"))
+        with self.assertRaises(rt.Failed):
+            rt.unpack_stopped(self.source)
+
     def service(self, *args):
         self.service_calls.append(args)
         response = {"is-enabled": "enabled", "is-active": "active"}.get(args[0], "")
@@ -510,6 +541,27 @@ class ArchiveCaptureAndStageTests(Fixture):
         worktree.mkdir()
         with self.assertRaisesRegex(rt.Failed, "missing the worktree payload"):
             self.capture()
+
+    def test_reef_move_round_trip_with_latest_files_on_both_disks(self):
+        self.NAMESPACE = rt.REEF_MOVE
+        (self.source / ".latest").write_bytes(b"updated")
+        with closing(sqlite3.connect(self.source / "extra.sqlite")) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE records (value text)")
+            db.execute("INSERT INTO records VALUES ('recent')")
+            db.commit()
+        folder = self.worktrees / "repo"
+        folder.mkdir()
+        (folder / ".git").write_bytes(b"work")
+        archive = self.capture()
+        self.source.rename(self.source.with_name("old"))
+        folder.rename(self.source.with_name("old-work"))
+        self.assertTrue(self.stage(archive["sha256"], os.path.join(self.home, "storage.json"))["staged"])
+        self.assertEqual((self.source / ".latest").read_bytes(), b"updated")
+        with closing(sqlite3.connect(self.source / "extra.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT value FROM records").fetchone(), ("recent",))
+        self.assertEqual((folder / ".git").read_bytes(), b"work")
+        self.assertFalse((self.source / rt.MOVE_FILE).exists())
 
     def test_exact_offsite_point_restores_worktrees_with_agent_state(self):
         worktree = self.worktrees / "git tree"

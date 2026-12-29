@@ -501,7 +501,83 @@ def workspace_paths(root: Path) -> tuple:
     return tuple(source_relative(entry["workspace"], root) for entry in entries if entry.get("workspace"))
 
 
-def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | None = None) -> tuple:
+REEF_MOVE = "archive-4ef9c042-3608-4e9f-a460-752646cf75ce"
+MOVE_FILE = REEF_MOVE + ".state.tar"
+
+
+@contextmanager
+def stopped_state(namespace):
+    # Carry the exact stopped tree, including empty directories and workspace
+    # metadata, through the normal encrypted backup. Work disk travels separately.
+    if namespace != REEF_MOVE:
+        yield
+        return
+    live = Path(LIVE)
+    linked = live / MOVE_FILE
+    workspaces = workspace_paths(live)
+    payload = worktree_payload_path(live, namespace)
+
+    def include(member):
+        rel = Path(member.name)
+        if live / rel == payload or (regenerable(rel) and not any(
+                rel.is_relative_to(w) or w.is_relative_to(rel) for w in workspaces)):
+            return None
+        if member.issym():
+            if os.path.isabs(member.linkname) or not (live / rel).resolve().is_relative_to(live):
+                raise Failed("nonportable stopped link")
+        elif not (member.isfile() or member.isdir()):
+            raise Failed("unsupported stopped entry")
+        # Store independent bytes for hard-linked regular files.
+        bundle.inodes.clear()
+        return member
+
+    with tempfile.NamedTemporaryFile(dir=HOME) as scratch:
+        with tarfile.open(fileobj=scratch, mode="w", dereference=False) as bundle:
+            for item in sorted(live.iterdir()):
+                bundle.add(item, arcname=item.name, filter=include)
+        scratch.flush()
+        os.link(scratch.name, linked)
+        try:
+            yield
+        finally:
+            if not linked.is_symlink() and linked.samefile(scratch.name):
+                linked.unlink()
+
+
+def unpack_stopped(root):
+    bundle = restored_path(root, Path(MOVE_FILE))
+    stage = Path(tempfile.mkdtemp(dir=root.parent))
+    folders = {stage}
+    links = []
+    with tarfile.open(bundle, mode="r:") as stream:
+        for item in stream:
+            rel = Path(item.name)
+            path = stage / rel
+            if (not rel.parts or rel.is_absolute() or ".." in rel.parts or path.parent not in folders
+                    or item.name != rel.as_posix()):
+                raise Failed("unsafe stopped path")
+            if item.isdir():
+                path.mkdir(mode=0o700)
+                folders.add(path)
+            elif item.isfile():
+                with stream.extractfile(item) as source, path.open("xb") as output:
+                    os.fchmod(output.fileno(), item.mode & 0o700)
+                    shutil.copyfileobj(source, output)
+            elif item.issym() and not os.path.isabs(item.linkname):
+                path.symlink_to(item.linkname)
+                links.append(path)
+            else:
+                raise Failed("unsupported stopped member")
+    if any(not link.resolve().is_relative_to(stage) for link in links):
+        raise Failed("unsafe stopped link")
+    payload = worktree_payload_path(root, REEF_MOVE)
+    if has_worktree_payload(payload):
+        os.link(payload, stage / payload.name)
+    return stage
+
+
+def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | None = None,
+                    transfer: str | None = None) -> tuple:
     source_paths = []
     state, assets, outside = state_asset(target, source_paths)
     source = source_paths[0]
@@ -510,6 +586,11 @@ def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | No
     if portable and (outside or Path(source) != Path(LIVE)):
         raise Failed("the archive has external state or a different service home")
     root = restored_path(Path(target).resolve(), Path(state).relative_to(target), directory=True)
+    # SQLite inspection can create sidecars. Bind both hosts to the same
+    # unmodified extracted bytes before opening any database.
+    if transfer == REEF_MOVE:
+        root = unpack_stopped(root)
+        stopped_digest = fingerprint(root, [root])
     restored_assets = []
     evidence = {"assets": assets, **recovery_components(root, Path(source), restored_assets)}
     if worktree_namespace is not None:
@@ -526,7 +607,7 @@ def inspect_archive(target: str, *, portable: bool, worktree_namespace: str | No
             raise Failed("the backup omits or changes stopped workspace or other agent state")
         evidence["worktree_entries"] = verify_archive_worktrees(payload)
     if portable:
-        evidence["sha256"] = fingerprint(root, [root])
+        evidence["sha256"] = stopped_digest if transfer == REEF_MOVE else fingerprint(root, [root])
     return root, evidence
 
 
@@ -541,7 +622,7 @@ def inspect_point(namespace: str, point: str, cli: list, *, portable: bool = Fal
     with tempfile.TemporaryDirectory(prefix=".openclaw-inspect-", dir=HOME) as target:
         fetch_point(namespace, point, cli, target)
         state, evidence = inspect_archive(target, portable=portable,
-                                          worktree_namespace=namespace if compare_live else None)
+                                          worktree_namespace=namespace if compare_live else None, transfer=namespace)
         if inspect_worktrees:
             payload = worktree_payload_path(state, namespace)
             if not has_worktree_payload(payload):
@@ -573,7 +654,7 @@ def stage_archive(namespace: str, point: str, digest: str, cli: list, storage_co
         isolated_cli = {**os.environ, "OPENCLAW_CONFIG_PATH": storage_config,
                         "OPENCLAW_STATE_DIR": os.path.join(scratch, "cli-state")}
         fetch_point(namespace, point, cli, target, env=isolated_cli)
-        state, evidence = inspect_archive(target, portable=True)
+        state, evidence = inspect_archive(target, portable=True, transfer=namespace)
         if evidence["sha256"] != digest:
             raise Failed("the replacement recovery payload differs from the verified archive")
         restore_archive_worktrees(state, identity)
@@ -1076,7 +1157,7 @@ def capture_archive(namespace: str, cli: list) -> dict:
     epoch = archive_gateway_epoch()
     if not valid_archive_intent(original, namespace) or original.get("service_epoch") != epoch:
         raise Failed("the Gateway stop for this archive needs reconciliation")
-    with capture_worktree_payload(namespace):
+    with capture_worktree_payload(namespace), stopped_state(namespace):
         backup = json.loads(run(["backup", "create", "--to", "offsite", "--namespace", namespace,
                                  "--verify", "--json"], cli=cli, timeout=3600))
     point, stored = verified_upload(backup, namespace)

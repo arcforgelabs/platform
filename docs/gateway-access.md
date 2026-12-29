@@ -180,13 +180,15 @@ rest of the customer stack.
 
 Before stopping service, run the attended apply command with this commit
 and the prepared box. Expect a preview only and no confirmation prompt.
-Check the source, plan digest, three service name changes and one ingress
-change independently. Stop on any other result. Verify backup access,
+Check the source, plan digest, three service name changes and both tunnel
+changes independently. The old tunnel must keep only SSH and a 404 fallback. Stop on any other result. Verify backup access,
 service status, disk space and quiet session window before starting.
 Keep the build and customer SSH names unchanged during this cut.
 
 1. Use the attended hardware session and fresh Staff approval for
-   `sudo -n /usr/local/sbin/platform-role-direct reef-copy FULL_SHA reef-2779-copy`.
+   `sudo -n /usr/local/sbin/platform-role-direct reef-move FULL_SHA reef-2779-move`.
+   Require the original interrupted jobs and successful private start. Never
+   replay them. Keep the saved folder and the trial directory intact.
    This stops service on 01. The archive owner makes the work disk read-only
    through reboot and verifies the final offsite copy. Require the stored
    checksum, original server ID, knowledge, conversation and worktree evidence.
@@ -196,7 +198,7 @@ Keep the build and customer SSH names unchanged during this cut.
    cancellation attempt. If restoration started, treat the replacement as
    the only possible writer. Keep the old service off. Do not retry the
    copy, thaw the old disk or revert traffic to the stale state.
-3. Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-copy`.
+3. Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-move`.
    Only after success, run `sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA`.
    Compare the saved plan with the reviewed three proxied service names and
    matching ingress. Check the plan digest and fresh convergence receipt.
