@@ -95,6 +95,7 @@ export function prepaidOrder(
             ...row,
             candidate: quote.candidate,
             hold_e8: quote.holdE8,
+            hourly_e8: quote.hourlyE8,
             expires_ms: quote.expires,
             usage_product: trial.usageProduct,
           }

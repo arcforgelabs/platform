@@ -207,6 +207,7 @@ ROBOFORGE_NAMESPACE = "archive-df32a702-6ac7-4f10-b2e8-1dfdc4e7968d"
 ROBOFORGE_POINT = "20261213T110540Z-a7d43421.tar.gz"
 ROBOFORGE_BUCKET = "c235hc-gw-backups"
 ROBOFORGE_TTL = 10800
+PAYG_CLEANUP = "payg-trial-cleanup"
 PAYG_STORE = ("payg-store-prepare", "payg-store-retire")
 PAYG_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 ARC_RECOVERY = "arc-recovery"
@@ -250,6 +251,7 @@ MODES = {
     REEF_INSPECT: ("Check Reef 01 writer and 02 staging without stopping either host", REEF_INSPECT),
     REEF_COPY: ("Stop Reef cw42km-01, verify its final archive and restore to cw42km-02", REEF_COPY),
     REEF_PREPARE: ("Prepare Reef prod-gw-cw42km-02 and its backup key, keep 01 live", REEF_PREPARE),
+    PAYG_CLEANUP: ("Preapprove removal of only the Target 2 server on failure, expiry or completion", PAYG_CLEANUP),
     PAYG_STORE[0]: ("Create one Target 2 test credit database and verify its tables", PAYG_STORE[0]),
     PAYG_STORE[1]: ("Remove only the disconnected and reconciled Target 2 credit database", PAYG_STORE[1]),
     ARC_RECOVERY: ("Restore latest Arc backup in isolated Ubuntu", ARC_RECOVERY),
@@ -258,6 +260,12 @@ MODES = {
 
 
 def parse_request(argv):
+    if argv and argv[0] == PAYG_CLEANUP:
+        if (len(argv) != 7 or not SHA.fullmatch(argv[1]) or argv[2] != PAYG_CLEANUP + "-814"
+                or not all(PAYG_ID.fullmatch(v) for v in argv[3:6]) or len(set(argv[3:6])) != 3
+                or not re.fullmatch("[a-f0-9]{64}", argv[6])):
+            raise ValueError("Target 2 cleanup needs one order, buyer, hold and trial digest")
+        return argv[1], argv[2], None
     if argv and argv[0] in PAYG_STORE:
         if (len(argv) != 5 or not SHA.fullmatch(argv[1]) or argv[2] != argv[0] + "-814"
                 or not all(PAYG_ID.fullmatch(v) for v in argv[3:]) or argv[3] == argv[4]):
@@ -658,6 +666,8 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-roboforge"
         if self.mode in PAYG_STORE or (argv[0] == "status" and self.journal in {m + "-814" for m in PAYG_STORE}):
             self.account = "samuel-direct-target2"
+        if self.mode == PAYG_CLEANUP or argv == ["status", PAYG_CLEANUP + "-814"]:
+            self.account = "samuel-direct-target2-cleanup"
         if self.mode == ARC_RECOVERY or (argv[0] == "status" and self.journal == ARC_JOURNAL):
             self.account = "samuel-direct-arc-drill"
         if argv == ["status", LINK_ORDER]:
@@ -824,6 +834,9 @@ class Approval(JournalOwner):
                     raise ValueError("Sure approval lost its foreground workstation session")
                 title, _ = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
+                if self.mode == PAYG_CLEANUP:
+                    print(f"Server cmanat only. Order {self.argv[3]} buyer {self.argv[4]} hold {self.argv[5]}"
+                          f"\nTrial SHA-256 {self.argv[6]}\nPreserve backups. No database removal.", file=terminal)
                 if self.mode in PAYG_STORE:
                     print(f"Target 2 Test cmanat, order {self.argv[3]}, buyer {self.argv[4]}", file=terminal)
                 if self.mode == LOCAL_HANDOFF:
@@ -864,7 +877,7 @@ class Approval(JournalOwner):
             who["operation"] = self.mode
         _, wire = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
         command = f"{wire} {sha}"
-        if self.mode in PAYG_STORE:
+        if self.mode in PAYG_STORE or self.mode == PAYG_CLEANUP:
             command += " " + hashlib.sha256(" ".join(self.argv[3:]).encode()).hexdigest()
         if self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY):
             command += " " + self.argv[3]
@@ -2696,7 +2709,7 @@ def target2_store(approval, launcher):
     from contextlib import closing
 
     role, shelf, sha = approval.role, approval.shelf, approval.sha
-    mode, _, _, order, buyer = approval.argv
+    mode, _, _, order, buyer = approval.argv[:5]
     if parse_request(approval.argv) != (sha, approval.journal, None) or mode != approval.mode:
         raise ValueError("Target 2 request changed")
     retire = mode == "payg-store-retire"
@@ -2735,6 +2748,25 @@ def target2_store(approval, launcher):
     if units.stdout.strip():
         raise ValueError("Console apply still active")
     approval.qualify(github.github, repo, token)
+
+    if mode == PAYG_CLEANUP:
+        # A separate Staff decision, before the first buyer action. No
+        # mutation authority over D1, the host, or the payment ledger here.
+        root = Path("/var/lib/platform-operator-journal/samuel-direct-target2")
+        ledger = root / "trial.sqlite"
+        info = approval.trusted(ledger).stat()
+        if (info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600
+                or stat.S_IMODE(root.stat().st_mode) != 0o700 or (root / "watch.json").exists()):
+            raise ValueError("Target 2 requires a private, unarmed trial")
+        with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True)) as db:
+            row, = db.execute("SELECT order_id,buyer,phase,store_id FROM target2_store WHERE slot=1")
+            if row[:3] != (order, buyer, "ready") or not PAYG_ID.fullmatch(row[3]):
+                raise ValueError("Target 2 store binding differs")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='trial'").fetchone():
+                raise ValueError("Target 2 trial already prepared")
+        approval.authorize(TARGET, sha)
+        approval.finish(0)
+        return 0
 
     def attended():
         return approval.approved is not None and approval.admitted_session(native) == approval.session
@@ -2916,7 +2948,7 @@ def main(argv):
     if argv[0] in ("status", "archive-migrate-status", "console-d1-0041-status", "console-d1-0042-status", "console-d1-0043-status", "console-d1-0055-status"):
         return approval.status()
     approval.prepare()
-    if argv[0] in PAYG_STORE:
+    if argv[0] in PAYG_STORE or argv[0] == PAYG_CLEANUP:
         return target2_store(approval, launcher)
     if argv[0] == STAGE_RESTORE:
         module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")

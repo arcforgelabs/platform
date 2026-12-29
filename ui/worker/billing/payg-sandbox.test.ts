@@ -433,6 +433,7 @@ it('admits one Owner payment and reconciles a lost Metronome edit without double
       commit_cents: 1818,
       candidate: 'a'.repeat(40),
       hold_e8: 20000000,
+      hourly_e8: 10000000,
       expires_ms: b.expires,
     })
     expect((await funding(b.uid)).status).toBe(404)
