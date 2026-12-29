@@ -1377,12 +1377,46 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             files.return_value["receipt"] = "present"
             with self.assertRaises(ValueError):
                 direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
+        snapshot = dict(handover, operation=direct.REEF_SNAPSHOT, journal=direct.REEF_SNAPSHOT_JOB,
+                        source="ca1332e29859a329d76a8eb7f0b04a0e140c69d7", job="snapshot", at="2026-12-29T05:40:22Z")
+        approval.mode = direct.REEF_FORWARD
+        approval.journal = direct.REEF_FORWARD_JOB
+        approval.journal_owner.return_value.journal_entries.return_value = rows + [move, handover, snapshot]
+        with mock.patch.object(direct, "reef_copy_files", return_value={"hold": "present", "receipt": "present"}) as files:
+            direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
+            files.return_value["hold"] = "absent"
+            with self.assertRaises(ValueError):
+                direct.Approval.qualify(approval, github, "arcforgelabs/platform", "fake")
+        attempt = dict(snapshot, operation=direct.REEF_FORWARD, journal=direct.REEF_FORWARD_JOB, source=SHA)
+        direct.reef_forward_history(rows + [move, handover, snapshot, attempt], direct.REEF_FORWARD_RECHECK, SHA)
+        with self.assertRaises(ValueError):
+            direct.reef_forward_history(rows + [move, handover, snapshot, attempt], direct.REEF_FORWARD_RECHECK, "0"*40)
+        with self.assertRaises(ValueError):
+            direct.reef_interrupted_snapshot(rows + [move, handover, dict(snapshot, source=SHA)])
         for invalid in ([], rows[:1], rows + [start], [start, dict(rows[1], exit=1)]):
             with self.assertRaises(ValueError):
                 direct.reef_private_ready(invalid)
         self.assertEqual(direct.parse_request(["reef-move", SHA, "reef-2779-move"])[0], SHA)
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-move", SHA, "reef-2779-copy"])
+
+    def test_reef_forward_only_dispatches_restore_even_on_failure(self):
+        direct = rs.load("reef_forward", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        approval = mock.Mock(sha=SHA, shelf=Path("/test"))
+        approval.load.return_value.read_archive_receipt.return_value = ("point", "b" * 64)
+        for status, output in [(1, b""), (0, b""), (0, b"Reef forward verified")]:
+            with mock.patch.object(subprocess, "Popen") as invoke:
+                child = invoke.return_value.__enter__.return_value
+                child.stdout.readline.side_effect = [output, b""]
+                child.wait.return_value = status
+                if status or not output:
+                    with self.assertRaises(ValueError):
+                        direct.reef_forward(approval, "customer", {"old": {"server_id": "01"}})
+                else:
+                    direct.reef_forward(approval, "customer", {"old": {"server_id": "01"}})
+                self.assertEqual(invoke.call_count, 1)
+                self.assertEqual(invoke.call_args.args[0][1], "archive-restore")
+        approval.finish.assert_called_once_with(0)
 
     def test_reef_copy_never_reopens_source_after_a_restore_attempt(self):
         direct = rs.load("reef_copy", os.path.join(HERE, "..", "files", "platform-role-direct"))
