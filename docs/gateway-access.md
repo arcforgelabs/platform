@@ -214,7 +214,8 @@ Keep the build and customer SSH names unchanged during this cut.
 
 If the switch reports incomplete, leave 01 stopped. From the clean reviewed
 checkout, run `sudo -n platform-tofu plan tofu/customers@box-cw42km --reef-routing`.
-This refreshes the switch targets with read-only credentials. Compare the three
+This refreshes only the DNS and tunnel targets and their dependencies with
+read-only credentials. It skips disk and firewall targets. Compare the three
 service destinations and both tunnel settings. A difference or missing evidence
 requires reconciliation. This check cannot apply a plan or close the journal.
 
