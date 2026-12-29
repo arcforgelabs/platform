@@ -60,7 +60,7 @@ describe('Agent tools', () => {
     await expect.element(s.getByText('2 h ago')).toBeVisible()
     await expect.element(s.getByText('Older backups (2)')).toBeVisible()
     await expect
-      .element(s.getByText(/Older backups are removed automatically/).first())
+      .element(s.getByText(/Existing schedules may still run/).first())
       .toBeVisible()
     expect(document.body.textContent).not.toMatch(/passphrase|secret/i)
   })
@@ -75,17 +75,12 @@ describe('Agent tools', () => {
       .toBeVisible()
   })
 
-  it('turns backups back on with one button, no plan check', async () => {
+  it('keeps schedules off and saved points visible', async () => {
     const sent = worker()
     const s = await renderRoute('/agents?backup=ops', { backups })
     await expect.element(s.getByText('Turned off')).toBeVisible()
-    await s.getByRole('button', { name: 'Turn on backups' }).click()
-    await expect
-      .element(s.getByText('Backups are on for Acme ops'))
-      .toBeVisible()
-    expect(sent).toEqual([
-      { url: '/api/backups/ops', method: 'POST', body: { on: true } },
-    ])
+    expect(document.body.textContent).not.toContain('Turn on backups')
+    expect(sent).toEqual([])
   })
 
   it('copies the selected backup time without offering unsupported deletion', async () => {
@@ -134,7 +129,7 @@ describe('Agent tools', () => {
     await expect.element(s.getByText('Backup running.')).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Back up now' }))
-      .toBeDisabled()
+      .not.toBeInTheDocument()
   })
 
   it('exports, then shows a one-day download link', async () => {

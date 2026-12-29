@@ -1991,6 +1991,10 @@ def main(argv: list) -> int:
         # The live sandboxPort is pinned to the tunnel's port. The throwaway
         # uses its own port plus one, so it never takes the live widget port.
         restored.get("mcp", {}).get("apps", {}).pop("sandboxPort", None)
+        if a.switch:
+            # Pin the stock schedule command to the isolated copy before
+            # replacing any live files. switch() restores the original config.
+            restored.setdefault("gateway", {}).update(mode="local", port=a.port, bind="loopback")
         with open(config, "w") as f:
             json.dump(restored, f, indent=2)
         live_ids, restored_ids = agent_ids(os.path.join(LIVE, "openclaw.json")), agent_ids(config)
@@ -2007,11 +2011,22 @@ def main(argv: list) -> int:
         if not a.switch and live_ids != restored_ids:
             raise Failed(f"restored agents ({len(restored_ids)}) differ from live agents ({len(live_ids)})")
         env = dict(os.environ, OPENCLAW_STATE_DIR=state, OPENCLAW_CONFIG_PATH=config, **QUIET)
+        if a.switch:
+            env["OPENCLAW_GATEWAY_PORT"] = str(a.port)
+            env.pop("OPENCLAW_GATEWAY_URL", None)
         gateway = subprocess.Popen(cli + ["gateway", "--port", str(a.port)], env=env, start_new_session=True,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait_ready(env, a.port, gateway, cli=cli)
         files, size = tree(state)
         if a.switch:
+            # Imported schedules must never get a first run on the live port.
+            # Failure here still leaves the original in place.
+            run(["backup", "disable", "--offsite"], env=env, cli=cli, timeout=120)
+            marker = Path(state) / ".arcforge-backup-off"
+            if os.path.lexists(marker):
+                restored_path(Path(state), Path(marker.name))
+            else:
+                marker.touch(mode=0o600, exist_ok=False)
             stop(gateway)
             gateway = None
             switch(state, original, cli)

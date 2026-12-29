@@ -360,8 +360,8 @@ async function list(ctx: RouteContext, data: ConsoleData): Promise<Response> {
     out.push({
       claw: r.name,
       label: r.label || r.name,
-      // Every plan has backups, on by default (11 November 2026).
-      state: seen?.state ?? 'on',
+      // No receipt means the installed schedule has not been checked.
+      state: seen?.state ?? 'unknown',
       every: '6 h',
       keeps: '7 daily, 4 weekly, 12 monthly',
       points: points(seen?.points),
@@ -461,8 +461,7 @@ async function download(
 const notYet = () =>
   json(
     {
-      error:
-        'Deleting backups is not available yet. Old backups are removed on schedule: 7 daily, 4 weekly, 12 monthly.',
+      error: 'Deleting backups is not available yet.',
     },
     501
   )
@@ -510,7 +509,9 @@ export const handleBackups: Route = async (request, ctx) => {
       only(value, ['on'])
       if (typeof value.on !== 'boolean')
         throw new BadRequest('send {"on": true | false}')
-      return await ask(ctx, db, record, value.on ? 'on' : 'off')
+      if (value.on)
+        return json({ error: 'New backup schedules are paused.' }, 409)
+      return await ask(ctx, db, record, 'off')
     }
     if (m.one) {
       if (method !== 'DELETE') return json({ error: 'method not allowed' }, 405)
@@ -547,12 +548,8 @@ export const handleBackups: Route = async (request, ctx) => {
     const asked = m.now ?? m.exp ?? m.update
     if (asked) {
       const { record, db } = await managed(asked[1])
-      return await ask(
-        ctx,
-        db,
-        record,
-        m.now ? 'now' : m.exp ? 'export' : 'update'
-      )
+      if (m.now) return json({ error: 'New backups are paused.' }, 409)
+      return await ask(ctx, db, record, m.exp ? 'export' : 'update')
     }
     // Restore (17 November 2026): not in V0. Arc Forge support
     // restores by hand in V0.5, through tested support lanes; automatic

@@ -454,9 +454,9 @@ describe('device routes', () => {
     ).toEqual({ devices: [] })
   })
 
-  it('a device job never runs beside a backup', async () => {
+  it('a device job never runs beside a backup shutdown', async () => {
     expect(
-      (await call(OWNER, '/api/backups/cqrs00/now', 'POST', {})).status
+      (await call(OWNER, '/api/backups/cqrs00', 'POST', { on: false })).status
     ).toBe(202)
     expect((await call(USER, `${BASE}/check`, 'POST', {})).status).toBe(409)
   })

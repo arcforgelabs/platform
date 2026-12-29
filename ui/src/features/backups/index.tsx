@@ -8,13 +8,11 @@ import {
   Download,
   EllipsisVertical,
   PowerOff,
-  Save,
   ShieldCheck,
   Upload,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
-  useBackUpNow,
   exportLink,
   useExportClaw,
   useImportClaw,
@@ -195,7 +193,6 @@ const done = (message: string, after?: () => void) => ({
 
 function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
   const set = useSetBackups()
-  const now = useBackUpNow()
   const exportClaw = useExportClaw()
   const latest = b.points[0]
   const row = (p: BackupPoint) => <PointRow key={p.id} point={p} />
@@ -217,7 +214,11 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
                 : 'size-2 rounded-full bg-muted-foreground'
             }
           />
-          {enabled ? 'Backups on' : 'Turned off'}
+          {enabled
+            ? 'Last reported on'
+            : b.state === 'off'
+              ? 'Turned off'
+              : 'Schedule not checked'}
         </span>
       </div>
       <div className='grid items-start gap-5 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]'>
@@ -227,18 +228,8 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
               <History className='size-4 text-muted-foreground' />
               Backup history
             </h3>
-            {enabled && (
+            {b.state !== 'off' && (
               <div className='flex flex-wrap gap-2'>
-                <Button
-                  variant='default'
-                  size='sm'
-                  disabled={now.isPending || !!b.job}
-                  onClick={() =>
-                    now.mutate(b.claw, done(`Backup of ${b.label} started`))
-                  }
-                >
-                  <Save /> Back up now
-                </Button>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
@@ -251,10 +242,11 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align='start'>
                     <DropdownMenuItem
+                      disabled={set.isPending || !!b.job}
                       onSelect={() =>
                         set.mutate(
                           { claw: b.claw, on: false },
-                          done(`Backups are off for ${b.label}`)
+                          done(`Requested backup shutdown for ${b.label}`)
                         )
                       }
                     >
@@ -266,59 +258,42 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
             )}
           </div>
           <div className='grid gap-3 border-t p-5'>
-            {b.state === 'off' ? (
-              <div>
-                <Button
-                  disabled={set.isPending}
-                  onClick={() =>
-                    set.mutate(
-                      { claw: b.claw, on: true },
-                      done(`Backups are on for ${b.label}`)
-                    )
-                  }
-                >
-                  <ShieldCheck /> Turn on backups
-                </Button>
-              </div>
+            <p className='text-sm text-muted-foreground'>
+              You can’t start a backup or turn on a schedule here.
+              {b.state !== 'off' &&
+                ' Existing schedules may still run until shutdown is confirmed.'}
+            </p>
+            {b.job && b.job.kind !== 'restore' && b.job.kind !== 'import' && (
+              <p className='rounded-md border px-3 py-2 text-sm'>
+                {jobText[b.job.kind]}
+              </p>
+            )}
+            {b.restore && (
+              <p className='rounded-md border px-3 py-2 text-sm'>
+                {b.restore.state === 'running'
+                  ? 'Restore running. Your claw is back in a few minutes.'
+                  : b.restore.state === 'failed'
+                    ? 'Restore failed. Your claw runs as it was before.'
+                    : 'Restore done.'}
+              </p>
+            )}
+            {latest ? (
+              row(latest)
             ) : (
-              <>
-                {b.job &&
-                  b.job.kind !== 'restore' &&
-                  b.job.kind !== 'import' && (
-                    <p className='rounded-md border px-3 py-2 text-sm'>
-                      {jobText[b.job.kind]}
-                    </p>
-                  )}
-                {b.restore && (
-                  <p className='rounded-md border px-3 py-2 text-sm'>
-                    {b.restore.state === 'running'
-                      ? 'Restore running. Your claw is back in a few minutes.'
-                      : b.restore.state === 'failed'
-                        ? 'Restore failed. Your claw runs as it was before.'
-                        : 'Restore done.'}
-                  </p>
-                )}
-                {latest ? (
-                  row(latest)
-                ) : (
-                  <div className='py-5 text-center'>
-                    <p className='font-medium'>No saved backups yet</p>
-                    <p className='mt-1 text-sm text-muted-foreground'>
-                      Completed backups will appear here.
-                    </p>
-                  </div>
-                )}
-                {b.points.length > 1 && (
-                  <More label={`Older backups (${b.points.length - 1})`}>
-                    <div className='grid gap-2'>
-                      {b.points.slice(1).map(row)}
-                    </div>
-                  </More>
-                )}
-              </>
+              <div className='py-5 text-center'>
+                <p className='font-medium'>No saved backups yet</p>
+                <p className='mt-1 text-sm text-muted-foreground'>
+                  Completed backups will appear here.
+                </p>
+              </div>
+            )}
+            {b.points.length > 1 && (
+              <More label={`Older backups (${b.points.length - 1})`}>
+                <div className='grid gap-2'>{b.points.slice(1).map(row)}</div>
+              </More>
             )}
           </div>
-          {enabled && (
+          {b.points.length > 0 && (
             <div className='border-t px-5 py-4 text-sm text-muted-foreground'>
               <span>To restore a backup, send its date and time to</span>{' '}
               <Link
@@ -343,15 +318,7 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
                   <dt className='text-muted-foreground'>Schedule</dt>
                   <dd>{schedule}</dd>
                 </div>
-                <div className='flex justify-between gap-3'>
-                  <dt className='text-muted-foreground'>Keep for</dt>
-                  <dd>{b.keeps}</dd>
-                </div>
               </dl>
-              <p className='text-xs text-muted-foreground'>
-                Older backups are removed automatically after each new backup.
-                Saved backups are deleted when the plan ends.
-              </p>
             </div>
           )}
           <ExportRow
