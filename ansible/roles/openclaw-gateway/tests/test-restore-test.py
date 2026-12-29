@@ -50,7 +50,7 @@ FAKE = textwrap.dedent("""\
             if os.environ.get("FAKE_BAD_RECEIPT"):
                 print(os.environ["FAKE_BAD_RECEIPT"])
                 sys.exit(0)
-            print(json.dumps({"verified": True, "location": {
+            print(json.dumps({"verified": True, "skipped": [], "location": {
                 "namespace": a[a.index("--namespace") + 1], "name": "offsite",
                 "key": "20261117T060000Z-a1b2c3d4.tar.gz", "storedBytes": 500,
             }}))
@@ -142,7 +142,9 @@ FAKE = textwrap.dedent("""\
                   {"kind": "workspace", "sourcePath": source + "/workspace", "archivePath": state + "/workspace"}]
         if os.environ.get("FAKE_OUTSIDE"):
             assets.append({"kind": "workspace", "sourcePath": "/srv/work", "archivePath": root + "/payload/posix/srv/work"})
-        json.dump({"archiveRoot": root, "createdAt": "2026-11-17T06:00:00Z", "assets": assets}, open(os.path.join(target, root, "manifest.json"), "w"))
+        manifest = {"archiveRoot": root, "createdAt": "2026-11-17T06:00:00Z", "assets": assets,
+                    "postgresSnapshots": [], "sqliteSnapshots": [{"role": "global"}, {"role": "agent"}]}
+        json.dump(manifest, open(os.path.join(target, root, "manifest.json"), "w"))
         sys.exit(0)
     if a[:2] == ["gateway", "--port"]:
         cfg = json.load(open(os.environ["OPENCLAW_CONFIG_PATH"]))
@@ -256,12 +258,24 @@ class HistoryChecks(Fixture):
     def test_manual_backup_reads_its_own_upload_and_detects_later_tampering(self):
         self.assertEqual(self.audit("now")[0], 0)
         self.assertIn(self.POINT, self.calls()[1])
+        inventory = json.loads(rt.history_receipt(self.NS, self.POINT).with_suffix(".capture").read_text())
+        self.assertEqual(inventory["point"], self.POINT)
+        self.assertEqual(inventory["postgresSnapshots"], [])
+        self.assertNotIn(self.home, str(inventory))
         with closing(sqlite3.connect(self.copy)) as db, db:
             db.execute("UPDATE transcript_events SET event_json='changed'")
         rc, result = self.restore(self.POINT)
         self.assertEqual(rc, 1)
         self.assertIn("recorded backup", result["reason"])
         self.assertFalse((rt.Path(self.seen) / "gateway.json").exists())
+
+    def test_creation_result_must_rule_out_omitted_transcripts(self):
+        upload = dict(verified=True, location=dict(namespace=self.NS, key=self.POINT, storedBytes=500, name="offsite"))
+        for skipped in (None, [{"sourcePath": "/agent/sessions/chat.jsonl", "reason": "volatile"}],
+                        [{"sourcePath": "/workspace/notes", "reason": "vanished"}]):
+            with self.subTest(skipped=skipped):
+                self.assertIsNone(rt.creation_evidence(dict(upload, skipped=skipped), self.NS, self.POINT))
+        self.assertIsNone(rt.creation_evidence(dict(upload, skipped=[]), self.NS, "other"))
 
     def test_later_appends_do_not_invalidate_the_captured_prefix(self):
         with closing(sqlite3.connect(self.db)) as db, db:
@@ -428,6 +442,130 @@ class RecoveryInspectionTests(Fixture):
                 rc, result = self.inspect(point, flags)
                 self.assertEqual((rc, result["result"]), (1, "failed"))
         self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
+
+
+class NewMachineTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.stage = rt.Path(self.home) / ".arcforge-recovery"
+        self.job = dict(job="11111111-1111-4111-8111-111111111111",
+                        source_id="22222222-2222-4222-8222-222222222222",
+                        target_id="33333333-3333-4333-8333-333333333333",
+                        target="prod-gw-b4x9tz-01", namespace="prod-gw-c0test-01",
+                        point=RecoveryInspectionTests.POINT, account="a" * 32, prefix="saved",
+                        expires=int(time.time()) + 600,
+                        reader={k: "private-fixture-" + k for k in
+                                ("accessKeyId", "secretAccessKey", "sessionToken", "passphrase")})
+        with tempfile.TemporaryDirectory(dir=self.home) as target:
+            rt.fetch_point(self.job["namespace"], self.job["point"], rt.CLI, target)
+            self.job["capture"] = rt.recovery_inventory(target, self.job["namespace"], self.job["point"])
+        os.unlink(os.path.join(self.seen, "calls"))
+        self.job["capture"]["creation"] = dict(namespace=self.job["namespace"], point=self.job["point"],
+                                               stored_bytes=500, skipped_transcripts=0)
+        self.job["capture"]["binding"] = {k: self.job[k] for k in
+                                          ("source_id", "namespace", "point", "account", "prefix")}
+        shutil.rmtree(rt.LIVE)
+        identity = mock.patch.object(rt, "destination_identity",
+                                     return_value=(self.job["target"], self.job["target_id"]))
+        self.identity = identity.start()
+        self.addCleanup(identity.stop)
+        # Exercise the subprocess boundary with only the CLI stub and its own private environment.
+        self.binary = rt.Path(self.seen) / "openclaw"
+        self.binary.write_text(f"#!{sys.executable}\nimport os\n"
+                               f"os.environ.update(FAKE_HOME={self.home!r}, FAKE_SEEN={self.seen!r})\n"
+                               "assert 'ARC_RESTORE_SESSIONTOKEN' in os.environ\n"
+                               "assert 'UNRELATED_SECRET' not in os.environ\n" + FAKE)
+        self.binary.chmod(0o700)
+        self.env_patch = mock.patch.dict(os.environ, PATH=self.seen, UNRELATED_SECRET="private-fixture")
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+
+    def invoke(self, **changes):
+        import io
+        stream = io.BytesIO(json.dumps(dict(self.job, **changes)).encode())
+        with (mock.patch.object(rt.sys, "stdin", mock.Mock(buffer=stream)),
+              mock.patch.object(rt.os, "geteuid", return_value=1001),
+              mock.patch("builtins.print") as output):
+            rc = rt.main(["--restore-new-machine"])
+        self.assertNotIn("private-fixture", str(output.call_args))
+        return rc, json.loads(output.call_args.args[0])
+
+    def test_exact_read_only_restore_leaves_private_copy_without_activation(self):
+        self.assertEqual(self.invoke(), (0, {"result": "staged", "assets": 2, "history": "unverified"}))
+        self.assertFalse(os.path.lexists(rt.LIVE))
+        self.assertEqual({p.name for p in self.stage.iterdir()}, {"state", "staged.json", "attempt.json"})
+        receipt = (self.stage / "staged.json").read_text()
+        self.assertNotIn("private-fixture", receipt)
+        self.assertEqual(json.loads(receipt)["point"], self.job["point"])
+        self.assertEqual(self.stage.stat().st_mode & 0o777, 0o700)
+        self.assertTrue((self.stage / "state/workspace").is_dir())
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertEqual(self.calls(), ["backup restore --from offsite --namespace prod-gw-c0test-01 "
+                                        "20261117T060000Z-a1b2c3d4.tar.gz"])
+
+    def test_refuse_before_fetch(self):
+        for change in (dict(target=self.job["namespace"]), dict(point="latest"), dict(namespace="../other"),
+                       dict(target_id=self.job["source_id"]), dict(source_id=self.job["target_id"]),
+                       dict(reader={}), dict(expires=0), dict(prefix="../other"),
+                       dict(target="prod-gw-c7k2mq-01")):
+            with self.subTest(fields=list(change)):
+                self.assertEqual(self.invoke(**change)[0], 1)
+        rt.Path(rt.LIVE).mkdir()
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertFalse(self.stage.exists())
+        self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
+
+    def test_no_native_restore_for_unknown_mixed_or_other_capture(self):
+        record = self.job["capture"]
+        for capture in ({}, dict(record, creation=dict(record["creation"], skipped_transcripts=1)),
+                        dict(record, postgresSnapshots=[{"archivePath": "db.postgres"}]),
+                        dict(record, postgresAnchors=[{}]), dict(record, profile="local-companion"),
+                        dict(record, sqliteSnapshots=[]), dict(record, binding=dict(record["binding"], point="other")),
+                        {k: v for k, v in record.items() if k != "postgresSnapshots"}):
+            with self.subTest(keys=list(capture)):
+                self.assertEqual(self.invoke(capture=capture)[0], 1)
+        self.assertFalse(self.identity.called)
+        self.assertFalse(self.stage.exists())
+        self.assertFalse(os.path.exists(os.path.join(self.seen, "calls")))
+
+    def test_failed_download_never_falls_back_or_publishes(self):
+        self.binary.write_text(f"#!{sys.executable}\nimport sys\nprint('private-fixture', file=sys.stderr)\nsys.exit(1)\n")
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertEqual([p.name for p in self.stage.iterdir()], ["attempt.json"])
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertFalse(os.path.lexists(rt.LIVE))
+
+    def test_different_manifest_cannot_be_published(self):
+        self.job["capture"]["manifest_sha256"] = "e" * 64
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertFalse((self.stage / "state").exists())
+
+    def test_missing_workspace_blocks_publication(self):
+        self.binary.write_text(self.binary.read_text().replace('os.makedirs(os.path.join(target, state, "workspace"))',
+                                                              'os.makedirs(os.path.join(target, state))'))
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertFalse((self.stage / "state").exists())
+        self.assertFalse((self.stage / "staged.json").exists())
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_expiry_during_fetch_blocks_publication(self):
+        def identity():
+            if os.path.exists(os.path.join(self.seen, "calls")):
+                clock.return_value = self.job["expires"]
+            return self.job["target"], self.job["target_id"]
+        self.identity.side_effect = identity
+        with mock.patch.object(rt.time, "time", return_value=time.time()) as clock:
+            self.assertEqual(self.invoke()[0], 1)
+        self.assertFalse((self.stage / "state").exists())
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_identity_change_blocks_publication(self):
+        self.identity.side_effect = [(self.job["target"], self.job["target_id"]), ("other", self.job["source_id"])]
+        self.assertEqual(self.invoke()[0], 1)
+        self.assertEqual([p.name for p in self.stage.iterdir()], ["attempt.json"])
+        self.assertEqual(len(self.calls()), 1)
+
 
 
 class ArchiveCaptureAndStageTests(Fixture):
