@@ -183,6 +183,26 @@ describe('Create an agent page', () => {
     await s.getByRole('button', { name: 'Get quote' }).click()
     expect(quoted).toBe('Sage')
   })
+  it('offers the account installer only when supplied by the release service', async () => {
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.endsWith('/host-orders')
+        ? Response.json({
+            enabled: true,
+            installer: 'windows-x64',
+            computers: [],
+            pending: null,
+          })
+        : Response.json({ products: [] })
+    )
+    const s = await renderRoute('/create-agent', {
+      claws: [],
+      me: { ...me([account('c7k2mq', 'Acme')]), arcForgeHost: true },
+    })
+    await s.getByRole('button', { name: 'Local', exact: true }).click()
+    await expect
+      .element(s.getByRole('link', { name: 'Install Arc Forge Host' }))
+      .toHaveAttribute('href', '/api/accounts/c7k2mq/host-orders/installer')
+  })
   it('confirms a pending Host with the signed-in account and reuses the name card', async () => {
     const id = '604981ac-019c-4e5a-8fe2-b94b69996d90'
     let approved = false
@@ -240,10 +260,15 @@ describe('Create an agent page', () => {
       offerId: 'team',
     }
     const orders: unknown[] = []
+    let loads = 0
     const first = { id: 'g1', name: 'Luna', paired_at: 1 }
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       if (url.endsWith('/c7k2mq/local-gateways'))
-        return Response.json([first, { id: 'g2', name: 'Scout', paired_at: 2 }])
+        return Response.json(
+          ++loads === 1
+            ? [first]
+            : [first, { id: 'g2', name: 'Scout', paired_at: 2 }]
+        )
       if (!url.endsWith('/host-orders')) return Response.json({ products: [] })
       if (!init?.body)
         return Response.json({
@@ -303,8 +328,11 @@ describe('Create an agent page', () => {
       .element(screen.getByRole('heading', { name: 'Luna' }))
       .toBeVisible()
     await expect
-      .element(screen.getByRole('heading', { name: 'Scout' }))
+      .element(screen.getByRole('heading', { name: 'Scout' }), {
+        timeout: 7000,
+      })
       .toBeVisible()
+    expect(loads).toBeGreaterThan(1)
     expect(orders).toEqual([
       expect.objectContaining({
         name: 'Scout',

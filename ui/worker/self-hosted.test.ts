@@ -4,10 +4,12 @@ import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import type { Identity } from './access'
 import { d1Data } from './db'
+import { registerHostAgent } from './gateways/host-registration'
 import { handleApi, type Env } from './index'
 import type { AccountsDirectory } from './keycloak'
 import {
   leasedSocket,
+  localRoutes,
   openSelfHostedBrowser,
   reportSelfHosted,
 } from './self-hosted'
@@ -158,7 +160,10 @@ const browser = (identity = owner, requestOrigin?: string, host = hostname) =>
   )
 
 async function listedGateways() {
-  return (await (await call()).json()) as Array<{ remote: { status: string } }>
+  return (await (await call()).json()) as Array<{
+    id: string
+    remote: { status: string }
+  }>
 }
 
 it('requires an assigned live Owner and independent, fresh readiness before browser Open', async () => {
@@ -264,23 +269,76 @@ it('requires an assigned live Owner and independent, fresh readiness before brow
     // A sibling on the same account has a separate connector, Access
     // application and private service, even when the Owner is identical.
     const keys = generateKeyPairSync('ed25519')
-    await db.batch([
-      db
-        .prepare(
-          'INSERT INTO local_gateway_pairings (id, account_id, owner_id, expires_at) VALUES (?, ?, ?, 1)'
-        )
-        .bind(secondId, account, owner.uid),
-      db
-        .prepare(
-          'INSERT INTO local_gateways (id, account_id, name, connector_key, paired_at) VALUES (?, ?, ?, ?, 0)'
-        )
-        .bind(
-          secondId,
-          account,
-          'Sibling',
-          keys.publicKey.export({ format: 'jwk' }).x
+    const computerId = crypto.randomUUID()
+    const job = {
+      state: 'verifying',
+      jobId: 'new-local',
+      operationId: null,
+      target: null,
+      host: { computerId, generation: 1, gatewayId: 'b12345' },
+      quote: {
+        version: 1,
+        accountId: account,
+        actorId: owner.uid,
+        requestId: 'test',
+        source: { kind: 'template', id: 'default', revision: '1' },
+        placement: {
+          kind: 'local',
+          computerId,
+          generation: 1,
+          offerId: 'team',
+          draft: { name: 'Sibling', grantRevision: '1' },
+        },
+        orderId: 'new',
+        quoteRevision: '1',
+        currency: 'AUD',
+        amountMinor: 0,
+        validUntil: at + 60000,
+      },
+    } as const
+    const binding = {
+      jobId: job.jobId,
+      gatewayId: job.host.gatewayId,
+      ownerId: owner.uid,
+      route: localRoutes(flags).find((r) => r.id === secondId)!,
+      key: keys.publicKey.export({ format: 'jwk' }).x!,
+      signature: sign(
+        null,
+        Buffer.from(
+          JSON.stringify(['arcforge-local-v1', account, secondId, 'Sibling'])
         ),
-    ])
+        keys.privateKey
+      ).toString('base64url'),
+      expiresAt: at + 60000,
+    }
+    let published = false
+    const renew = vi.fn(async () => {
+      binding.expiresAt = Date.now() + 60000
+    })
+    const register = (active = true, signature = binding.signature) =>
+      registerHostAgent(
+        {
+          data: d1Data(db),
+          renew,
+          routes: () => (published ? localRoutes(flags) : []),
+          assignment: async () => ({ ...binding, signature }),
+        },
+        job,
+        async () => active
+      )
+    expect(await register()).toBeNull()
+    expect(await listedGateways()).toHaveLength(1)
+    binding.expiresAt = Date.now()
+    published = true
+    await expect(register(false)).rejects.toThrow('denied')
+    await expect(register(true, 'bad')).rejects.toThrow('denied')
+    expect(renew).not.toHaveBeenCalled()
+    expect(await register()).toBeNull()
+    expect(renew).toHaveBeenCalledWith(job, secondId, binding.key)
+    expect(await listedGateways()).toHaveLength(1)
+    expect(await register()).toBeNull()
+    expect(await register()).toBeNull()
+    expect(await listedGateways()).toHaveLength(2)
     expect(
       (
         await call('/' + secondId + '/remote', 'PUT', owner, {
@@ -297,7 +355,9 @@ it('requires an assigned live Owner and independent, fresh readiness before brow
     expect((await call('/' + secondId + '/open')).status).toBe(409)
     clock.mockReturnValue(at + 48_000)
     expect((await call(`/${id}/open`)).status).toBe(409)
-    expect((await listedGateways())[0].remote).toMatchObject({
+    expect(
+      (await listedGateways()).find((g) => g.id === id)!.remote
+    ).toMatchObject({
       status: 'unavailable',
       lastSeen: at + 2000,
       canOpen: false,
@@ -340,19 +400,27 @@ it('requires an assigned live Owner and independent, fresh readiness before brow
         })
       ).status
     ).toBe(409)
-    expect((await listedGateways())[0].remote.status).toBe('paused')
+    expect(
+      (await listedGateways()).find((g) => g.id === id)!.remote.status
+    ).toBe('paused')
     expect((await browser()).status).toBe(403)
     expect((await call(`/${id}`, 'DELETE')).status).toBe(200)
     expect((await browser()).status).toBe(403)
     expect((await call('/' + secondId + '/open')).headers.get('location')).toBe(
       'https://' + secondHost + '/'
     )
+    expect(await register()).toEqual({
+      ...job.host,
+      agentId: secondId,
+      upstreamAgentId: 'main',
+    })
     secondOrigin.mockResolvedValueOnce(new Response('Sibling UI'))
     expect(await (await browser(owner, undefined, secondHost)).text()).toBe(
       'Sibling UI'
     )
     expect((await browser(member, undefined, secondHost)).status).toBe(403)
     expect((await call('/' + secondId, 'DELETE')).status).toBe(200)
+    await expect(register()).rejects.toThrow('conflict')
     expect(await (await call()).json()).toEqual([])
   } finally {
     clock.mockRestore()

@@ -21,20 +21,26 @@ it('authorizes each Host order against the session and the current enrollment', 
   }))
   const quote = vi.fn(async () => ({ orderId: 'o1' }))
   const accept = vi.fn(async () => 'accepted')
+  const stream = vi.fn(async () => new Response('package').body!)
+  let published = false
+  const installer = vi.fn(async () => (published ? stream : null))
   const env = {
     CONSOLE_ORIGIN: origin,
-    ARC_FORGE_HOST: { load, quote, accept },
+    ARC_FORGE_HOST: { installer, load, quote, accept },
   } as unknown as Env
   const directory = {
     roleOf: async () => (owner ? 'owner' : 'member'),
   } as unknown as AccountsDirectory
-  const call = (body?: unknown) =>
+  const call = (body?: unknown, suffix = '') =>
     handleApi(
-      new Request(origin + '/api/accounts/' + accountId + '/host-orders', {
-        method: body ? 'POST' : 'GET',
-        headers: { origin, 'content-type': 'application/json' },
-        body: body ? JSON.stringify(body) : undefined,
-      }),
+      new Request(
+        origin + '/api/accounts/' + accountId + '/host-orders' + suffix,
+        {
+          method: body ? 'POST' : 'GET',
+          headers: { origin, 'content-type': 'application/json' },
+          body: body ? JSON.stringify(body) : undefined,
+        }
+      ),
       env,
       {
         directory,
@@ -76,7 +82,22 @@ it('authorizes each Host order against the session and the current enrollment', 
     ).status
   ).toBe(200)
   expect(quote).toHaveBeenCalledWith({ actorId: 'sam', accountId }, request)
+  expect(await (await call()).json()).not.toHaveProperty('installer')
+  expect((await call(undefined, '/installer')).status).toBe(404)
+  published = true
+  expect(await (await call()).json()).toMatchObject({
+    installer: 'windows-x64',
+  })
+  expect(stream).not.toHaveBeenCalled()
+  const file = await call(undefined, '/installer')
+  expect(file.headers.get('content-type')).toBe('application/msix')
+  expect(await file.text()).toBe('package')
+  expect(installer).toHaveBeenCalledWith({ actorId: 'sam', accountId })
+  installer.mockClear()
   owner = false
+  expect((await call(undefined, '/installer')).status).toBe(403)
+  expect(installer).not.toHaveBeenCalled()
+  expect(stream).toHaveBeenCalledTimes(1)
   expect(
     (await call({ action: 'accept', orderId: 'o1', revision: 'q1' })).status
   ).toBe(403)

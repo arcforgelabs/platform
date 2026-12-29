@@ -15,6 +15,10 @@ type Quote = {
   usageTerms: string
 }
 export interface HostOrders {
+  // The release binding supplies only the approved Windows MSIX, never a URL.
+  installer?(
+    user: Principal
+  ): Promise<(() => Promise<ReadableStream<Uint8Array>>) | null>
   confirmComputer?(
     user: Principal,
     requestId: string,
@@ -51,24 +55,42 @@ export interface HostOrders {
 }
 
 export const handleHostOrders: Route = async (request, ctx) => {
-  const match = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/host-orders$/.exec(
-    ctx.url.pathname
-  )
+  const match =
+    /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/host-orders(\/installer)?$/.exec(
+      ctx.url.pathname
+    )
   if (!match) return null
   const { dir, identity, hostOrders } = ctx
   if (!dir || !identity.uid) return json({ error: 'not found' }, 404)
   const accountId = match[1]
   await authorize(dir, identity, accountId, 'local-gateways.manage')
+  const user = { actorId: identity.uid, accountId }
+  if (match[2]) {
+    if (request.method !== 'GET')
+      return json({ error: 'method not allowed' }, 405)
+    const release = await hostOrders?.installer?.(user)
+    if (!release) return json({ error: 'Installer unavailable.' }, 404)
+    return new Response(await release(), {
+      headers: {
+        'Content-Type': 'application/msix',
+        'Content-Disposition': 'attachment; filename="ArcForgeHost.msix"',
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
+  }
   if (!hostOrders)
     return request.method === 'GET'
       ? json({ enabled: false })
       : json({ error: 'not found' }, 404)
-  const user = { actorId: identity.uid, accountId }
   if (request.method === 'GET') {
     const { grantRevision, source, computers, pending, signIns } =
       await hostOrders.load(user)
     return json({
       enabled: true,
+      installer: (await hostOrders.installer?.(user))
+        ? 'windows-x64'
+        : undefined,
       actorId: user.actorId,
       grantRevision,
       source,

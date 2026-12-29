@@ -5,6 +5,7 @@ import { gatewayTransaction } from '../pg/operations'
 import { json } from '../routes/context'
 import type { HostOrders } from '../routes/host-orders'
 import { connectHost } from './host-delivery'
+import { registerHostAgent, type HostRegistration } from './host-registration'
 
 type Services = Parameters<typeof connectHost>[0]
 type Tx = Parameters<Services['current']>[0]
@@ -39,6 +40,8 @@ export function persistentHost(
   account: string,
   system: Pool,
   services: Omit<Services, 'transaction'> & {
+    registration?: HostRegistration
+    installer?: HostOrders['installer']
     access: Parameters<typeof serviceClientId>[1]
     assignments(tx: Tx): Promise<Assignment[]>
   }
@@ -90,6 +93,36 @@ export function persistentHost(
   const host = connectHost({
     ...services,
     transaction,
+    async verify(job) {
+      const registry = services.registration
+      if (!registry || job.quote.placement.kind !== 'local')
+        return services.verify(job)
+      if (job.quote.accountId !== account) throw denied()
+      const paired = await registerHostAgent(registry, job, async () =>
+        transaction(
+          async (tx) =>
+            !!job.host &&
+            (await connected(
+              tx,
+              job.quote.actorId,
+              job.host.computerId,
+              job.host.generation
+            )) &&
+            (await services.current(tx, job))
+        )
+      )
+      if (!paired) return null
+      const verified = await services.verify(job)
+      if (!verified) return null
+      if (
+        verified.gatewayId !== paired.gatewayId ||
+        verified.generation !== paired.generation ||
+        verified.computerId !== paired.computerId ||
+        verified.upstreamAgentId !== paired.upstreamAgentId
+      )
+        throw new Error('conflict')
+      return paired
+    },
     local: {
       ...services.local,
       async allowed(r, job) {
@@ -116,6 +149,12 @@ export function persistentHost(
   })
   const orders: HostOrders = {
     ...host.orders,
+    installer:
+      services.installer &&
+      (async (user) => {
+        if (user.accountId !== account) throw denied()
+        return services.installer!(user)
+      }),
     async load(user) {
       if (user.accountId !== account) throw denied()
       const data = await host.orders.load(user)

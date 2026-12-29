@@ -5,6 +5,7 @@ import { useMe } from '@/lib/api'
 import {
   localGatewayRequest,
   localGatewaysQuery,
+  pendingHostKey,
 } from '@/lib/local-gateways-api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,6 +14,7 @@ import { CreateAgent } from '../gateways/create-agent'
 type Form = ComponentProps<typeof CreateAgent>
 type Catalog = Pick<Form, 'actorId' | 'source' | 'grantRevision'> & {
   enabled: true
+  installer?: 'windows-x64'
   signIns?: Array<{ id: string; label: string; expiresAt: number }>
   computers: NonNullable<Form['computers']>
   pending: (NonNullable<Form['pending']> & { name: string }) | null
@@ -29,6 +31,7 @@ export function HostOrder({
   setName: (next: string) => void
   children: ReactNode
 }) {
+  const [installing, setInstalling] = useState(false)
   const [pairing, setPairing] = useState(false)
   const navigate = useNavigate()
   const client = useQueryClient()
@@ -45,7 +48,18 @@ export function HostOrder({
         signal
       ),
     retry: false,
-    refetchOnWindowFocus: false,
+    refetchInterval: ({ state }) => {
+      const data = state.data
+      return installing &&
+        data?.enabled &&
+        !data.pending &&
+        !data.computers.length &&
+        !data.signIns?.length &&
+        !state.error
+        ? 4000
+        : false
+    },
+    refetchOnWindowFocus: installing,
     refetchOnReconnect: false,
     gcTime: 0,
   })
@@ -89,11 +103,39 @@ export function HostOrder({
     if (!computers.length && !pending)
       return (
         <section className='space-y-3'>
-          <h2>Arc Forge Host</h2>
-          <p>
-            No computer is ready. Check that Host is running and has enough
-            space.
-          </p>
+          {data.installer === 'windows-x64' ? (
+            <>
+              <h2 className='font-semibold'>Install Host once</h2>
+              <p className='text-sm text-muted-foreground'>
+                Open the download on your Windows PC. Windows will ask before
+                adding a service that starts with your PC. Choose an agent size
+                to set its memory and disk limits.
+              </p>
+              <Button asChild>
+                <a
+                  href={path + '/installer'}
+                  download
+                  onClick={() => setInstalling(true)}
+                >
+                  Install Arc Forge Host
+                </a>
+              </Button>
+              {installing && (
+                <p role='status'>
+                  Waiting for Host. Keep this page open and enter the code when
+                  it appears.
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <h2>Arc Forge Host</h2>
+              <p>
+                No computer is ready. Check that Host is running and has enough
+                space.
+              </p>
+            </>
+          )}
           <Button onClick={() => void catalog.refetch()}>Check again</Button>
         </section>
       )
@@ -101,6 +143,8 @@ export function HostOrder({
       <CreateAgent
         onDone={async (orderId, revision) => {
           await acknowledge(orderId, revision)
+          // The Agent may not be registered when the owner leaves Create.
+          client.setQueryData(pendingHostKey(account), Date.now() + 300000)
           await client.invalidateQueries({
             queryKey: localGatewaysQuery(account).queryKey,
           })

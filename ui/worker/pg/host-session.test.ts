@@ -1,10 +1,11 @@
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose'
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { storedBilling } from '../billing/store'
-import { pgDatabase } from '../db'
+import { pgDatabase, pgData } from '../db'
 import { persistentHost } from '../gateways/host-session'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory } from '../keycloak'
@@ -44,6 +45,39 @@ it('uses Console ownership and verified machine identity across database restart
     generation: 1,
     label: 'Office PC',
   }
+  const agents = new Map(
+    ['b00001', 'b00002'].map((gatewayId, i) => {
+      const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+      const id = crypto.randomUUID()
+      const name = i ? 'Luna' : 'Scout'
+      return [
+        gatewayId,
+        {
+          gatewayId,
+          ownerId,
+          route: {
+            id,
+            account,
+            hostname: id + '.example',
+            audience,
+            origin: {} as Fetcher,
+            email: 'owner@example.test',
+            reportAudience: 'test',
+            reportClientId: id,
+          },
+          key: publicKey.export({ format: 'jwk' }).x!,
+          signature: sign(
+            null,
+            Buffer.from(
+              JSON.stringify(['arcforge-local-v1', account, id, name])
+            ),
+            privateKey
+          ).toString('base64url'),
+          expiresAt: Date.now() + 240000,
+        },
+      ] as const
+    })
+  )
   let reserved = 'b00001'
   let active = true,
     owner = true
@@ -74,6 +108,18 @@ it('uses Console ownership and verified machine identity across database restart
     )
     return persistentHost(account, pools.system, {
       access: { teamDomain, audience, keys },
+      installer: async () => null,
+      registration: {
+        data: pgData(pools, async () => []),
+        renew: async () => {
+          throw Error('unexpected renewal')
+        },
+        routes: () => Array.from(agents.values(), (a) => a.route),
+        assignment: async (job) => ({
+          ...agents.get(job.host!.gatewayId)!,
+          jobId: job.jobId,
+        }),
+      },
       assignments: async () => (active && owner ? [assignment] : []),
       billing,
       allowed: async () => true,
@@ -97,6 +143,12 @@ it('uses Console ownership and verified machine identity across database restart
     })
   }
   let host = open()
+  await expect(
+    host.orders.installer!({ accountId: 'c00002', actorId: ownerId })
+  ).rejects.toThrow()
+  expect(
+    await host.orders.installer!({ accountId: account, actorId: ownerId })
+  ).toBeNull()
   const relay = (action: string, auth = jwt, body?: unknown) =>
     host.relay(
       new Request(teamDomain + '/host/' + action, {
@@ -288,6 +340,29 @@ it('uses Console ownership and verified machine identity across database restart
       expect((await advance()).state).toBe('configuring')
       expect((await advance()).state).toBe('verifying')
     }
+    for (const advance of [tick, next]) {
+      expect((await advance()).state).toBe('verifying')
+      expect((await advance()).state).toBe('verifying')
+    }
+    const db = await pgData(pools, async () => []).forAccount(account)
+    const rows = await db
+      .prepare(
+        'SELECT name, remote_owner FROM local_gateways WHERE account_id = ? ORDER BY name'
+      )
+      .bind(account)
+      .all()
+    expect(rows.results).toEqual([
+      { name: 'Luna', remote_owner: null },
+      { name: 'Scout', remote_owner: null },
+    ])
+    // Simulate owner activation and fresh health reports. The route tests exercise both checks.
+    const now = Date.now()
+    await db
+      .prepare(
+        'UPDATE local_gateways SET remote_owner = ?, rpc_seen_at = ?, tunnel_seen_at = ? WHERE account_id = ?'
+      )
+      .bind(ownerId, now, now, account)
+      .run()
     await restart()
     for (const [advance, gatewayId] of [
       [tick, order.box_id],
@@ -299,7 +374,7 @@ it('uses Console ownership and verified machine identity across database restart
           computerId,
           generation: 1,
           gatewayId,
-          agentId: 'agent-' + gatewayId,
+          agentId: agents.get(gatewayId)!.route.id,
           upstreamAgentId: 'main',
         },
       })
