@@ -1488,3 +1488,164 @@ run "target_two_reused_signing_secret" {
   }
   expect_failures = [cloudflare_workers_script.console["console"]]
 }
+
+run "target_two_pair" {
+  command = plan
+  variables {
+    serve_hostname = true
+    target2_pair = {
+      phase     = "connect"
+      order     = "11111111-1111-4111-8111-111111111111"
+      hold      = "22222222-2222-4222-8222-222222222222"
+      candidate = format("%040d", 4)
+    }
+    order_runner_api    = true
+    console_bundle_dir  = "tests/fixtures/bundle"
+    order_db            = true
+    order_db_bound      = true
+    checkout_open       = true
+    checkout_price_ids  = { personal = "price_live" }
+    payg_test_stripe    = "rk_test_${format("%024d", 1)}"
+    payg_test_signature = "whsec_${format("%024d", 2)}"
+    payg_test_meter     = format("%032d", 3)
+    payg_test = {
+      account       = "cmanat"
+      uid           = "33333333-3333-4333-8333-333333333333"
+      order         = "11111111-1111-4111-8111-111111111111"
+      candidate     = format("%040d", 4)
+      database      = "66666666-6666-4666-8666-666666666666"
+      usageProduct  = "77777777-7777-4777-8777-777777777777"
+      price         = "price_trial"
+      stripeAccount = "acct_trial"
+      start         = 1800000000000
+      expires       = 1800003600000
+      hourlyE8      = 10000000
+      holdE8        = 20000000
+    }
+  }
+  assert {
+    condition     = length(cloudflare_zero_trust_access_service_token.target2_box) == 1 && length([for b in cloudflare_workers_script.console["console"].bindings : b.name if startswith(b.name, "TARGET2_")]) == 4
+    error_message = "The trial requires its own box token and only the four pair bindings."
+  }
+}
+run "target_two_mismatch" {
+  command = plan
+  variables {
+    serve_hostname = true
+    target2_pair = {
+      phase     = "connect"
+      order     = "44444444-4444-4444-8444-444444444444"
+      hold      = "22222222-2222-4222-8222-222222222222"
+      candidate = format("%040d", 4)
+    }
+    order_runner_api    = true
+    console_bundle_dir  = "tests/fixtures/bundle"
+    order_db            = true
+    order_db_bound      = true
+    checkout_open       = true
+    checkout_price_ids  = { personal = "price_live" }
+    payg_test_stripe    = "rk_test_${format("%024d", 1)}"
+    payg_test_signature = "whsec_${format("%024d", 2)}"
+    payg_test_meter     = format("%032d", 3)
+    payg_test = {
+      account       = "cmanat"
+      uid           = "33333333-3333-4333-8333-333333333333"
+      order         = "11111111-1111-4111-8111-111111111111"
+      candidate     = format("%040d", 4)
+      database      = "66666666-6666-4666-8666-666666666666"
+      usageProduct  = "77777777-7777-4777-8777-777777777777"
+      price         = "price_trial"
+      stripeAccount = "acct_trial"
+      start         = 1800000000000
+      expires       = 1800003600000
+      hourlyE8      = 10000000
+      holdE8        = 20000000
+    }
+  }
+  expect_failures = [cloudflare_workers_script.console]
+}
+
+run "target_two_disconnect" {
+  command = plan
+  variables {
+    serve_hostname     = true
+    console_bundle_dir = "tests/fixtures/bundle"
+    target2_pair = {
+      phase     = "disconnect"
+      order     = "11111111-1111-4111-8111-111111111111"
+      hold      = "22222222-2222-4222-8222-222222222222"
+      candidate = format("%040d", 4)
+    }
+  }
+  assert {
+    condition     = length(cloudflare_zero_trust_access_service_token.target2_box) == 0 && length([for b in cloudflare_workers_script.console["console"].bindings : b.name if startswith(b.name, "TARGET2_")]) == 0 && cloudflare_workers_script.console["console"].migrations.new_tag == "target2-v1"
+    error_message = "No Target 2 token or binding may remain."
+  }
+}
+
+run "target_two_retire" {
+  command = plan
+  variables {
+    serve_hostname     = true
+    console_bundle_dir = "tests/fixtures/bundle"
+    target2_pair = {
+      phase     = "retire"
+      order     = "11111111-1111-4111-8111-111111111111"
+      hold      = "22222222-2222-4222-8222-222222222222"
+      candidate = format("%040d", 4)
+    }
+  }
+  assert {
+    condition     = length(cloudflare_zero_trust_access_service_token.target2_box) == 0 && length([for b in cloudflare_workers_script.console["console"].bindings : b.name if startswith(b.name, "TARGET2_")]) == 0 && cloudflare_workers_script.console["console"].migrations.new_tag == "target2-retired"
+    error_message = "No Target 2 token or binding may remain."
+  }
+}
+
+run "target_two_without_bundle" {
+  command = plan
+  variables {
+    target2_pair = {
+      phase     = "connect"
+      order     = "11111111-1111-4111-8111-111111111111"
+      hold      = "22222222-2222-4222-8222-222222222222"
+      candidate = format("%040d", 4)
+    }
+  }
+  expect_failures = [terraform_data.target2_identity]
+}
+
+run "target_two_pin_identity" {
+  command = apply
+  plan_options {
+    target = [terraform_data.target2_identity]
+  }
+  variables {
+    serve_hostname     = true
+    console_bundle_dir = "tests/fixtures/bundle"
+    target2_pair = {
+      phase     = "connect"
+      order     = "11111111-1111-4111-8111-111111111111"
+      hold      = "22222222-2222-4222-8222-222222222222"
+      candidate = format("%040d", 4)
+    }
+  }
+
+}
+
+run "target_two_refuse_relabel" {
+  command = plan
+  plan_options {
+    target = [terraform_data.target2_identity]
+  }
+  variables {
+    serve_hostname     = true
+    console_bundle_dir = "tests/fixtures/bundle"
+    target2_pair = {
+      phase     = "disconnect"
+      order     = "11111111-1111-4111-8111-111111111111"
+      hold      = "22222222-2222-4222-8222-222222222222"
+      candidate = format("%040d", 5)
+    }
+  }
+  expect_failures = [terraform_data.target2_identity]
+}
