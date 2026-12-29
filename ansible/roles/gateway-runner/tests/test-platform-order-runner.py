@@ -4140,6 +4140,74 @@ class SandboxWallet(unittest.TestCase):
             client.assert_not_called()
             a.api.order.assert_not_called()
 
+    def test_closed_day_still_needs_its_receipt_and_exact_grant_and_dispatch(self):
+        import hashlib
+        a = self.runtime()
+        del a.deps["trial_observer"]
+        self.now.return_value = 86401
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',stop=?,grant_key=?", (ORDER_B,json.dumps([BUYER])))
+            a.db.execute("CREATE TABLE target2_day(slot,scope,source,evidence,nanos,amount_e8)")
+            a.db.execute("INSERT INTO target2_day VALUES(1,?,?,?,?,?)", (a.digest,"a"*64,"b"*64,10000,1500))
+            a.db.execute("""CREATE TABLE target2_call(slot,scope,grant_id,request_id,reservation,allocated_e8,
+                       submitted,project,key_id,model,provider_request,generation,input_tokens,output_tokens,cached)""")
+            a.db.execute("INSERT INTO target2_call VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (a.digest,BUYER,ORDER_A,REMOVAL,10000,1100,a.pin["ai_project"],a.pin["ai_key_id"],
+                          "gpt-6-luna","req","resp",38,12,4))
+        placements = {s:[2,i,4] for i,s in enumerate(("stripe","meter","ingest","inference"))}
+        for row in self.owner:
+            row["placements"] = placements
+        suffix = hashlib.sha256(" ".join([ORDER_A,BUYER,ORDER_B,a.digest]).encode()).hexdigest()
+        who = dict(operation="payg-trial-day",journal="payg-trial-day-814",target="prod-forge-gateway",
+                   source=MAIN,job="day",staff_subject="staff",proof_sha256="a"*64)
+        day = [dict(who,event="start",command=f"payg-trial-day {MAIN} {suffix}")]
+        def read(kind="cleanup"):
+            return {"owner":self.owner,"cleanup":self.entries,"day":day}[kind]
+        with mock.patch.object(r,"trial_cleanup_entries",side_effect=read), mock.patch.object(
+                r,"target2_placements",side_effect=lambda slots:{s:placements[s] for s in slots}):
+            self.assertRaises(r.Wait,a.verified_day)
+            day.append(dict(who,event="end",result="done",exit=0,day_sha256=a.matched_day()[0]))
+            self.assertEqual(a.final(a.pin,"cmanat",ORDER_B,"ai"),dict(at=1100,amount_e8=1500,source="a"*64))
+            self.assertRaises(r.Wait,a.final,a.pin,"cmanat",ORDER_B,"compute")
+            for sql in ("UPDATE target2_day SET amount_e8=1501","UPDATE target2_call SET provider_request='other'",
+                        "UPDATE trial SET stop=?", "UPDATE target2_call SET key_id='other'"):
+                a.db.execute(sql, (REMOVAL,) if "?" in sql else ())
+                self.assertRaises(Refused,a.verified_day)
+                a.db.rollback()
+
+    def test_real_route_requires_owner_placements_and_sealed_restore_then_drains(self):
+        a = self.runtime()
+        del a.deps["trial_observer"]
+        a.deps.update(progress=mock.Mock(key=KEY), lease=mock.Mock(return_value=None), release=mock.Mock())
+        with a.db:
+            a.db.execute("UPDATE trial SET box='cmanat',watched=1100,grant_key=?", (json.dumps([BUYER]),))
+            a.db.execute("CREATE TABLE target2_call(slot, request_id, provider_request)")
+            a.db.execute("CREATE TABLE target2_day(slot, source)")
+        record = dict(order=dict(a.wallet.binding,livemode=False), trial_hold=ORDER_B, box="cmanat",
+                      stage=8,done=list(range(1,9)),build=r.STANDARD,cut=LATER_CUT,
+                      test_candidate=LATER_CUT,gateway_sha=LATER_CUT)
+        for row in self.owner:
+            row["placements"] = {s: [2,i,4] for i,s in enumerate(("stripe","ingest","meter","inference"))}
+        def route(phase):
+            a.wallet.private_route(ORDER_B, "cmanat", phase)
+        with mock.patch.object(r, "target2_placements", return_value=self.owner[-1]["placements"]) as slots:
+            route("prepared")
+            a.api.order.return_value = dict(progress=r.seal(KEY,ORDER_A,record))
+            route("installed")
+            for change in (dict(done=list(range(1,8))), dict(gateway_sha="b"*40), dict(trial_hold=BUYER)):
+                a.api.order.return_value = dict(progress=r.seal(KEY,ORDER_A,dict(record,**change)))
+                self.assertRaises(Refused,route,"installed")
+            slots.return_value = {"inference":[2,3,5]}
+            self.assertRaises(Refused,route,"prepared")
+        with a.db:
+            a.db.execute("UPDATE trial SET stop=?", (ORDER_B,))
+        self.assertRaises(r.Wait,route,"retired")
+        a.deps["lease"].return_value = 17
+        route("retired")
+        a.deps["lease"].assert_called_with("target2-exchange")
+        a.deps["release"].assert_called_once_with(17)
+        self.assertRaises(Refused,route,"installed")
+
     def test_route_binds_project_key_wallet_and_installed_runtime(self):
         a = self.runtime()
         with a.db:
