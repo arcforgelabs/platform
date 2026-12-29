@@ -1107,6 +1107,11 @@ class RoleSelfTests(unittest.TestCase):
     def test_workspace_access_preparation(self):
         d = rs.load("access_write", os.path.join(HERE, "..", "files", "platform-role-direct"))
         native = rs.load("access_native_write", os.path.join(HERE, "..", "files", "platform-ordinary-provider"))
+        status = d.Approval(rs, None, Path(HERE), ["status", d.ACCESS_WRITE_ORDER])
+        self.assertEqual(status.account, d.ACCESS_WRITE_ACCOUNT)
+        self.assertTrue(status.account.startswith("samuel-direct"))
+        tasks = (Path(HERE).parent / "tasks/operators.yml").read_text()
+        self.assertIn("    - /var/lib/platform-operator-journal/" + status.account, tasks.splitlines())
         argv = ["apply", "tofu/clawrouter-access", SHA]
         self.assertTrue(native.access_apply(argv))
         self.assertFalse(native.access_apply(argv + ["--other"]))
@@ -1141,6 +1146,18 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_access_order_stays_spent(self):
         direct = rs.load("access_write_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        ledger = rs.load("workspace_ledger", os.path.join(HERE, "..", "files", "platform-operator-command"))
+        with tempfile.TemporaryDirectory() as root:
+            ledger.JOURNAL = Path(root)
+            path = ledger.journal_file(direct.ACCESS_WRITE_ACCOUNT)
+            path.parent.mkdir(mode=0o700)
+            events = ["open", "review", "start", "end", "verify", "close"]
+            for action in events:
+                direct.access_receipt(ledger, action, SHA, "a" * 64, 0)
+            rows = ledger.journal_entries(direct.ACCESS_WRITE_ACCOUNT, strict=True)
+            self.assertEqual([row["event"] for row in rows], events)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(ledger.journal_entries(direct.ACCESS_ACCOUNT, strict=True), [])
         for failure in ("start", "end", "verify", None):
             rows = []
             journal = mock.Mock()

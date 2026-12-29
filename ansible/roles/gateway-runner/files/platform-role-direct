@@ -651,7 +651,7 @@ def link_plan(plan):
 
 
 ACCESS_WRITE_ORDER = "clawrouter-2377-groups-apply-01"
-ACCESS_WRITE_ACCOUNT = "samuel-access-2377-write"
+ACCESS_WRITE_ACCOUNT = "samuel-direct-access-2377-write"
 
 
 def access_changes(plan):
