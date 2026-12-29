@@ -2467,7 +2467,7 @@ the previous spent permission or discard the evidence.
 Use the gateway launcher for the named operator. Confirm the exact installed
 reviewed source, the completed stage-2835-service journal at 20cd86e5 and
 an unused stage-2835-browser-check journal before running
-.
+`sudo -n /usr/local/sbin/platform-role-direct stage-browser-check FULL_SHA stage-2835-browser-check`.
 This one-time Staff approval checks existing build state and provider identity
 and reads the assigned account and box through the customer Keycloak reader.
 It requires an enabled administrator and never prints names or addresses.
