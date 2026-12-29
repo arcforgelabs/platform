@@ -42,6 +42,65 @@ def play(work, tasks, extra_vars, env=None):
                           env=run_env, text=True, capture_output=True, timeout=120)
 
 
+class ModelNotes(unittest.TestCase):
+    def test_customer_defaults_and_preservation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            dest = work / 'model-notes'
+            tasks = yaml.safe_load((ROLE / 'tasks/model-notes.yml').read_text())
+            # Exercise the real copy and config tasks with a temporary, unprivileged owner.
+            block = tasks[0]
+            block['vars']['notes_dir'] = str(dest)
+            block['vars']['notes_src'] = str(ROLE.parents[2] / 'extensions/model-instructions')
+            for task in block['block']:
+                copy = task.get('ansible.builtin.copy')
+                if copy:
+                    self.assertEqual((copy.pop('owner'), copy.pop('group')), ('root', 'root'))
+                    if copy.get('src') == 'model-notes/':
+                        copy['src'] = str(ROLE / 'files/model-notes') + '/'
+            out = work / 'wanted.json'
+            tasks.append({'ansible.builtin.copy': {
+                'dest': str(out), 'content': '{{ openclaw_gateway_config_want | to_json }}'}})
+
+            def render(plugins, **overrides):
+                result = play(work, tasks, {
+                    'openclaw_gateway_running_version': {'stdout': 'OpenClaw 2026.12.17'},
+                    'openclaw_gateway_profile': 'customer', 'openclaw_gateway_new_box': True,
+                    'openclaw_gateway_config_want': {'plugins': plugins}, **overrides})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return json.loads(out.read_text())['plugins']
+
+            plugin = 'model-instructions'
+            old = {'allow': ['other'], 'load': {'paths': ['/other']}, 'entries': {'other': {'enabled': True}}}
+            disabled = {'entries': {plugin: {'enabled': False, 'config': {'agentId': 'mine'}}}}
+            for plugins, overrides in [
+                (old, {'openclaw_gateway_new_box': False}),
+                (old, {'openclaw_gateway_profile': 'team'}),
+                (old, {'openclaw_gateway_archive_action': 'archive-restore'}),
+                (old, {'openclaw_gateway_imported_agent': {'content': 'bWFpbg=='}}),
+                (old, {'openclaw_gateway_running_version': {'stdout': 'OpenClaw 2026.12.16'}}),
+                (disabled, {}), ({'deny': [plugin]}, {}),
+            ]:
+                self.assertEqual(render(plugins, **overrides), plugins)
+                self.assertFalse(dest.exists())
+            got = render(old)
+            self.assertEqual(got['allow'], ['other', plugin])
+            self.assertEqual(got['load']['paths'], ['/other', str(dest)])
+            self.assertEqual(got['entries']['other'], old['entries']['other'])
+            self.assertEqual(got['entries'][plugin], {
+                'enabled': True, 'config': {'agentId': 'test', 'profiles': []},
+                'hooks': {'allowConversationAccess': True, 'allowPromptModification': True}})
+            self.assertEqual(render(got), got)
+            self.assertEqual(json.loads((dest / 'openclaw.plugin.json').read_text())['skills'], ['./skills'])
+            self.assertTrue((dest / 'skills/model-notes/SKILL.md').is_file())
+            for name in ('index.mjs', 'picker.mjs', 'cli-input.mjs'):
+                self.assertEqual((dest / name).read_bytes(), (Path(block['vars']['notes_src']) / name).read_bytes())
+            retry = render({}, openclaw_gateway_new_box=False,
+                           openclaw_gateway_name_pending={'stat': {'exists': True}})
+            self.assertNotIn('allow', retry)
+            self.assertEqual(retry['entries'], {plugin: got['entries'][plugin]})
+
+
 class RelayAuth(unittest.TestCase):
     def want(self, saved, new_box=False, pending=False, **extra):
         tasks = yaml.safe_load((ROLE / 'tasks/recommended-setup.yml').read_text())

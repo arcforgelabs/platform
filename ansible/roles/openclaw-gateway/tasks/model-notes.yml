@@ -1,0 +1,66 @@
+---
+# The managed local extension uses this checkout's source and shared skill.
+# The separately published ClawHub package has its own runtime requirements.
+- name: Seed Model Notes once during onboarding
+  vars:
+    notes_dir: /opt/arcforge-model-notes
+    notes_src: "{{ role_path }}/../../../extensions/model-instructions"
+    notes_plugins: "{{ openclaw_gateway_config_want.plugins | default({}) }}"
+    notes_catalog:
+      model-instructions:
+        releases:
+          '0.1.0': '2026.12.17'
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - openclaw_gateway_new_box | default(false) | bool or openclaw_gateway_name_pending.stat.exists | default(false)
+    - openclaw_gateway_archive_action | default('') != 'archive-restore'
+    - openclaw_gateway_imported_agent.content | default('') | b64decode | trim == ''
+    - not ansible_check_mode
+    - "'model-instructions' not in (notes_plugins.entries | default({}))"
+    - "'model-instructions' not in (notes_plugins.deny | default([]))"
+    - "'model-instructions' in (notes_catalog | managed_plugin_targets(openclaw_gateway_running_version.stdout))"
+  block:
+    - name: Install the shared Model Notes skill with the managed plugin
+      ansible.builtin.copy:
+        src: model-notes/
+        dest: "{{ notes_dir }}/"
+        owner: root
+        group: root
+        mode: '0644'
+        directory_mode: '0755'
+
+    - name: Install the hook and local editor from the reviewed Platform source
+      ansible.builtin.copy:
+        src: "{{ notes_src }}/{{ item }}"
+        dest: "{{ notes_dir }}/{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop: [index.mjs, picker.mjs, cli-input.mjs, README.md, LICENSE]
+
+    - name: Expose the bundled skill through the local extension manifest
+      ansible.builtin.copy:
+        content: >-
+          {{ lookup('ansible.builtin.file', notes_src ~ '/openclaw.plugin.json')
+             | from_json | combine({'skills': ['./skills']}) | to_nice_json }}
+        dest: "{{ notes_dir }}/openclaw.plugin.json"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Start with empty notes for the onboarded agent
+      ansible.builtin.set_fact:
+        openclaw_gateway_config_want: >-
+          {{ openclaw_gateway_config_want | combine({'plugins': extra | combine({
+             'load': {'paths': (paths + [notes_dir]) | unique | list},
+             'entries': {'model-instructions': {
+               'enabled': true,
+               'hooks': {'allowConversationAccess': true, 'allowPromptModification': true},
+               'config': {'agentId': openclaw_gateway_agent_id, 'profiles': []}
+             }}
+          })}, recursive=true) }}
+      vars:
+        paths: "{{ notes_plugins.load.paths | default([]) }}"
+        allowed: "{{ notes_plugins.allow | default([]) }}"
+        extra: "{{ {'allow': (allowed + ['model-instructions']) | unique | list} if allowed else {} }}"
+      no_log: true

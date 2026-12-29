@@ -178,6 +178,13 @@
         - openclaw_gateway_first_setup | bool
         - "'agent-maintenance' not in (openclaw_gateway_config_want.plugins.entries | default({}))"
 
+- name: Include Model Notes on new customer gateways
+  ansible.builtin.include_tasks:
+    file: model-notes.yml
+    apply:
+      tags: [config]
+  when: openclaw_gateway_running_version.stdout is defined
+
 # The receipt: each enforced setting this run puts back. Other settings the
 # box changed are not listed and not touched.
 - name: Enforced settings put back

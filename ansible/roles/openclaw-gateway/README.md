@@ -1,5 +1,11 @@
 # openclaw-gateway
 
+### Model Notes
+
+New customer gateways on OpenClaw 2026.12.17 or later receive the local Model Notes extension and the [shared skill](https://github.com/arcforgelabs/agent-skills/blob/79ea586d83d5a68da9f6d0a91955ab89047247f6/skills/model-notes/SKILL.md) on first setup. Existing gateways, imports, restores and explicit plugin choices are preserved. The role copies the [reviewed source](../../../extensions/model-instructions) into `/opt/arcforge-model-notes`. The standalone ClawHub package requires 2026.12.20 or later.
+
+Profiles start empty. The prompt hook has conversation read and prompt modification permission. It ignores message contents and selects guidance by agent, provider and model ID for qualifying local Ollama models. The gateway operator can run `node /opt/arcforge-model-notes/picker.mjs <agent-id>` to manage notes. No model, provider or elevated agent tool is added.
+
 ### New customer isolation
 
 Fresh customer installs use isolation by default. The first run checks for an existing service account or home before creating either. Set `openclaw_gateway_isolation_rollout: false` before provisioning to opt out. A root-owned marker retains this choice on later runs. Previously provisioned installations stay on their original profile. The legacy desktop, Docker group and administrator exceptions described below do not apply to the new profile. Do not enroll an existing host by manually creating the marker.
