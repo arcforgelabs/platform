@@ -144,7 +144,7 @@ export type BackupPoint = {
 export type ClawBackups = {
   claw: string
   label: string
-  state: 'on' | 'off'
+  state: 'on' | 'off' | 'unknown'
   every: string
   keeps: string
   points: BackupPoint[]

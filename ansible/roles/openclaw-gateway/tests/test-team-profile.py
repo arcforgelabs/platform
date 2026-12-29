@@ -211,7 +211,7 @@ print(json.dumps({'filesystems': [fs]}))
             program = fixture.FAKE.replace('sys.exit(9)', """
 if a == ['--version']:
     print('OpenClaw 2026.11.1'); sys.exit(0)
-if a[:1] == ['storage'] or a[:2] == ['backup', 'enable']:
+if a[:1] == ['storage'] or a[:2] in (['backup', 'enable'], ['backup', 'disable']):
     log(*a); sys.exit(0)
 if a[:2] == ['gateway', 'call']:
     log(*a[:3]); path = seen + '/profiles.json'; profiles = json.load(open(path))
@@ -237,6 +237,9 @@ sys.exit(9)
             # A controlled login-shell boundary prevents reading the real user's
             # shell profiles, while executing the original shell command unchanged.
             shell = bin_dir/'bash'; shell.write_text('#!/bin/sh\nif [ "$1" = -lc ]; then shift; exec /bin/bash --noprofile --norc -c "$@"; fi\nexec /bin/bash --noprofile --norc "$@"\n'); shell.chmod(0o755)
+            systemctl = bin_dir/'systemctl'
+            systemctl.write_text('#!/bin/sh\ncase "$2" in *LoadState*) echo not-found;; *) echo inactive;; esac\n')
+            systemctl.chmod(0o755)
             stale = bin_dir/'openclaw'
             stale.write_text('#!' + sys.executable + '\nfrom pathlib import Path\nPath(' + repr(str(seen/'stale-package')) + ').touch()\nraise SystemExit(93)\n'); stale.chmod(0o755)
             env = {'HOME': str(home), 'PATH': str(bin_dir)+':'+os.environ['PATH'],
@@ -268,15 +271,17 @@ sys.exit(9)
             play = root/'runtime.json'; play.write_text(json.dumps([{'hosts': 'localhost', 'gather_facts': False,
                 'connection': 'local', 'vars': values, 'tasks': tasks}]))
             result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
-                capture_output=True, text=True, timeout=75)
+                env={**os.environ, 'PATH': env['PATH']}, capture_output=True, text=True, timeout=75)
             self.assertFalse((seen/'stale-package').exists(), result.stdout + result.stderr)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             calls = (seen/'calls').read_text().splitlines()
-            self.assertEqual(sum(c.startswith('backup enable ') for c in calls), 1)
+            self.assertEqual(sum(c.startswith('backup enable ') for c in calls), 0)
             self.assertEqual(sum(c.startswith('backup create ') for c in calls), 2)
             self.assertEqual(sum(c.startswith('backup restore ') for c in calls), 2)
             self.assertEqual(sum(c.startswith('gateway call users.setRole') for c in calls), 1)
-            self.assertTrue((state/'.arcforge-backup-enabled').exists())
+            self.assertFalse((state/'.arcforge-backup-enabled').exists())
+            self.assertTrue((state/'.arcforge-backup-off').is_file())
+            self.assertEqual(calls.count('backup disable --offsite'), 2)
             self.assertEqual(json.loads((seen/'profiles.json').read_text())[1]['role'], 'administrator')
 
 

@@ -44,7 +44,7 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | `secrets.yml` | `~/.arcforge/secrets.json`, mode 600, outside the state folder so no backup or Export takes it (a file at the old `~/.openclaw/secrets.json` moves there once): the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and the backup passphrase from OpenBao custody (every profile, below). Values go in on stdin with `no_log`, never in argv |
 | `config-repair.yml` | Before the first CLI call that reads the config: a config the installed OpenClaw rejects only for the old `skills.workshop` key (a newer release moved it to the skill-workshop plugin) loses that key and gets the same mode through `config set plugins.entries.skill-workshop.config.autonomous.mode`. Any other rejection is left for the run to report. A repair also starts the Gateway in `recommended-setup.yml` |
 | `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config by the box settings rule (see Box settings below): only the enforced list is set on every run, every other setting only when the box does not have it. The installed OpenClaw validates the merged candidate first (a check run too); a config it rejects stops the run before the Gateway stops. The Workshop policy is written as `plugins.entries.skill-workshop.config` (2026.11.10 rejects `skills.workshop`); a legacy key a saved config holds moves there when the release rejects it, and a release with no skill-workshop plugin (2026.11.5, 2026.11.7: it warns "plugin removed") gets the same policy at `skills.workshop`. A first setup (onboarded in this run, or our trusted-proxy setup never written) also gets `browser.extensionRelay.allowLegacyAuth: false`; an existing box keeps its own setting. Then one write with the Gateway stopped, `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and filtered web downloads on new standard installs; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow`. Memory is Knowledge plus Lossless on every box (see Memory below) |
-| `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12`. |
+| `backups.yml` | `storage init offsite`, `storage test offsite`, only during the existing one-time backup or restore check. No schedule is installed. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
 | `no-tailnet.yml` | Customer profile only: if Tailscale is on the host, `tailscale logout`, then purge the package, its source and its key. The run comes through the tunnel, so this does not cut it off |
 | `support-ssh.yml` | Customer profile with an SSH route. OpenSSH trusts the box's Access CA from applied state. Pilot boxes require the signed full Arc Forge identity, live staff SSH roster membership and the local UTC grant expiry. Other boxes keep their existing principal rule, including the named b2ka0z exception. See the [pilot and operator checks](../../../tofu/customers/README.md#pilot-for-group-based-support-ssh). |
@@ -322,13 +322,16 @@ an older package from PATH.
 
 ## Customer backup history checks
 
-By default a customer apply or backup-on installs the `arcforge-backup-history.timer` companion.
-The Gateway still owns the six-hour encrypted upload and retention schedule.
-Every 15 minutes, with up to two minutes of jitter, the companion checks the newest
-listed point in the box namespace. Backup-off suppresses the reader. The reader
-uses the existing service account and storage settings. It downloads an unchecked
-point into private scratch without starting a Gateway. Budget for one extra restore
-per new point and retries on failure. Check disk space and transfer costs before rollout.
+New applies do not install backup timers. Existing schedules continue until
+a coordinated single-agent backup-off job or full setup. Import and restore
+also disable the inherited managed schedule. First reconcile current one-time
+operations, in-flight uploads, host identity and any active exception. Only
+the managed offsite job and its history and capture timers are in scope.
+Check stock schedule state separately. A failed job can leave a partial
+stop. Reconcile before further action and preserve all stored backups.
+The Console and queue refuse new on and now requests. Existing operator
+proof and retirement checks stay separate. The following describes existing timers.
+
 Inspect `journalctl -u arcforge-backup-history.service` for failures. A passed upload
 alone does not establish recovery. The timer checks the latest visible key and
 does not backfill older keys or prove the schedule is fresh.
@@ -412,10 +415,10 @@ restart. Staging never permits a traffic switch or original server removal.
 
 ### Scheduled capture for a new test box
 
-Set `openclaw_gateway_capture_schedule` on the first full setup of a dedicated
+The schedule installer is disconnected while schedules are paused. The
+previous opt-in used `openclaw_gateway_capture_schedule` on a dedicated
 new customer test box with a fresh storage prefix. Existing schedules cannot
-be converted here. The installed capture service selects this mode on later
-jobs. Backup off suppresses it and backup on resumes it. Check that the
+be converted here. Backup off disables both managed timers. Check that the
 stock offsite schedule is disabled and exactly one timer is enabled.
 
 The six-hour `arcforge-backup-capture.timer` runs native create with verification

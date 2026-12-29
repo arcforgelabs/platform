@@ -11,9 +11,8 @@ ask (ui/worker/routes/backups.ts). Each tick of the timer:
    runner.tf). No new key.
 2. For each ask: POST /api/runner/backups/<id> {state: running}, then one
    fixed job, `platform-customer-gateway <mode> <box id> main`:
-     on      backup-on     the 6-hourly schedule again
+     on and now are refused during the backup pause, including stale asks
      off     backup-off    no new scheduled backup
-     now     backup-now    one verified offsite backup
      export  export        a plain stock archive, no box key (platform#1452)
      update  update        stock `openclaw update` on the box, then our box
                            settings and checks (the console's Update OpenClaw)
@@ -89,7 +88,7 @@ PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 POINT = re.compile(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{8}\.tar\.gz")
-MODES = {"support": "support", "on": "backup-on", "off": "backup-off", "now": "backup-now", "export": "export", "update": "update",
+MODES = {"support": "support", "off": "backup-off", "export": "export", "update": "update",
          "import": "import"}
 MAX_POINTS = 200
 DEVICES = "/var/lib/platform-customer-gateway/devices"
@@ -409,7 +408,7 @@ def one(console: Console, ask: dict, job=gateway, out: str = OUT, imports: str =
         # Not a backup job: the box's backup list does not change.
         console.report(ask_id, state)
         return state
-    # backup-now and a failed job leave no list: read it.
+    # A failed job may leave no list. Read it.
     seen = read_list(box, out)
     if seen is None and job(["backup-list", box, "main"]) == 0:
         seen = read_list(box, out)

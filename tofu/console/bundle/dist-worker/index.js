@@ -36641,8 +36641,8 @@ async function list(ctx, data) {
     out.push({
       claw: r.name,
       label: r.label || r.name,
-      // Every plan has backups, on by default (11 November 2026).
-      state: seen?.state ?? "on",
+      // No receipt means the installed schedule has not been checked.
+      state: seen?.state ?? "unknown",
       every: "6 h",
       keeps: "7 daily, 4 weekly, 12 monthly",
       points: points(seen?.points),
@@ -36708,7 +36708,7 @@ async function download(ctx, db, record3, requestId) {
 __name(download, "download");
 var notYet = /* @__PURE__ */ __name(() => json(
   {
-    error: "Deleting backups is not available yet. Old backups are removed on schedule: 7 daily, 4 weekly, 12 monthly."
+    error: "Deleting backups is not available yet."
   },
   501
 ), "notYet");
@@ -36753,7 +36753,9 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
       only(value, ["on"]);
       if (typeof value.on !== "boolean")
         throw new BadRequest('send {"on": true | false}');
-      return await ask(ctx, db, record3, value.on ? "on" : "off");
+      if (value.on)
+        return json({ error: "New backup schedules are paused." }, 409);
+      return await ask(ctx, db, record3, "off");
     }
     if (m.one) {
       if (method !== "DELETE") return json({ error: "method not allowed" }, 405);
@@ -36790,12 +36792,8 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     const asked = m.now ?? m.exp ?? m.update;
     if (asked) {
       const { record: record3, db } = await managed(asked[1]);
-      return await ask(
-        ctx,
-        db,
-        record3,
-        m.now ? "now" : m.exp ? "export" : "update"
-      );
+      if (m.now) return json({ error: "New backups are paused." }, 409);
+      return await ask(ctx, db, record3, m.exp ? "export" : "update");
     }
     await managedBox(ctx, m.restore[1]);
     return json(

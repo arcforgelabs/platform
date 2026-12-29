@@ -39,6 +39,14 @@ FAKE = textwrap.dedent("""\
     saved = os.path.join(seen, supplement)
     def log(*x):
         with open(seen + "/calls", "a") as f: f.write(" ".join(x) + "\\n")
+    if a == ["backup", "disable", "--offsite"] and "OPENCLAW_CONFIG_PATH" in os.environ:
+        config = json.load(open(os.environ["OPENCLAW_CONFIG_PATH"]))
+        assert os.environ["OPENCLAW_STATE_DIR"] != home + "/.openclaw"
+        assert config["gateway"]["port"] == int(os.environ["OPENCLAW_GATEWAY_PORT"])
+        assert os.environ.get("OPENCLAW_SKIP_CRON") == "1"
+        assert "OPENCLAW_GATEWAY_URL" not in os.environ
+        log(*a)
+        sys.exit(int(os.environ.get("FAKE_DISABLE_RC", "0")))
     if a[:2] == ["backup", "create"]:
         log(*a)
         if "--output" in a:
@@ -1187,7 +1195,8 @@ class RestoreSwitchTests(Fixture):
         # The safety backup first, then the named key, never latest.
         self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01 --json")
         self.assertEqual(calls[1], "backup restore --from offsite --namespace prod-gw-c0test-01 20261116T060000Z-d4c3b2a1.tar.gz")
-        self.assertEqual(calls[2:], ["gateway stop", "doctor --fix --non-interactive", "gateway start"])
+        self.assertEqual(calls[2:], ["backup disable --offsite", "gateway stop", "doctor --fix --non-interactive", "gateway start"])
+        self.assertTrue((rt.Path(rt.LIVE) / ".arcforge-backup-off").is_file())
         live = self.live()
         # The live config has the live paths back, and the widget port it was built with.
         self.assertEqual(live["agents"]["defaults"]["workspace"], self.home + "/.openclaw/workspace")
@@ -1205,6 +1214,13 @@ class RestoreSwitchTests(Fixture):
         self.assertEqual(self.calls()[-2:], ["gateway stop", "gateway start"])
         self.assertFalse(os.path.exists(os.path.join(self.home, ".openclaw-before-restore")))
         self.assertEqual(self.leftovers(), [])
+
+    def test_cannot_remove_inherited_schedule_keeps_live_state(self):
+        os.environ["FAKE_DISABLE_RC"] = "1"
+        rc, _ = self.restore()
+        self.assertEqual(rc, 1)
+        self.assertNotIn("gateway stop", self.calls())
+        self.assertEqual(self.live(), self.LIVE_CONFIG)
 
     def test_an_older_backup_with_other_agents_may_go_live(self):
         os.environ["FAKE_AGENTS"] = '{"other": {}}'
@@ -1255,7 +1271,8 @@ class ImportTests(Fixture):
         self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01 --json")
         self.assertEqual(calls[1], f"backup verify {self.archive}")
         self.assertTrue(calls[2].startswith(f"backup restore {self.archive} --target {self.home}/.openclaw-restore-"))
-        self.assertEqual(calls[3:], ["gateway stop", "doctor --fix --non-interactive", "gateway start"])
+        self.assertEqual(calls[3:], ["backup disable --offsite", "gateway stop", "doctor --fix --non-interactive", "gateway start"])
+        self.assertTrue((rt.Path(rt.LIVE) / ".arcforge-backup-off").is_file())
         with open(os.path.join(self.seen, "gateway.json")) as f:
             throwaway = json.load(f)
         state = throwaway["env"]["OPENCLAW_STATE_DIR"]

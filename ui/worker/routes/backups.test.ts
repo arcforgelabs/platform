@@ -203,14 +203,14 @@ const putPart = (
   )
 
 describe('backup routes', () => {
-  it('lists the boxes an Owner or Admin manages, on by default', async () => {
+  it('lists the boxes an Owner or Admin manages without assuming an unreported schedule', async () => {
     for (const uid of [OWNER, ADMIN]) {
       const res = await call(uid, '/api/backups')
       expect(res.status).toBe(200)
       const boxes = (await res.json()) as Listed[]
       expect(boxes.map((b) => b.claw)).toEqual(['cqrs00', 'b4x9tz'])
       expect(boxes[0]).toMatchObject({
-        state: 'on',
+        state: 'unknown',
         points: [],
         importAvailable: true,
       })
@@ -268,8 +268,20 @@ describe('backup routes', () => {
     expect(rows!.n).toBe(0)
   })
 
+  it('refuses new schedules and manual uploads before queuing work', async () => {
+    expect(
+      (await call(OWNER, '/api/backups/cqrs00', 'POST', { on: true })).status
+    ).toBe(409)
+    expect(
+      (await call(ADMIN, '/api/backups/cqrs00/now', 'POST', {})).status
+    ).toBe(409)
+    expect(
+      await db.prepare('SELECT count(*) AS n FROM backup_requests').first()
+    ).toEqual({ n: 0 })
+  })
+
   it('records one ask at a time per box, with an audit row', async () => {
-    const res = await call(ADMIN, '/api/backups/cqrs00/now', 'POST', {})
+    const res = await call(ADMIN, '/api/backups/cqrs00', 'POST', { on: false })
     expect(res.status).toBe(202)
     const { request } = (await res.json()) as { request: string }
     expect(
@@ -283,11 +295,11 @@ describe('backup routes', () => {
       .prepare('SELECT action, target FROM account_audit ORDER BY at')
       .all()
     expect(audit.results).toEqual([
-      { action: 'backup.now', target: 'cqrs00' },
+      { action: 'backup.off', target: 'cqrs00' },
       { action: 'backup.off', target: 'b4x9tz' },
     ])
     const [box] = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
-    expect(box.job).toEqual({ kind: 'now', state: 'queued' })
+    expect(box.job).toEqual({ kind: 'off', state: 'queued' })
     expect(request).toMatch(/^[0-9a-f-]{36}$/)
   })
 
@@ -303,7 +315,7 @@ describe('backup routes', () => {
     const { request } = (await res.json()) as { request: string }
     // The box runs one job at a time.
     expect(
-      (await call(OWNER, '/api/backups/cqrs00/now', 'POST', {})).status
+      (await call(OWNER, '/api/backups/cqrs00', 'POST', { on: false })).status
     ).toBe(409)
     const [box] = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
     expect(box.job).toEqual({ kind: 'update', state: 'queued' })
@@ -369,13 +381,13 @@ describe('backup routes', () => {
 
 describe('backup runner routes and export download', () => {
   it('the runner pulls asks, reports progress and the box list', async () => {
-    await call(OWNER, '/api/backups/cqrs00/now', 'POST', {})
+    await call(OWNER, '/api/backups/cqrs00', 'POST', { on: false })
     const { requests } = (await (
       await runner('/api/runner/backups')
     ).json()) as {
       requests: { id: string; box_id: string; kind: string }[]
     }
-    expect(requests).toMatchObject([{ box_id: 'cqrs00', kind: 'now' }])
+    expect(requests).toMatchObject([{ box_id: 'cqrs00', kind: 'off' }])
     const id = requests[0].id
     expect(
       (await runner(`/api/runner/backups/${id}`, 'POST', { state: 'running' }))
@@ -510,7 +522,7 @@ describe('backup runner routes and export download', () => {
     expect(open.requests).toEqual([])
     // Another job on the box waits for the upload.
     expect(
-      (await call(OWNER, '/api/backups/b4x9tz/now', 'POST', {})).status
+      (await call(OWNER, '/api/backups/b4x9tz', 'POST', { on: false })).status
     ).toBe(409)
     const part = `/api/claws/b4x9tz/import/${request}/1?upload=${encodeURIComponent(upload)}`
     // A cross-site form cannot send a part.
