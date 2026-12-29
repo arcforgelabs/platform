@@ -42,10 +42,10 @@ def fixture():
     return dict(values=dict(root_module=dict(resources=resources))), rows
 
 
-class PrivateBootAdmission(unittest.TestCase):
+class PrivateResumeAdmission(unittest.TestCase):
     def setUp(self):
         self.direct = runpy.run_path(str(FILES / "platform-role-direct"))
-        self.argv = ["stage-boot", "a"*40, "stage-2835-boot"]
+        self.argv = ["stage-resume", "a"*40, "stage-2835-resume"]
         self.github = Mock(return_value={"status": "ahead"})
         self.entries = []
         for name, source in (("stage-2835-restore", "e15117157e44d5a2dc6e3344027ab0b53b38f9be"),
@@ -57,6 +57,10 @@ class PrivateBootAdmission(unittest.TestCase):
                 who["retry_of"] = self.entries[-1]["journal"]
             self.entries.append(dict(who, event="start", command="stage-restore "+source))
         self.entries.append(dict(who, event="end", result="done", exit=0))
+        boot_sha = "15f38fbe2754378794facfba9e58583d183d73bc"
+        self.entries.append(dict(event="start", journal="stage-2835-boot", job="boot", operation="stage-boot",
+                                 source=boot_sha, command="stage-boot "+boot_sha, target="prod-forge-gateway",
+                                 staff_subject="fixture", proof_sha256="d"*64))
 
     def qualify(self, rows):
         approval = self.direct["Approval"](None, None, None, self.argv)
@@ -65,14 +69,16 @@ class PrivateBootAdmission(unittest.TestCase):
         ledger.journal_entries.return_value = rows
         approval.qualify(self.github, "example", "mock")
         ledger.journal_entries.assert_called_once_with("samuel-direct-stage-2835", strict=True)
+        self.assertEqual(approval.retry_of, "stage-2835-boot")
 
     def test_only_complete_pinned_transfer_and_newer_source(self):
         self.qualify(self.entries)
         source = self.entries[-1]["source"]
         self.github.assert_called_once_with(
             "GET", f"/repos/example/compare/{source}...{self.argv[1]}?per_page=1", "mock")
-        status = self.direct["Approval"](None, None, None, ["status", self.argv[2]])
-        self.assertEqual(status.account, "samuel-direct-stage-2835")
+        for journal in ("stage-2835-boot", self.argv[2]):
+            status = self.direct["Approval"](None, None, None, ["status", journal])
+            self.assertEqual(status.account, "samuel-direct-stage-2835")
         self.github.return_value = {"status": "diverged"}
         with self.assertRaises(ValueError):
             self.qualify(self.entries)
@@ -83,11 +89,11 @@ class PrivateBootAdmission(unittest.TestCase):
         self.github.assert_not_called()
 
     def test_reject_incomplete_different_or_reused_receipt(self):
-        old, file, part, end = self.entries
+        old, file, part, end, boot = self.entries
         duplicate = dict(part, job="another", journal=self.argv[2], operation=self.argv[0])
-        for rows in ([], [old, file, part], [file, old, part, end], self.entries+[end],
+        for rows in ([], [old, file, part, boot], [file, old, part, end, boot], self.entries+[end],
                      self.entries+[duplicate], [old, file, dict(part, source="c"*40,
-                     command="stage-restore "+"c"*40), dict(end, source="c"*40)]):
+                     command="stage-restore "+"c"*40), dict(end, source="c"*40), boot]):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 self.qualify(rows)
         for change in (dict(event="start"), dict(result="failed"), dict(exit=1), dict(exit=False),
@@ -95,10 +101,24 @@ class PrivateBootAdmission(unittest.TestCase):
                        dict(journal="stage-2835-part2"), dict(proof_sha256="c"*64),
                        dict(staff_subject="other"), dict(retry_of=old["journal"])):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                self.qualify([old, file, part, dict(end, **change)])
+                self.qualify([old, file, part, dict(end, **change), boot])
         self.github.assert_not_called()
 
-    def test_boot_only_uses_fixed_installed_inputs(self):
+    def test_only_one_exact_interrupted_boot_permits_recovery(self):
+        history, boot = self.entries[:-1], self.entries[-1]
+        for rows in (history, self.entries+[boot], self.entries+[dict(boot, event="end", exit=0, result="done")]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                self.qualify(rows)
+        for change in (dict(source="c"*40, command="stage-boot "+"c"*40), dict(command="other"),
+                       dict(event="end"), dict(operation="stage-restore"), dict(target="other"),
+                       dict(journal="stage-2835-part2"), dict(job=history[0]["job"]),
+                       dict(proof_sha256=history[0]["proof_sha256"]), dict(staff_subject=""),
+                       dict(result="done"), dict(retry_of="stage-2835-part1")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.qualify(history+[dict(boot, **change)])
+        self.github.assert_not_called()
+
+    def test_resume_only_uses_fixed_installed_inputs(self):
         native = runpy.run_path(str(FILES / "platform-ordinary-provider"))["native_admission"]
         job_type = runpy.run_path(str(FILES / "platform-job-context"))["Job"]
         job = job_type.__new__(job_type)
@@ -112,7 +132,8 @@ class PrivateBootAdmission(unittest.TestCase):
             with self.assertRaises(ValueError):
                 job._policy(["staff-stage-inputs", "extra"], {})
             for args in (self.argv+["extra"], self.argv[:2]+["stage-2835-part1"],
-                         ["stage-restore", *self.argv[1:]], ["stage-boot", "abc", self.argv[2]]):
+                         ["stage-boot", self.argv[1], "stage-2835-boot"], self.argv[:2]+["stage-2835-boot"],
+                         ["stage-restore", *self.argv[1:]], ["stage-resume", "abc", self.argv[2]]):
                 job.owner_args = args
                 with self.assertRaises(ValueError):
                     self.direct["parse_request"](args)
@@ -130,6 +151,37 @@ class BootRuntime(unittest.TestCase):
     def setUp(self):
         self.scope = {}
         exec(stage["boot_script"](FILES).removesuffix("main()\n"),self.scope)
+
+    def test_previous_must_be_off(self):
+        from types import SimpleNamespace
+        scope = self.scope
+        account = SimpleNamespace(pw_uid=90,pw_dir="/var/lib/private-2835",pw_shell="/usr/sbin/nologin")
+        with patch("pwd.getpwnam",return_value=account), patch("subprocess.run") as procs:
+            for state,pid,rc in [(b"active",b"0",1),(b"inactive",b"7",1),
+                                 (b"inactive",b"0",0),(b"failed",b"0",2)]:
+                procs.return_value.returncode=rc
+                scope["checked"]=Mock(side_effect=[state,pid])
+                with self.assertRaises(ValueError):
+                    scope["previous"]()
+            procs.return_value.returncode=1
+            scope["checked"]=Mock(side_effect=[b"inactive",b"0",b"1 1 0\n"])
+            with redirect_stdout(io.StringIO()) as out:
+                scope["previous"]()
+            self.assertIn("inactive PID 0",out.getvalue())
+            self.assertEqual(scope["classify"](b"sqlite text not public"),b"database")
+            self.assertEqual(scope["classify"](b"unrecognized private detail"),b"startup")
+
+    def test_phase_order(self):
+        scope = self.scope
+        events = []
+        scope.update(inspect=lambda _:events.append("inventory"),
+                     repair=lambda *_:events.append("links") or 6,
+                     configure=lambda _:events.append("config"))
+        with patch("socket.if_nameindex",return_value=[(1,"lo")]),redirect_stdout(io.StringIO()):
+            scope["stage_copy"]()
+        self.assertEqual(events,["inventory","links","config"])
+        with patch("socket.if_nameindex",return_value=[(1,"lo"),(2,"eth0")]),self.assertRaises(ValueError):
+            scope["stage_copy"]()
 
     def test_private_config(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -152,7 +204,7 @@ class BootRuntime(unittest.TestCase):
     def test_confirm_or_stop(self):
         props = b"ActiveState=active\nPrivateNetwork=yes\nSubState=running\n"
         for response in (b"confirmed\n", b"", b"bad\n"):
-            check = Mock(side_effect=[b"",props,b"",b"inactive"])
+            check = Mock(side_effect=[b"",props,OSError() if not response else b"rpc",b"",b"inactive"])
             self.scope["checked"] = check
             with patch("sys.stdin", Mock(buffer=io.BytesIO(response))), patch("signal.signal"), \
                     patch("select.select", return_value=([1],[],[])), redirect_stdout(io.StringIO()) as out:
@@ -163,7 +215,7 @@ class BootRuntime(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         self.scope["confirm_start"](["systemd-run"],["python3"])
-                    self.assertEqual(check.call_args_list[2].args,("systemctl","stop",self.scope["UNIT"]))
+                    self.assertEqual(check.call_args_list[3].args,("systemctl","stop",self.scope["UNIT"]))
                 self.assertIn("--property=PrivateNetwork=yes",check.call_args_list[0].args)
 
     def test_script_transport(self):
@@ -176,9 +228,11 @@ class BootRuntime(unittest.TestCase):
         peer.wait.return_value = 0
         peer.stdout.read.return_value = b""
         with patch("subprocess.Popen") as launch, patch.dict(stage["private_start"].__globals__,
-                receive=Mock(side_effect=[b"Preparing pinned runtime and project dependencies.",
+                receive=Mock(side_effect=[b"Previous service inactive PID 0. Copy/config/pending skills: 1 1 0",
+                    b"Preparing pinned runtime and project dependencies.",
                     b"Copying the preserved offline state.",
-                    b"Checking inventory, repairing links and starting privately.",stage["READY"].encode()])), \
+                    b"Validating copied inventory and SQLite databases.",
+                    b"Inventory checked, six links resolved, private config created.",stage["READY"].encode()])), \
                 redirect_stdout(io.StringIO()):
             launch.return_value.__enter__.return_value=peer
             stage["private_start"](customer,meta,{},FILES)
