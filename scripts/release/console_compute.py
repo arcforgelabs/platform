@@ -15,6 +15,9 @@ WORKFLOW = ".github/workflows/console-executor.yml"
 GROUP = "platform-console-production"
 LABELS = ("self-hosted", "linux", "x64", "platform-console-production")
 HOSTED = "ubuntu-24.04"
+BLACKSMITH = "blacksmith-2vcpu-ubuntu-2604"
+BLACKSMITH_GROUP = "blacksmith scale sets - " + BLACKSMITH
+BLACKSMITH_GROUP_ID = 14
 MINUTES = 35
 BILLING = "orgs/arcforgelabs/settings/billing"
 
@@ -73,7 +76,7 @@ def choose(get=read, *, reserved_cents, blocked=False, now=None):
                 return "github"
         except (ValueError, KeyError, TypeError, ArithmeticError, OSError, subprocess.SubprocessError):
             pass
-    return "local"
+    return "blacksmith"
 
 
 @dataclass(frozen=True)
@@ -88,10 +91,12 @@ class Ticket:
     def validate(self, now):
         require(re.fullmatch("[a-f0-9]{40}", self.source)
                 and re.fullmatch("[a-f0-9]{64}", self.request)
-                and self.provider in ("github", "local")
+                and self.provider in ("github", "blacksmith", "local")
                 and type(self.expires) is int and now < self.expires <= now + MINUTES * 60)
         if self.provider == "github":
             require(self.slot == HOSTED)
+        elif self.provider == "blacksmith":
+            require(self.slot == BLACKSMITH)
         else:
             require(re.fullmatch("console-once-[a-f0-9]{32}", self.slot))
 
@@ -118,10 +123,14 @@ def reserve(scheduler, source, request):
             decision = scheduler.reserve_hosted(request, MINUTES)
             require(type(decision) is bool)
             if not decision:  # explicit capacity denial, no hosted reservation
-                provider = "local"
+                provider = "blacksmith"
             slot = HOSTED
-        if provider == "local":
-            slot = scheduler.reserve_isolated(request, GROUP, LABELS)
+        if provider == "blacksmith":
+            # Only an independently qualified installation and a fresh reservation
+            # against the same allowance can admit the fallback. CI flags cannot.
+            require(scheduler.qualified_blacksmith(source, BLACKSMITH, BLACKSMITH_GROUP_ID) is True)
+            require(scheduler.reserve_blacksmith(request, BLACKSMITH, MINUTES) is True)
+            slot = BLACKSMITH
         ticket = Ticket(source, request, provider, slot, int(time.time()) + MINUTES * 60)
         ticket.validate(time.time())
         require(scheduler.pin_once(ticket) is True)
@@ -155,6 +164,12 @@ def verify_job(ticket, env, job, now):
     if ticket.provider == "github":
         require(env["CONSOLE_RUNNER_ENVIRONMENT"] == "github-hosted" and job["labels"] == [HOSTED]
                 and job["runner_group_name"] == "GitHub Actions" and job["runner_group_id"] == 0)
+    elif ticket.provider == "blacksmith":
+        require(env["CONSOLE_RUNNER_ENVIRONMENT"] == "self-hosted"
+                and job["labels"] == [BLACKSMITH] and job["runner_group_name"] == BLACKSMITH_GROUP
+                and type(job["runner_group_id"]) is int and job["runner_group_id"] == BLACKSMITH_GROUP_ID
+                and type(job["runner_id"]) is int and job["runner_id"] > 0
+                and re.fullmatch(BLACKSMITH + "-[a-z0-9]{16}", job["runner_name"]))
     else:
         require(env["CONSOLE_RUNNER_ENVIRONMENT"] == "self-hosted" and job["runner_name"] == ticket.slot
                 and job["runner_group_name"] == GROUP and job["runner_group_id"] > 0
@@ -210,6 +225,8 @@ class Runner:
     def current(self):
         verify_job(self.ticket, self.env, self.job, time.time())
         return (self.session.current(self.ticket, self.job) is True
+                and (self.ticket.provider != "blacksmith"
+                     or self.session.verify_blacksmith(self.ticket, self.job) is True)
                 and time.monotonic() < self.until and time.time() < self.ticket.expires)
 
     def store(self, order, lease):
@@ -232,6 +249,8 @@ def execute(runtime, env):
                 and session.request_digest() == ticket.request
                 and session.durable_external_fence() is True)
         runner = Runner(session, env)
+        if ticket.provider == "blacksmith":
+            require(session.verify_blacksmith(ticket, session.job) is True)
         require(session.claim_once(ticket, session.job) is True and runner.current())
         return console_executor.execute(session.owner, session.observer, session.approval,
                                         session.authority, session.pin, session.request, runner=runner)
