@@ -1104,6 +1104,85 @@ class RoleSelfTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     direct.link_refresh(dict(resource_drift=[dict(row, **delta)]), live)
 
+    def test_workspace_access_preparation(self):
+        d = rs.load("access_write", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        native = rs.load("access_native_write", os.path.join(HERE, "..", "files", "platform-ordinary-provider"))
+        status = d.Approval(rs, None, Path(HERE), ["status", d.ACCESS_WRITE_ORDER])
+        self.assertEqual(status.account, d.ACCESS_WRITE_ACCOUNT)
+        self.assertTrue(status.account.startswith("samuel-direct"))
+        tasks = (Path(HERE).parent / "tasks/operators.yml").read_text()
+        self.assertIn("    - /var/lib/platform-operator-journal/" + status.account, tasks.splitlines())
+        argv = ["apply", "tofu/clawrouter-access", SHA]
+        self.assertTrue(native.access_apply(argv))
+        self.assertFalse(native.access_apply(argv + ["--other"]))
+        self.assertFalse(native.access_apply(["apply", "tofu/clawrouter-staging", SHA]))
+        self.assertEqual(d.access_digest(Path(HERE).resolve().parents[3] / "tofu/clawrouter-access"), d.ACCESS_DIGEST)
+        prefix = "cloudflare_zero_trust_access_"
+        rows = [dict(address=prefix + key, mode="managed", change=dict(actions=["no-op"], before={"id": "kept"}))
+                for key in ("application.console", "policy.gateway", "policy.samuel[0]", "service_token.gateway")]
+        common = dict(account_id="fdc03af65091401927c0557d895df743", session_duration="15m")
+        def add(key, **values):
+            rows.append(dict(address=prefix + key, mode="managed",
+                             change=dict(actions=["create"], after=dict(common, **values))))
+        add("application.workspace_status[0]", domain="clawrouter-staging.arcforge.au/workspace",
+            allowed_idps=["378de144-7939-45fd-a9a7-027d372644e8"], http_only_cookie_attribute=True,
+            app_launcher_visible=False)
+        for role in ("admin", "status"):
+            add(f'policy.workspace_console["{role}"]', name="ClawRouter - Workspace " + role,
+                decision="allow", mfa_config=dict(allowed_authenticators=["security_key"],
+                                                 mfa_disabled=False, session_duration="0m"))
+        plan = dict(resource_changes=rows, output_changes={"workspace_status_aud": dict(actions=["create"])})
+        d.access_changes(dict(plan, checks=[dict(status="pass")]))
+        for status in ("fail", "unknown", "error", None):
+            with self.assertRaises(ValueError):
+                d.access_changes(dict(plan, checks=[dict(status=status)]))
+        for change in (dict(resource_drift=[rows[0]]), dict(resource_changes=rows[:-1]),
+                       dict(resource_changes=rows + [rows[-1]]), dict(output_changes={"other": dict(actions=["update"])})):
+            with self.assertRaises(ValueError):
+                d.access_changes(dict(plan, **change))
+        for row, delta in ((rows[0]["change"], dict(actions=["update"])),
+                           (rows[4]["change"]["after"], dict(domain="other")),
+                           (rows[5]["change"], dict(importing={"id": "other"})),
+                           (rows[6]["change"]["after"]["mfa_config"], dict(mfa_disabled=True))):
+            with mock.patch.dict(row, delta), self.assertRaises(ValueError):
+                d.access_changes(plan)
+
+    def test_access_order_stays_spent(self):
+        direct = rs.load("access_write_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        ledger = rs.load("workspace_ledger", os.path.join(HERE, "..", "files", "platform-operator-command"))
+        with tempfile.TemporaryDirectory() as root:
+            ledger.JOURNAL = Path(root)
+            path = ledger.journal_file(direct.ACCESS_WRITE_ACCOUNT)
+            path.parent.mkdir(mode=0o700)
+            events = ["open", "review", "start", "end", "verify", "close"]
+            for action in events:
+                direct.access_receipt(ledger, action, SHA, "a" * 64, 0)
+            rows = ledger.journal_entries(direct.ACCESS_WRITE_ACCOUNT, strict=True)
+            self.assertEqual([row["event"] for row in rows], events)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(ledger.journal_entries(direct.ACCESS_ACCOUNT, strict=True), [])
+        for failure in ("start", "end", "verify", None):
+            rows = []
+            journal = mock.Mock()
+            journal.journal_entries.return_value = rows
+
+            def append(account, row, *, durable):
+                self.assertTrue(durable)
+                self.assertEqual(account, direct.ACCESS_WRITE_ACCOUNT)
+                rows.append(row)
+
+            journal.journal_append.side_effect = append
+            for event in ("open", "review", "start", "end", "verify", "close"):
+                if event == "start":
+                    with self.assertRaises(ValueError):
+                        direct.access_receipt(journal, event, SHA, "b" * 64, 0)
+                direct.access_receipt(journal, event, SHA, "a" * 64, int(event == failure and event != "start"))
+                if event == failure:
+                    break
+            for replay in ("open", "start", "close"):
+                with self.assertRaises(ValueError):
+                    direct.access_receipt(journal, replay, SHA, "a" * 64, 0)
+
     def test_link_order_stays_spent(self):
         direct = rs.load("link_journal_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
         for failure in ("start", "end", "verify", None):
