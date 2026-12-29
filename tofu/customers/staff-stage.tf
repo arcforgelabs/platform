@@ -61,10 +61,21 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "staff_stage" {
   account_id = var.account_id
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.staff_stage[each.key].id
   config = {
-    ingress = [
-      { hostname = local.staff_stage_ssh, service = "ssh://localhost:2222" },
-      { service = "http_status:404" }
-    ]
+    ingress = concat(
+      [{ hostname = local.staff_stage_ssh, service = "ssh://localhost:2222" }],
+      [for app in data.cloudflare_zero_trust_access_application.stage_browser : {
+        hostname = app.domain
+        service  = "http://127.0.0.1:19379"
+        origin_request = {
+          access = {
+            required  = true
+            team_name = var.team_name
+            aud_tag   = [app.aud]
+          }
+        }
+      }],
+      [{ service = "http_status:404" }]
+    )
   }
   depends_on = [cloudflare_zero_trust_access_application.staff_stage]
 }
@@ -139,5 +150,42 @@ resource "vultr_block_storage" "staff_stage" {
   live                 = true
   lifecycle {
     prevent_destroy = true
+  }
+}
+
+# Only pass the reviewed inventory from the caller. Never create a second
+# browser application or change the non-identity build policy.
+variable "stage_browser" {
+  type = object({
+    hostname = string
+    app_id   = string
+    oidc_id  = string
+    audience = string
+  })
+  default = null
+  validation {
+    condition = var.stage_browser == null ? true : (
+      can(regex("^[a-z0-9-]+[.]arcforge[.]au$", var.stage_browser.hostname)) &&
+      can(regex("^[a-f0-9]{64}$", var.stage_browser.audience)) &&
+      alltrue([for id in [var.stage_browser.app_id, var.stage_browser.oidc_id] :
+      can(regex("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$", id))])
+    )
+    error_message = "A reviewed browser identity and exact audience are required."
+  }
+}
+
+data "cloudflare_zero_trust_access_application" "stage_browser" {
+  for_each   = var.stage_browser == null ? {} : local.staff_stage
+  account_id = var.account_id
+  app_id     = var.stage_browser.app_id
+  lifecycle {
+    postcondition {
+      condition = (
+        self.type == "self_hosted" && self.domain == var.stage_browser.hostname &&
+        self.aud == var.stage_browser.audience && var.team_name == "arcforgelabs" &&
+        try(one(self.allowed_idps) == var.stage_browser.oidc_id, false)
+      )
+      error_message = "Browser Access application or provider differs from inventory."
+    }
   }
 }

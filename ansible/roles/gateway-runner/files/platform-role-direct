@@ -184,8 +184,9 @@ REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
 REEF_HOME = "reef-home"
-REEF_HOME_JOB = "reef-2779-home-sdk"
-REEF_HOME_ACCOUNT = "samuel-direct-reef-home-sdk"
+REEF_HOME_JOB = "reef-2779-home-verify"
+REEF_HOME_ACCOUNT = "samuel-direct-reef-home-verify"
+REEF_HOME_SDK = "samuel-direct-reef-home-sdk"
 REEF_HOME_PRIOR = "samuel-direct-reef-home"
 REEF_ENGINE = "reef-engine"
 REEF_ENGINE_JOB = "reef-2779-runtime"
@@ -914,6 +915,8 @@ class Approval(JournalOwner):
             self.account = REEF_RETIRE_ACCOUNT
         if argv == ["status", "reef-2779-engine"]:
             self.account = REEF_ENGINE_PRIOR
+        if argv == ["status", "reef-2779-home-sdk"]:
+            self.account = REEF_HOME_SDK
         if argv == ["status", "reef-2779-home"]:
             self.account = REEF_HOME_PRIOR
         if self.mode == REEF_HOME or argv == ["status", REEF_HOME_JOB]:
@@ -2864,6 +2867,11 @@ def reef_forward_history(rows, journal, sha):
 
 
 def reef_home_binding():
+    attempt = reef_rental_rows(REEF_HOME_SDK)
+    expected = dict(event="start", at="2026-12-29T22:49:38Z", target=TARGET, journal="reef-2779-home-sdk",
+                    operation=REEF_HOME, source="5edd03b2ed3f91b9c89620b71c7cc920852ca813")
+    if len(attempt) != 1 or any(attempt[0].get(k) != v for k, v in expected.items()):
+        raise ValueError("unexpected Reef Home SDK history")
     previous = reef_rental_rows(REEF_HOME_PRIOR)
     start = dict(event="start", at="2026-12-29T16:11:15Z", target=TARGET, journal="reef-2779-home",
                  operation=REEF_HOME, source="6ddfa77fe1d56207a3053db8b4b7a0842da29b58")
@@ -3183,6 +3191,23 @@ def copy_reef(approval, customer, binding, namespace=REEF_NAMESPACE):
 
 
 def prepare_reef(approval, launcher):
+    if approval.mode != REEF_HOME:
+        return _prepare_reef(approval, launcher)
+    # Hold both installation barriers from source selection through the
+    # attended wait and child completion. Never queue while holding one.
+    role = approval.role
+    tools = role.host_lock(role.TOOLS_LOCK, shared=True, wait=0)
+    try:
+        current = role.host_lock(role.ROLE_LOCK, shared=True, wait=0)
+        try:
+            return _prepare_reef(approval, launcher)
+        finally:
+            os.close(current)
+    finally:
+        os.close(tools)
+
+
+def _prepare_reef(approval, launcher):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     customer = shelf / "sbin/platform-customer-gateway"
     github = approval.load("reef_prepare_github", shelf / "libexec/platform-runner/platform-github-token")
@@ -3208,14 +3233,19 @@ def prepare_reef(approval, launcher):
                 raise ValueError("Reef Home already attempted")
             reef_home_binding()
             approval.authorize(TARGET, sha)
+            if selected.selected() != sha:
+                raise ValueError("Reef Home installation changed during approval")
             result = subprocess.run([customer, REEF_HOME, "cw42km", sha], stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     env={"PATH": role.PATH, "LANG": "C.UTF-8", "HOME": "/root"}, check=False)
             labels = [line for line in result.stdout.splitlines() if re.fullmatch(
-                rb"Reef 02 Home (required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
+                rb"Reef 02 Home (source|inventory|owner|transport|runtime|dispatch|binding|socket|groups|image|bridge|daemon|legacy|"
+                rb"required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
                 rb"missing|history|conflict|projection|changed|reconcile|uncertain)", line)]
             if len(labels) == 1:
                 print(labels[0].decode("ascii"), flush=True)
+            else:
+                print("Reef 02 Home dispatch", flush=True)
             if result.returncode or labels not in ([b"Reef 02 Home required"], [b"Reef 02 Home already-required"]):
                 raise ValueError("Reef Home requires reconciliation")
             approval.finish(0)
