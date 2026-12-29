@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import { ordersFrom } from '../routes/accounts'
 import { handleRunner } from '../runner'
-import { devAccount } from './dev-credit'
+import { devAccount, devOrderSchema } from './dev-credit'
 
 it.each([false, true])(
   'pins one owner selection and reconciles claims with backup eligibility %s',
@@ -38,7 +38,13 @@ it.each([false, true])(
             .replaceAll('_ms INTEGER', '_ms BIGINT') +
             ' GRANT SELECT, INSERT, UPDATE ON console.dev_credit_order TO console_system;'
         )
-      else await db.prepare(ddl).run()
+      expect(devOrderSchema).toBe(
+        ddl
+          .trim()
+          .replace('CREATE TABLE', 'CREATE TABLE IF NOT EXISTS')
+          .replace(/;$/, '')
+      )
+
       const pin = {
         account_id: devAccount,
         buyer_uid: '11111111-1111-4111-8111-111111111111',
@@ -124,6 +130,11 @@ it.each([false, true])(
       ]) {
         expect((await runner('quote', { ...quote, ...patch })).status).toBe(409)
       }
+      if (!db.alterTestSchema)
+        await expect(
+          ordersFrom(env).creditPilot!(pin.buyer_uid, choice)
+        ).rejects.toThrow(/no such table/)
+      expect((await runner('quote', quote)).status).toBe(200)
       expect((await runner('quote', quote)).status).toBe(200)
       expect(
         (await runner('quote', { ...quote, available_e8: 3000001 })).status
