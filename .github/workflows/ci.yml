@@ -1085,6 +1085,22 @@ jobs:
           cp .github/zizmor.yml "$policy"
         fi
         "$RUNNER_TEMP/z/bin/zizmor" --offline --config "$policy" .github/workflows
+  # This PR-side proof has no authority to set statuses or feed a privileged
+  # job. Security Review independently stages its own trusted default branch.
+  security-policy:
+    needs: preflight
+    if: needs.preflight.outputs.security_fast == 'true'
+    permissions:
+      contents: read
+    runs-on: >-
+      ${{ github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' &&
+          github.event.repository.private && github.repository == 'arcforgelabs/platform' &&
+          'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
     # security-review.yml runs upstream scripts from the vendor/openclaw
     # commit on main. Prove here, on the pull request, that this commit still
     # stages with Platform status names and loads this policy.
@@ -2398,6 +2414,7 @@ jobs:
     - checks-customer-stacks
     - checks-estate
     - security-fast
+    - security-policy
     - checks-roles
     - native-build
     - checks-c0test-native
@@ -2434,7 +2451,7 @@ jobs:
       env:
         OPENCLAW_CI_JOB_RESULTS_JSON: ${{ toJSON(needs.*.result) }}
         OPENCLAW_CI_PREFLIGHT_RESULT: ${{ needs.preflight.result }}
-        OPENCLAW_CI_SECURITY_FAST_RESULT: ${{ needs.security-fast.result }}
+        OPENCLAW_CI_SECURITY_FAST_RESULT: ${{ needs.security-fast.result == 'success' && needs.security-policy.result || needs.security-fast.result }}
         GITHUB_TOKEN: ${{ github.token }}
         OPENCLAW_CI_PR_NUMBER: ${{ github.event.pull_request.number }}
         OPENCLAW_CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -2451,6 +2468,7 @@ jobs:
     - checks-customer-stacks
     - checks-estate
     - security-fast
+    - security-policy
     - checks-roles
     - native-build
     - checks-c0test-native

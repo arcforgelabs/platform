@@ -125,7 +125,11 @@ jobs:
   reconcile-backlog:
     needs: [resolve, review]
     if: ${{ always() && needs.resolve.outputs.truncated == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
+          github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on' &&
+          ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) &&
+          'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 2
     permissions: {}
     steps:
