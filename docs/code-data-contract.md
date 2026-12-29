@@ -2,6 +2,10 @@
 
 This page is the contract between the Platform code and the private data that the code reads. It is step 7 of the public repo route (#1306). The rule of that route is one home for each item: the code goes to a new public repo, and the private data stays in this repo.
 
+## Machine lifecycle boundary
+
+Customer files describe logical boxes. For [server retirement](operations/server-retirement.md), migrate active instance selection and retired machine records to the registry before handing over writes. Readers must use a single authoritative generation. Never fall back to an old checkout after handoff. Existing readers keep their current contract until migrated.
+
 ## Three repos, as settings
 
 The gateway tools do not write a repo name into each tool. They read three settings from `/etc/arcforge/platform/runner.json` (the `gateway-runner` role writes it):
