@@ -20,7 +20,7 @@ class OpenAICycle:
     the wallet lock. Provider exceptions must never be logged by the scheduler.
     """
 
-    def __init__(self, runtime, authority, pin, metric):
+    def __init__(self, runtime, authority, pin, metric, *, dev_order=None):
         self.auth, self.pin, self.metric = authority, pin, metric
         self.funding = ManualFunding(self, pin)
         self.awards = self.funding
@@ -30,7 +30,11 @@ class OpenAICycle:
         self.complete_key_day = reports.complete_key_day
         self.read_costs = reports.read_costs
         self.wallet = Wallet(runtime, self)
-        self.receipts = BalanceReceipts(Delivery(self.wallet, self, metric), authority.read)
+        if dev_order is not None:
+            require(self._bound(dict(account=dev_order.account_id, customer=dev_order.customer,
+                                     contract=dev_order.contract, grantId=dev_order.grant_id,
+                                     purchase=dev_order.purchase, project=pin.project)))
+        self.receipts = BalanceReceipts(Delivery(self.wallet, self, metric), authority.read, dev_order=dev_order)
         self.confirmed_ids = self.receipts.confirmed_ids
         # Keep provider/edge authority separate from wallet-owned projections.
         self.read = authority.read
@@ -46,6 +50,22 @@ class OpenAICycle:
         self.router_control_credentials = authority.router_control_credentials
         self.authenticated_observation = authority.authenticated_observation
         self.sign_ed25519_once = authority.sign_ed25519_once
+
+    def publish_dev_wallet(self, api):
+        """Run on the private writer after reconciliation. Never creates an offer."""
+        from dev_credit_host import DevHost
+        self._exclusive()
+        order = self.receipts.dev_order
+        require(order is not None)
+        return DevHost(self.wallet, api, self, self.pin, order).publish_wallet()
+
+    def writer_verified(self, runtime, credit, order):
+        return (runtime is self.wallet.runtime and credit == self.pin and order == self.receipts.dev_order
+                and self.auth.writer_verified(runtime, credit, order) is True)
+
+    def compute_product_verified(self, pin, order, at):
+        return (pin == self.pin and order == self.receipts.dev_order
+                and self.auth.compute_product_verified(pin, order, at) is True)
 
     def _bound(self, row):
         s = self.pin.scope
