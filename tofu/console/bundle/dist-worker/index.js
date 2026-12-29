@@ -1497,2811 +1497,124 @@ function mayBlock(caller, target, self) {
 }
 __name(mayBlock, "mayBlock");
 
-// worker/claws.ts
-var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-function parseClaws(raw, strictAccount) {
-  if (!raw) return [];
-  const value = JSON.parse(raw);
-  if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
-  return value.filter((c) => {
-    const valid = typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname);
-    if (!valid && strictAccount && c?.account === strictAccount)
-      throw new Error("invalid account inventory");
-    return valid;
-  });
+// worker/box-status.ts
+var NOW = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))';
+var CHECKS = 24;
+var STEP = 60;
+var RANGE = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[1m]))';
+function parseRead(raw) {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    if (typeof v.url === "string" && /^https:\/\/[a-z0-9.-]+\/api\/prom$/.test(v.url) && typeof v.user === "string" && typeof v.token === "string")
+      return v;
+  } catch {
+  }
+  return null;
 }
-__name(parseClaws, "parseClaws");
-function clawsFor(email, records, on = []) {
-  const address = email.trim().toLowerCase();
-  const at2 = address.lastIndexOf("@");
-  if (at2 < 1) return [];
-  const domain = address.slice(at2 + 1);
-  return records.filter(
-    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
-  ).concat(on).map((c) => ({
-    name: c.name,
-    label: c.label || c.name,
-    url: `https://${c.hostname}/`,
-    ...c.account ? { account: c.account } : {},
-    status: c.status,
-    version: c.version
-  })).sort((a, b2) => a.label.localeCompare(b2.label));
-}
-__name(clawsFor, "clawsFor");
-
-// worker/db.ts
-var ACCOUNT = /^[a-z0-9]{6}$/;
-var BOX = /^[a-z0-9]{6}$/;
-function toPostgres(sql) {
-  let out = "";
-  let next = 0;
-  let numbered = null;
-  for (let i = 0; i < sql.length; i++) {
-    const c = sql[i];
-    if (c === "'" || c === '"') {
-      const end = sql.indexOf(c, i + 1);
-      if (end < 0) throw new Error("unclosed quote in SQL");
-      out += sql.slice(i, end + 1);
-      i = end;
-    } else if (c === "/" && sql[i + 1] === "*") {
-      const end = sql.indexOf("*/", i + 2);
-      if (end < 0) throw new Error("unclosed comment in SQL");
-      out += sql.slice(i, end + 2);
-      i = end + 1;
-    } else if (c === "-" && sql[i + 1] === "-") {
-      const end = sql.indexOf("\n", i);
-      const stop = end < 0 ? sql.length : end;
-      out += sql.slice(i, stop);
-      i = stop - 1;
-    } else if (c === "?") {
-      const digits = /^\d+/.exec(sql.slice(i + 1))?.[0];
-      const isNumbered = digits !== void 0;
-      if (numbered !== null && numbered !== isNumbered)
-        throw new Error('SQL mixes "?" and "?N" placeholders');
-      numbered = isNumbered;
-      out += `$${isNumbered ? digits : ++next}`;
-      if (digits) i += digits.length;
-    } else out += c;
+__name(parseRead, "parseRead");
+async function query(read2, promql, fetcher) {
+  const res = await fetcher(
+    `${read2.url}/api/v1/query?query=${encodeURIComponent(promql)}`,
+    {
+      headers: {
+        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
+        accept: "application/json"
+      },
+      signal: AbortSignal.timeout(3e3)
+    }
+  );
+  if (!res.ok) throw new Error(`grafana ${res.status}`);
+  const body8 = await res.json();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of body8.data?.result ?? []) {
+    const box5 = r.metric?.box;
+    const value = Number(r.value?.[1]);
+    if (box5 && Number.isFinite(value)) out.set(box5, value);
   }
   return out;
 }
-__name(toPostgres, "toPostgres");
-var ROLE = { app: "console_app", system: "console_system" };
-async function enter(query2, scope4) {
-  await query2(
-    `SELECT set_config('role', $1, true), set_config('search_path', 'console, pg_temp', true),
-            set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
-    scope4.role === "app" ? [ROLE.app, scope4.account, scope4.boxes.join(",")] : [ROLE.system, "", ""]
-  );
-}
-__name(enter, "enter");
-var PgStatement = class _PgStatement {
-  constructor(db, sql, params = []) {
-    this.db = db;
-    this.sql = sql;
-    this.params = params;
-  }
-  db;
-  sql;
-  params;
-  static {
-    __name(this, "PgStatement");
-  }
-  bind(...values2) {
-    return new _PgStatement(this.db, this.sql, values2);
-  }
-  async first(column) {
-    const [row] = (await this.all()).results;
-    if (!row) return null;
-    return column === void 0 ? row : row[column] ?? null;
-  }
-  async all() {
-    const [result] = await this.db.batch([this]);
-    return result;
-  }
-  async run() {
-    const { success, meta } = await this.all();
-    return { success, meta };
-  }
-};
-var PgDatabase = class {
-  constructor(pool, scope4) {
-    this.pool = pool;
-    this.scope = scope4;
-  }
-  pool;
-  scope;
-  static {
-    __name(this, "PgDatabase");
-  }
-  prepare(sql) {
-    return new PgStatement(this, toPostgres(sql));
-  }
-  batch(statements) {
-    for (const s of statements)
-      if (!(s instanceof PgStatement) || s.db !== this)
-        throw new Error("batch takes statements from this database only");
-    return this.pool.transaction(async (query2) => {
-      await enter(query2, this.scope);
-      const results = [];
-      for (const s of statements) {
-        const { rows: rows2, count } = await query2(s.sql, s.params.map(param));
-        results.push({ success: true, meta: { changes: count }, results: rows2 });
-      }
-      return results;
-    });
-  }
-};
-function param(value) {
-  if (value === void 0) throw new Error("SQL parameter is undefined");
-  return value;
-}
-__name(param, "param");
-function pgDatabase(pool, scope4) {
-  if (scope4.role === "app") {
-    if (!ACCOUNT.test(scope4.account)) throw new Error("bad account id");
-    for (const box5 of scope4.boxes)
-      if (!BOX.test(box5)) throw new Error("bad box id");
-  }
-  return new PgDatabase(pool, scope4);
-}
-__name(pgDatabase, "pgDatabase");
-var WritesPaused = class extends Error {
-  static {
-    __name(this, "WritesPaused");
-  }
-  constructor() {
-    super("Saving is paused for a few minutes.");
-  }
-};
-function readsOnly(sql) {
-  const text6 = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ").trim();
-  if (/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(text6)) return true;
-  return /^WITH\b/i.test(text6) && !/\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT|MERGE)\b/i.test(text6);
-}
-__name(readsOnly, "readsOnly");
-function frozenDb(db) {
-  return {
-    prepare(sql) {
-      if (!readsOnly(sql)) throw new WritesPaused();
-      return db.prepare(sql);
-    },
-    batch: /* @__PURE__ */ __name((statements) => db.batch(statements), "batch")
-  };
-}
-__name(frozenDb, "frozenDb");
-function frozenData(data) {
-  return {
-    system: /* @__PURE__ */ __name(() => frozenDb(data.system()), "system"),
-    forAccount: /* @__PURE__ */ __name(async (account2) => frozenDb(await data.forAccount(account2)), "forAccount")
-  };
-}
-__name(frozenData, "frozenData");
-function d1Data(db) {
-  const shaped = db;
-  return {
-    system: /* @__PURE__ */ __name(() => shaped, "system"),
-    forAccount: /* @__PURE__ */ __name(async (account2) => {
-      if (!ACCOUNT.test(account2)) throw new Error("bad account id");
-      return shaped;
-    }, "forAccount")
-  };
-}
-__name(d1Data, "d1Data");
-function pgData(pools, boxesOf2) {
-  const system = pgDatabase(pools.system, { role: "system" });
-  return {
-    system: /* @__PURE__ */ __name(() => system, "system"),
-    forAccount: /* @__PURE__ */ __name(async (account2) => pgDatabase(pools.app, {
-      role: "app",
-      account: account2,
-      boxes: (await boxesOf2(account2)).filter((b2) => BOX.test(b2))
-    }), "forAccount")
-  };
-}
-__name(pgData, "pgData");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/polyfills.js
-import { EventEmitter } from "node:events";
-import { Buffer as Buffer2 } from "node:buffer";
-var Crypto = globalThis.crypto;
-var ids = 1;
-var tasks = /* @__PURE__ */ new Set();
-var v4Seg = "(?:[0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])";
-var v4Str = `(${v4Seg}[.]){3}${v4Seg}`;
-var IPv4Reg = new RegExp(`^${v4Str}$`);
-var v6Seg = "(?:[0-9a-fA-F]{1,4})";
-var IPv6Reg = new RegExp(
-  `^((?:${v6Seg}:){7}(?:${v6Seg}|:)|(?:${v6Seg}:){6}(?:${v4Str}|:${v6Seg}|:)|(?:${v6Seg}:){5}(?::${v4Str}|(:${v6Seg}){1,2}|:)|(?:${v6Seg}:){4}(?:(:${v6Seg}){0,1}:${v4Str}|(:${v6Seg}){1,3}|:)|(?:${v6Seg}:){3}(?:(:${v6Seg}){0,2}:${v4Str}|(:${v6Seg}){1,4}|:)|(?:${v6Seg}:){2}(?:(:${v6Seg}){0,3}:${v4Str}|(:${v6Seg}){1,5}|:)|(?:${v6Seg}:){1}(?:(:${v6Seg}){0,4}:${v4Str}|(:${v6Seg}){1,6}|:)|(?::((?::${v6Seg}){0,5}:${v4Str}|(?::${v6Seg}){1,7}|:)))(%[0-9a-zA-Z-.:]{1,})?$`
-);
-var textEncoder = new TextEncoder();
-var crypto2 = {
-  randomBytes: /* @__PURE__ */ __name((l) => Crypto.getRandomValues(Buffer2.alloc(l)), "randomBytes"),
-  pbkdf2Sync: /* @__PURE__ */ __name(async (password, salt, iterations, keylen) => Crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      hash: "SHA-256",
-      salt,
-      iterations
-    },
-    await Crypto.subtle.importKey(
-      "raw",
-      textEncoder.encode(password),
-      "PBKDF2",
-      false,
-      ["deriveBits"]
-    ),
-    keylen * 8,
-    ["deriveBits"]
-  ), "pbkdf2Sync"),
-  createHash: /* @__PURE__ */ __name((type) => ({
-    update: /* @__PURE__ */ __name((x) => ({
-      digest: /* @__PURE__ */ __name((encoding) => {
-        if (!(x instanceof Uint8Array)) {
-          x = textEncoder.encode(x);
-        }
-        let prom;
-        if (type === "sha256") {
-          prom = Crypto.subtle.digest("SHA-256", x);
-        } else if (type === "md5") {
-          prom = Crypto.subtle.digest("md5", x);
-        } else {
-          throw Error("createHash only supports sha256 or md5 in this environment, not ${type}.");
-        }
-        if (encoding === "hex") {
-          return prom.then((arrayBuf) => Buffer2.from(arrayBuf).toString("hex"));
-        } else if (encoding) {
-          throw Error(`createHash only supports hex encoding or unencoded in this environment, not ${encoding}`);
-        } else {
-          return prom;
-        }
-      }, "digest")
-    }), "update")
-  }), "createHash"),
-  createHmac: /* @__PURE__ */ __name((type, key2) => ({
-    update: /* @__PURE__ */ __name((x) => ({
-      digest: /* @__PURE__ */ __name(async () => Buffer2.from(
-        await Crypto.subtle.sign(
-          "HMAC",
-          await Crypto.subtle.importKey("raw", key2, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
-          textEncoder.encode(x)
-        )
-      ), "digest")
-    }), "update")
-  }), "createHmac")
-};
-var performance = globalThis.performance;
-var process = {
-  env: {}
-};
-var os = {
-  userInfo() {
-    return { username: "postgres" };
-  }
-};
-var fs = {
-  readFile() {
-    throw new Error("Reading files not supported on CloudFlare");
-  }
-};
-var net = {
-  isIP: /* @__PURE__ */ __name((x) => IPv4Reg.test(x) ? 4 : IPv6Reg.test(x) ? 6 : 0, "isIP"),
-  Socket
-};
-var tls = {
-  connect({ socket: tcp, servername }) {
-    tcp.writer.releaseLock();
-    tcp.reader.releaseLock();
-    tcp.readyState = "upgrading";
-    tcp.raw = tcp.raw.startTls({ servername });
-    tcp.raw.closed.then(
-      () => tcp.emit("close"),
-      (e) => tcp.emit("error", e)
-    );
-    tcp.writer = tcp.raw.writable.getWriter();
-    tcp.reader = tcp.raw.readable.getReader();
-    tcp.writer.ready.then(() => {
-      tcp.read();
-      tcp.readyState = "upgrade";
-    });
-    return tcp;
-  }
-};
-function Socket() {
-  const tcp = Object.assign(new EventEmitter(), {
-    readyState: "open",
-    raw: null,
-    writer: null,
-    reader: null,
-    connect,
-    write: write2,
-    end,
-    destroy,
-    read: read2
-  });
-  return tcp;
-  async function connect(port, host) {
-    try {
-      tcp.readyState = "opening";
-      const { connect: connect2 } = await import("cloudflare:sockets");
-      tcp.raw = connect2(host + ":" + port, tcp.ssl ? { secureTransport: "starttls" } : {});
-      tcp.raw.closed.then(
-        () => {
-          tcp.readyState !== "upgrade" ? close() : (tcp.readyState = "open", tcp.emit("secureConnect"));
-        },
-        (e) => tcp.emit("error", e)
-      );
-      tcp.writer = tcp.raw.writable.getWriter();
-      tcp.reader = tcp.raw.readable.getReader();
-      tcp.ssl ? readFirst() : read2();
-      tcp.writer.ready.then(() => {
-        tcp.readyState = "open";
-        tcp.emit("connect");
-      });
-    } catch (err) {
-      error(err);
-    }
-  }
-  __name(connect, "connect");
-  function close() {
-    if (tcp.readyState === "closed")
-      return;
-    tcp.readyState = "closed";
-    tcp.emit("close");
-  }
-  __name(close, "close");
-  function write2(data, cb) {
-    tcp.writer.write(data).then(cb, error);
-    return true;
-  }
-  __name(write2, "write");
-  function end(data) {
-    return data ? tcp.write(data, () => tcp.raw.close()) : tcp.raw.close();
-  }
-  __name(end, "end");
-  function destroy() {
-    tcp.destroyed = true;
-    tcp.end();
-  }
-  __name(destroy, "destroy");
-  async function read2() {
-    try {
-      let done2, value;
-      while ({ done: done2, value } = await tcp.reader.read(), !done2)
-        tcp.emit("data", Buffer2.from(value));
-    } catch (err) {
-      error(err);
-    }
-  }
-  __name(read2, "read");
-  async function readFirst() {
-    const { value } = await tcp.reader.read();
-    tcp.emit("data", Buffer2.from(value));
-  }
-  __name(readFirst, "readFirst");
-  function error(err) {
-    tcp.emit("error", err);
-    tcp.emit("close");
-  }
-  __name(error, "error");
-}
-__name(Socket, "Socket");
-function setImmediate(fn) {
-  const id4 = ids++;
-  tasks.add(id4);
-  queueMicrotask(() => {
-    if (tasks.has(id4)) {
-      fn();
-      tasks.delete(id4);
-    }
-  });
-  return id4;
-}
-__name(setImmediate, "setImmediate");
-function clearImmediate(id4) {
-  tasks.delete(id4);
-}
-__name(clearImmediate, "clearImmediate");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
-import { Buffer as Buffer3 } from "node:buffer";
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/query.js
-var originCache = /* @__PURE__ */ new Map();
-var originStackCache = /* @__PURE__ */ new Map();
-var originError = /* @__PURE__ */ Symbol("OriginError");
-var CLOSE = {};
-var Query = class extends Promise {
-  static {
-    __name(this, "Query");
-  }
-  constructor(strings, args, handler, canceller, options = {}) {
-    let resolve2, reject3;
-    super((a, b2) => {
-      resolve2 = a;
-      reject3 = b2;
-    });
-    this.tagged = Array.isArray(strings.raw);
-    this.strings = strings;
-    this.args = args;
-    this.handler = handler;
-    this.canceller = canceller;
-    this.options = options;
-    this.state = null;
-    this.statement = null;
-    this.resolve = (x) => (this.active = false, resolve2(x));
-    this.reject = (x) => (this.active = false, reject3(x));
-    this.active = false;
-    this.cancelled = null;
-    this.executed = false;
-    this.signature = "";
-    this[originError] = this.handler.debug ? new Error() : this.tagged && cachedError(this.strings);
-  }
-  get origin() {
-    return (this.handler.debug ? this[originError].stack : this.tagged && originStackCache.has(this.strings) ? originStackCache.get(this.strings) : originStackCache.set(this.strings, this[originError].stack).get(this.strings)) || "";
-  }
-  static get [Symbol.species]() {
-    return Promise;
-  }
-  cancel() {
-    return this.canceller && (this.canceller(this), this.canceller = null);
-  }
-  simple() {
-    this.options.simple = true;
-    this.options.prepare = false;
-    return this;
-  }
-  async readable() {
-    this.simple();
-    this.streaming = true;
-    return this;
-  }
-  async writable() {
-    this.simple();
-    this.streaming = true;
-    return this;
-  }
-  cursor(rows2 = 1, fn) {
-    this.options.simple = false;
-    if (typeof rows2 === "function") {
-      fn = rows2;
-      rows2 = 1;
-    }
-    this.cursorRows = rows2;
-    if (typeof fn === "function")
-      return this.cursorFn = fn, this;
-    let prev;
-    return {
-      [Symbol.asyncIterator]: () => ({
-        next: /* @__PURE__ */ __name(() => {
-          if (this.executed && !this.active)
-            return { done: true };
-          prev && prev();
-          const promise = new Promise((resolve2, reject3) => {
-            this.cursorFn = (value) => {
-              resolve2({ value, done: false });
-              return new Promise((r) => prev = r);
-            };
-            this.resolve = () => (this.active = false, resolve2({ done: true }));
-            this.reject = (x) => (this.active = false, reject3(x));
-          });
-          this.execute();
-          return promise;
-        }, "next"),
-        return() {
-          prev && prev(CLOSE);
-          return { done: true };
-        }
-      })
-    };
-  }
-  describe() {
-    this.options.simple = false;
-    this.onlyDescribe = this.options.prepare = true;
-    return this;
-  }
-  stream() {
-    throw new Error(".stream has been renamed to .forEach");
-  }
-  forEach(fn) {
-    this.forEachFn = fn;
-    this.handle();
-    return this;
-  }
-  raw() {
-    this.isRaw = true;
-    return this;
-  }
-  values() {
-    this.isRaw = "values";
-    return this;
-  }
-  async handle() {
-    !this.executed && (this.executed = true) && await 1 && this.handler(this);
-  }
-  execute() {
-    this.handle();
-    return this;
-  }
-  then() {
-    this.handle();
-    return super.then.apply(this, arguments);
-  }
-  catch() {
-    this.handle();
-    return super.catch.apply(this, arguments);
-  }
-  finally() {
-    this.handle();
-    return super.finally.apply(this, arguments);
-  }
-};
-function cachedError(xs) {
-  if (originCache.has(xs))
-    return originCache.get(xs);
-  const x = Error.stackTraceLimit;
-  Error.stackTraceLimit = 4;
-  originCache.set(xs, new Error());
-  Error.stackTraceLimit = x;
-  return originCache.get(xs);
-}
-__name(cachedError, "cachedError");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/errors.js
-var PostgresError = class extends Error {
-  static {
-    __name(this, "PostgresError");
-  }
-  constructor(x) {
-    super(x.message);
-    this.name = this.constructor.name;
-    Object.assign(this, x);
-  }
-};
-var Errors = {
-  connection: connection2,
-  postgres,
-  generic,
-  notSupported
-};
-function connection2(x, options, socket) {
-  const { host, port } = socket || options;
-  const error = Object.assign(
-    new Error("write " + x + " " + (options.path || host + ":" + port)),
-    {
-      code: x,
-      errno: x,
-      address: options.path || host
-    },
-    options.path ? {} : { port }
-  );
-  Error.captureStackTrace(error, connection2);
-  return error;
-}
-__name(connection2, "connection");
-function postgres(x) {
-  const error = new PostgresError(x);
-  Error.captureStackTrace(error, postgres);
-  return error;
-}
-__name(postgres, "postgres");
-function generic(code, message2) {
-  const error = Object.assign(new Error(code + ": " + message2), { code });
-  Error.captureStackTrace(error, generic);
-  return error;
-}
-__name(generic, "generic");
-function notSupported(x) {
-  const error = Object.assign(
-    new Error(x + " (B) is not supported"),
-    {
-      code: "MESSAGE_NOT_SUPPORTED",
-      name: x
-    }
-  );
-  Error.captureStackTrace(error, notSupported);
-  return error;
-}
-__name(notSupported, "notSupported");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
-var types = {
-  string: {
-    to: 25,
-    from: null,
-    // defaults to string
-    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize")
-  },
-  number: {
-    to: 0,
-    from: [21, 23, 26, 700, 701],
-    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize"),
-    parse: /* @__PURE__ */ __name((x) => +x, "parse")
-  },
-  json: {
-    to: 114,
-    from: [114, 3802],
-    serialize: /* @__PURE__ */ __name((x) => JSON.stringify(x), "serialize"),
-    parse: /* @__PURE__ */ __name((x) => JSON.parse(x), "parse")
-  },
-  boolean: {
-    to: 16,
-    from: 16,
-    serialize: /* @__PURE__ */ __name((x) => x === true ? "t" : "f", "serialize"),
-    parse: /* @__PURE__ */ __name((x) => x === "t", "parse")
-  },
-  date: {
-    to: 1184,
-    from: [1082, 1114, 1184],
-    serialize: /* @__PURE__ */ __name((x) => (x instanceof Date ? x : new Date(x)).toISOString(), "serialize"),
-    parse: /* @__PURE__ */ __name((x) => new Date(x), "parse")
-  },
-  bytea: {
-    to: 17,
-    from: 17,
-    serialize: /* @__PURE__ */ __name((x) => "\\x" + Buffer3.from(x).toString("hex"), "serialize"),
-    parse: /* @__PURE__ */ __name((x) => Buffer3.from(x.slice(2), "hex"), "parse")
-  }
-};
-var NotTagged = class {
-  static {
-    __name(this, "NotTagged");
-  }
-  then() {
-    notTagged();
-  }
-  catch() {
-    notTagged();
-  }
-  finally() {
-    notTagged();
-  }
-};
-var Identifier = class extends NotTagged {
-  static {
-    __name(this, "Identifier");
-  }
-  constructor(value) {
-    super();
-    this.value = escapeIdentifier(value);
-  }
-};
-var Parameter = class extends NotTagged {
-  static {
-    __name(this, "Parameter");
-  }
-  constructor(value, type, array) {
-    super();
-    this.value = value;
-    this.type = type;
-    this.array = array;
-  }
-};
-var Builder = class extends NotTagged {
-  static {
-    __name(this, "Builder");
-  }
-  constructor(first, rest) {
-    super();
-    this.first = first;
-    this.rest = rest;
-  }
-  build(before, parameters, types2, options) {
-    const keyword = builders.map(([x, fn]) => ({ fn, i: before.search(x) })).sort((a, b2) => a.i - b2.i).pop();
-    return keyword.i === -1 ? escapeIdentifiers(this.first, options) : keyword.fn(this.first, this.rest, parameters, types2, options);
-  }
-};
-function handleValue(x, parameters, types2, options) {
-  let value = x instanceof Parameter ? x.value : x;
-  if (value === void 0) {
-    x instanceof Parameter ? x.value = options.transform.undefined : value = x = options.transform.undefined;
-    if (value === void 0)
-      throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
-  }
-  return "$" + types2.push(
-    x instanceof Parameter ? (parameters.push(x.value), x.array ? x.array[x.type || inferType(x.value)] || x.type || firstIsString(x.value) : x.type) : (parameters.push(x), inferType(x))
-  );
-}
-__name(handleValue, "handleValue");
-var defaultHandlers = typeHandlers(types);
-function stringify(q, string, value, parameters, types2, options) {
-  for (let i = 1; i < q.strings.length; i++) {
-    string += stringifyValue(string, value, parameters, types2, options) + q.strings[i];
-    value = q.args[i];
-  }
-  return string;
-}
-__name(stringify, "stringify");
-function stringifyValue(string, value, parameters, types2, o) {
-  return value instanceof Builder ? value.build(string, parameters, types2, o) : value instanceof Query ? fragment(value, parameters, types2, o) : value instanceof Identifier ? value.value : value && value[0] instanceof Query ? value.reduce((acc, x) => acc + " " + fragment(x, parameters, types2, o), "") : handleValue(value, parameters, types2, o);
-}
-__name(stringifyValue, "stringifyValue");
-function fragment(q, parameters, types2, options) {
-  q.fragment = true;
-  return stringify(q, q.strings[0], q.args[0], parameters, types2, options);
-}
-__name(fragment, "fragment");
-function valuesBuilder(first, parameters, types2, columns, options) {
-  return first.map(
-    (row) => "(" + columns.map(
-      (column) => stringifyValue("values", row[column], parameters, types2, options)
-    ).join(",") + ")"
-  ).join(",");
-}
-__name(valuesBuilder, "valuesBuilder");
-function values(first, rest, parameters, types2, options) {
-  const multi = Array.isArray(first[0]);
-  const columns = rest.length ? rest.flat() : Object.keys(multi ? first[0] : first);
-  return valuesBuilder(multi ? first : [first], parameters, types2, columns, options);
-}
-__name(values, "values");
-function select(first, rest, parameters, types2, options) {
-  typeof first === "string" && (first = [first].concat(rest));
-  if (Array.isArray(first))
-    return escapeIdentifiers(first, options);
-  let value;
-  const columns = rest.length ? rest.flat() : Object.keys(first);
-  return columns.map((x) => {
-    value = first[x];
-    return (value instanceof Query ? fragment(value, parameters, types2, options) : value instanceof Identifier ? value.value : handleValue(value, parameters, types2, options)) + " as " + escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x);
-  }).join(",");
-}
-__name(select, "select");
-var builders = Object.entries({
-  values,
-  in: /* @__PURE__ */ __name((...xs) => {
-    const x = values(...xs);
-    return x === "()" ? "(null)" : x;
-  }, "in"),
-  select,
-  as: select,
-  returning: select,
-  "\\(": select,
-  update(first, rest, parameters, types2, options) {
-    return (rest.length ? rest.flat() : Object.keys(first)).map(
-      (x) => escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x) + "=" + stringifyValue("values", first[x], parameters, types2, options)
-    );
-  },
-  insert(first, rest, parameters, types2, options) {
-    const columns = rest.length ? rest.flat() : Object.keys(Array.isArray(first) ? first[0] : first);
-    return "(" + escapeIdentifiers(columns, options) + ")values" + valuesBuilder(Array.isArray(first) ? first : [first], parameters, types2, columns, options);
-  }
-}).map(([x, fn]) => [new RegExp("((?:^|[\\s(])" + x + "(?:$|[\\s(]))(?![\\s\\S]*\\1)", "i"), fn]);
-function notTagged() {
-  throw Errors.generic("NOT_TAGGED_CALL", "Query not called as a tagged template literal");
-}
-__name(notTagged, "notTagged");
-var serializers = defaultHandlers.serializers;
-var parsers = defaultHandlers.parsers;
-function firstIsString(x) {
-  if (Array.isArray(x))
-    return firstIsString(x[0]);
-  return typeof x === "string" ? 1009 : 0;
-}
-__name(firstIsString, "firstIsString");
-var mergeUserTypes = /* @__PURE__ */ __name(function(types2) {
-  const user = typeHandlers(types2 || {});
-  return {
-    serializers: Object.assign({}, serializers, user.serializers),
-    parsers: Object.assign({}, parsers, user.parsers)
-  };
-}, "mergeUserTypes");
-function typeHandlers(types2) {
-  return Object.keys(types2).reduce((acc, k) => {
-    types2[k].from && [].concat(types2[k].from).forEach((x) => acc.parsers[x] = types2[k].parse);
-    if (types2[k].serialize) {
-      acc.serializers[types2[k].to] = types2[k].serialize;
-      types2[k].from && [].concat(types2[k].from).forEach((x) => acc.serializers[x] = types2[k].serialize);
-    }
-    return acc;
-  }, { parsers: {}, serializers: {} });
-}
-__name(typeHandlers, "typeHandlers");
-function escapeIdentifiers(xs, { transform: { column } }) {
-  return xs.map((x) => escapeIdentifier(column.to ? column.to(x) : x)).join(",");
-}
-__name(escapeIdentifiers, "escapeIdentifiers");
-var escapeIdentifier = /* @__PURE__ */ __name(function escape(str) {
-  return '"' + str.replace(/"/g, '""').replace(/\./g, '"."') + '"';
-}, "escape");
-var inferType = /* @__PURE__ */ __name(function inferType2(x) {
-  return x instanceof Parameter ? x.type : x instanceof Date ? 1184 : x instanceof Uint8Array ? 17 : x === true || x === false ? 16 : typeof x === "bigint" ? 20 : Array.isArray(x) ? inferType2(x[0]) : 0;
-}, "inferType");
-var escapeBackslash = /\\/g;
-var escapeQuote = /"/g;
-function arrayEscape(x) {
-  return x.replace(escapeBackslash, "\\\\").replace(escapeQuote, '\\"');
-}
-__name(arrayEscape, "arrayEscape");
-var arraySerializer = /* @__PURE__ */ __name(function arraySerializer2(xs, serializer, options, typarray) {
-  if (Array.isArray(xs) === false)
-    return xs;
-  if (!xs.length)
-    return "{}";
-  const first = xs[0];
-  const delimiter = typarray === 1020 ? ";" : ",";
-  if (Array.isArray(first) && !first.type)
-    return "{" + xs.map((x) => arraySerializer2(x, serializer, options, typarray)).join(delimiter) + "}";
-  return "{" + xs.map((x) => {
-    if (x === void 0) {
-      x = options.transform.undefined;
-      if (x === void 0)
-        throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
-    }
-    return x === null ? "null" : '"' + arrayEscape(serializer ? serializer(x.type ? x.value : x) : "" + x) + '"';
-  }).join(delimiter) + "}";
-}, "arraySerializer");
-var arrayParserState = {
-  i: 0,
-  char: null,
-  str: "",
-  quoted: false,
-  last: 0
-};
-var arrayParser = /* @__PURE__ */ __name(function arrayParser2(x, parser, typarray) {
-  arrayParserState.i = arrayParserState.last = 0;
-  return arrayParserLoop(arrayParserState, x, parser, typarray);
-}, "arrayParser");
-function arrayParserLoop(s, x, parser, typarray) {
-  const xs = [];
-  const delimiter = typarray === 1020 ? ";" : ",";
-  for (; s.i < x.length; s.i++) {
-    s.char = x[s.i];
-    if (s.quoted) {
-      if (s.char === "\\") {
-        s.str += x[++s.i];
-      } else if (s.char === '"') {
-        xs.push(parser ? parser(s.str) : s.str);
-        s.str = "";
-        s.quoted = x[s.i + 1] === '"';
-        s.last = s.i + 2;
-      } else {
-        s.str += s.char;
-      }
-    } else if (s.char === '"') {
-      s.quoted = true;
-    } else if (s.char === "{") {
-      s.last = ++s.i;
-      xs.push(arrayParserLoop(s, x, parser, typarray));
-    } else if (s.char === "}") {
-      s.quoted = false;
-      s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
-      s.last = s.i + 1;
-      break;
-    } else if (s.char === delimiter && s.p !== "}" && s.p !== '"') {
-      xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
-      s.last = s.i + 1;
-    }
-    s.p = s.char;
-  }
-  s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i + 1)) : x.slice(s.last, s.i + 1));
-  return xs;
-}
-__name(arrayParserLoop, "arrayParserLoop");
-var toCamel = /* @__PURE__ */ __name((x) => {
-  let str = x[0];
-  for (let i = 1; i < x.length; i++)
-    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
-  return str;
-}, "toCamel");
-var toPascal = /* @__PURE__ */ __name((x) => {
-  let str = x[0].toUpperCase();
-  for (let i = 1; i < x.length; i++)
-    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
-  return str;
-}, "toPascal");
-var toKebab = /* @__PURE__ */ __name((x) => x.replace(/_/g, "-"), "toKebab");
-var fromCamel = /* @__PURE__ */ __name((x) => x.replace(/([A-Z])/g, "_$1").toLowerCase(), "fromCamel");
-var fromPascal = /* @__PURE__ */ __name((x) => (x.slice(0, 1) + x.slice(1).replace(/([A-Z])/g, "_$1")).toLowerCase(), "fromPascal");
-var fromKebab = /* @__PURE__ */ __name((x) => x.replace(/-/g, "_"), "fromKebab");
-function createJsonTransform(fn) {
-  return /* @__PURE__ */ __name(function jsonTransform(x, column) {
-    return typeof x === "object" && x !== null && (column.type === 114 || column.type === 3802) ? Array.isArray(x) ? x.map((x2) => jsonTransform(x2, column)) : Object.entries(x).reduce((acc, [k, v]) => Object.assign(acc, { [fn(k)]: jsonTransform(v, column) }), {}) : x;
-  }, "jsonTransform");
-}
-__name(createJsonTransform, "createJsonTransform");
-toCamel.column = { from: toCamel };
-toCamel.value = { from: createJsonTransform(toCamel) };
-fromCamel.column = { to: fromCamel };
-var camel = { ...toCamel };
-camel.column.to = fromCamel;
-toPascal.column = { from: toPascal };
-toPascal.value = { from: createJsonTransform(toPascal) };
-fromPascal.column = { to: fromPascal };
-var pascal = { ...toPascal };
-pascal.column.to = fromPascal;
-toKebab.column = { from: toKebab };
-toKebab.value = { from: createJsonTransform(toKebab) };
-fromKebab.column = { to: fromKebab };
-var kebab = { ...toKebab };
-kebab.column.to = fromKebab;
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
-import { Buffer as Buffer5 } from "node:buffer";
-import Stream from "node:stream";
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/result.js
-var Result = class extends Array {
-  static {
-    __name(this, "Result");
-  }
-  constructor() {
-    super();
-    Object.defineProperties(this, {
-      count: { value: null, writable: true },
-      state: { value: null, writable: true },
-      command: { value: null, writable: true },
-      columns: { value: null, writable: true },
-      statement: { value: null, writable: true }
-    });
-  }
-  static get [Symbol.species]() {
-    return Array;
-  }
-};
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/queue.js
-var queue_default = Queue;
-function Queue(initial = []) {
-  let xs = initial.slice();
-  let index = 0;
-  return {
-    get length() {
-      return xs.length - index;
-    },
-    remove: /* @__PURE__ */ __name((x) => {
-      const index2 = xs.indexOf(x);
-      return index2 === -1 ? null : (xs.splice(index2, 1), x);
-    }, "remove"),
-    push: /* @__PURE__ */ __name((x) => (xs.push(x), x), "push"),
-    shift: /* @__PURE__ */ __name(() => {
-      const out = xs[index++];
-      if (index === xs.length) {
-        index = 0;
-        xs = [];
-      } else {
-        xs[index - 1] = void 0;
-      }
-      return out;
-    }, "shift")
-  };
-}
-__name(Queue, "Queue");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/bytes.js
-import { Buffer as Buffer4 } from "node:buffer";
-var size = 256;
-var buffer = Buffer4.allocUnsafe(size);
-var messages = "BCcDdEFfHPpQSX".split("").reduce((acc, x) => {
-  const v = x.charCodeAt(0);
-  acc[x] = () => {
-    buffer[0] = v;
-    b.i = 5;
-    return b;
-  };
-  return acc;
-}, {});
-var b = Object.assign(reset, messages, {
-  N: String.fromCharCode(0),
-  i: 0,
-  inc(x) {
-    b.i += x;
-    return b;
-  },
-  str(x) {
-    const length = Buffer4.byteLength(x);
-    fit(length);
-    b.i += buffer.write(x, b.i, length, "utf8");
-    return b;
-  },
-  i16(x) {
-    fit(2);
-    buffer.writeUInt16BE(x, b.i);
-    b.i += 2;
-    return b;
-  },
-  i32(x, i) {
-    if (i || i === 0) {
-      buffer.writeUInt32BE(x, i);
-      return b;
-    }
-    fit(4);
-    buffer.writeUInt32BE(x, b.i);
-    b.i += 4;
-    return b;
-  },
-  z(x) {
-    fit(x);
-    buffer.fill(0, b.i, b.i + x);
-    b.i += x;
-    return b;
-  },
-  raw(x) {
-    buffer = Buffer4.concat([buffer.subarray(0, b.i), x]);
-    b.i = buffer.length;
-    return b;
-  },
-  end(at2 = 1) {
-    buffer.writeUInt32BE(b.i - at2, at2);
-    const out = buffer.subarray(0, b.i);
-    b.i = 0;
-    buffer = Buffer4.allocUnsafe(size);
-    return out;
-  }
-});
-var bytes_default = b;
-function fit(x) {
-  if (buffer.length - b.i < x) {
-    const prev = buffer, length = prev.length;
-    buffer = Buffer4.allocUnsafe(length + (length >> 1) + x);
-    prev.copy(buffer);
-  }
-}
-__name(fit, "fit");
-function reset() {
-  b.i = 0;
-  return b;
-}
-__name(reset, "reset");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
-var connection_default = Connection;
-var uid = 1;
-var Sync = bytes_default().S().end();
-var Flush = bytes_default().H().end();
-var SSLRequest = bytes_default().i32(8).i32(80877103).end(8);
-var ExecuteUnnamed = Buffer5.concat([bytes_default().E().str(bytes_default.N).i32(0).end(), Sync]);
-var DescribeUnnamed = bytes_default().D().str("S").str(bytes_default.N).end();
-var noop = /* @__PURE__ */ __name(() => {
-}, "noop");
-var retryRoutines = /* @__PURE__ */ new Set([
-  "FetchPreparedStatement",
-  "RevalidateCachedQuery",
-  "transformAssignedExpr"
-]);
-var errorFields = {
-  83: "severity_local",
-  // S
-  86: "severity",
-  // V
-  67: "code",
-  // C
-  77: "message",
-  // M
-  68: "detail",
-  // D
-  72: "hint",
-  // H
-  80: "position",
-  // P
-  112: "internal_position",
-  // p
-  113: "internal_query",
-  // q
-  87: "where",
-  // W
-  115: "schema_name",
-  // s
-  116: "table_name",
-  // t
-  99: "column_name",
-  // c
-  100: "data type_name",
-  // d
-  110: "constraint_name",
-  // n
-  70: "file",
-  // F
-  76: "line",
-  // L
-  82: "routine"
-  // R
-};
-function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = noop } = {}) {
-  const {
-    ssl,
-    max,
-    user,
-    host,
-    port,
-    database,
-    parsers: parsers2,
-    transform,
-    onnotice,
-    onnotify,
-    onparameter,
-    max_pipeline,
-    keep_alive,
-    backoff: backoff2,
-    target_session_attrs
-  } = options;
-  const sent = queue_default(), id4 = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
-  let socket = null, cancelMessage, result = new Result(), incoming = Buffer5.alloc(0), needsTypes = options.fetch_types, backendParameters = {}, statements = {}, statementId = Math.random().toString(36).slice(2), statementCount = 1, closedDate = 0, remaining = 0, hostIndex = 0, retries = 0, length = 0, delay = 0, rows2 = 0, serverSignature = null, nextWriteTimer = null, terminated = false, incomings = null, results = null, initial = null, ending = null, stream = null, chunk = null, ended = null, nonce = null, query2 = null, final = null;
-  const connection3 = {
-    queue: queues.closed,
-    idleTimer,
-    connect(query3) {
-      initial = query3;
-      reconnect();
-    },
-    terminate,
-    execute,
-    cancel,
-    end,
-    count: 0,
-    id: id4
-  };
-  queues.closed && queues.closed.push(connection3);
-  return connection3;
-  async function createSocket() {
-    let x;
-    try {
-      x = options.socket ? await Promise.resolve(options.socket(options)) : new net.Socket();
-    } catch (e) {
-      error(e);
-      return;
-    }
-    x.on("error", error);
-    x.on("close", closed);
-    x.on("drain", drain);
-    return x;
-  }
-  __name(createSocket, "createSocket");
-  async function cancel({ pid, secret }, resolve2, reject3) {
-    try {
-      cancelMessage = bytes_default().i32(16).i32(80877102).i32(pid).i32(secret).end(16);
-      await connect();
-      socket.once("error", reject3);
-      socket.once("close", resolve2);
-    } catch (error2) {
-      reject3(error2);
-    }
-  }
-  __name(cancel, "cancel");
-  function execute(q) {
-    if (terminated)
-      return queryError(q, Errors.connection("CONNECTION_DESTROYED", options));
-    if (q.cancelled)
-      return;
-    try {
-      q.state = backend;
-      query2 ? sent.push(q) : (query2 = q, query2.active = true);
-      build2(q);
-      return write2(toBuffer(q)) && !q.describeFirst && !q.cursorFn && sent.length < max_pipeline && (!q.options.onexecute || q.options.onexecute(connection3));
-    } catch (error2) {
-      sent.length === 0 && write2(Sync);
-      errored(error2);
-      return true;
-    }
-  }
-  __name(execute, "execute");
-  function toBuffer(q) {
-    if (q.parameters.length >= 65534)
-      throw Errors.generic("MAX_PARAMETERS_EXCEEDED", "Max number of parameters (65534) exceeded");
-    return q.options.simple ? bytes_default().Q().str(q.statement.string + bytes_default.N).end() : q.describeFirst ? Buffer5.concat([describe(q), Flush]) : q.prepare ? q.prepared ? prepared(q) : Buffer5.concat([describe(q), prepared(q)]) : unnamed2(q);
-  }
-  __name(toBuffer, "toBuffer");
-  function describe(q) {
-    return Buffer5.concat([
-      Parse(q.statement.string, q.parameters, q.statement.types, q.statement.name),
-      Describe("S", q.statement.name)
-    ]);
-  }
-  __name(describe, "describe");
-  function prepared(q) {
-    return Buffer5.concat([
-      Bind(q.parameters, q.statement.types, q.statement.name, q.cursorName),
-      q.cursorFn ? Execute("", q.cursorRows) : ExecuteUnnamed
-    ]);
-  }
-  __name(prepared, "prepared");
-  function unnamed2(q) {
-    return Buffer5.concat([
-      Parse(q.statement.string, q.parameters, q.statement.types),
-      DescribeUnnamed,
-      prepared(q)
-    ]);
-  }
-  __name(unnamed2, "unnamed");
-  function build2(q) {
-    const parameters = [], types2 = [];
-    const string = stringify(q, q.strings[0], q.args[0], parameters, types2, options);
-    !q.tagged && q.args.forEach((x) => handleValue(x, parameters, types2, options));
-    q.prepare = options.prepare && ("prepare" in q.options ? q.options.prepare : true);
-    q.string = string;
-    q.signature = q.prepare && types2 + string;
-    q.onlyDescribe && delete statements[q.signature];
-    q.parameters = q.parameters || parameters;
-    q.prepared = q.prepare && q.signature in statements;
-    q.describeFirst = q.onlyDescribe || parameters.length && !q.prepared;
-    q.statement = q.prepared ? statements[q.signature] : { string, types: types2, name: q.prepare ? statementId + statementCount++ : "" };
-    typeof options.debug === "function" && options.debug(id4, string, parameters, types2);
-  }
-  __name(build2, "build");
-  function write2(x, fn) {
-    chunk = chunk ? Buffer5.concat([chunk, x]) : Buffer5.from(x);
-    if (fn || chunk.length >= 1024)
-      return nextWrite(fn);
-    nextWriteTimer === null && (nextWriteTimer = setImmediate(nextWrite));
-    return true;
-  }
-  __name(write2, "write");
-  function nextWrite(fn) {
-    const x = socket.write(chunk, fn);
-    nextWriteTimer !== null && clearImmediate(nextWriteTimer);
-    chunk = nextWriteTimer = null;
-    return x;
-  }
-  __name(nextWrite, "nextWrite");
-  function connectTimedOut() {
-    errored(Errors.connection("CONNECT_TIMEOUT", options, socket));
-    socket.destroy();
-  }
-  __name(connectTimedOut, "connectTimedOut");
-  async function secure() {
-    write2(SSLRequest);
-    const canSSL = await new Promise((r) => socket.once("data", (x) => r(x[0] === 83)));
-    if (!canSSL && ssl === "prefer")
-      return connected();
-    socket.removeAllListeners();
-    socket = tls.connect({
-      socket,
-      servername: net.isIP(socket.host) ? void 0 : socket.host,
-      ...ssl === "require" || ssl === "allow" || ssl === "prefer" ? { rejectUnauthorized: false } : ssl === "verify-full" ? {} : typeof ssl === "object" ? ssl : {}
-    });
-    socket.on("secureConnect", connected);
-    socket.on("error", error);
-    socket.on("close", closed);
-    socket.on("drain", drain);
-  }
-  __name(secure, "secure");
-  function drain() {
-    !query2 && onopen(connection3);
-  }
-  __name(drain, "drain");
-  function data(x) {
-    if (incomings) {
-      incomings.push(x);
-      remaining -= x.length;
-      if (remaining > 0)
-        return;
-    }
-    incoming = incomings ? Buffer5.concat(incomings, length - remaining) : incoming.length === 0 ? x : Buffer5.concat([incoming, x], incoming.length + x.length);
-    while (incoming.length > 4) {
-      length = incoming.readUInt32BE(1);
-      if (length >= incoming.length) {
-        remaining = length - incoming.length;
-        incomings = [incoming];
-        break;
-      }
-      try {
-        handle(incoming.subarray(0, length + 1));
-      } catch (e) {
-        query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
-        errored(e);
-      }
-      incoming = incoming.subarray(length + 1);
-      remaining = 0;
-      incomings = null;
-    }
-  }
-  __name(data, "data");
-  async function connect() {
-    terminated = false;
-    backendParameters = {};
-    socket || (socket = await createSocket());
-    if (!socket)
-      return;
-    connectTimer.start();
-    if (options.socket)
-      return ssl ? secure() : connected();
-    socket.on("connect", ssl ? secure : connected);
-    if (options.path)
-      return socket.connect(options.path);
-    socket.ssl = ssl;
-    socket.connect(port[hostIndex], host[hostIndex]);
-    socket.host = host[hostIndex];
-    socket.port = port[hostIndex];
-    hostIndex = (hostIndex + 1) % port.length;
-  }
-  __name(connect, "connect");
-  function reconnect() {
-    setTimeout(connect, closedDate ? closedDate + delay - performance.now() : 0);
-  }
-  __name(reconnect, "reconnect");
-  function connected() {
-    try {
-      statements = {};
-      needsTypes = options.fetch_types;
-      statementId = Math.random().toString(36).slice(2);
-      statementCount = 1;
-      lifeTimer.start();
-      socket.on("data", data);
-      keep_alive && socket.setKeepAlive && socket.setKeepAlive(true, 1e3 * keep_alive);
-      const s = StartupMessage();
-      write2(s);
-    } catch (err) {
-      error(err);
-    }
-  }
-  __name(connected, "connected");
-  function error(err) {
-    if (connection3.queue === queues.connecting && options.host[retries + 1])
-      return;
-    errored(err);
-    while (sent.length)
-      queryError(sent.shift(), err);
-  }
-  __name(error, "error");
-  function errored(err) {
-    stream && (stream.destroy(err), stream = null);
-    query2 && queryError(query2, err);
-    initial && (queryError(initial, err), initial = null);
-  }
-  __name(errored, "errored");
-  function queryError(query3, err) {
-    if (query3.reserve)
-      return query3.reject(err);
-    if (!err || typeof err !== "object")
-      err = new Error(err);
-    "query" in err || "parameters" in err || Object.defineProperties(err, {
-      stack: { value: err.stack + query3.origin.replace(/.*\n/, "\n"), enumerable: options.debug },
-      query: { value: query3.string, enumerable: options.debug },
-      parameters: { value: query3.parameters, enumerable: options.debug },
-      args: { value: query3.args, enumerable: options.debug },
-      types: { value: query3.statement && query3.statement.types, enumerable: options.debug }
-    });
-    query3.reject(err);
-  }
-  __name(queryError, "queryError");
-  function end() {
-    return ending || (!connection3.reserved && onend(connection3), !connection3.reserved && !initial && !query2 && sent.length === 0 ? (terminate(), new Promise((r) => socket && socket.readyState !== "closed" ? socket.once("close", r) : r())) : ending = new Promise((r) => ended = r));
-  }
-  __name(end, "end");
-  function terminate() {
-    terminated = true;
-    if (stream || query2 || initial || sent.length)
-      error(Errors.connection("CONNECTION_DESTROYED", options));
-    clearImmediate(nextWriteTimer);
-    if (socket) {
-      socket.removeListener("data", data);
-      socket.removeListener("connect", connected);
-      socket.readyState === "open" && socket.end(bytes_default().X().end());
-    }
-    ended && (ended(), ending = ended = null);
-  }
-  __name(terminate, "terminate");
-  async function closed(hadError) {
-    incoming = Buffer5.alloc(0);
-    remaining = 0;
-    incomings = null;
-    clearImmediate(nextWriteTimer);
-    socket.removeListener("data", data);
-    socket.removeListener("connect", connected);
-    idleTimer.cancel();
-    lifeTimer.cancel();
-    connectTimer.cancel();
-    socket.removeAllListeners();
-    socket = null;
-    if (initial)
-      return reconnect();
-    !hadError && (query2 || sent.length) && error(Errors.connection("CONNECTION_CLOSED", options, socket));
-    closedDate = performance.now();
-    hadError && options.shared.retries++;
-    delay = (typeof backoff2 === "function" ? backoff2(options.shared.retries) : backoff2) * 1e3;
-    onclose(connection3, Errors.connection("CONNECTION_CLOSED", options, socket));
-  }
-  __name(closed, "closed");
-  function handle(xs, x = xs[0]) {
-    (x === 68 ? DataRow : (
-      // D
-      x === 100 ? CopyData : (
-        // d
-        x === 65 ? NotificationResponse : (
-          // A
-          x === 83 ? ParameterStatus : (
-            // S
-            x === 90 ? ReadyForQuery : (
-              // Z
-              x === 67 ? CommandComplete : (
-                // C
-                x === 50 ? BindComplete : (
-                  // 2
-                  x === 49 ? ParseComplete : (
-                    // 1
-                    x === 116 ? ParameterDescription : (
-                      // t
-                      x === 84 ? RowDescription : (
-                        // T
-                        x === 82 ? Authentication : (
-                          // R
-                          x === 110 ? NoData : (
-                            // n
-                            x === 75 ? BackendKeyData : (
-                              // K
-                              x === 69 ? ErrorResponse : (
-                                // E
-                                x === 115 ? PortalSuspended : (
-                                  // s
-                                  x === 51 ? CloseComplete : (
-                                    // 3
-                                    x === 71 ? CopyInResponse : (
-                                      // G
-                                      x === 78 ? NoticeResponse : (
-                                        // N
-                                        x === 72 ? CopyOutResponse : (
-                                          // H
-                                          x === 99 ? CopyDone : (
-                                            // c
-                                            x === 73 ? EmptyQueryResponse : (
-                                              // I
-                                              x === 86 ? FunctionCallResponse : (
-                                                // V
-                                                x === 118 ? NegotiateProtocolVersion : (
-                                                  // v
-                                                  x === 87 ? CopyBothResponse : (
-                                                    // W
-                                                    /* c8 ignore next */
-                                                    UnknownMessage
-                                                  )
-                                                )
-                                              )
-                                            )
-                                          )
-                                        )
-                                      )
-                                    )
-                                  )
-                                )
-                              )
-                            )
-                          )
-                        )
-                      )
-                    )
-                  )
-                )
-              )
-            )
-          )
-        )
-      )
-    ))(xs);
-  }
-  __name(handle, "handle");
-  function DataRow(x) {
-    let index = 7;
-    let length2;
-    let column;
-    let value;
-    const row = query2.isRaw ? new Array(query2.statement.columns.length) : {};
-    for (let i = 0; i < query2.statement.columns.length; i++) {
-      column = query2.statement.columns[i];
-      length2 = x.readInt32BE(index);
-      index += 4;
-      value = length2 === -1 ? null : query2.isRaw === true ? x.subarray(index, index += length2) : column.parser === void 0 ? x.toString("utf8", index, index += length2) : column.parser.array === true ? column.parser(x.toString("utf8", index + 1, index += length2)) : column.parser(x.toString("utf8", index, index += length2));
-      query2.isRaw ? row[i] = query2.isRaw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
-    }
-    query2.forEachFn ? query2.forEachFn(transform.row.from ? transform.row.from(row) : row, result) : result[rows2++] = transform.row.from ? transform.row.from(row) : row;
-  }
-  __name(DataRow, "DataRow");
-  function ParameterStatus(x) {
-    const [k, v] = x.toString("utf8", 5, x.length - 1).split(bytes_default.N);
-    backendParameters[k] = v;
-    if (options.parameters[k] !== v) {
-      options.parameters[k] = v;
-      onparameter && onparameter(k, v);
-    }
-  }
-  __name(ParameterStatus, "ParameterStatus");
-  function ReadyForQuery(x) {
-    query2 && query2.options.simple && query2.resolve(results || result);
-    query2 = results = null;
-    result = new Result();
-    connectTimer.cancel();
-    if (initial) {
-      if (target_session_attrs) {
-        if (!backendParameters.in_hot_standby || !backendParameters.default_transaction_read_only)
-          return fetchState();
-        else if (tryNext(target_session_attrs, backendParameters))
-          return terminate();
-      }
-      if (needsTypes) {
-        initial.reserve && (initial = null);
-        return fetchArrayTypes();
-      }
-      initial && !initial.reserve && execute(initial);
-      options.shared.retries = retries = 0;
-      initial = null;
-      return;
-    }
-    while (sent.length && (query2 = sent.shift()) && (query2.active = true, query2.cancelled))
-      Connection(options).cancel(query2.state, query2.cancelled.resolve, query2.cancelled.reject);
-    if (query2)
-      return;
-    connection3.reserved ? !connection3.reserved.release && x[5] === 73 ? ending ? terminate() : (connection3.reserved = null, onopen(connection3)) : connection3.reserved() : ending ? terminate() : onopen(connection3);
-  }
-  __name(ReadyForQuery, "ReadyForQuery");
-  function CommandComplete(x) {
-    rows2 = 0;
-    for (let i = x.length - 1; i > 0; i--) {
-      if (x[i] === 32 && x[i + 1] < 58 && result.count === null)
-        result.count = +x.toString("utf8", i + 1, x.length - 1);
-      if (x[i - 1] >= 65) {
-        result.command = x.toString("utf8", 5, i);
-        result.state = backend;
-        break;
-      }
-    }
-    final && (final(), final = null);
-    if (result.command === "BEGIN" && max !== 1 && !connection3.reserved)
-      return errored(Errors.generic("UNSAFE_TRANSACTION", "Only use sql.begin, sql.reserved or max: 1"));
-    if (query2.options.simple)
-      return BindComplete();
-    if (query2.cursorFn) {
-      result.count && query2.cursorFn(result);
-      write2(Sync);
-    }
-    query2.resolve(result);
-  }
-  __name(CommandComplete, "CommandComplete");
-  function ParseComplete() {
-    query2.parsing = false;
-  }
-  __name(ParseComplete, "ParseComplete");
-  function BindComplete() {
-    !result.statement && (result.statement = query2.statement);
-    result.columns = query2.statement.columns;
-  }
-  __name(BindComplete, "BindComplete");
-  function ParameterDescription(x) {
-    const length2 = x.readUInt16BE(5);
-    for (let i = 0; i < length2; ++i)
-      !query2.statement.types[i] && (query2.statement.types[i] = x.readUInt32BE(7 + i * 4));
-    query2.prepare && (statements[query2.signature] = query2.statement);
-    query2.describeFirst && !query2.onlyDescribe && (write2(prepared(query2)), query2.describeFirst = false);
-  }
-  __name(ParameterDescription, "ParameterDescription");
-  function RowDescription(x) {
-    if (result.command) {
-      results = results || [result];
-      results.push(result = new Result());
-      result.count = null;
-      query2.statement.columns = null;
-    }
-    const length2 = x.readUInt16BE(5);
-    let index = 7;
-    let start2;
-    query2.statement.columns = Array(length2);
-    for (let i = 0; i < length2; ++i) {
-      start2 = index;
-      while (x[index++] !== 0) ;
-      const table2 = x.readUInt32BE(index);
-      const number = x.readUInt16BE(index + 4);
-      const type = x.readUInt32BE(index + 6);
-      query2.statement.columns[i] = {
-        name: transform.column.from ? transform.column.from(x.toString("utf8", start2, index - 1)) : x.toString("utf8", start2, index - 1),
-        parser: parsers2[type],
-        table: table2,
-        number,
-        type
-      };
-      index += 18;
-    }
-    result.statement = query2.statement;
-    if (query2.onlyDescribe)
-      return query2.resolve(query2.statement), write2(Sync);
-  }
-  __name(RowDescription, "RowDescription");
-  async function Authentication(x, type = x.readUInt32BE(5)) {
-    (type === 3 ? AuthenticationCleartextPassword : type === 5 ? AuthenticationMD5Password : type === 10 ? SASL : type === 11 ? SASLContinue : type === 12 ? SASLFinal : type !== 0 ? UnknownAuth : noop)(x, type);
-  }
-  __name(Authentication, "Authentication");
-  async function AuthenticationCleartextPassword() {
-    const payload = await Pass();
-    write2(
-      bytes_default().p().str(payload).z(1).end()
-    );
-  }
-  __name(AuthenticationCleartextPassword, "AuthenticationCleartextPassword");
-  async function AuthenticationMD5Password(x) {
-    const payload = "md5" + await md5(
-      Buffer5.concat([
-        Buffer5.from(await md5(await Pass() + user)),
-        x.subarray(9)
-      ])
-    );
-    write2(
-      bytes_default().p().str(payload).z(1).end()
-    );
-  }
-  __name(AuthenticationMD5Password, "AuthenticationMD5Password");
-  async function SASL() {
-    nonce = (await crypto2.randomBytes(18)).toString("base64");
-    bytes_default().p().str("SCRAM-SHA-256" + bytes_default.N);
-    const i = bytes_default.i;
-    write2(bytes_default.inc(4).str("n,,n=*,r=" + nonce).i32(bytes_default.i - i - 4, i).end());
-  }
-  __name(SASL, "SASL");
-  async function SASLContinue(x) {
-    const res = x.toString("utf8", 9).split(",").reduce((acc, x2) => (acc[x2[0]] = x2.slice(2), acc), {});
-    const saltedPassword = await crypto2.pbkdf2Sync(
-      await Pass(),
-      Buffer5.from(res.s, "base64"),
-      parseInt(res.i),
-      32,
-      "sha256"
-    );
-    const clientKey = await hmac2(saltedPassword, "Client Key");
-    const auth = "n=*,r=" + nonce + ",r=" + res.r + ",s=" + res.s + ",i=" + res.i + ",c=biws,r=" + res.r;
-    serverSignature = (await hmac2(await hmac2(saltedPassword, "Server Key"), auth)).toString("base64");
-    const payload = "c=biws,r=" + res.r + ",p=" + xor(
-      clientKey,
-      Buffer5.from(await hmac2(await sha256(clientKey), auth))
-    ).toString("base64");
-    write2(
-      bytes_default().p().str(payload).end()
-    );
-  }
-  __name(SASLContinue, "SASLContinue");
-  function SASLFinal(x) {
-    if (x.toString("utf8", 9).split(bytes_default.N, 1)[0].slice(2) === serverSignature)
-      return;
-    errored(Errors.generic("SASL_SIGNATURE_MISMATCH", "The server did not return the correct signature"));
-    socket.destroy();
-  }
-  __name(SASLFinal, "SASLFinal");
-  function Pass() {
-    return Promise.resolve(
-      typeof options.pass === "function" ? options.pass() : options.pass
-    );
-  }
-  __name(Pass, "Pass");
-  function NoData() {
-    result.statement = query2.statement;
-    result.statement.columns = [];
-    if (query2.onlyDescribe)
-      return query2.resolve(query2.statement), write2(Sync);
-  }
-  __name(NoData, "NoData");
-  function BackendKeyData(x) {
-    backend.pid = x.readUInt32BE(5);
-    backend.secret = x.readUInt32BE(9);
-  }
-  __name(BackendKeyData, "BackendKeyData");
-  async function fetchArrayTypes() {
-    needsTypes = false;
-    const types2 = await new Query([`
-      select b.oid, b.typarray
-      from pg_catalog.pg_type a
-      left join pg_catalog.pg_type b on b.oid = a.typelem
-      where a.typcategory = 'A'
-      group by b.oid, b.typarray
-      order by b.oid
-    `], [], execute);
-    types2.forEach(({ oid, typarray }) => addArrayType(oid, typarray));
-  }
-  __name(fetchArrayTypes, "fetchArrayTypes");
-  function addArrayType(oid, typarray) {
-    if (!!options.parsers[typarray] && !!options.serializers[typarray]) return;
-    const parser = options.parsers[oid];
-    options.shared.typeArrayMap[oid] = typarray;
-    options.parsers[typarray] = (xs) => arrayParser(xs, parser, typarray);
-    options.parsers[typarray].array = true;
-    options.serializers[typarray] = (xs) => arraySerializer(xs, options.serializers[oid], options, typarray);
-  }
-  __name(addArrayType, "addArrayType");
-  function tryNext(x, xs) {
-    return x === "read-write" && xs.default_transaction_read_only === "on" || x === "read-only" && xs.default_transaction_read_only === "off" || x === "primary" && xs.in_hot_standby === "on" || x === "standby" && xs.in_hot_standby === "off" || x === "prefer-standby" && xs.in_hot_standby === "off" && options.host[retries];
-  }
-  __name(tryNext, "tryNext");
-  function fetchState() {
-    const query3 = new Query([`
-      show transaction_read_only;
-      select pg_catalog.pg_is_in_recovery()
-    `], [], execute, null, { simple: true });
-    query3.resolve = ([[a], [b2]]) => {
-      backendParameters.default_transaction_read_only = a.transaction_read_only;
-      backendParameters.in_hot_standby = b2.pg_is_in_recovery ? "on" : "off";
-    };
-    query3.execute();
-  }
-  __name(fetchState, "fetchState");
-  function ErrorResponse(x) {
-    query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
-    const error2 = Errors.postgres(parseError(x));
-    query2 && query2.retried ? errored(query2.retried) : query2 && query2.prepared && retryRoutines.has(error2.routine) ? retry(query2, error2) : errored(error2);
-  }
-  __name(ErrorResponse, "ErrorResponse");
-  function retry(q, error2) {
-    delete statements[q.signature];
-    q.retried = error2;
-    execute(q);
-  }
-  __name(retry, "retry");
-  function NotificationResponse(x) {
-    if (!onnotify)
-      return;
-    let index = 9;
-    while (x[index++] !== 0) ;
-    onnotify(
-      x.toString("utf8", 9, index - 1),
-      x.toString("utf8", index, x.length - 1)
-    );
-  }
-  __name(NotificationResponse, "NotificationResponse");
-  async function PortalSuspended() {
-    try {
-      const x = await Promise.resolve(query2.cursorFn(result));
-      rows2 = 0;
-      x === CLOSE ? write2(Close(query2.portal)) : (result = new Result(), write2(Execute("", query2.cursorRows)));
-    } catch (err) {
-      write2(Sync);
-      query2.reject(err);
-    }
-  }
-  __name(PortalSuspended, "PortalSuspended");
-  function CloseComplete() {
-    result.count && query2.cursorFn(result);
-    query2.resolve(result);
-  }
-  __name(CloseComplete, "CloseComplete");
-  function CopyInResponse() {
-    stream = new Stream.Writable({
-      autoDestroy: true,
-      write(chunk2, encoding, callback) {
-        socket.write(bytes_default().d().raw(chunk2).end(), callback);
-      },
-      destroy(error2, callback) {
-        callback(error2);
-        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
-        stream = null;
-      },
-      final(callback) {
-        socket.write(bytes_default().c().end());
-        final = callback;
-      }
-    });
-    query2.resolve(stream);
-  }
-  __name(CopyInResponse, "CopyInResponse");
-  function CopyOutResponse() {
-    stream = new Stream.Readable({
-      read() {
-        socket.resume();
-      }
-    });
-    query2.resolve(stream);
-  }
-  __name(CopyOutResponse, "CopyOutResponse");
-  function CopyBothResponse() {
-    stream = new Stream.Duplex({
-      autoDestroy: true,
-      read() {
-        socket.resume();
-      },
-      /* c8 ignore next 11 */
-      write(chunk2, encoding, callback) {
-        socket.write(bytes_default().d().raw(chunk2).end(), callback);
-      },
-      destroy(error2, callback) {
-        callback(error2);
-        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
-        stream = null;
-      },
-      final(callback) {
-        socket.write(bytes_default().c().end());
-        final = callback;
-      }
-    });
-    query2.resolve(stream);
-  }
-  __name(CopyBothResponse, "CopyBothResponse");
-  function CopyData(x) {
-    stream && (stream.push(x.subarray(5)) || socket.pause());
-  }
-  __name(CopyData, "CopyData");
-  function CopyDone() {
-    stream && stream.push(null);
-    stream = null;
-  }
-  __name(CopyDone, "CopyDone");
-  function NoticeResponse(x) {
-    onnotice ? onnotice(parseError(x)) : console.log(parseError(x));
-  }
-  __name(NoticeResponse, "NoticeResponse");
-  function EmptyQueryResponse() {
-  }
-  __name(EmptyQueryResponse, "EmptyQueryResponse");
-  function FunctionCallResponse() {
-    errored(Errors.notSupported("FunctionCallResponse"));
-  }
-  __name(FunctionCallResponse, "FunctionCallResponse");
-  function NegotiateProtocolVersion() {
-    errored(Errors.notSupported("NegotiateProtocolVersion"));
-  }
-  __name(NegotiateProtocolVersion, "NegotiateProtocolVersion");
-  function UnknownMessage(x) {
-    console.error("Postgres.js : Unknown Message:", x[0]);
-  }
-  __name(UnknownMessage, "UnknownMessage");
-  function UnknownAuth(x, type) {
-    console.error("Postgres.js : Unknown Auth:", type);
-  }
-  __name(UnknownAuth, "UnknownAuth");
-  function Bind(parameters, types2, statement2 = "", portal = "") {
-    let prev, type;
-    bytes_default().B().str(portal + bytes_default.N).str(statement2 + bytes_default.N).i16(0).i16(parameters.length);
-    parameters.forEach((x, i) => {
-      if (x === null)
-        return bytes_default.i32(4294967295);
-      type = types2[i];
-      parameters[i] = x = type in options.serializers ? options.serializers[type](x) : "" + x;
-      prev = bytes_default.i;
-      bytes_default.inc(4).str(x).i32(bytes_default.i - prev - 4, prev);
-    });
-    bytes_default.i16(0);
-    return bytes_default.end();
-  }
-  __name(Bind, "Bind");
-  function Parse(str, parameters, types2, name = "") {
-    bytes_default().P().str(name + bytes_default.N).str(str + bytes_default.N).i16(parameters.length);
-    parameters.forEach((x, i) => bytes_default.i32(types2[i] || 0));
-    return bytes_default.end();
-  }
-  __name(Parse, "Parse");
-  function Describe(x, name = "") {
-    return bytes_default().D().str(x).str(name + bytes_default.N).end();
-  }
-  __name(Describe, "Describe");
-  function Execute(portal = "", rows3 = 0) {
-    return Buffer5.concat([
-      bytes_default().E().str(portal + bytes_default.N).i32(rows3).end(),
-      Flush
-    ]);
-  }
-  __name(Execute, "Execute");
-  function Close(portal = "") {
-    return Buffer5.concat([
-      bytes_default().C().str("P").str(portal + bytes_default.N).end(),
-      bytes_default().S().end()
-    ]);
-  }
-  __name(Close, "Close");
-  function StartupMessage() {
-    return cancelMessage || bytes_default().inc(4).i16(3).z(2).str(
-      Object.entries(Object.assign(
-        {
-          user,
-          database,
-          client_encoding: "UTF8"
-        },
-        options.connection
-      )).filter(([, v]) => v).map(([k, v]) => k + bytes_default.N + v).join(bytes_default.N)
-    ).z(2).end(0);
-  }
-  __name(StartupMessage, "StartupMessage");
-}
-__name(Connection, "Connection");
-function parseError(x) {
-  const error = {};
-  let start2 = 5;
-  for (let i = 5; i < x.length - 1; i++) {
-    if (x[i] === 0) {
-      error[errorFields[x[start2]]] = x.toString("utf8", start2 + 1, i);
-      start2 = i + 1;
-    }
-  }
-  return error;
-}
-__name(parseError, "parseError");
-function md5(x) {
-  return crypto2.createHash("md5").update(x).digest("hex");
-}
-__name(md5, "md5");
-function hmac2(key2, x) {
-  return crypto2.createHmac("sha256", key2).update(x).digest();
-}
-__name(hmac2, "hmac");
-function sha256(x) {
-  return crypto2.createHash("sha256").update(x).digest();
-}
-__name(sha256, "sha256");
-function xor(a, b2) {
-  const length = Math.max(a.length, b2.length);
-  const buffer2 = Buffer5.allocUnsafe(length);
-  for (let i = 0; i < length; i++)
-    buffer2[i] = a[i] ^ b2[i];
-  return buffer2;
-}
-__name(xor, "xor");
-function timer(fn, seconds) {
-  seconds = typeof seconds === "function" ? seconds() : seconds;
-  if (!seconds)
-    return { cancel: noop, start: noop };
-  let timer2;
-  return {
-    cancel() {
-      timer2 && (clearTimeout(timer2), timer2 = null);
-    },
-    start() {
-      timer2 && clearTimeout(timer2);
-      timer2 = setTimeout(done2, seconds * 1e3, arguments);
-    }
-  };
-  function done2(args) {
-    fn.apply(null, args);
-    timer2 = null;
-  }
-  __name(done2, "done");
-}
-__name(timer, "timer");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/subscribe.js
-import { Buffer as Buffer6 } from "node:buffer";
-var noop2 = /* @__PURE__ */ __name(() => {
-}, "noop");
-function Subscribe(postgres2, options) {
-  const subscribers = /* @__PURE__ */ new Map(), slot = "postgresjs_" + Math.random().toString(36).slice(2), state = {};
-  let connection3, stream, ended = false;
-  const sql = subscribe.sql = postgres2({
-    ...options,
-    transform: { column: {}, value: {}, row: {} },
-    max: 1,
-    fetch_types: false,
-    idle_timeout: null,
-    max_lifetime: null,
-    connection: {
-      ...options.connection,
-      replication: "database"
-    },
-    onclose: /* @__PURE__ */ __name(async function() {
-      if (ended)
-        return;
-      stream = null;
-      state.pid = state.secret = void 0;
-      connected(await init(sql, slot, options.publications));
-      subscribers.forEach((event2) => event2.forEach(({ onsubscribe }) => onsubscribe()));
-    }, "onclose"),
-    no_subscribe: true
-  });
-  const end = sql.end, close = sql.close;
-  sql.end = async () => {
-    ended = true;
-    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
-    return end();
-  };
-  sql.close = async () => {
-    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
-    return close();
-  };
-  return subscribe;
-  async function subscribe(event2, fn, onsubscribe = noop2, onerror = noop2) {
-    event2 = parseEvent(event2);
-    if (!connection3)
-      connection3 = init(sql, slot, options.publications);
-    const subscriber = { fn, onsubscribe };
-    const fns = subscribers.has(event2) ? subscribers.get(event2).add(subscriber) : subscribers.set(event2, /* @__PURE__ */ new Set([subscriber])).get(event2);
-    const unsubscribe = /* @__PURE__ */ __name(() => {
-      fns.delete(subscriber);
-      fns.size === 0 && subscribers.delete(event2);
-    }, "unsubscribe");
-    return connection3.then((x) => {
-      connected(x);
-      onsubscribe();
-      stream && stream.on("error", onerror);
-      return { unsubscribe, state, sql };
-    });
-  }
-  __name(subscribe, "subscribe");
-  function connected(x) {
-    stream = x.stream;
-    state.pid = x.state.pid;
-    state.secret = x.state.secret;
-  }
-  __name(connected, "connected");
-  async function init(sql2, slot2, publications) {
-    if (!publications)
-      throw new Error("Missing publication names");
-    const xs = await sql2.unsafe(
-      `CREATE_REPLICATION_SLOT ${slot2} TEMPORARY LOGICAL pgoutput NOEXPORT_SNAPSHOT`
-    );
-    const [x] = xs;
-    const stream2 = await sql2.unsafe(
-      `START_REPLICATION SLOT ${slot2} LOGICAL ${x.consistent_point} (proto_version '1', publication_names '${publications}')`
-    ).writable();
-    const state2 = {
-      lsn: Buffer6.concat(x.consistent_point.split("/").map((x2) => Buffer6.from(("00000000" + x2).slice(-8), "hex")))
-    };
-    stream2.on("data", data);
-    stream2.on("error", error);
-    stream2.on("close", sql2.close);
-    return { stream: stream2, state: xs.state };
-    function error(e) {
-      console.error("Unexpected error during logical streaming - reconnecting", e);
-    }
-    __name(error, "error");
-    function data(x2) {
-      if (x2[0] === 119) {
-        parse(x2.subarray(25), state2, sql2.options.parsers, handle, options.transform);
-      } else if (x2[0] === 107 && x2[17]) {
-        state2.lsn = x2.subarray(1, 9);
-        pong();
-      }
-    }
-    __name(data, "data");
-    function handle(a, b2) {
-      const path2 = b2.relation.schema + "." + b2.relation.table;
-      call("*", a, b2);
-      call("*:" + path2, a, b2);
-      b2.relation.keys.length && call("*:" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
-      call(b2.command, a, b2);
-      call(b2.command + ":" + path2, a, b2);
-      b2.relation.keys.length && call(b2.command + ":" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
-    }
-    __name(handle, "handle");
-    function pong() {
-      const x2 = Buffer6.alloc(34);
-      x2[0] = "r".charCodeAt(0);
-      x2.fill(state2.lsn, 1);
-      x2.writeBigInt64BE(BigInt(Date.now() - Date.UTC(2e3, 0, 1)) * BigInt(1e3), 25);
-      stream2.write(x2);
-    }
-    __name(pong, "pong");
-  }
-  __name(init, "init");
-  function call(x, a, b2) {
-    subscribers.has(x) && subscribers.get(x).forEach(({ fn }) => fn(a, b2, x));
-  }
-  __name(call, "call");
-}
-__name(Subscribe, "Subscribe");
-function Time(x) {
-  return new Date(Date.UTC(2e3, 0, 1) + Number(x / BigInt(1e3)));
-}
-__name(Time, "Time");
-function parse(x, state, parsers2, handle, transform) {
-  const char = /* @__PURE__ */ __name((acc, [k, v]) => (acc[k.charCodeAt(0)] = v, acc), "char");
-  Object.entries({
-    R: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const r = state[x2.readUInt32BE(i)] = {
-        schema: x2.toString("utf8", i += 4, i = x2.indexOf(0, i)) || "pg_catalog",
-        table: x2.toString("utf8", i + 1, i = x2.indexOf(0, i + 1)),
-        columns: Array(x2.readUInt16BE(i += 2)),
-        keys: []
-      };
-      i += 2;
-      let columnIndex = 0, column;
-      while (i < x2.length) {
-        column = r.columns[columnIndex++] = {
-          key: x2[i++],
-          name: transform.column.from ? transform.column.from(x2.toString("utf8", i, i = x2.indexOf(0, i))) : x2.toString("utf8", i, i = x2.indexOf(0, i)),
-          type: x2.readUInt32BE(i += 1),
-          parser: parsers2[x2.readUInt32BE(i)],
-          atttypmod: x2.readUInt32BE(i += 4)
-        };
-        column.key && r.keys.push(column);
-        i += 4;
-      }
-    }, "R"),
-    Y: /* @__PURE__ */ __name(() => {
-    }, "Y"),
-    // Type
-    O: /* @__PURE__ */ __name(() => {
-    }, "O"),
-    // Origin
-    B: /* @__PURE__ */ __name((x2) => {
-      state.date = Time(x2.readBigInt64BE(9));
-      state.lsn = x2.subarray(1, 9);
-    }, "B"),
-    I: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const relation = state[x2.readUInt32BE(i)];
-      const { row } = tuples(x2, relation.columns, i += 7, transform);
-      handle(row, {
-        command: "insert",
-        relation
-      });
-    }, "I"),
-    D: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const relation = state[x2.readUInt32BE(i)];
-      i += 4;
-      const key2 = x2[i] === 75;
-      handle(
-        key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
-        {
-          command: "delete",
-          relation,
-          key: key2
-        }
-      );
-    }, "D"),
-    U: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const relation = state[x2.readUInt32BE(i)];
-      i += 4;
-      const key2 = x2[i] === 75;
-      const xs = key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
-      xs && (i = xs.i);
-      const { row } = tuples(x2, relation.columns, i + 3, transform);
-      handle(row, {
-        command: "update",
-        relation,
-        key: key2,
-        old: xs && xs.row
-      });
-    }, "U"),
-    T: /* @__PURE__ */ __name(() => {
-    }, "T"),
-    // Truncate,
-    C: /* @__PURE__ */ __name(() => {
-    }, "C")
-    // Commit
-  }).reduce(char, {})[x[0]](x);
-}
-__name(parse, "parse");
-function tuples(x, columns, xi, transform) {
-  let type, column, value;
-  const row = transform.raw ? new Array(columns.length) : {};
-  for (let i = 0; i < columns.length; i++) {
-    type = x[xi++];
-    column = columns[i];
-    value = type === 110 ? null : type === 117 ? void 0 : column.parser === void 0 ? x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)) : column.parser.array === true ? column.parser(x.toString("utf8", xi + 5, xi += 4 + x.readUInt32BE(xi))) : column.parser(x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)));
-    transform.raw ? row[i] = transform.raw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
-  }
-  return { i: xi, row: transform.row.from ? transform.row.from(row) : row };
-}
-__name(tuples, "tuples");
-function parseEvent(x) {
-  const xs = x.match(/^(\*|insert|update|delete)?:?([^.]+?\.?[^=]+)?=?(.+)?/i) || [];
-  if (!xs)
-    throw new Error("Malformed subscribe pattern: " + x);
-  const [, command, path2, key2] = xs;
-  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key2 ? "=" + key2 : "");
-}
-__name(parseEvent, "parseEvent");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/large.js
-import Stream2 from "node:stream";
-function largeObject(sql, oid, mode = 131072 | 262144) {
-  return new Promise(async (resolve2, reject3) => {
-    await sql.begin(async (sql2) => {
-      let finish;
-      !oid && ([{ oid }] = await sql2`select lo_creat(-1) as oid`);
-      const [{ fd }] = await sql2`select lo_open(${oid}, ${mode}) as fd`;
-      const lo = {
-        writable,
-        readable,
-        close: /* @__PURE__ */ __name(() => sql2`select lo_close(${fd})`.then(finish), "close"),
-        tell: /* @__PURE__ */ __name(() => sql2`select lo_tell64(${fd})`, "tell"),
-        read: /* @__PURE__ */ __name((x) => sql2`select loread(${fd}, ${x}) as data`, "read"),
-        write: /* @__PURE__ */ __name((x) => sql2`select lowrite(${fd}, ${x})`, "write"),
-        truncate: /* @__PURE__ */ __name((x) => sql2`select lo_truncate64(${fd}, ${x})`, "truncate"),
-        seek: /* @__PURE__ */ __name((x, whence = 0) => sql2`select lo_lseek64(${fd}, ${x}, ${whence})`, "seek"),
-        size: /* @__PURE__ */ __name(() => sql2`
-          select
-            lo_lseek64(${fd}, location, 0) as position,
-            seek.size
-          from (
-            select
-              lo_lseek64($1, 0, 2) as size,
-              tell.location
-            from (select lo_tell64($1) as location) tell
-          ) seek
-        `, "size")
-      };
-      resolve2(lo);
-      return new Promise(async (r) => finish = r);
-      async function readable({
-        highWaterMark = 2048 * 8,
-        start: start2 = 0,
-        end = Infinity
-      } = {}) {
-        let max = end - start2;
-        start2 && await lo.seek(start2);
-        return new Stream2.Readable({
-          highWaterMark,
-          async read(size2) {
-            const l = size2 > max ? size2 - max : size2;
-            max -= size2;
-            const [{ data }] = await lo.read(l);
-            this.push(data);
-            if (data.length < size2)
-              this.push(null);
-          }
-        });
-      }
-      __name(readable, "readable");
-      async function writable({
-        highWaterMark = 2048 * 8,
-        start: start2 = 0
-      } = {}) {
-        start2 && await lo.seek(start2);
-        return new Stream2.Writable({
-          highWaterMark,
-          write(chunk, encoding, callback) {
-            lo.write(chunk).then(() => callback(), callback);
-          }
-        });
-      }
-      __name(writable, "writable");
-    }).catch(reject3);
-  });
-}
-__name(largeObject, "largeObject");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/index.js
-Object.assign(Postgres, {
-  PostgresError,
-  toPascal,
-  pascal,
-  toCamel,
-  camel,
-  toKebab,
-  kebab,
-  fromPascal,
-  fromCamel,
-  fromKebab,
-  BigInt: {
-    to: 20,
-    from: [20],
-    parse: /* @__PURE__ */ __name((x) => BigInt(x), "parse"),
-    // eslint-disable-line
-    serialize: /* @__PURE__ */ __name((x) => x.toString(), "serialize")
-  }
-});
-var src_default = Postgres;
-function Postgres(a, b2) {
-  const options = parseOptions(a, b2), subscribe = options.no_subscribe || Subscribe(Postgres, { ...options });
-  let ending = false;
-  const queries = queue_default(), connecting = queue_default(), reserved = queue_default(), closed = queue_default(), ended = queue_default(), open3 = queue_default(), busy = queue_default(), full = queue_default(), queues = { connecting, reserved, closed, ended, open: open3, busy, full };
-  const connections = [...Array(options.max)].map(() => connection_default(options, queues, { onopen, onend, onclose }));
-  const sql = Sql(handler);
-  Object.assign(sql, {
-    get parameters() {
-      return options.parameters;
-    },
-    largeObject: largeObject.bind(null, sql),
-    subscribe,
-    CLOSE,
-    END: CLOSE,
-    PostgresError,
-    options,
-    reserve,
-    listen,
-    begin,
-    close,
-    end
-  });
-  return sql;
-  function Sql(handler2) {
-    handler2.debug = options.debug;
-    Object.entries(options.types).reduce((acc, [name, type]) => {
-      acc[name] = (x) => new Parameter(x, type.to);
-      return acc;
-    }, typed);
-    Object.assign(sql2, {
-      types: typed,
-      typed,
-      unsafe,
-      notify,
-      array,
-      json: json3,
-      file
-    });
-    return sql2;
-    function typed(value, type) {
-      return new Parameter(value, type);
-    }
-    __name(typed, "typed");
-    function sql2(strings, ...args) {
-      const query2 = strings && Array.isArray(strings.raw) ? new Query(strings, args, handler2, cancel) : typeof strings === "string" && !args.length ? new Identifier(options.transform.column.to ? options.transform.column.to(strings) : strings) : new Builder(strings, args);
-      return query2;
-    }
-    __name(sql2, "sql");
-    function unsafe(string, args = [], options2 = {}) {
-      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
-      const query2 = new Query([string], args, handler2, cancel, {
-        prepare: false,
-        ...options2,
-        simple: "simple" in options2 ? options2.simple : args.length === 0
-      });
-      return query2;
-    }
-    __name(unsafe, "unsafe");
-    function file(path2, args = [], options2 = {}) {
-      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
-      const query2 = new Query([], args, (query3) => {
-        fs.readFile(path2, "utf8", (err, string) => {
-          if (err)
-            return query3.reject(err);
-          query3.strings = [string];
-          handler2(query3);
-        });
-      }, cancel, {
-        ...options2,
-        simple: "simple" in options2 ? options2.simple : args.length === 0
-      });
-      return query2;
-    }
-    __name(file, "file");
-  }
-  __name(Sql, "Sql");
-  async function listen(name, fn, onlisten) {
-    const listener = { fn, onlisten };
-    const sql2 = listen.sql || (listen.sql = Postgres({
-      ...options,
-      max: 1,
-      idle_timeout: null,
-      max_lifetime: null,
-      fetch_types: false,
-      onclose() {
-        Object.entries(listen.channels).forEach(([name2, { listeners }]) => {
-          delete listen.channels[name2];
-          Promise.all(listeners.map((l) => listen(name2, l.fn, l.onlisten).catch(() => {
-          })));
-        });
-      },
-      onnotify(c, x) {
-        c in listen.channels && listen.channels[c].listeners.forEach((l) => l.fn(x));
-      }
-    }));
-    const channels2 = listen.channels || (listen.channels = {}), exists = name in channels2;
-    if (exists) {
-      channels2[name].listeners.push(listener);
-      const result2 = await channels2[name].result;
-      listener.onlisten && listener.onlisten();
-      return { state: result2.state, unlisten };
-    }
-    channels2[name] = { result: sql2`listen ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`, listeners: [listener] };
-    const result = await channels2[name].result;
-    listener.onlisten && listener.onlisten();
-    return { state: result.state, unlisten };
-    async function unlisten() {
-      if (name in channels2 === false)
-        return;
-      channels2[name].listeners = channels2[name].listeners.filter((x) => x !== listener);
-      if (channels2[name].listeners.length)
-        return;
-      delete channels2[name];
-      return sql2`unlisten ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`;
-    }
-    __name(unlisten, "unlisten");
-  }
-  __name(listen, "listen");
-  async function notify(channel, payload) {
-    return await sql`select pg_notify(${channel}, ${"" + payload})`;
-  }
-  __name(notify, "notify");
-  async function reserve() {
-    const queue = queue_default();
-    const c = open3.length ? open3.shift() : await new Promise((resolve2, reject3) => {
-      const query2 = { reserve: resolve2, reject: reject3 };
-      queries.push(query2);
-      closed.length && connect(closed.shift(), query2);
-    });
-    move(c, reserved);
-    c.reserved = () => queue.length ? c.execute(queue.shift()) : move(c, reserved);
-    c.reserved.release = true;
-    const sql2 = Sql(handler2);
-    sql2.release = () => {
-      c.reserved = null;
-      onopen(c);
-    };
-    return sql2;
-    function handler2(q) {
-      c.queue === full ? queue.push(q) : c.execute(q) || move(c, full);
-    }
-    __name(handler2, "handler");
-  }
-  __name(reserve, "reserve");
-  async function begin(options2, fn) {
-    !fn && (fn = options2, options2 = "");
-    const queries2 = queue_default();
-    let savepoints = 0, connection3, prepare = null;
-    try {
-      await sql.unsafe("begin " + options2.replace(/[^a-z ]/ig, ""), [], { onexecute }).execute();
-      return await Promise.race([
-        scope4(connection3, fn),
-        new Promise((_, reject3) => connection3.onclose = reject3)
-      ]);
-    } catch (error) {
-      throw error;
-    }
-    async function scope4(c, fn2, name) {
-      const sql2 = Sql(handler2);
-      sql2.savepoint = savepoint;
-      sql2.prepare = (x) => prepare = x.replace(/[^a-z0-9$-_. ]/gi);
-      let uncaughtError, result;
-      name && await sql2`savepoint ${sql2(name)}`;
-      try {
-        result = await new Promise((resolve2, reject3) => {
-          const x = fn2(sql2);
-          Promise.resolve(Array.isArray(x) ? Promise.all(x) : x).then(resolve2, reject3);
-        });
-        if (uncaughtError)
-          throw uncaughtError;
-      } catch (e) {
-        await (name ? sql2`rollback to ${sql2(name)}` : sql2`rollback`);
-        throw e instanceof PostgresError && e.code === "25P02" && uncaughtError || e;
-      }
-      if (!name) {
-        prepare ? await sql2`prepare transaction '${sql2.unsafe(prepare)}'` : await sql2`commit`;
-      }
-      return result;
-      function savepoint(name2, fn3) {
-        if (name2 && Array.isArray(name2.raw))
-          return savepoint((sql3) => sql3.apply(sql3, arguments));
-        arguments.length === 1 && (fn3 = name2, name2 = null);
-        return scope4(c, fn3, "s" + savepoints++ + (name2 ? "_" + name2 : ""));
-      }
-      __name(savepoint, "savepoint");
-      function handler2(q) {
-        q.catch((e) => uncaughtError || (uncaughtError = e));
-        c.queue === full ? queries2.push(q) : c.execute(q) || move(c, full);
-      }
-      __name(handler2, "handler");
-    }
-    __name(scope4, "scope");
-    function onexecute(c) {
-      connection3 = c;
-      move(c, reserved);
-      c.reserved = () => queries2.length ? c.execute(queries2.shift()) : move(c, reserved);
-    }
-    __name(onexecute, "onexecute");
-  }
-  __name(begin, "begin");
-  function move(c, queue) {
-    c.queue.remove(c);
-    queue.push(c);
-    c.queue = queue;
-    queue === open3 ? c.idleTimer.start() : c.idleTimer.cancel();
-    return c;
-  }
-  __name(move, "move");
-  function json3(x) {
-    return new Parameter(x, 3802);
-  }
-  __name(json3, "json");
-  function array(x, type) {
-    if (!Array.isArray(x))
-      return array(Array.from(arguments));
-    return new Parameter(x, type || (x.length ? inferType(x) || 25 : 0), options.shared.typeArrayMap);
-  }
-  __name(array, "array");
-  function handler(query2) {
-    if (ending)
-      return query2.reject(Errors.connection("CONNECTION_ENDED", options, options));
-    if (open3.length)
-      return go(open3.shift(), query2);
-    if (closed.length)
-      return connect(closed.shift(), query2);
-    busy.length ? go(busy.shift(), query2) : queries.push(query2);
-  }
-  __name(handler, "handler");
-  function go(c, query2) {
-    return c.execute(query2) ? move(c, busy) : move(c, full);
-  }
-  __name(go, "go");
-  function cancel(query2) {
-    return new Promise((resolve2, reject3) => {
-      query2.state ? query2.active ? connection_default(options).cancel(query2.state, resolve2, reject3) : query2.cancelled = { resolve: resolve2, reject: reject3 } : (queries.remove(query2), query2.cancelled = true, query2.reject(Errors.generic("57014", "canceling statement due to user request")), resolve2());
-    });
-  }
-  __name(cancel, "cancel");
-  async function end({ timeout = null } = {}) {
-    if (ending)
-      return ending;
-    await 1;
-    let timer2;
-    return ending = Promise.race([
-      new Promise((r) => timeout !== null && (timer2 = setTimeout(destroy, timeout * 1e3, r))),
-      Promise.all(connections.map((c) => c.end()).concat(
-        listen.sql ? listen.sql.end({ timeout: 0 }) : [],
-        subscribe.sql ? subscribe.sql.end({ timeout: 0 }) : []
-      ))
-    ]).then(() => clearTimeout(timer2));
-  }
-  __name(end, "end");
-  async function close() {
-    await Promise.all(connections.map((c) => c.end()));
-  }
-  __name(close, "close");
-  async function destroy(resolve2) {
-    await Promise.all(connections.map((c) => c.terminate()));
-    while (queries.length)
-      queries.shift().reject(Errors.connection("CONNECTION_DESTROYED", options));
-    resolve2();
-  }
-  __name(destroy, "destroy");
-  function connect(c, query2) {
-    move(c, connecting);
-    c.connect(query2);
-    return c;
-  }
-  __name(connect, "connect");
-  function onend(c) {
-    move(c, ended);
-  }
-  __name(onend, "onend");
-  function onopen(c) {
-    if (queries.length === 0)
-      return move(c, open3);
-    let max = Math.ceil(queries.length / (connecting.length + 1)), ready2 = true;
-    while (ready2 && queries.length && max-- > 0) {
-      const query2 = queries.shift();
-      if (query2.reserve)
-        return query2.reserve(c);
-      ready2 = c.execute(query2);
-    }
-    ready2 ? move(c, busy) : move(c, full);
-  }
-  __name(onopen, "onopen");
-  function onclose(c, e) {
-    move(c, closed);
-    c.reserved = null;
-    c.onclose && (c.onclose(e), c.onclose = null);
-    options.onclose && options.onclose(c.id);
-    queries.length && connect(c, queries.shift());
-  }
-  __name(onclose, "onclose");
-}
-__name(Postgres, "Postgres");
-function parseOptions(a, b2) {
-  if (a && a.shared)
-    return a;
-  const env = process.env, o = (!a || typeof a === "string" ? b2 : a) || {}, { url, multihost } = parseUrl(a), query2 = [...url.searchParams].reduce((a2, [b3, c]) => (a2[b3] = c, a2), {}), host = o.hostname || o.host || multihost || url.hostname || env.PGHOST || "localhost", port = o.port || url.port || env.PGPORT || 5432, user = o.user || o.username || url.username || env.PGUSERNAME || env.PGUSER || osUsername();
-  o.no_prepare && (o.prepare = false);
-  query2.sslmode && (query2.ssl = query2.sslmode, delete query2.sslmode);
-  "timeout" in o && (console.log("The timeout option is deprecated, use idle_timeout instead"), o.idle_timeout = o.timeout);
-  query2.sslrootcert === "system" && (query2.ssl = "verify-full");
-  const ints = ["idle_timeout", "connect_timeout", "max_lifetime", "max_pipeline", "backoff", "keep_alive"];
-  const defaults = {
-    max: 10,
-    ssl: false,
-    idle_timeout: null,
-    connect_timeout: 30,
-    max_lifetime,
-    max_pipeline: 100,
-    backoff,
-    keep_alive: 60,
-    prepare: true,
-    debug: false,
-    fetch_types: true,
-    publications: "alltables",
-    target_session_attrs: null
-  };
-  return {
-    host: Array.isArray(host) ? host : host.split(",").map((x) => x.split(":")[0]),
-    port: Array.isArray(port) ? port : host.split(",").map((x) => parseInt(x.split(":")[1] || port)),
-    path: o.path || host.indexOf("/") > -1 && host + "/.s.PGSQL." + port,
-    database: o.database || o.db || (url.pathname || "").slice(1) || env.PGDATABASE || user,
-    user,
-    pass: o.pass || o.password || url.password || env.PGPASSWORD || "",
-    ...Object.entries(defaults).reduce(
-      (acc, [k, d]) => {
-        const value = k in o ? o[k] : k in query2 ? query2[k] === "disable" || query2[k] === "false" ? false : query2[k] : env["PG" + k.toUpperCase()] || d;
-        acc[k] = typeof value === "string" && ints.includes(k) ? +value : value;
-        return acc;
-      },
-      {}
-    ),
-    connection: {
-      application_name: env.PGAPPNAME || "postgres.js",
-      ...o.connection,
-      ...Object.entries(query2).reduce((acc, [k, v]) => (k in defaults || (acc[k] = v), acc), {})
-    },
-    types: o.types || {},
-    target_session_attrs: tsa(o, url, env),
-    onnotice: o.onnotice,
-    onnotify: o.onnotify,
-    onclose: o.onclose,
-    onparameter: o.onparameter,
-    socket: o.socket,
-    transform: parseTransform(o.transform || { undefined: void 0 }),
-    parameters: {},
-    shared: { retries: 0, typeArrayMap: {} },
-    ...mergeUserTypes(o.types)
-  };
-}
-__name(parseOptions, "parseOptions");
-function tsa(o, url, env) {
-  const x = o.target_session_attrs || url.searchParams.get("target_session_attrs") || env.PGTARGETSESSIONATTRS;
-  if (!x || ["read-write", "read-only", "primary", "standby", "prefer-standby"].includes(x))
-    return x;
-  throw new Error("target_session_attrs " + x + " is not supported");
-}
-__name(tsa, "tsa");
-function backoff(retries) {
-  return (0.5 + Math.random() / 2) * Math.min(3 ** retries / 100, 20);
-}
-__name(backoff, "backoff");
-function max_lifetime() {
-  return 60 * (30 + Math.random() * 30);
-}
-__name(max_lifetime, "max_lifetime");
-function parseTransform(x) {
-  return {
-    undefined: x.undefined,
-    column: {
-      from: typeof x.column === "function" ? x.column : x.column && x.column.from,
-      to: x.column && x.column.to
-    },
-    value: {
-      from: typeof x.value === "function" ? x.value : x.value && x.value.from,
-      to: x.value && x.value.to
-    },
-    row: {
-      from: typeof x.row === "function" ? x.row : x.row && x.row.from,
-      to: x.row && x.row.to
-    }
-  };
-}
-__name(parseTransform, "parseTransform");
-function parseUrl(url) {
-  if (!url || typeof url !== "string")
-    return { url: { searchParams: /* @__PURE__ */ new Map() } };
-  let host = url;
-  host = host.slice(host.indexOf("://") + 3).split(/[?/]/)[0];
-  host = decodeURIComponent(host.slice(host.indexOf("@") + 1));
-  const urlObj = new URL(url.replace(host, host.split(",")[0]));
-  return {
-    url: {
-      username: decodeURIComponent(urlObj.username),
-      password: decodeURIComponent(urlObj.password),
-      host: urlObj.host,
-      hostname: urlObj.hostname,
-      port: urlObj.port,
-      pathname: urlObj.pathname,
-      searchParams: urlObj.searchParams
-    },
-    multihost: host.indexOf(",") > -1 && host
-  };
-}
-__name(parseUrl, "parseUrl");
-function osUsername() {
+__name(query, "query");
+async function gatewayCheck(env, box5, fetcher = fetch) {
+  const read2 = parseRead(env.BOX_STATUS_READ);
+  if (!read2 || !/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(box5)) return null;
   try {
-    return os.userInfo().username;
-  } catch (_) {
-    return process.env.USERNAME || process.env.USER || process.env.LOGNAME;
+    const metric = `probe_success{collector="alloy-status",box="${box5}",host="prod-gw-${box5}-01"}`;
+    const result = await query(
+      read2,
+      `timestamp(${metric}) and (${metric} == 1)`,
+      fetcher
+    );
+    return result.get(box5) ?? null;
+  } catch {
+    return null;
   }
 }
-__name(osUsername, "osUsername");
-
-// worker/pg/hyperdrive.ts
-var numbers = {
-  to: 20,
-  from: [20, 1700],
-  serialize: /* @__PURE__ */ __name((v) => String(v), "serialize"),
-  parse: /* @__PURE__ */ __name((v) => Number(v), "parse")
-};
-var asQuery = /* @__PURE__ */ __name((tx) => async (text6, params) => {
-  const rows2 = await tx.unsafe(
-    text6,
-    params
-  );
-  return {
-    rows: [...rows2],
-    // D1 counts changed rows; a SELECT changes none.
-    count: rows2.command === "SELECT" ? 0 : rows2.count
-  };
-}, "asQuery");
-async function inTransaction(connectionString, fn) {
-  for (let attempt = 0; ; attempt++) {
-    const sql = src_default(connectionString, {
-      max: 1,
-      connect_timeout: 10,
-      // Hyperdrive caches type lookups; skip the extra round trip.
-      fetch_types: false,
-      types: { bigint: numbers }
-    });
-    let started = false;
-    try {
-      return await sql.begin((tx) => {
-        started = true;
-        return fn(tx);
-      });
-    } catch (e) {
-      if (started || attempt > 0 || !connectionLost(e)) throw e;
-    } finally {
-      await sql.end({ timeout: 5 });
+__name(gatewayCheck, "gatewayCheck");
+async function history(read2, end, fetcher) {
+  const start2 = end - (CHECKS - 1) * STEP;
+  const res = await fetcher(
+    `${read2.url}/api/v1/query_range?query=${encodeURIComponent(RANGE)}&start=${start2}&end=${end}&step=${STEP}`,
+    {
+      headers: {
+        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
+        accept: "application/json"
+      },
+      signal: AbortSignal.timeout(3e3)
     }
+  );
+  if (!res.ok) throw new Error(`grafana ${res.status}`);
+  const body8 = await res.json();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of body8.data?.result ?? []) {
+    const box5 = r.metric?.box;
+    if (!box5) continue;
+    const points2 = /* @__PURE__ */ new Map();
+    for (const [at2, v] of r.values ?? []) {
+      const value = Number(v);
+      if (Number.isFinite(value)) points2.set(Math.round(at2), value);
+    }
+    out.set(box5, points2);
   }
+  return out;
 }
-__name(inTransaction, "inTransaction");
-var LOST = /* @__PURE__ */ new Set([
-  "CONNECT_TIMEOUT",
-  "CONNECTION_CLOSED",
-  "CONNECTION_ENDED",
-  "CONNECTION_DESTROYED",
-  "ECONNRESET",
-  "ECONNREFUSED",
-  "EPIPE",
-  "ETIMEDOUT"
-]);
-function connectionLost(e) {
-  const code = e?.code;
-  return typeof code === "string" && LOST.has(code);
-}
-__name(connectionLost, "connectionLost");
-function hyperdrivePool(connectionString) {
-  return {
-    transaction: /* @__PURE__ */ __name((fn) => inTransaction(connectionString, (tx) => fn(asQuery(tx))), "transaction")
-  };
-}
-__name(hyperdrivePool, "hyperdrivePool");
-function hyperdriveAdmin(connectionString) {
-  return {
-    transaction: /* @__PURE__ */ __name((fn) => inTransaction(
-      connectionString,
-      (tx) => fn({
-        query: asQuery(tx),
-        exec: /* @__PURE__ */ __name(async (text6) => {
-          await tx.unsafe(text6).simple();
-        }, "exec")
-      })
-    ), "transaction")
-  };
-}
-__name(hyperdriveAdmin, "hyperdriveAdmin");
-
-// worker/data.ts
-function trialData(env) {
-  if (!env.PAYG_TEST_DB || env.PAYG_TEST_DB === env.CHECKOUT_DB || env.CONSOLE_WRITE_FREEZE === "true")
-    return;
-  return d1Data(env.PAYG_TEST_DB);
-}
-__name(trialData, "trialData");
-function consoleData(env) {
-  const data = chosen(env);
-  return data && env.CONSOLE_WRITE_FREEZE === "true" ? frozenData(data) : data;
-}
-__name(consoleData, "consoleData");
-function chosen(env) {
-  if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
-    const claws = env.CLAWS;
-    let list3;
-    const pools = {
-      app: hyperdrivePool(env.CONSOLE_PG.connectionString),
-      system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString)
-    };
-    return pgData(pools, async (account2) => {
-      if (!claws) return [];
-      list3 ??= claws.get("claws").then(parseClaws);
-      return (await list3).filter((r) => r.account === account2).map((r) => r.name);
+__name(history, "history");
+function checksOf(points2, end) {
+  const checks = [];
+  if (!points2) return checks;
+  for (let i = CHECKS - 1; i >= 0; i--) {
+    const at2 = end - i * STEP;
+    const v = points2.get(at2);
+    if (v === void 0 && checks.length === 0) continue;
+    checks.push({
+      at: new Date(at2 * 1e3).toISOString(),
+      state: v === void 0 ? "unknown" : v === 1 ? "ok" : "down"
     });
   }
-  return env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB) : void 0;
+  return checks;
 }
-__name(chosen, "chosen");
-function pgSetupData(env) {
-  if (!env.CONSOLE_PG_ADMIN) return void 0;
-  return {
-    admin: hyperdriveAdmin(env.CONSOLE_PG_ADMIN.connectionString),
-    d1: env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB).system() : void 0,
-    passwords: {
-      app_a: env.PG_APP_A_PASSWORD ?? "",
-      app_b: env.PG_APP_B_PASSWORD ?? "",
-      system_a: env.PG_SYSTEM_A_PASSWORD ?? "",
-      system_b: env.PG_SYSTEM_B_PASSWORD ?? ""
-    },
-    onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
-    frozen: env.CONSOLE_WRITE_FREEZE === "true"
-  };
+__name(checksOf, "checksOf");
+async function boxStatuses(env, boxes, fetcher = fetch, nowMs = Date.now()) {
+  const out = /* @__PURE__ */ new Map();
+  const read2 = parseRead(env.BOX_STATUS_READ);
+  if (!read2 || boxes.length === 0) return out;
+  const end = Math.floor(nowMs / 1e3 / STEP) * STEP;
+  try {
+    const [now, past] = await Promise.all([
+      query(read2, NOW, fetcher),
+      history(read2, end, fetcher)
+    ]);
+    for (const box5 of boxes) {
+      const checks = checksOf(past.get(box5), end);
+      if (now.get(box5) === 1) out.set(box5, { status: "online", checks });
+      else if (now.get(box5) === 0) out.set(box5, { status: "offline", checks });
+    }
+  } catch {
+    return /* @__PURE__ */ new Map();
+  }
+  return out;
 }
-__name(pgSetupData, "pgSetupData");
-function pgBackupData(env) {
-  if (!(env.CONSOLE_PG_SYSTEM && env.CONSOLE_PG && env.PG_BACKUPS)) return;
-  if (!env.PG_BACKUP_KEY) return;
-  return {
-    system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString),
-    bucket: env.PG_BACKUPS,
-    key: env.PG_BACKUP_KEY
-  };
-}
-__name(pgBackupData, "pgBackupData");
+__name(boxStatuses, "boxStatuses");
 
 // node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/Types.js
 var DEFAULT_BASE_ADDRESSES = {
@@ -24143,1235 +21456,2811 @@ Stripe._requestSenderFactory = defaultRequestSenderFactory;
 Stripe.initialize(new WebPlatformFunctions());
 var stripe_esm_worker_default = Stripe;
 
-// worker/routes/context.ts
-var headers = {
-  "content-type": "application/json; charset=utf-8",
-  "cache-control": "no-store",
-  "x-content-type-options": "nosniff"
-};
-function json(body8, status2 = 200) {
-  return new Response(JSON.stringify(body8), { status: status2, headers });
-}
-__name(json, "json");
-
-// worker/cancel-feedback.ts
-var CANCEL_REASONS = [
-  ["too_expensive", "It costs too much"],
-  ["missing_features", "It does not have a feature I need"],
-  ["switched_service", "I found an alternative"],
-  ["unused", "I do not use it enough"],
-  ["too_complex", "It is difficult to use"],
-  ["customer_service", "Customer service was less than expected"],
-  ["low_quality", "Quality was less than expected"],
-  ["other", "Other reason"]
-];
-var KNOWN = new Set(CANCEL_REASONS.map(([value]) => value));
-var COMMENT_MAX = 5e3;
-function cancellationDetails(feedback, comment) {
-  const details = {};
-  if (typeof feedback === "string" && KNOWN.has(feedback))
-    details.feedback = feedback;
-  if (typeof comment === "string" && comment.trim())
-    details.comment = comment.trim().slice(0, COMMENT_MAX);
-  return details;
-}
-__name(cancellationDetails, "cancellationDetails");
-function cancelWrite(db, event2, orderId) {
-  if (event2.type !== "customer.subscription.updated" && event2.type !== "customer.subscription.deleted")
-    return null;
-  const sub = event2.data.object;
-  const ended = event2.type === "customer.subscription.deleted";
-  if (!ended && !sub.cancel_at && !sub.cancel_at_period_end && !sub.canceled_at)
-    return null;
-  const asked = cancellationDetails(
-    sub.cancellation_details?.feedback,
-    sub.cancellation_details?.comment
-  );
-  const requested = (sub.canceled_at ?? event2.created) * 1e3;
-  return db.prepare(
-    `INSERT INTO cancel_feedback(subscription_id, order_id, account_id, feedback, comment, reason, requested_at, ended_at, event_id)
-       VALUES (?, ?, (SELECT account_id FROM checkout_orders WHERE id = ?), ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(subscription_id) DO UPDATE SET
-         feedback = COALESCE(excluded.feedback, cancel_feedback.feedback),
-         comment = COALESCE(excluded.comment, cancel_feedback.comment),
-         reason = COALESCE(excluded.reason, cancel_feedback.reason),
-         account_id = COALESCE(cancel_feedback.account_id, excluded.account_id),
-         ended_at = COALESCE(cancel_feedback.ended_at, excluded.ended_at),
-         event_id = excluded.event_id`
-  ).bind(
-    sub.id,
-    orderId,
-    orderId,
-    asked.feedback ?? null,
-    asked.comment ?? null,
-    sub.cancellation_details?.reason ?? null,
-    requested,
-    ended ? (sub.ended_at ?? event2.created) * 1e3 : null,
-    event2.id
-  );
-}
-__name(cancelWrite, "cancelWrite");
-var handleCancelFeedback = /* @__PURE__ */ __name(async (request, ctx) => {
-  if (ctx.url.pathname !== "/api/staff/cancel-feedback") return null;
-  if (!ctx.dir || !ctx.staffAccount || !ctx.data)
-    return json({ error: "not found" }, 404);
-  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
-  if (request.method !== "GET")
-    return json({ error: "method not allowed" }, 405);
-  const counts = await ctx.data.system().prepare(
-    "SELECT feedback, count(*) AS count FROM cancel_feedback GROUP BY feedback"
-  ).all();
-  const by = new Map(counts.results.map((r) => [r.feedback, r.count]));
-  const recent = await ctx.data.system().prepare(
-    "SELECT account_id, feedback, comment, reason, requested_at, ended_at FROM cancel_feedback ORDER BY requested_at DESC LIMIT 50"
-  ).all();
-  return json({
-    reasons: [
-      ...CANCEL_REASONS.map(([feedback, label]) => ({
-        feedback,
-        label,
-        count: by.get(feedback) ?? 0
-      })),
-      { feedback: null, label: "No answer", count: by.get(null) ?? 0 }
-    ],
-    recent: recent.results
-  });
-}, "handleCancelFeedback");
-
-// worker/errors.ts
-var PLACEHOLDER_DSN = "https://console@console.invalid/1";
-var MAX_REPORT = 64 * 1024;
-function parseDsn(value) {
-  if (!value) return null;
-  try {
-    const u = new URL(value);
-    const projectId = u.pathname.replace(/^\/+/, "");
-    if (u.protocol !== "https:" || !u.username || !/^\d+$/.test(projectId))
-      return null;
-    return { dsn: value, host: u.host, projectId };
-  } catch {
-    return null;
-  }
-}
-__name(parseDsn, "parseDsn");
-var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-function redact(text6) {
-  return text6.replace(EMAIL, "[email]");
-}
-__name(redact, "redact");
-function pathOnly(url) {
-  if (typeof url !== "string") return void 0;
-  try {
-    const u = new URL(url, "https://platform.invalid");
-    return u.pathname;
-  } catch {
-    return void 0;
-  }
-}
-__name(pathOnly, "pathOnly");
-function isObject3(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-__name(isObject3, "isObject");
-var text = /* @__PURE__ */ __name((value, max = 200) => typeof value === "string" ? redact(value).slice(0, max) : void 0, "text");
-var num = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isFinite(value) ? value : void 0, "num");
-function scrubFrame(frame) {
-  if (!isObject3(frame)) return null;
-  const path2 = /* @__PURE__ */ __name((v) => {
-    if (typeof v !== "string") return void 0;
-    const p = v.startsWith("http") ? pathOnly(v) : v.split(/[?#]/)[0];
-    return p === void 0 ? void 0 : redact(p).slice(0, 500);
-  }, "path");
-  return {
-    filename: path2(frame.filename),
-    abs_path: path2(frame.abs_path),
-    function: text(frame.function),
-    module: text(frame.module),
-    lineno: num(frame.lineno),
-    colno: num(frame.colno),
-    in_app: typeof frame.in_app === "boolean" ? frame.in_app : void 0
-  };
-}
-__name(scrubFrame, "scrubFrame");
-function scrubStack(stack) {
-  if (!isObject3(stack) || !Array.isArray(stack.frames)) return void 0;
-  return {
-    frames: stack.frames.slice(-50).map(scrubFrame).filter((f) => f !== null)
-  };
-}
-__name(scrubStack, "scrubStack");
-function scrubMechanism(mechanism) {
-  if (!isObject3(mechanism)) return void 0;
-  return {
-    type: text(mechanism.type, 50),
-    handled: typeof mechanism.handled === "boolean" ? mechanism.handled : void 0
-  };
-}
-__name(scrubMechanism, "scrubMechanism");
-function scrubTags(tags) {
-  if (!isObject3(tags)) return void 0;
-  const out = {};
-  for (const [k, v] of Object.entries(tags).slice(0, 20))
-    if (typeof v === "string") out[redact(k).slice(0, 32)] = text(v);
-  return out;
-}
-__name(scrubTags, "scrubTags");
-function scrubEvent(event2) {
-  const out = {};
-  for (const k of [
-    "event_id",
-    "timestamp",
-    "platform",
-    "level",
-    "logger",
-    "release",
-    "environment"
-  ])
-    if (typeof event2[k] === "string" || typeof event2[k] === "number")
-      out[k] = event2[k];
-  const tags = scrubTags(event2.tags);
-  if (tags) out.tags = tags;
-  if (isObject3(event2.sdk))
-    out.sdk = {
-      name: text(event2.sdk.name, 64),
-      version: text(event2.sdk.version, 32)
-    };
-  if (typeof event2.message === "string") out.message = text(event2.message, 2e3);
-  const exception = event2.exception;
-  if (isObject3(exception) && Array.isArray(exception.values))
-    out.exception = {
-      values: exception.values.slice(0, 5).filter(isObject3).map((v) => ({
-        type: text(v.type),
-        value: text(v.value, 2e3),
-        mechanism: scrubMechanism(v.mechanism),
-        stacktrace: scrubStack(v.stacktrace)
-      }))
-    };
-  const path2 = isObject3(event2.request) ? pathOnly(event2.request.url) : void 0;
-  if (path2) out.request = { url: path2 };
-  const contexts = event2.contexts;
-  if (isObject3(contexts)) {
-    const keep = {};
-    for (const k of ["browser", "os", "device", "runtime"]) {
-      const c = contexts[k];
-      if (isObject3(c))
-        keep[k] = Object.fromEntries(
-          ["name", "version", "family", "model"].filter((f) => typeof c[f] === "string").map((f) => [f, text(c[f], 64)])
-        );
-    }
-    out.contexts = keep;
-  }
-  const crumbs = event2.breadcrumbs;
-  const list3 = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
-  if (Array.isArray(list3))
-    out.breadcrumbs = list3.filter(isObject3).filter((b2) => b2.category === "navigation").slice(-20).map((b2) => {
-      const data = isObject3(b2.data) ? b2.data : {};
-      return {
-        category: "navigation",
-        timestamp: num(b2.timestamp),
-        data: { from: pathOnly(data.from), to: pathOnly(data.to) }
-      };
-    });
-  return out;
-}
-__name(scrubEvent, "scrubEvent");
-function rewriteEnvelope(body8, dsn) {
-  const lines = body8.split("\n");
-  let header;
-  try {
-    header = JSON.parse(lines[0]);
-  } catch {
-    return null;
-  }
-  if (!isObject3(header) || header.dsn !== PLACEHOLDER_DSN) return null;
-  const items = [];
-  for (let i = 1; i + 1 < lines.length; i += 2) {
-    let item;
-    let payload;
-    try {
-      item = JSON.parse(lines[i]);
-      if (!isObject3(item) || item.type !== "event") continue;
-      payload = JSON.parse(lines[i + 1]);
-    } catch {
-      return null;
-    }
-    if (!isObject3(payload)) return null;
-    const clean = JSON.stringify(scrubEvent(payload));
-    items.push(
-      JSON.stringify({
-        type: "event",
-        length: new TextEncoder().encode(clean).length
-      }),
-      clean
-    );
-  }
-  if (!items.length) return null;
-  const head = {
-    event_id: text(header.event_id, 64),
-    sent_at: text(header.sent_at, 64),
-    dsn
-  };
-  return [JSON.stringify(head), ...items].join("\n") + "\n";
-}
-__name(rewriteEnvelope, "rewriteEnvelope");
-async function readCapped(request, max) {
-  if (!request.body) return "";
-  const reader = request.body.getReader();
-  const chunks = [];
-  let size2 = 0;
-  for (; ; ) {
-    const { done: done2, value } = await reader.read();
-    if (done2) break;
-    size2 += value.byteLength;
-    if (size2 > max) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const all = new Uint8Array(size2);
-  let at2 = 0;
-  for (const c of chunks) {
-    all.set(c, at2);
-    at2 += c.byteLength;
-  }
-  return new TextDecoder().decode(all);
-}
-__name(readCapped, "readCapped");
-async function forward(target, envelope2, fetcher) {
-  return fetcher(`https://${target.host}/api/${target.projectId}/envelope/`, {
-    method: "POST",
-    headers: { "content-type": "application/x-sentry-envelope" },
-    body: envelope2
+// worker/claws.ts
+var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+function parseClaws(raw, strictAccount) {
+  if (!raw) return [];
+  const value = JSON.parse(raw);
+  if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
+  return value.filter((c) => {
+    const valid = typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname);
+    if (!valid && strictAccount && c?.account === strictAccount)
+      throw new Error("invalid account inventory");
+    return valid;
   });
 }
-__name(forward, "forward");
-async function handleErrorReport(request, env, fetcher = fetch) {
-  if (request.method !== "POST") return new Response(null, { status: 405 });
-  if (!env.CONSOLE_ORIGIN || request.headers.get("origin") !== env.CONSOLE_ORIGIN)
-    return new Response(null, { status: 403 });
-  const length = Number(request.headers.get("content-length") ?? "0");
-  if (!Number.isFinite(length) || length > MAX_REPORT)
-    return new Response(null, { status: 413 });
-  const target = parseDsn(env.SENTRY_DSN);
-  if (!target) return new Response(null, { status: 204 });
-  const body8 = await readCapped(request, MAX_REPORT);
-  if (body8 === null) return new Response(null, { status: 413 });
-  const envelope2 = rewriteEnvelope(body8, target.dsn);
-  if (!envelope2) return new Response(null, { status: 400 });
-  const res = await forward(target, envelope2, fetcher);
-  return new Response(null, { status: res.ok ? 200 : 502 });
+__name(parseClaws, "parseClaws");
+function clawsFor(email, records, on = []) {
+  const address = email.trim().toLowerCase();
+  const at2 = address.lastIndexOf("@");
+  if (at2 < 1) return [];
+  const domain = address.slice(at2 + 1);
+  return records.filter(
+    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
+  ).concat(on).map((c) => ({
+    name: c.name,
+    label: c.label || c.name,
+    url: `https://${c.hostname}/`,
+    ...c.account ? { account: c.account } : {},
+    status: c.status,
+    version: c.version
+  })).sort((a, b2) => a.label.localeCompare(b2.label));
 }
-__name(handleErrorReport, "handleErrorReport");
-function workerEvent(error, path2, now = Date.now()) {
-  const e = error instanceof Error ? error : new Error(String(error));
-  return {
-    event_id: crypto.randomUUID().replace(/-/g, ""),
-    timestamp: now / 1e3,
-    platform: "javascript",
-    level: "error",
-    logger: "worker",
-    environment: "production",
-    tags: { side: "worker" },
-    exception: {
-      values: [
-        {
-          type: redact(e.name),
-          value: redact(e.message),
-          stacktrace: e.stack ? {
-            frames: e.stack.split("\n").slice(1, 30).reverse().map((l) => ({ function: redact(l.trim()) }))
-          } : void 0
-        }
-      ]
-    },
-    request: { url: path2 }
-  };
+__name(clawsFor, "clawsFor");
+
+// worker/db.ts
+var ACCOUNT = /^[a-z0-9]{6}$/;
+var BOX = /^[a-z0-9]{6}$/;
+function toPostgres(sql) {
+  let out = "";
+  let next = 0;
+  let numbered = null;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if (c === "'" || c === '"') {
+      const end = sql.indexOf(c, i + 1);
+      if (end < 0) throw new Error("unclosed quote in SQL");
+      out += sql.slice(i, end + 1);
+      i = end;
+    } else if (c === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      if (end < 0) throw new Error("unclosed comment in SQL");
+      out += sql.slice(i, end + 2);
+      i = end + 1;
+    } else if (c === "-" && sql[i + 1] === "-") {
+      const end = sql.indexOf("\n", i);
+      const stop = end < 0 ? sql.length : end;
+      out += sql.slice(i, stop);
+      i = stop - 1;
+    } else if (c === "?") {
+      const digits = /^\d+/.exec(sql.slice(i + 1))?.[0];
+      const isNumbered = digits !== void 0;
+      if (numbered !== null && numbered !== isNumbered)
+        throw new Error('SQL mixes "?" and "?N" placeholders');
+      numbered = isNumbered;
+      out += `$${isNumbered ? digits : ++next}`;
+      if (digits) i += digits.length;
+    } else out += c;
+  }
+  return out;
 }
-__name(workerEvent, "workerEvent");
-async function reportWorkerError(error, path2, env, fetcher = fetch) {
-  await send(scrubEvent(workerEvent(error, path2)), env, fetcher);
-}
-__name(reportWorkerError, "reportWorkerError");
-async function reportPurchase(order, env, fetcher = fetch) {
-  const mode = order.live ? "live" : "test";
-  await send(
-    {
-      event_id: crypto.randomUUID().replace(/-/g, ""),
-      timestamp: Date.now() / 1e3,
-      platform: "javascript",
-      level: "info",
-      logger: "worker",
-      environment: "production",
-      message: `New purchase (${mode}): ${order.sku}`,
-      fingerprint: ["purchase", order.id],
-      tags: { side: "worker", notice: "purchase", plan: order.sku, mode }
-    },
-    env,
-    fetcher
+__name(toPostgres, "toPostgres");
+var ROLE = { app: "console_app", system: "console_system" };
+async function enter(query2, scope4) {
+  await query2(
+    `SELECT set_config('role', $1, true), set_config('search_path', 'console, pg_temp', true),
+            set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
+    scope4.role === "app" ? [ROLE.app, scope4.account, scope4.boxes.join(",")] : [ROLE.system, "", ""]
   );
 }
-__name(reportPurchase, "reportPurchase");
-async function send(body8, env, fetcher) {
-  const target = parseDsn(env.SENTRY_DSN);
-  if (!target) return;
-  const event2 = JSON.stringify(body8);
-  const envelope2 = [
-    JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
-    JSON.stringify({
-      type: "event",
-      length: new TextEncoder().encode(event2).length
-    }),
-    event2
-  ].join("\n") + "\n";
-  try {
-    await forward(target, envelope2, fetcher);
-  } catch {
+__name(enter, "enter");
+var PgStatement = class _PgStatement {
+  constructor(db, sql, params = []) {
+    this.db = db;
+    this.sql = sql;
+    this.params = params;
   }
-}
-__name(send, "send");
-
-// worker/checkout.ts
-var amount = /* @__PURE__ */ __name((v) => v === void 0 || v === null || typeof v === "number" && Number.isFinite(v) && v > 0, "amount");
-var Rejection = class extends Error {
-  constructor(status2, message2) {
-    super(message2);
-    this.status = status2;
-  }
-  status;
+  db;
+  sql;
+  params;
   static {
-    __name(this, "Rejection");
+    __name(this, "PgStatement");
+  }
+  bind(...values2) {
+    return new _PgStatement(this.db, this.sql, values2);
+  }
+  async first(column) {
+    const [row] = (await this.all()).results;
+    if (!row) return null;
+    return column === void 0 ? row : row[column] ?? null;
+  }
+  async all() {
+    const [result] = await this.db.batch([this]);
+    return result;
+  }
+  async run() {
+    const { success, meta } = await this.all();
+    return { success, meta };
   }
 };
-var reject = /* @__PURE__ */ __name((status2, message2) => {
-  throw new Rejection(status2, message2);
-}, "reject");
-var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
-function catalogue(env) {
-  const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
-  if (!Array.isArray(rows2) || rows2.some(
-    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || p.summary != null && typeof p.summary !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
-  ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
-    reject(503, "Catalogue unavailable");
-  return rows2;
-}
-__name(catalogue, "catalogue");
-function planAllowance(env, sku2) {
-  try {
-    return catalogue(env).find((p) => p.sku === sku2)?.router_budget_aud_month ?? null;
-  } catch {
-    return null;
+var PgDatabase = class {
+  constructor(pool, scope4) {
+    this.pool = pool;
+    this.scope = scope4;
   }
-}
-__name(planAllowance, "planAllowance");
-function keyMode(key2) {
-  if (/^(?:sk|rk)_test_.+/.test(key2 || "")) return false;
-  if (/^rk_live_.+/.test(key2 || "")) return true;
-  return null;
-}
-__name(keyMode, "keyMode");
-function coupons(env) {
-  let rows2;
-  try {
-    rows2 = JSON.parse(env.CHECKOUT_COUPONS || "{}");
-  } catch {
-    return reject(503, "Checkout is not configured");
+  pool;
+  scope;
+  static {
+    __name(this, "PgDatabase");
   }
-  if (!rows2 || typeof rows2 !== "object" || Array.isArray(rows2) || Object.values(rows2).some(
-    (c) => !c || !/^[A-Za-z0-9_-]{1,64}$/.test(c.coupon) || !Array.isArray(c.products) || c.products.some((p) => typeof p !== "string")
-  ))
-    reject(503, "Checkout is not configured");
-  return rows2;
-}
-__name(coupons, "coupons");
-function gstRates(env) {
-  if (!env.GST_TAX_RATES) return null;
-  let rates;
-  try {
-    rates = JSON.parse(env.GST_TAX_RATES);
-  } catch {
-    return reject(503, "Checkout is not configured");
+  prepare(sql) {
+    return new PgStatement(this, toPostgres(sql));
   }
-  const r = rates;
-  if (!r || typeof r !== "object" || Object.keys(r).length !== 2 || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || "") || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || ""))
-    reject(503, "Checkout is not configured");
-  return r;
-}
-__name(gstRates, "gstRates");
-function stripeTax(env) {
-  if (env.STRIPE_TAX === void 0) return false;
-  if (env.STRIPE_TAX !== "automatic") reject(503, "Checkout is not configured");
-  return true;
-}
-__name(stripeTax, "stripeTax");
-function checkoutTax(env, behaviour) {
-  if (stripeTax(env))
-    return {
-      line: {},
-      session: {
-        automatic_tax: { enabled: true },
-        billing_address_collection: "required",
-        tax_id_collection: { enabled: true }
+  batch(statements) {
+    for (const s of statements)
+      if (!(s instanceof PgStatement) || s.db !== this)
+        throw new Error("batch takes statements from this database only");
+    return this.pool.transaction(async (query2) => {
+      await enter(query2, this.scope);
+      const results = [];
+      for (const s of statements) {
+        const { rows: rows2, count } = await query2(s.sql, s.params.map(param));
+        results.push({ success: true, meta: { changes: count }, results: rows2 });
       }
-    };
-  const gst = gstRates(env);
-  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} };
-}
-__name(checkoutTax, "checkoutTax");
-async function australiaRegistered(stripe) {
-  try {
-    const list3 = await stripe.tax.registrations.list({
-      status: "active",
-      limit: 100
+      return results;
     });
-    return list3.data.some((r) => r.country === "AU");
-  } catch {
-    return false;
   }
+};
+function param(value) {
+  if (value === void 0) throw new Error("SQL parameter is undefined");
+  return value;
 }
-__name(australiaRegistered, "australiaRegistered");
-async function admit(env, db, live, product, accountId) {
-  const grant3 = accountId ? await db.prepare(
-    "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
-  ).bind(accountId, product.sku).first() : null;
-  const known = grant3 ? coupons(env)[grant3.promotion] : void 0;
-  const coupon = known && known.products.includes(product.sku) ? known.coupon : null;
-  if (live && product.price_state !== "locked" && !coupon)
-    reject(403, "This product is not on sale yet");
-  return coupon;
-}
-__name(admit, "admit");
-async function requireGst(env, stripe, live, coupon) {
-  if (!live) return;
-  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return;
-  if (coupon) {
-    const c = await stripe.coupons.retrieve(coupon);
-    if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
-      return;
+__name(param, "param");
+function pgDatabase(pool, scope4) {
+  if (scope4.role === "app") {
+    if (!ACCOUNT.test(scope4.account)) throw new Error("bad account id");
+    for (const box5 of scope4.boxes)
+      if (!BOX.test(box5)) throw new Error("bad box id");
   }
-  reject(503, "Checkout is not configured");
+  return new PgDatabase(pool, scope4);
 }
-__name(requireGst, "requireGst");
-function configured(env, webhookOnly = false) {
-  const live = keyMode(env.STRIPE_SECRET_KEY);
-  const data = consoleData(env);
-  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://") && !(webhookOnly && live === false && env.CHECKOUT_ORIGIN === "http://127.0.0.1:32886"))
-    reject(503, "Checkout is not configured");
+__name(pgDatabase, "pgDatabase");
+var WritesPaused = class extends Error {
+  static {
+    __name(this, "WritesPaused");
+  }
+  constructor() {
+    super("Saving is paused for a few minutes.");
+  }
+};
+function readsOnly(sql) {
+  const text6 = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ").trim();
+  if (/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(text6)) return true;
+  return /^WITH\b/i.test(text6) && !/\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT|MERGE)\b/i.test(text6);
+}
+__name(readsOnly, "readsOnly");
+function frozenDb(db) {
   return {
-    live,
-    db: data.system(),
-    stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
-      httpClient: stripe_esm_worker_default.createFetchHttpClient(),
-      maxNetworkRetries: 0,
-      timeout: 1e4
-    })
-  };
-}
-__name(configured, "configured");
-async function bounded(request, max) {
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-  const chunks = [];
-  let size2 = 0;
-  for (; ; ) {
-    const { done: done2, value } = await reader.read();
-    if (done2) break;
-    size2 += value.byteLength;
-    if (size2 > max) {
-      await reader.cancel();
-      reject(413, "Request too large");
-    }
-    chunks.push(value);
-  }
-  const bytes2 = new Uint8Array(size2);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-    bytes2
-  );
-}
-__name(bounded, "bounded");
-async function input(request) {
-  try {
-    return JSON.parse(await bounded(request, 8192));
-  } catch (e) {
-    if (e instanceof Rejection) throw e;
-    return reject(400, "Invalid JSON");
-  }
-}
-__name(input, "input");
-async function hash(value) {
-  return Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
-    ),
-    (b2) => b2.toString(16).padStart(2, "0")
-  ).join("");
-}
-__name(hash, "hash");
-async function limited(request, env) {
-  const ip = request.headers.get("CF-Connecting-IP");
-  if (!env.CHECKOUT_LIMITER || !ip)
-    reject(503, "Checkout protection unavailable");
-  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash(ip) })).success)
-    reject(429, "Too many requests. Try again later.");
-}
-__name(limited, "limited");
-async function owner(request, db) {
-  const raw = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-checkout=([a-f0-9-]{36})\.([a-f0-9]{64})(?:;|$)/);
-  if (!raw) reject(404, "Order not found");
-  const order = await db.prepare(
-    "SELECT * FROM checkout_orders WHERE id = ? AND capability_hash = ?"
-  ).bind(raw[1], await hash(raw[2])).first();
-  if (!order) reject(404, "Order not found");
-  return order;
-}
-__name(owner, "owner");
-async function verifyHuman(request, env, token) {
-  if (!env.TURNSTILE_SECRET_KEY || typeof token !== "string" || !token || token.length > 2048)
-    reject(400, "Complete the security check");
-  const result = await fetch(
-    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-    {
-      method: "POST",
-      body: new URLSearchParams({
-        secret: env.TURNSTILE_SECRET_KEY,
-        response: token,
-        remoteip: request.headers.get("CF-Connecting-IP")
-      }),
-      signal: AbortSignal.timeout(1e4)
-    }
-  );
-  const body8 = await result.json();
-  if (!result.ok || body8.success !== true || body8.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body8.action !== "checkout")
-    reject(400, "Security check failed. Try again.");
-}
-__name(verifyHuman, "verifyHuman");
-async function createSession(order, env, returnPath = "/buy/status") {
-  const { db, stripe, live } = configured(env);
-  if (order.session_id) {
-    const session2 = await stripe.checkout.sessions.retrieve(order.session_id);
-    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
-      reject(502, "Provider order mismatch");
-    return session2;
-  }
-  if (Date.now() - order.created_at >= 23 * 36e5)
-    reject(409, "Order expired. Contact support before starting again.");
-  if ((order.request_version ?? 1) >= 2) {
-    if (order.request_livemode !== Number(live))
-      reject(409, "Order mode changed. Contact support.");
-    if (!order.request_params) reject(409, "Order needs support reconciliation");
-    const session2 = await stripe.checkout.sessions.create(
-      JSON.parse(order.request_params),
-      {
-        idempotencyKey: `checkout-v${order.request_version}-${order.id}`,
-        apiVersion: "2026-10-28.endive"
-      }
-    );
-    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
-      reject(502, "Provider order mismatch");
-    await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session2.id, order.id).run();
-    return session2;
-  }
-  await requireGst(env, stripe, live, order.coupon);
-  const tax = checkoutTax(env, "exclusive");
-  const session = await stripe.checkout.sessions.create(
-    {
-      mode: "subscription",
-      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
-      ...tax.session,
-      client_reference_id: order.id,
-      metadata: { order_id: order.id },
-      subscription_data: { metadata: { order_id: order.id } },
-      // The cost lever (12 and 13 November 2026): a waived price or
-      // a deal is a Stripe coupon that the account's grant names. We put it
-      // on the session; no person types a code. The order, subscription and
-      // account are the same as any other. A fully waived order asks for
-      // no card.
-      ...order.coupon ? { discounts: [{ coupon: order.coupon }] } : {},
-      payment_method_collection: "if_required",
-      success_url: order.origin + returnPath,
-      cancel_url: order.origin + returnPath
+    prepare(sql) {
+      if (!readsOnly(sql)) throw new WritesPaused();
+      return db.prepare(sql);
     },
-    { idempotencyKey: "checkout-v1-" + order.id }
-  );
-  if (session.livemode !== live) reject(502, "Unexpected provider mode");
-  await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session.id, order.id).run();
-  return session;
+    batch: /* @__PURE__ */ __name((statements) => db.batch(statements), "batch")
+  };
 }
-__name(createSession, "createSession");
-async function status(order, stripe, live) {
-  if (!order.session_id) return { status: "pending" };
-  const session = await stripe.checkout.sessions.retrieve(order.session_id, {
-    expand: ["line_items"]
+__name(frozenDb, "frozenDb");
+function frozenData(data) {
+  return {
+    system: /* @__PURE__ */ __name(() => frozenDb(data.system()), "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => frozenDb(await data.forAccount(account2)), "forAccount")
+  };
+}
+__name(frozenData, "frozenData");
+function d1Data(db) {
+  const shaped = db;
+  return {
+    system: /* @__PURE__ */ __name(() => shaped, "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => {
+      if (!ACCOUNT.test(account2)) throw new Error("bad account id");
+      return shaped;
+    }, "forAccount")
+  };
+}
+__name(d1Data, "d1Data");
+function pgData(pools, boxesOf2) {
+  const system = pgDatabase(pools.system, { role: "system" });
+  return {
+    system: /* @__PURE__ */ __name(() => system, "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => pgDatabase(pools.app, {
+      role: "app",
+      account: account2,
+      boxes: (await boxesOf2(account2)).filter((b2) => BOX.test(b2))
+    }), "forAccount")
+  };
+}
+__name(pgData, "pgData");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/polyfills.js
+import { EventEmitter } from "node:events";
+import { Buffer as Buffer2 } from "node:buffer";
+var Crypto = globalThis.crypto;
+var ids = 1;
+var tasks = /* @__PURE__ */ new Set();
+var v4Seg = "(?:[0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])";
+var v4Str = `(${v4Seg}[.]){3}${v4Seg}`;
+var IPv4Reg = new RegExp(`^${v4Str}$`);
+var v6Seg = "(?:[0-9a-fA-F]{1,4})";
+var IPv6Reg = new RegExp(
+  `^((?:${v6Seg}:){7}(?:${v6Seg}|:)|(?:${v6Seg}:){6}(?:${v4Str}|:${v6Seg}|:)|(?:${v6Seg}:){5}(?::${v4Str}|(:${v6Seg}){1,2}|:)|(?:${v6Seg}:){4}(?:(:${v6Seg}){0,1}:${v4Str}|(:${v6Seg}){1,3}|:)|(?:${v6Seg}:){3}(?:(:${v6Seg}){0,2}:${v4Str}|(:${v6Seg}){1,4}|:)|(?:${v6Seg}:){2}(?:(:${v6Seg}){0,3}:${v4Str}|(:${v6Seg}){1,5}|:)|(?:${v6Seg}:){1}(?:(:${v6Seg}){0,4}:${v4Str}|(:${v6Seg}){1,6}|:)|(?::((?::${v6Seg}){0,5}:${v4Str}|(?::${v6Seg}){1,7}|:)))(%[0-9a-zA-Z-.:]{1,})?$`
+);
+var textEncoder = new TextEncoder();
+var crypto2 = {
+  randomBytes: /* @__PURE__ */ __name((l) => Crypto.getRandomValues(Buffer2.alloc(l)), "randomBytes"),
+  pbkdf2Sync: /* @__PURE__ */ __name(async (password, salt, iterations, keylen) => Crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt,
+      iterations
+    },
+    await Crypto.subtle.importKey(
+      "raw",
+      textEncoder.encode(password),
+      "PBKDF2",
+      false,
+      ["deriveBits"]
+    ),
+    keylen * 8,
+    ["deriveBits"]
+  ), "pbkdf2Sync"),
+  createHash: /* @__PURE__ */ __name((type) => ({
+    update: /* @__PURE__ */ __name((x) => ({
+      digest: /* @__PURE__ */ __name((encoding) => {
+        if (!(x instanceof Uint8Array)) {
+          x = textEncoder.encode(x);
+        }
+        let prom;
+        if (type === "sha256") {
+          prom = Crypto.subtle.digest("SHA-256", x);
+        } else if (type === "md5") {
+          prom = Crypto.subtle.digest("md5", x);
+        } else {
+          throw Error("createHash only supports sha256 or md5 in this environment, not ${type}.");
+        }
+        if (encoding === "hex") {
+          return prom.then((arrayBuf) => Buffer2.from(arrayBuf).toString("hex"));
+        } else if (encoding) {
+          throw Error(`createHash only supports hex encoding or unencoded in this environment, not ${encoding}`);
+        } else {
+          return prom;
+        }
+      }, "digest")
+    }), "update")
+  }), "createHash"),
+  createHmac: /* @__PURE__ */ __name((type, key2) => ({
+    update: /* @__PURE__ */ __name((x) => ({
+      digest: /* @__PURE__ */ __name(async () => Buffer2.from(
+        await Crypto.subtle.sign(
+          "HMAC",
+          await Crypto.subtle.importKey("raw", key2, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+          textEncoder.encode(x)
+        )
+      ), "digest")
+    }), "update")
+  }), "createHmac")
+};
+var performance = globalThis.performance;
+var process = {
+  env: {}
+};
+var os = {
+  userInfo() {
+    return { username: "postgres" };
+  }
+};
+var fs = {
+  readFile() {
+    throw new Error("Reading files not supported on CloudFlare");
+  }
+};
+var net = {
+  isIP: /* @__PURE__ */ __name((x) => IPv4Reg.test(x) ? 4 : IPv6Reg.test(x) ? 6 : 0, "isIP"),
+  Socket
+};
+var tls = {
+  connect({ socket: tcp, servername }) {
+    tcp.writer.releaseLock();
+    tcp.reader.releaseLock();
+    tcp.readyState = "upgrading";
+    tcp.raw = tcp.raw.startTls({ servername });
+    tcp.raw.closed.then(
+      () => tcp.emit("close"),
+      (e) => tcp.emit("error", e)
+    );
+    tcp.writer = tcp.raw.writable.getWriter();
+    tcp.reader = tcp.raw.readable.getReader();
+    tcp.writer.ready.then(() => {
+      tcp.read();
+      tcp.readyState = "upgrade";
+    });
+    return tcp;
+  }
+};
+function Socket() {
+  const tcp = Object.assign(new EventEmitter(), {
+    readyState: "open",
+    raw: null,
+    writer: null,
+    reader: null,
+    connect,
+    write: write2,
+    end,
+    destroy,
+    read: read2
   });
-  if (session.livemode !== live || session.metadata?.order_id !== order.id || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
-    reject(502, "Provider order mismatch");
-  if (!session.subscription)
-    return { status: session.status === "expired" ? "failure" : "pending" };
-  const subscription = await stripe.subscriptions.retrieve(
-    typeof session.subscription === "string" ? session.subscription : session.subscription.id,
-    { expand: ["latest_invoice"] }
-  );
-  if (subscription.livemode !== live || subscription.metadata.order_id !== order.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== order.price_id)
-    reject(502, "Provider subscription mismatch");
-  const invoice = subscription.latest_invoice;
-  let paymentFailed = false;
-  if (invoice && typeof invoice !== "string") {
-    if (invoice.livemode !== live) reject(502, "Unexpected provider mode");
-    paymentFailed = ["void", "uncollectible"].includes(invoice.status || "");
-    if (invoice.status === "open") {
-      const payments = await stripe.invoicePayments.list({
-        invoice: invoice.id,
-        limit: 100,
-        expand: ["data.payment.payment_intent"]
-      });
-      const payment = payments.data.find((p) => p.is_default);
-      const intent = payment?.payment.payment_intent;
-      if (payment && payment.livemode !== live || intent && typeof intent !== "string" && intent.livemode !== live)
-        reject(502, "Unexpected provider mode");
-      paymentFailed ||= payment?.status === "canceled" || Boolean(
-        intent && typeof intent !== "string" && (intent.status === "canceled" || intent.status === "requires_payment_method" && intent.last_payment_error)
+  return tcp;
+  async function connect(port, host) {
+    try {
+      tcp.readyState = "opening";
+      const { connect: connect2 } = await import("cloudflare:sockets");
+      tcp.raw = connect2(host + ":" + port, tcp.ssl ? { secureTransport: "starttls" } : {});
+      tcp.raw.closed.then(
+        () => {
+          tcp.readyState !== "upgrade" ? close() : (tcp.readyState = "open", tcp.emit("secureConnect"));
+        },
+        (e) => tcp.emit("error", e)
       );
-    }
-  }
-  const paid = invoice && typeof invoice !== "string" && invoice.livemode === live && invoice.status === "paid";
-  return {
-    status: paid && subscription.status === "active" ? "confirmed" : paymentFailed || ["past_due", "unpaid", "canceled", "incomplete_expired"].includes(
-      subscription.status
-    ) ? "failure" : "pending"
-  };
-}
-__name(status, "status");
-async function flushCheckoutOutbox(env) {
-  const db = consoleData(env)?.system();
-  if (!db) throw new Error("Checkout outbox unavailable");
-  if (!env.PROVISIONING_QUEUE) return;
-  const rows2 = await db.prepare(
-    "SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50"
-  ).all();
-  for (const row of rows2.results) {
-    await env.PROVISIONING_QUEUE.send({
-      schema_version: 1,
-      source: "stripe",
-      event_id: row.event_id,
-      order_id: row.order_id,
-      subscription_id: row.subscription_id
-    });
-    await db.prepare("UPDATE checkout_outbox SET sent_at = ? WHERE event_id = ?").bind(Date.now(), row.event_id).run();
-  }
-}
-__name(flushCheckoutOutbox, "flushCheckoutOutbox");
-async function openAccount(db, orderId, accounts) {
-  const row = await db.prepare(
-    "SELECT created_by, account_name FROM checkout_orders WHERE id = ? AND account_id IS NULL AND account_name IS NOT NULL"
-  ).bind(orderId).first();
-  if (!row) return;
-  if (!accounts) reject(503, "Accounts unavailable");
-  let made;
-  try {
-    made = await accounts.createAccount(row.created_by, row.account_name, {
-      orderId
-    });
-  } catch {
-    return reject(503, "Account not made yet");
-  }
-  await db.batch([
-    db.prepare(
-      "UPDATE checkout_orders SET account_id = ? WHERE id = ? AND account_id IS NULL"
-    ).bind(made.id, orderId),
-    db.prepare(
-      "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
-    ).bind(made.id, row.created_by, "account.create", orderId, Date.now())
-  ]);
-}
-__name(openAccount, "openAccount");
-var TEST_OFFER = "personal-sandbox";
-function grant(env) {
-  if (!env.SANDBOX_ORDER) return;
-  let g;
-  try {
-    g = JSON.parse(env.SANDBOX_ORDER);
-    if (!g || typeof g !== "object") return;
-  } catch {
-    return;
-  }
-  if (!/^c[0-9a-hjkmnp-tv-z]{5}$/.test(g.account) || !/^[a-f0-9]{64}$/.test(g.buyer) || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
-    g.order
-  ) || !/^price_[a-zA-Z0-9]+$/.test(g.price) || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(env.SANDBOX_CHECKOUT_KEY ?? "") || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(env.SANDBOX_WEBHOOK_SECRET ?? "") || env.SANDBOX_WEBHOOK_SECRET === env.STRIPE_WEBHOOK_SECRET || keyMode(env.STRIPE_SECRET_KEY) !== true)
-    return;
-  return g;
-}
-__name(grant, "grant");
-function isolated(env, g) {
-  return {
-    ...env,
-    STRIPE_SECRET_KEY: env.SANDBOX_CHECKOUT_KEY,
-    STRIPE_WEBHOOK_SECRET: env.SANDBOX_WEBHOOK_SECRET,
-    STRIPE_PUBLISHABLE_KEY: void 0,
-    CHECKOUT_CATALOGUE: JSON.stringify([
-      {
-        sku: "personal",
-        label: "Sandbox",
-        price_id: g.price,
-        price_aud_month: 865
-      }
-    ]),
-    CHECKOUT_COUPONS: void 0,
-    STRIPE_TAX: void 0,
-    GST_TAX_RATES: void 0,
-    PORTAL_CONFIGURATION: void 0
-  };
-}
-__name(isolated, "isolated");
-async function permittedTest(env, account2, email) {
-  const g = grant(env);
-  return g && account2 === g.account && email && await hash(email.trim().toLowerCase()) === g.buyer ? g : void 0;
-}
-__name(permittedTest, "permittedTest");
-async function orderEnv(env, account2, email, id4) {
-  if (grant(env)?.order !== id4) return env;
-  const g = await permittedTest(env, account2, email);
-  if (!g) return reject(403, "Test purchase unavailable");
-  return isolated(env, g);
-}
-__name(orderEnv, "orderEnv");
-async function testInvoice(env, g, event2) {
-  if (event2.type !== "invoice.paid") return json2({ received: true });
-  const invoice = event2.data.object;
-  const details = invoice.parent?.subscription_details;
-  if (details?.metadata?.order_id !== g.order || invoice.billing_reason !== "subscription_create")
-    return json2({ received: true });
-  const sub = typeof details.subscription === "string" ? details.subscription : details.subscription?.id;
-  const { db, stripe } = configured(env);
-  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(g.order, g.account).first();
-  if (!sub || !order?.session_id || order.request_livemode !== 0 || order.sku !== "personal" || order.price_id !== g.price || !order.created_by || invoice.status !== "paid" || invoice.livemode !== false)
-    return reject(400, "Invalid test invoice");
-  const session = await stripe.checkout.sessions.retrieve(order.session_id);
-  if (session.livemode !== false || session.metadata?.order_id !== g.order || session.subscription !== sub || session.status !== "complete" || session.payment_status !== "paid" || session.mode !== "subscription")
-    return reject(400, "Invalid test session");
-  const subscription = await stripe.subscriptions.retrieve(sub);
-  if (subscription.livemode !== false || subscription.metadata.order_id !== g.order || subscription.latest_invoice !== invoice.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== g.price || subscription.items.data[0].quantity !== 1)
-    return reject(400, "Invalid test subscription");
-  await db.batch([
-    db.prepare(
-      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
-    ).bind(event2.id, g.order, sub, Date.now()),
-    db.prepare(
-      "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
-    ).bind(Date.now(), g.order)
-  ]);
-  return json2({ received: true });
-}
-__name(testInvoice, "testInvoice");
-async function webhook(request, env, accounts) {
-  const test = new URL(request.url).searchParams.get("sandbox") === "1";
-  const g = grant(env);
-  if (test) {
-    if (!g) return reject(404, "Unavailable");
-    env = isolated(env, g);
-  }
-  const { db, stripe, live } = configured(env, true);
-  if (!env.STRIPE_WEBHOOK_SECRET) reject(503, "Webhook not configured");
-  const payload = await bounded(request, 262144);
-  let event2;
-  try {
-    event2 = await stripe.webhooks.constructEventAsync(
-      payload,
-      request.headers.get("stripe-signature") || "",
-      env.STRIPE_WEBHOOK_SECRET,
-      300,
-      stripe_esm_worker_default.createSubtleCryptoProvider()
-    );
-  } catch {
-    return reject(400, "Invalid Stripe signature");
-  }
-  if (event2.livemode !== live || "livemode" in event2.data.object && event2.data.object.livemode !== live)
-    reject(400, "Events from the other Stripe mode are not accepted");
-  if (test) return testInvoice(env, g, event2);
-  let orderId;
-  let subscriptionId;
-  switch (event2.type) {
-    case "checkout.session.completed":
-    case "checkout.session.async_payment_succeeded":
-    case "checkout.session.async_payment_failed": {
-      const session = event2.data.object;
-      if (session.mode === "payment" && session.metadata?.topup_id) {
-        await creditEvent(env, event2);
-        return json2({ received: true });
-      }
-      if (session.livemode !== live || session.mode !== "subscription")
-        reject(400, "Invalid subscription");
-      orderId = session.metadata?.order_id;
-      subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
-      break;
-    }
-    case "invoice.paid":
-    case "invoice.payment_failed": {
-      const details = event2.data.object.parent?.subscription_details;
-      orderId = details?.metadata?.order_id;
-      subscriptionId = typeof details?.subscription === "string" ? details.subscription : details?.subscription?.id;
-      break;
-    }
-    case "customer.subscription.updated":
-    case "customer.subscription.deleted":
-      orderId = event2.data.object.metadata.order_id;
-      subscriptionId = event2.data.object.id;
-      break;
-    default:
-      return json2({ received: true });
-  }
-  if (!orderId || !subscriptionId) reject(400, "Missing order reference");
-  const order = await db.prepare(
-    "SELECT id, sku, origin, request_livemode FROM checkout_orders WHERE id = ?"
-  ).bind(orderId).first();
-  if (order?.origin === "prepaid-sandbox")
-    reject(400, "Invalid subscription order");
-  if (order?.request_livemode != null && order.request_livemode !== Number(live))
-    return reject(400, "Wrong order mode");
-  if (!order) reject(400, "Unknown order");
-  const writes = [
-    db.prepare(
-      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
-    ).bind(event2.id, orderId, subscriptionId, Date.now()),
-    db.prepare(
-      "INSERT INTO checkout_outbox(event_id) VALUES (?) ON CONFLICT(event_id) DO NOTHING"
-    ).bind(event2.id)
-  ];
-  const cancel = cancelWrite(db, event2, orderId);
-  if (cancel) writes.push(cancel);
-  const marksPaid = event2.type === "invoice.paid" ? writes.length : -1;
-  if (marksPaid >= 0)
-    writes.push(
-      db.prepare(
-        "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
-      ).bind(Date.now(), orderId)
-    );
-  const done2 = await db.batch(writes);
-  if (marksPaid >= 0 && done2[marksPaid]?.meta?.changes === 1)
-    await reportPurchase(
-      { id: orderId, sku: order.sku, live },
-      env
-    );
-  if (event2.type === "invoice.paid") await openAccount(db, orderId, accounts);
-  await flushCheckoutOutbox(env);
-  if (event2.type === "invoice.paid") {
-    const invoice = event2.data.object;
-    const period = invoice.lines?.data?.[0]?.period;
-    await meterOrder(
-      env,
-      orderId,
-      invoice.id && period ? {
-        invoice: invoice.id,
-        start: period.start * 1e3,
-        end: period.end * 1e3
-      } : void 0
-    );
-  }
-  return json2({ received: true });
-}
-__name(webhook, "webhook");
-function trialFrom(env) {
-  if (!env.PAYG_TEST_SETTINGS) return;
-  return bindTrial(env, consoleData(env)?.system(), trialData(env)?.system());
-}
-__name(trialFrom, "trialFrom");
-async function handleCheckout(request, env, accounts) {
-  try {
-    const path2 = new URL(request.url).pathname;
-    if (path2 === "/webhooks/stripe/payg") {
-      if (request.method !== "POST") reject(405, "Method not allowed");
-      const trial = trialFrom(env);
-      if (!trial) return new Response(null, { status: 404 });
-      return await trial.webhook(request);
-    }
-    if (path2 === "/webhooks/stripe") {
-      if (request.method !== "POST") reject(405, "Method not allowed");
-      return await webhook(request, env, accounts);
-    }
-    if (path2 === "/checkout/catalogue" && request.method === "GET") {
-      return json2({
-        products: catalogue(env).map(({ sku: sku2, label }) => ({ sku: sku2, label })),
-        site_key: env.TURNSTILE_SITE_KEY || null
+      tcp.writer = tcp.raw.writable.getWriter();
+      tcp.reader = tcp.raw.readable.getReader();
+      tcp.ssl ? readFirst() : read2();
+      tcp.writer.ready.then(() => {
+        tcp.readyState = "open";
+        tcp.emit("connect");
       });
+    } catch (err) {
+      error(err);
     }
-    const { db, stripe, live } = configured(env);
-    await limited(request, env);
-    if (request.method === "GET" && path2 === "/checkout/status")
-      return json2(await status(await owner(request, db), stripe, live));
-    if (request.method !== "POST") reject(405, "Method not allowed");
-    if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
-      reject(403, "Origin not allowed");
-    if (path2 === "/checkout/orders") {
-      if (live)
-        reject(410, "Plans are in the console. Sign in and create an agent.");
-      const body8 = await input(request);
-      if (!body8 || Object.keys(body8).some((k) => !["sku", "turnstile_token"].includes(k)))
-        reject(400, "Only a catalogue selection is accepted");
-      const product = catalogue(env).find((p) => p.sku === body8.sku);
-      if (!product) reject(400, "Select an available product");
-      await verifyHuman(request, env, body8.turnstile_token);
-      const price = await stripe.prices.retrieve(product.price_id);
-      if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
-        reject(503, "Subscription price unavailable");
-      const id4 = crypto.randomUUID();
-      const secret = Array.from(
-        crypto.getRandomValues(new Uint8Array(32)),
-        (b2) => b2.toString(16).padStart(2, "0")
-      ).join("");
-      await db.prepare(
-        "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin) VALUES (?, ?, ?, ?, ?, ?)"
-      ).bind(
-        id4,
-        await hash(secret),
-        product.sku,
-        product.price_id,
-        Date.now(),
-        env.CHECKOUT_ORIGIN
-      ).run();
-      const response = json2({ order_id: id4 }, 201);
-      response.headers.set(
-        "set-cookie",
-        "__Host-checkout=" + id4 + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
-      );
-      return response;
+  }
+  __name(connect, "connect");
+  function close() {
+    if (tcp.readyState === "closed")
+      return;
+    tcp.readyState = "closed";
+    tcp.emit("close");
+  }
+  __name(close, "close");
+  function write2(data, cb) {
+    tcp.writer.write(data).then(cb, error);
+    return true;
+  }
+  __name(write2, "write");
+  function end(data) {
+    return data ? tcp.write(data, () => tcp.raw.close()) : tcp.raw.close();
+  }
+  __name(end, "end");
+  function destroy() {
+    tcp.destroyed = true;
+    tcp.end();
+  }
+  __name(destroy, "destroy");
+  async function read2() {
+    try {
+      let done2, value;
+      while ({ done: done2, value } = await tcp.reader.read(), !done2)
+        tcp.emit("data", Buffer2.from(value));
+    } catch (err) {
+      error(err);
     }
-    if (path2 === "/checkout/session") {
-      const session = await createSession(await owner(request, db), env);
-      if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-        reject(409, "Checkout is closed. Check payment status.");
-      return json2({ url: session.url });
+  }
+  __name(read2, "read");
+  async function readFirst() {
+    const { value } = await tcp.reader.read();
+    tcp.emit("data", Buffer2.from(value));
+  }
+  __name(readFirst, "readFirst");
+  function error(err) {
+    tcp.emit("error", err);
+    tcp.emit("close");
+  }
+  __name(error, "error");
+}
+__name(Socket, "Socket");
+function setImmediate(fn) {
+  const id4 = ids++;
+  tasks.add(id4);
+  queueMicrotask(() => {
+    if (tasks.has(id4)) {
+      fn();
+      tasks.delete(id4);
     }
-    return json2({ error: "Not found" }, 404);
-  } catch (error) {
-    if (error instanceof Rejection)
-      return json2({ error: error.message }, error.status);
-    return json2({ error: "Checkout unavailable. Retry this order later." }, 503);
-  }
-}
-__name(handleCheckout, "handleCheckout");
-async function readSubscription(env, id4) {
-  const { stripe, live } = configured(env);
-  if (!/^sub_[A-Za-z0-9]{8,64}$/.test(id4)) reject(400, "Give a subscription ID");
-  let sub;
-  try {
-    sub = await stripe.subscriptions.retrieve(id4, {
-      expand: ["latest_invoice"]
-    });
-  } catch {
-    return reject(404, "Subscription not found");
-  }
-  if (sub.livemode !== live)
-    reject(400, "The subscription is in the other Stripe mode");
-  const invoice = typeof sub.latest_invoice === "object" ? sub.latest_invoice : null;
-  const item = sub.items.data[0];
-  return {
-    id: sub.id,
-    livemode: sub.livemode,
-    active: sub.status === "active",
-    paid: invoice?.status === "paid",
-    priceId: item?.price.id ?? "",
-    quantity: item?.quantity ?? null,
-    items: sub.items.data.length,
-    orderId: sub.metadata?.order_id ?? null
-  };
-}
-__name(readSubscription, "readSubscription");
-function publishableKey(env) {
-  const live = keyMode(env.STRIPE_SECRET_KEY);
-  const key2 = env.STRIPE_PUBLISHABLE_KEY || "";
-  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key2))
-    reject(503, "Embedded checkout is not configured");
-  return key2;
-}
-__name(publishableKey, "publishableKey");
-async function buyerLimit(env, uid2) {
-  if (!env.CHECKOUT_LIMITER) reject(503, "Checkout protection unavailable");
-  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + uid2) })).success)
-    reject(429, "Too many requests. Try again later.");
-}
-__name(buyerLimit, "buyerLimit");
-async function createAccountOrder(env, input2, email = "") {
-  const test = input2.sku === TEST_OFFER;
-  const g = test ? await permittedTest(env, input2.accountId, email) : void 0;
-  if (test && !g) return reject(403, "Test purchase unavailable");
-  if (g) env = isolated(env, g);
-  const { db, stripe, live } = configured(env);
-  if (!test) publishableKey(env);
-  await buyerLimit(env, input2.uid);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
-    input2.requestId || ""
-  ))
-    reject(400, "A purchase request ID is required");
-  const scope4 = input2.accountId || "first";
-  const selectionFor = /* @__PURE__ */ __name((name) => JSON.stringify([scope4, input2.sku, name, input2.accountName ?? null]), "selectionFor");
-  const selection = selectionFor(input2.agentName);
-  const matches2 = /* @__PURE__ */ __name((saved2) => saved2.selection === selection || input2.previousDefaultAgentName !== void 0 && saved2.selection === selectionFor(input2.previousDefaultAgentName), "matches");
-  const find = /* @__PURE__ */ __name(() => db.prepare(
-    "SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?"
-  ).bind(input2.uid, input2.requestId).first(), "find");
-  const existing = await find();
-  if (existing) {
-    if (g && existing.id !== g.order || !matches2(existing))
-      reject(409, "Purchase request already used for another selection");
-    return { order_id: existing.id };
-  }
-  const product = catalogue(env).find(
-    (p) => p.sku === (test ? "personal" : input2.sku)
-  );
-  if (!product) reject(400, "Select an available product");
-  const coupon = await admit(env, db, live, product, input2.accountId);
-  await requireGst(env, stripe, live, coupon);
-  const price = await stripe.prices.retrieve(product.price_id);
-  if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
-    reject(503, "Subscription price unavailable");
-  const id4 = g?.order ?? crypto.randomUUID();
-  const tax = checkoutTax(env, "exclusive");
-  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id4 + (input2.accountId ? "?account=" + input2.accountId : "");
-  const params = {
-    mode: "subscription",
-    ui_mode: "hosted_page",
-    line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
-    ...tax.session,
-    client_reference_id: id4,
-    metadata: { order_id: id4 },
-    subscription_data: { metadata: { order_id: id4 } },
-    ...coupon ? { discounts: [{ coupon }] } : {},
-    payment_method_collection: "if_required",
-    adaptive_pricing: { enabled: false },
-    success_url: back2,
-    cancel_url: env.CHECKOUT_ORIGIN + (input2.accountId ? "/create-agent" : "/")
-  };
-  await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
-  ).bind(
-    id4,
-    await hash(crypto.randomUUID()),
-    product.sku,
-    product.price_id,
-    Date.now(),
-    test ? "sandbox-order" : env.CHECKOUT_ORIGIN,
-    input2.accountId,
-    input2.uid,
-    input2.agentName,
-    input2.accountId ? null : input2.accountName ?? null,
-    coupon,
-    JSON.stringify(params),
-    input2.requestId,
-    selection,
-    Number(live)
-  ).run();
-  const saved = await find();
-  if (!saved || g && saved.id !== g.order || !matches2(saved))
-    reject(409, "Purchase request already used for another selection");
-  return { order_id: saved.id };
-}
-__name(createAccountOrder, "createAccountOrder");
-async function resumeAccountOrder(env, uid2, orderId, accountId) {
-  const { db, stripe, live } = configured(env);
-  await buyerLimit(env, uid2);
-  const order = await db.prepare(
-    accountId ? "SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?" : "SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL"
-  ).bind(orderId, accountId || uid2).first();
-  if (!order) reject(404, "Order not found");
-  const version = order.request_version ?? 1;
-  const embedded = version === 2;
-  if (version < 2 && !order.session_id)
-    reject(
-      409,
-      "Legacy checkout needs support reconciliation. Do not start another order."
-    );
-  if (version >= 2) {
-    if (embedded) publishableKey(env);
-    if (order.request_livemode !== Number(live))
-      reject(409, "Order mode changed. Contact support.");
-  }
-  const sessionId = order.session_id || (await createSession(order, env)).id;
-  const session = await stripe.checkout.sessions.retrieve(sessionId, {
-    expand: ["line_items"]
   });
-  if (session.livemode !== live || session.mode !== "subscription" || session.metadata?.order_id !== orderId || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
-    reject(502, "Provider order mismatch");
-  if (session.ui_mode !== (embedded ? "embedded_page" : "hosted_page"))
-    reject(502, "Provider presentation mismatch");
-  if (session.status === "complete") return { state: "complete" };
-  if (session.status === "expired") return { state: "expired" };
-  if (session.status !== "open") reject(502, "Unexpected provider state");
-  if (embedded) {
-    if (session.ui_mode !== "embedded_page" || !session.client_secret)
-      reject(502, "Provider presentation mismatch");
+  return id4;
+}
+__name(setImmediate, "setImmediate");
+function clearImmediate(id4) {
+  tasks.delete(id4);
+}
+__name(clearImmediate, "clearImmediate");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
+import { Buffer as Buffer3 } from "node:buffer";
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/query.js
+var originCache = /* @__PURE__ */ new Map();
+var originStackCache = /* @__PURE__ */ new Map();
+var originError = /* @__PURE__ */ Symbol("OriginError");
+var CLOSE = {};
+var Query = class extends Promise {
+  static {
+    __name(this, "Query");
+  }
+  constructor(strings, args, handler, canceller, options = {}) {
+    let resolve2, reject3;
+    super((a, b2) => {
+      resolve2 = a;
+      reject3 = b2;
+    });
+    this.tagged = Array.isArray(strings.raw);
+    this.strings = strings;
+    this.args = args;
+    this.handler = handler;
+    this.canceller = canceller;
+    this.options = options;
+    this.state = null;
+    this.statement = null;
+    this.resolve = (x) => (this.active = false, resolve2(x));
+    this.reject = (x) => (this.active = false, reject3(x));
+    this.active = false;
+    this.cancelled = null;
+    this.executed = false;
+    this.signature = "";
+    this[originError] = this.handler.debug ? new Error() : this.tagged && cachedError(this.strings);
+  }
+  get origin() {
+    return (this.handler.debug ? this[originError].stack : this.tagged && originStackCache.has(this.strings) ? originStackCache.get(this.strings) : originStackCache.set(this.strings, this[originError].stack).get(this.strings)) || "";
+  }
+  static get [Symbol.species]() {
+    return Promise;
+  }
+  cancel() {
+    return this.canceller && (this.canceller(this), this.canceller = null);
+  }
+  simple() {
+    this.options.simple = true;
+    this.options.prepare = false;
+    return this;
+  }
+  async readable() {
+    this.simple();
+    this.streaming = true;
+    return this;
+  }
+  async writable() {
+    this.simple();
+    this.streaming = true;
+    return this;
+  }
+  cursor(rows2 = 1, fn) {
+    this.options.simple = false;
+    if (typeof rows2 === "function") {
+      fn = rows2;
+      rows2 = 1;
+    }
+    this.cursorRows = rows2;
+    if (typeof fn === "function")
+      return this.cursorFn = fn, this;
+    let prev;
     return {
-      state: "embedded",
-      client_secret: session.client_secret,
-      publishable_key: publishableKey(env)
+      [Symbol.asyncIterator]: () => ({
+        next: /* @__PURE__ */ __name(() => {
+          if (this.executed && !this.active)
+            return { done: true };
+          prev && prev();
+          const promise = new Promise((resolve2, reject3) => {
+            this.cursorFn = (value) => {
+              resolve2({ value, done: false });
+              return new Promise((r) => prev = r);
+            };
+            this.resolve = () => (this.active = false, resolve2({ done: true }));
+            this.reject = (x) => (this.active = false, reject3(x));
+          });
+          this.execute();
+          return promise;
+        }, "next"),
+        return() {
+          prev && prev(CLOSE);
+          return { done: true };
+        }
+      })
     };
   }
-  if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-    reject(502, "Provider presentation mismatch");
-  return { state: "hosted", url: session.url };
-}
-__name(resumeAccountOrder, "resumeAccountOrder");
-async function setupStatus(db, orderId) {
-  const row = await db.prepare("SELECT state FROM runner_orders WHERE order_id = ?").bind(orderId).first();
-  return row?.state === "built" ? "ready" : row?.state === "building" ? "in_progress" : row?.state === "halted" ? "stopped" : "pending";
-}
-__name(setupStatus, "setupStatus");
-async function accountOrderStatus(env, accountId, orderId) {
-  const { db, stripe, live } = configured(env);
-  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(orderId, accountId).first();
-  if (!order) reject(404, "Order not found");
-  return {
-    ...await status(order, stripe, live),
-    setup: await setupStatus(db, orderId)
-  };
-}
-__name(accountOrderStatus, "accountOrderStatus");
-async function firstBoxStatus(env, uid2, orderId) {
-  const { db, stripe, live } = configured(env);
-  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid2).first();
-  if (!order) reject(404, "Order not found");
-  return {
-    ...await status(order, stripe, live),
-    account_id: order.account_id,
-    // A safe route hint for old /?order= returns, not payment authority.
-    purchase_account: order.account_name ? null : order.account_id,
-    setup: await setupStatus(db, orderId)
-  };
-}
-__name(firstBoxStatus, "firstBoxStatus");
-function shownPrice(product, price) {
-  return product.price_aud_month == null || price.currency === "aud" && price.unit_amount === Math.round(product.price_aud_month * 100);
-}
-__name(shownPrice, "shownPrice");
-async function accountProducts(env, accountId = null) {
-  const { db, live } = configured(env);
-  const automatic = stripeTax(env);
-  const gst = automatic || gstRates(env) ? 10 : 0;
-  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
-  const granted = /* @__PURE__ */ new Set();
-  if (live && accountId) {
-    const known = coupons(env);
-    const { results } = await db.prepare("SELECT sku, promotion FROM account_grants WHERE account_id = ?").bind(accountId).all();
-    for (const g of results ?? [])
-      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku);
+  describe() {
+    this.options.simple = false;
+    this.onlyDescribe = this.options.prepare = true;
+    return this;
   }
-  return catalogue(env).map((p) => ({
-    sku: p.sku,
-    label: p.label,
-    ...p.price_aud_month != null ? {
-      price_aud_month: p.price_aud_month,
-      gst_percent: gst,
-      ...gst && automatic ? { gst_australia_only: true } : {}
-    } : {},
-    ...p.summary ? { summary: p.summary } : {},
-    ...p.router_budget_aud_month != null ? { ai_allowance: true } : {},
-    cancel_anytime: cancel,
-    on_sale: !live || p.price_state === "locked" || granted.has(p.sku)
-  }));
+  stream() {
+    throw new Error(".stream has been renamed to .forEach");
+  }
+  forEach(fn) {
+    this.forEachFn = fn;
+    this.handle();
+    return this;
+  }
+  raw() {
+    this.isRaw = true;
+    return this;
+  }
+  values() {
+    this.isRaw = "values";
+    return this;
+  }
+  async handle() {
+    !this.executed && (this.executed = true) && await 1 && this.handler(this);
+  }
+  execute() {
+    this.handle();
+    return this;
+  }
+  then() {
+    this.handle();
+    return super.then.apply(this, arguments);
+  }
+  catch() {
+    this.handle();
+    return super.catch.apply(this, arguments);
+  }
+  finally() {
+    this.handle();
+    return super.finally.apply(this, arguments);
+  }
+};
+function cachedError(xs) {
+  if (originCache.has(xs))
+    return originCache.get(xs);
+  const x = Error.stackTraceLimit;
+  Error.stackTraceLimit = 4;
+  originCache.set(xs, new Error());
+  Error.stackTraceLimit = x;
+  return originCache.get(xs);
 }
-__name(accountProducts, "accountProducts");
+__name(cachedError, "cachedError");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/errors.js
+var PostgresError = class extends Error {
+  static {
+    __name(this, "PostgresError");
+  }
+  constructor(x) {
+    super(x.message);
+    this.name = this.constructor.name;
+    Object.assign(this, x);
+  }
+};
+var Errors = {
+  connection: connection2,
+  postgres,
+  generic,
+  notSupported
+};
+function connection2(x, options, socket) {
+  const { host, port } = socket || options;
+  const error = Object.assign(
+    new Error("write " + x + " " + (options.path || host + ":" + port)),
+    {
+      code: x,
+      errno: x,
+      address: options.path || host
+    },
+    options.path ? {} : { port }
+  );
+  Error.captureStackTrace(error, connection2);
+  return error;
+}
+__name(connection2, "connection");
+function postgres(x) {
+  const error = new PostgresError(x);
+  Error.captureStackTrace(error, postgres);
+  return error;
+}
+__name(postgres, "postgres");
+function generic(code, message2) {
+  const error = Object.assign(new Error(code + ": " + message2), { code });
+  Error.captureStackTrace(error, generic);
+  return error;
+}
+__name(generic, "generic");
+function notSupported(x) {
+  const error = Object.assign(
+    new Error(x + " (B) is not supported"),
+    {
+      code: "MESSAGE_NOT_SUPPORTED",
+      name: x
+    }
+  );
+  Error.captureStackTrace(error, notSupported);
+  return error;
+}
+__name(notSupported, "notSupported");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
+var types = {
+  string: {
+    to: 25,
+    from: null,
+    // defaults to string
+    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize")
+  },
+  number: {
+    to: 0,
+    from: [21, 23, 26, 700, 701],
+    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize"),
+    parse: /* @__PURE__ */ __name((x) => +x, "parse")
+  },
+  json: {
+    to: 114,
+    from: [114, 3802],
+    serialize: /* @__PURE__ */ __name((x) => JSON.stringify(x), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => JSON.parse(x), "parse")
+  },
+  boolean: {
+    to: 16,
+    from: 16,
+    serialize: /* @__PURE__ */ __name((x) => x === true ? "t" : "f", "serialize"),
+    parse: /* @__PURE__ */ __name((x) => x === "t", "parse")
+  },
+  date: {
+    to: 1184,
+    from: [1082, 1114, 1184],
+    serialize: /* @__PURE__ */ __name((x) => (x instanceof Date ? x : new Date(x)).toISOString(), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => new Date(x), "parse")
+  },
+  bytea: {
+    to: 17,
+    from: 17,
+    serialize: /* @__PURE__ */ __name((x) => "\\x" + Buffer3.from(x).toString("hex"), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => Buffer3.from(x.slice(2), "hex"), "parse")
+  }
+};
+var NotTagged = class {
+  static {
+    __name(this, "NotTagged");
+  }
+  then() {
+    notTagged();
+  }
+  catch() {
+    notTagged();
+  }
+  finally() {
+    notTagged();
+  }
+};
+var Identifier = class extends NotTagged {
+  static {
+    __name(this, "Identifier");
+  }
+  constructor(value) {
+    super();
+    this.value = escapeIdentifier(value);
+  }
+};
+var Parameter = class extends NotTagged {
+  static {
+    __name(this, "Parameter");
+  }
+  constructor(value, type, array) {
+    super();
+    this.value = value;
+    this.type = type;
+    this.array = array;
+  }
+};
+var Builder = class extends NotTagged {
+  static {
+    __name(this, "Builder");
+  }
+  constructor(first, rest) {
+    super();
+    this.first = first;
+    this.rest = rest;
+  }
+  build(before, parameters, types2, options) {
+    const keyword = builders.map(([x, fn]) => ({ fn, i: before.search(x) })).sort((a, b2) => a.i - b2.i).pop();
+    return keyword.i === -1 ? escapeIdentifiers(this.first, options) : keyword.fn(this.first, this.rest, parameters, types2, options);
+  }
+};
+function handleValue(x, parameters, types2, options) {
+  let value = x instanceof Parameter ? x.value : x;
+  if (value === void 0) {
+    x instanceof Parameter ? x.value = options.transform.undefined : value = x = options.transform.undefined;
+    if (value === void 0)
+      throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
+  }
+  return "$" + types2.push(
+    x instanceof Parameter ? (parameters.push(x.value), x.array ? x.array[x.type || inferType(x.value)] || x.type || firstIsString(x.value) : x.type) : (parameters.push(x), inferType(x))
+  );
+}
+__name(handleValue, "handleValue");
+var defaultHandlers = typeHandlers(types);
+function stringify(q, string, value, parameters, types2, options) {
+  for (let i = 1; i < q.strings.length; i++) {
+    string += stringifyValue(string, value, parameters, types2, options) + q.strings[i];
+    value = q.args[i];
+  }
+  return string;
+}
+__name(stringify, "stringify");
+function stringifyValue(string, value, parameters, types2, o) {
+  return value instanceof Builder ? value.build(string, parameters, types2, o) : value instanceof Query ? fragment(value, parameters, types2, o) : value instanceof Identifier ? value.value : value && value[0] instanceof Query ? value.reduce((acc, x) => acc + " " + fragment(x, parameters, types2, o), "") : handleValue(value, parameters, types2, o);
+}
+__name(stringifyValue, "stringifyValue");
+function fragment(q, parameters, types2, options) {
+  q.fragment = true;
+  return stringify(q, q.strings[0], q.args[0], parameters, types2, options);
+}
+__name(fragment, "fragment");
+function valuesBuilder(first, parameters, types2, columns, options) {
+  return first.map(
+    (row) => "(" + columns.map(
+      (column) => stringifyValue("values", row[column], parameters, types2, options)
+    ).join(",") + ")"
+  ).join(",");
+}
+__name(valuesBuilder, "valuesBuilder");
+function values(first, rest, parameters, types2, options) {
+  const multi = Array.isArray(first[0]);
+  const columns = rest.length ? rest.flat() : Object.keys(multi ? first[0] : first);
+  return valuesBuilder(multi ? first : [first], parameters, types2, columns, options);
+}
+__name(values, "values");
+function select(first, rest, parameters, types2, options) {
+  typeof first === "string" && (first = [first].concat(rest));
+  if (Array.isArray(first))
+    return escapeIdentifiers(first, options);
+  let value;
+  const columns = rest.length ? rest.flat() : Object.keys(first);
+  return columns.map((x) => {
+    value = first[x];
+    return (value instanceof Query ? fragment(value, parameters, types2, options) : value instanceof Identifier ? value.value : handleValue(value, parameters, types2, options)) + " as " + escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x);
+  }).join(",");
+}
+__name(select, "select");
+var builders = Object.entries({
+  values,
+  in: /* @__PURE__ */ __name((...xs) => {
+    const x = values(...xs);
+    return x === "()" ? "(null)" : x;
+  }, "in"),
+  select,
+  as: select,
+  returning: select,
+  "\\(": select,
+  update(first, rest, parameters, types2, options) {
+    return (rest.length ? rest.flat() : Object.keys(first)).map(
+      (x) => escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x) + "=" + stringifyValue("values", first[x], parameters, types2, options)
+    );
+  },
+  insert(first, rest, parameters, types2, options) {
+    const columns = rest.length ? rest.flat() : Object.keys(Array.isArray(first) ? first[0] : first);
+    return "(" + escapeIdentifiers(columns, options) + ")values" + valuesBuilder(Array.isArray(first) ? first : [first], parameters, types2, columns, options);
+  }
+}).map(([x, fn]) => [new RegExp("((?:^|[\\s(])" + x + "(?:$|[\\s(]))(?![\\s\\S]*\\1)", "i"), fn]);
+function notTagged() {
+  throw Errors.generic("NOT_TAGGED_CALL", "Query not called as a tagged template literal");
+}
+__name(notTagged, "notTagged");
+var serializers = defaultHandlers.serializers;
+var parsers = defaultHandlers.parsers;
+function firstIsString(x) {
+  if (Array.isArray(x))
+    return firstIsString(x[0]);
+  return typeof x === "string" ? 1009 : 0;
+}
+__name(firstIsString, "firstIsString");
+var mergeUserTypes = /* @__PURE__ */ __name(function(types2) {
+  const user = typeHandlers(types2 || {});
+  return {
+    serializers: Object.assign({}, serializers, user.serializers),
+    parsers: Object.assign({}, parsers, user.parsers)
+  };
+}, "mergeUserTypes");
+function typeHandlers(types2) {
+  return Object.keys(types2).reduce((acc, k) => {
+    types2[k].from && [].concat(types2[k].from).forEach((x) => acc.parsers[x] = types2[k].parse);
+    if (types2[k].serialize) {
+      acc.serializers[types2[k].to] = types2[k].serialize;
+      types2[k].from && [].concat(types2[k].from).forEach((x) => acc.serializers[x] = types2[k].serialize);
+    }
+    return acc;
+  }, { parsers: {}, serializers: {} });
+}
+__name(typeHandlers, "typeHandlers");
+function escapeIdentifiers(xs, { transform: { column } }) {
+  return xs.map((x) => escapeIdentifier(column.to ? column.to(x) : x)).join(",");
+}
+__name(escapeIdentifiers, "escapeIdentifiers");
+var escapeIdentifier = /* @__PURE__ */ __name(function escape(str) {
+  return '"' + str.replace(/"/g, '""').replace(/\./g, '"."') + '"';
+}, "escape");
+var inferType = /* @__PURE__ */ __name(function inferType2(x) {
+  return x instanceof Parameter ? x.type : x instanceof Date ? 1184 : x instanceof Uint8Array ? 17 : x === true || x === false ? 16 : typeof x === "bigint" ? 20 : Array.isArray(x) ? inferType2(x[0]) : 0;
+}, "inferType");
+var escapeBackslash = /\\/g;
+var escapeQuote = /"/g;
+function arrayEscape(x) {
+  return x.replace(escapeBackslash, "\\\\").replace(escapeQuote, '\\"');
+}
+__name(arrayEscape, "arrayEscape");
+var arraySerializer = /* @__PURE__ */ __name(function arraySerializer2(xs, serializer, options, typarray) {
+  if (Array.isArray(xs) === false)
+    return xs;
+  if (!xs.length)
+    return "{}";
+  const first = xs[0];
+  const delimiter = typarray === 1020 ? ";" : ",";
+  if (Array.isArray(first) && !first.type)
+    return "{" + xs.map((x) => arraySerializer2(x, serializer, options, typarray)).join(delimiter) + "}";
+  return "{" + xs.map((x) => {
+    if (x === void 0) {
+      x = options.transform.undefined;
+      if (x === void 0)
+        throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
+    }
+    return x === null ? "null" : '"' + arrayEscape(serializer ? serializer(x.type ? x.value : x) : "" + x) + '"';
+  }).join(delimiter) + "}";
+}, "arraySerializer");
+var arrayParserState = {
+  i: 0,
+  char: null,
+  str: "",
+  quoted: false,
+  last: 0
+};
+var arrayParser = /* @__PURE__ */ __name(function arrayParser2(x, parser, typarray) {
+  arrayParserState.i = arrayParserState.last = 0;
+  return arrayParserLoop(arrayParserState, x, parser, typarray);
+}, "arrayParser");
+function arrayParserLoop(s, x, parser, typarray) {
+  const xs = [];
+  const delimiter = typarray === 1020 ? ";" : ",";
+  for (; s.i < x.length; s.i++) {
+    s.char = x[s.i];
+    if (s.quoted) {
+      if (s.char === "\\") {
+        s.str += x[++s.i];
+      } else if (s.char === '"') {
+        xs.push(parser ? parser(s.str) : s.str);
+        s.str = "";
+        s.quoted = x[s.i + 1] === '"';
+        s.last = s.i + 2;
+      } else {
+        s.str += s.char;
+      }
+    } else if (s.char === '"') {
+      s.quoted = true;
+    } else if (s.char === "{") {
+      s.last = ++s.i;
+      xs.push(arrayParserLoop(s, x, parser, typarray));
+    } else if (s.char === "}") {
+      s.quoted = false;
+      s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
+      s.last = s.i + 1;
+      break;
+    } else if (s.char === delimiter && s.p !== "}" && s.p !== '"') {
+      xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
+      s.last = s.i + 1;
+    }
+    s.p = s.char;
+  }
+  s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i + 1)) : x.slice(s.last, s.i + 1));
+  return xs;
+}
+__name(arrayParserLoop, "arrayParserLoop");
+var toCamel = /* @__PURE__ */ __name((x) => {
+  let str = x[0];
+  for (let i = 1; i < x.length; i++)
+    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
+  return str;
+}, "toCamel");
+var toPascal = /* @__PURE__ */ __name((x) => {
+  let str = x[0].toUpperCase();
+  for (let i = 1; i < x.length; i++)
+    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
+  return str;
+}, "toPascal");
+var toKebab = /* @__PURE__ */ __name((x) => x.replace(/_/g, "-"), "toKebab");
+var fromCamel = /* @__PURE__ */ __name((x) => x.replace(/([A-Z])/g, "_$1").toLowerCase(), "fromCamel");
+var fromPascal = /* @__PURE__ */ __name((x) => (x.slice(0, 1) + x.slice(1).replace(/([A-Z])/g, "_$1")).toLowerCase(), "fromPascal");
+var fromKebab = /* @__PURE__ */ __name((x) => x.replace(/-/g, "_"), "fromKebab");
+function createJsonTransform(fn) {
+  return /* @__PURE__ */ __name(function jsonTransform(x, column) {
+    return typeof x === "object" && x !== null && (column.type === 114 || column.type === 3802) ? Array.isArray(x) ? x.map((x2) => jsonTransform(x2, column)) : Object.entries(x).reduce((acc, [k, v]) => Object.assign(acc, { [fn(k)]: jsonTransform(v, column) }), {}) : x;
+  }, "jsonTransform");
+}
+__name(createJsonTransform, "createJsonTransform");
+toCamel.column = { from: toCamel };
+toCamel.value = { from: createJsonTransform(toCamel) };
+fromCamel.column = { to: fromCamel };
+var camel = { ...toCamel };
+camel.column.to = fromCamel;
+toPascal.column = { from: toPascal };
+toPascal.value = { from: createJsonTransform(toPascal) };
+fromPascal.column = { to: fromPascal };
+var pascal = { ...toPascal };
+pascal.column.to = fromPascal;
+toKebab.column = { from: toKebab };
+toKebab.value = { from: createJsonTransform(toKebab) };
+fromKebab.column = { to: fromKebab };
+var kebab = { ...toKebab };
+kebab.column.to = fromKebab;
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
+import { Buffer as Buffer5 } from "node:buffer";
+import Stream from "node:stream";
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/result.js
+var Result = class extends Array {
+  static {
+    __name(this, "Result");
+  }
+  constructor() {
+    super();
+    Object.defineProperties(this, {
+      count: { value: null, writable: true },
+      state: { value: null, writable: true },
+      command: { value: null, writable: true },
+      columns: { value: null, writable: true },
+      statement: { value: null, writable: true }
+    });
+  }
+  static get [Symbol.species]() {
+    return Array;
+  }
+};
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/queue.js
+var queue_default = Queue;
+function Queue(initial = []) {
+  let xs = initial.slice();
+  let index = 0;
+  return {
+    get length() {
+      return xs.length - index;
+    },
+    remove: /* @__PURE__ */ __name((x) => {
+      const index2 = xs.indexOf(x);
+      return index2 === -1 ? null : (xs.splice(index2, 1), x);
+    }, "remove"),
+    push: /* @__PURE__ */ __name((x) => (xs.push(x), x), "push"),
+    shift: /* @__PURE__ */ __name(() => {
+      const out = xs[index++];
+      if (index === xs.length) {
+        index = 0;
+        xs = [];
+      } else {
+        xs[index - 1] = void 0;
+      }
+      return out;
+    }, "shift")
+  };
+}
+__name(Queue, "Queue");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/bytes.js
+import { Buffer as Buffer4 } from "node:buffer";
+var size = 256;
+var buffer = Buffer4.allocUnsafe(size);
+var messages = "BCcDdEFfHPpQSX".split("").reduce((acc, x) => {
+  const v = x.charCodeAt(0);
+  acc[x] = () => {
+    buffer[0] = v;
+    b.i = 5;
+    return b;
+  };
+  return acc;
+}, {});
+var b = Object.assign(reset, messages, {
+  N: String.fromCharCode(0),
+  i: 0,
+  inc(x) {
+    b.i += x;
+    return b;
+  },
+  str(x) {
+    const length = Buffer4.byteLength(x);
+    fit(length);
+    b.i += buffer.write(x, b.i, length, "utf8");
+    return b;
+  },
+  i16(x) {
+    fit(2);
+    buffer.writeUInt16BE(x, b.i);
+    b.i += 2;
+    return b;
+  },
+  i32(x, i) {
+    if (i || i === 0) {
+      buffer.writeUInt32BE(x, i);
+      return b;
+    }
+    fit(4);
+    buffer.writeUInt32BE(x, b.i);
+    b.i += 4;
+    return b;
+  },
+  z(x) {
+    fit(x);
+    buffer.fill(0, b.i, b.i + x);
+    b.i += x;
+    return b;
+  },
+  raw(x) {
+    buffer = Buffer4.concat([buffer.subarray(0, b.i), x]);
+    b.i = buffer.length;
+    return b;
+  },
+  end(at2 = 1) {
+    buffer.writeUInt32BE(b.i - at2, at2);
+    const out = buffer.subarray(0, b.i);
+    b.i = 0;
+    buffer = Buffer4.allocUnsafe(size);
+    return out;
+  }
+});
+var bytes_default = b;
+function fit(x) {
+  if (buffer.length - b.i < x) {
+    const prev = buffer, length = prev.length;
+    buffer = Buffer4.allocUnsafe(length + (length >> 1) + x);
+    prev.copy(buffer);
+  }
+}
+__name(fit, "fit");
+function reset() {
+  b.i = 0;
+  return b;
+}
+__name(reset, "reset");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
+var connection_default = Connection;
+var uid = 1;
+var Sync = bytes_default().S().end();
+var Flush = bytes_default().H().end();
+var SSLRequest = bytes_default().i32(8).i32(80877103).end(8);
+var ExecuteUnnamed = Buffer5.concat([bytes_default().E().str(bytes_default.N).i32(0).end(), Sync]);
+var DescribeUnnamed = bytes_default().D().str("S").str(bytes_default.N).end();
+var noop = /* @__PURE__ */ __name(() => {
+}, "noop");
+var retryRoutines = /* @__PURE__ */ new Set([
+  "FetchPreparedStatement",
+  "RevalidateCachedQuery",
+  "transformAssignedExpr"
+]);
+var errorFields = {
+  83: "severity_local",
+  // S
+  86: "severity",
+  // V
+  67: "code",
+  // C
+  77: "message",
+  // M
+  68: "detail",
+  // D
+  72: "hint",
+  // H
+  80: "position",
+  // P
+  112: "internal_position",
+  // p
+  113: "internal_query",
+  // q
+  87: "where",
+  // W
+  115: "schema_name",
+  // s
+  116: "table_name",
+  // t
+  99: "column_name",
+  // c
+  100: "data type_name",
+  // d
+  110: "constraint_name",
+  // n
+  70: "file",
+  // F
+  76: "line",
+  // L
+  82: "routine"
+  // R
+};
+function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = noop } = {}) {
+  const {
+    ssl,
+    max,
+    user,
+    host,
+    port,
+    database,
+    parsers: parsers2,
+    transform,
+    onnotice,
+    onnotify,
+    onparameter,
+    max_pipeline,
+    keep_alive,
+    backoff: backoff2,
+    target_session_attrs
+  } = options;
+  const sent = queue_default(), id4 = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
+  let socket = null, cancelMessage, result = new Result(), incoming = Buffer5.alloc(0), needsTypes = options.fetch_types, backendParameters = {}, statements = {}, statementId = Math.random().toString(36).slice(2), statementCount = 1, closedDate = 0, remaining = 0, hostIndex = 0, retries = 0, length = 0, delay = 0, rows2 = 0, serverSignature = null, nextWriteTimer = null, terminated = false, incomings = null, results = null, initial = null, ending = null, stream = null, chunk = null, ended = null, nonce = null, query2 = null, final = null;
+  const connection3 = {
+    queue: queues.closed,
+    idleTimer,
+    connect(query3) {
+      initial = query3;
+      reconnect();
+    },
+    terminate,
+    execute,
+    cancel,
+    end,
+    count: 0,
+    id: id4
+  };
+  queues.closed && queues.closed.push(connection3);
+  return connection3;
+  async function createSocket() {
+    let x;
+    try {
+      x = options.socket ? await Promise.resolve(options.socket(options)) : new net.Socket();
+    } catch (e) {
+      error(e);
+      return;
+    }
+    x.on("error", error);
+    x.on("close", closed);
+    x.on("drain", drain);
+    return x;
+  }
+  __name(createSocket, "createSocket");
+  async function cancel({ pid, secret }, resolve2, reject3) {
+    try {
+      cancelMessage = bytes_default().i32(16).i32(80877102).i32(pid).i32(secret).end(16);
+      await connect();
+      socket.once("error", reject3);
+      socket.once("close", resolve2);
+    } catch (error2) {
+      reject3(error2);
+    }
+  }
+  __name(cancel, "cancel");
+  function execute(q) {
+    if (terminated)
+      return queryError(q, Errors.connection("CONNECTION_DESTROYED", options));
+    if (q.cancelled)
+      return;
+    try {
+      q.state = backend;
+      query2 ? sent.push(q) : (query2 = q, query2.active = true);
+      build2(q);
+      return write2(toBuffer(q)) && !q.describeFirst && !q.cursorFn && sent.length < max_pipeline && (!q.options.onexecute || q.options.onexecute(connection3));
+    } catch (error2) {
+      sent.length === 0 && write2(Sync);
+      errored(error2);
+      return true;
+    }
+  }
+  __name(execute, "execute");
+  function toBuffer(q) {
+    if (q.parameters.length >= 65534)
+      throw Errors.generic("MAX_PARAMETERS_EXCEEDED", "Max number of parameters (65534) exceeded");
+    return q.options.simple ? bytes_default().Q().str(q.statement.string + bytes_default.N).end() : q.describeFirst ? Buffer5.concat([describe(q), Flush]) : q.prepare ? q.prepared ? prepared(q) : Buffer5.concat([describe(q), prepared(q)]) : unnamed2(q);
+  }
+  __name(toBuffer, "toBuffer");
+  function describe(q) {
+    return Buffer5.concat([
+      Parse(q.statement.string, q.parameters, q.statement.types, q.statement.name),
+      Describe("S", q.statement.name)
+    ]);
+  }
+  __name(describe, "describe");
+  function prepared(q) {
+    return Buffer5.concat([
+      Bind(q.parameters, q.statement.types, q.statement.name, q.cursorName),
+      q.cursorFn ? Execute("", q.cursorRows) : ExecuteUnnamed
+    ]);
+  }
+  __name(prepared, "prepared");
+  function unnamed2(q) {
+    return Buffer5.concat([
+      Parse(q.statement.string, q.parameters, q.statement.types),
+      DescribeUnnamed,
+      prepared(q)
+    ]);
+  }
+  __name(unnamed2, "unnamed");
+  function build2(q) {
+    const parameters = [], types2 = [];
+    const string = stringify(q, q.strings[0], q.args[0], parameters, types2, options);
+    !q.tagged && q.args.forEach((x) => handleValue(x, parameters, types2, options));
+    q.prepare = options.prepare && ("prepare" in q.options ? q.options.prepare : true);
+    q.string = string;
+    q.signature = q.prepare && types2 + string;
+    q.onlyDescribe && delete statements[q.signature];
+    q.parameters = q.parameters || parameters;
+    q.prepared = q.prepare && q.signature in statements;
+    q.describeFirst = q.onlyDescribe || parameters.length && !q.prepared;
+    q.statement = q.prepared ? statements[q.signature] : { string, types: types2, name: q.prepare ? statementId + statementCount++ : "" };
+    typeof options.debug === "function" && options.debug(id4, string, parameters, types2);
+  }
+  __name(build2, "build");
+  function write2(x, fn) {
+    chunk = chunk ? Buffer5.concat([chunk, x]) : Buffer5.from(x);
+    if (fn || chunk.length >= 1024)
+      return nextWrite(fn);
+    nextWriteTimer === null && (nextWriteTimer = setImmediate(nextWrite));
+    return true;
+  }
+  __name(write2, "write");
+  function nextWrite(fn) {
+    const x = socket.write(chunk, fn);
+    nextWriteTimer !== null && clearImmediate(nextWriteTimer);
+    chunk = nextWriteTimer = null;
+    return x;
+  }
+  __name(nextWrite, "nextWrite");
+  function connectTimedOut() {
+    errored(Errors.connection("CONNECT_TIMEOUT", options, socket));
+    socket.destroy();
+  }
+  __name(connectTimedOut, "connectTimedOut");
+  async function secure() {
+    write2(SSLRequest);
+    const canSSL = await new Promise((r) => socket.once("data", (x) => r(x[0] === 83)));
+    if (!canSSL && ssl === "prefer")
+      return connected();
+    socket.removeAllListeners();
+    socket = tls.connect({
+      socket,
+      servername: net.isIP(socket.host) ? void 0 : socket.host,
+      ...ssl === "require" || ssl === "allow" || ssl === "prefer" ? { rejectUnauthorized: false } : ssl === "verify-full" ? {} : typeof ssl === "object" ? ssl : {}
+    });
+    socket.on("secureConnect", connected);
+    socket.on("error", error);
+    socket.on("close", closed);
+    socket.on("drain", drain);
+  }
+  __name(secure, "secure");
+  function drain() {
+    !query2 && onopen(connection3);
+  }
+  __name(drain, "drain");
+  function data(x) {
+    if (incomings) {
+      incomings.push(x);
+      remaining -= x.length;
+      if (remaining > 0)
+        return;
+    }
+    incoming = incomings ? Buffer5.concat(incomings, length - remaining) : incoming.length === 0 ? x : Buffer5.concat([incoming, x], incoming.length + x.length);
+    while (incoming.length > 4) {
+      length = incoming.readUInt32BE(1);
+      if (length >= incoming.length) {
+        remaining = length - incoming.length;
+        incomings = [incoming];
+        break;
+      }
+      try {
+        handle(incoming.subarray(0, length + 1));
+      } catch (e) {
+        query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
+        errored(e);
+      }
+      incoming = incoming.subarray(length + 1);
+      remaining = 0;
+      incomings = null;
+    }
+  }
+  __name(data, "data");
+  async function connect() {
+    terminated = false;
+    backendParameters = {};
+    socket || (socket = await createSocket());
+    if (!socket)
+      return;
+    connectTimer.start();
+    if (options.socket)
+      return ssl ? secure() : connected();
+    socket.on("connect", ssl ? secure : connected);
+    if (options.path)
+      return socket.connect(options.path);
+    socket.ssl = ssl;
+    socket.connect(port[hostIndex], host[hostIndex]);
+    socket.host = host[hostIndex];
+    socket.port = port[hostIndex];
+    hostIndex = (hostIndex + 1) % port.length;
+  }
+  __name(connect, "connect");
+  function reconnect() {
+    setTimeout(connect, closedDate ? closedDate + delay - performance.now() : 0);
+  }
+  __name(reconnect, "reconnect");
+  function connected() {
+    try {
+      statements = {};
+      needsTypes = options.fetch_types;
+      statementId = Math.random().toString(36).slice(2);
+      statementCount = 1;
+      lifeTimer.start();
+      socket.on("data", data);
+      keep_alive && socket.setKeepAlive && socket.setKeepAlive(true, 1e3 * keep_alive);
+      const s = StartupMessage();
+      write2(s);
+    } catch (err) {
+      error(err);
+    }
+  }
+  __name(connected, "connected");
+  function error(err) {
+    if (connection3.queue === queues.connecting && options.host[retries + 1])
+      return;
+    errored(err);
+    while (sent.length)
+      queryError(sent.shift(), err);
+  }
+  __name(error, "error");
+  function errored(err) {
+    stream && (stream.destroy(err), stream = null);
+    query2 && queryError(query2, err);
+    initial && (queryError(initial, err), initial = null);
+  }
+  __name(errored, "errored");
+  function queryError(query3, err) {
+    if (query3.reserve)
+      return query3.reject(err);
+    if (!err || typeof err !== "object")
+      err = new Error(err);
+    "query" in err || "parameters" in err || Object.defineProperties(err, {
+      stack: { value: err.stack + query3.origin.replace(/.*\n/, "\n"), enumerable: options.debug },
+      query: { value: query3.string, enumerable: options.debug },
+      parameters: { value: query3.parameters, enumerable: options.debug },
+      args: { value: query3.args, enumerable: options.debug },
+      types: { value: query3.statement && query3.statement.types, enumerable: options.debug }
+    });
+    query3.reject(err);
+  }
+  __name(queryError, "queryError");
+  function end() {
+    return ending || (!connection3.reserved && onend(connection3), !connection3.reserved && !initial && !query2 && sent.length === 0 ? (terminate(), new Promise((r) => socket && socket.readyState !== "closed" ? socket.once("close", r) : r())) : ending = new Promise((r) => ended = r));
+  }
+  __name(end, "end");
+  function terminate() {
+    terminated = true;
+    if (stream || query2 || initial || sent.length)
+      error(Errors.connection("CONNECTION_DESTROYED", options));
+    clearImmediate(nextWriteTimer);
+    if (socket) {
+      socket.removeListener("data", data);
+      socket.removeListener("connect", connected);
+      socket.readyState === "open" && socket.end(bytes_default().X().end());
+    }
+    ended && (ended(), ending = ended = null);
+  }
+  __name(terminate, "terminate");
+  async function closed(hadError) {
+    incoming = Buffer5.alloc(0);
+    remaining = 0;
+    incomings = null;
+    clearImmediate(nextWriteTimer);
+    socket.removeListener("data", data);
+    socket.removeListener("connect", connected);
+    idleTimer.cancel();
+    lifeTimer.cancel();
+    connectTimer.cancel();
+    socket.removeAllListeners();
+    socket = null;
+    if (initial)
+      return reconnect();
+    !hadError && (query2 || sent.length) && error(Errors.connection("CONNECTION_CLOSED", options, socket));
+    closedDate = performance.now();
+    hadError && options.shared.retries++;
+    delay = (typeof backoff2 === "function" ? backoff2(options.shared.retries) : backoff2) * 1e3;
+    onclose(connection3, Errors.connection("CONNECTION_CLOSED", options, socket));
+  }
+  __name(closed, "closed");
+  function handle(xs, x = xs[0]) {
+    (x === 68 ? DataRow : (
+      // D
+      x === 100 ? CopyData : (
+        // d
+        x === 65 ? NotificationResponse : (
+          // A
+          x === 83 ? ParameterStatus : (
+            // S
+            x === 90 ? ReadyForQuery : (
+              // Z
+              x === 67 ? CommandComplete : (
+                // C
+                x === 50 ? BindComplete : (
+                  // 2
+                  x === 49 ? ParseComplete : (
+                    // 1
+                    x === 116 ? ParameterDescription : (
+                      // t
+                      x === 84 ? RowDescription : (
+                        // T
+                        x === 82 ? Authentication : (
+                          // R
+                          x === 110 ? NoData : (
+                            // n
+                            x === 75 ? BackendKeyData : (
+                              // K
+                              x === 69 ? ErrorResponse : (
+                                // E
+                                x === 115 ? PortalSuspended : (
+                                  // s
+                                  x === 51 ? CloseComplete : (
+                                    // 3
+                                    x === 71 ? CopyInResponse : (
+                                      // G
+                                      x === 78 ? NoticeResponse : (
+                                        // N
+                                        x === 72 ? CopyOutResponse : (
+                                          // H
+                                          x === 99 ? CopyDone : (
+                                            // c
+                                            x === 73 ? EmptyQueryResponse : (
+                                              // I
+                                              x === 86 ? FunctionCallResponse : (
+                                                // V
+                                                x === 118 ? NegotiateProtocolVersion : (
+                                                  // v
+                                                  x === 87 ? CopyBothResponse : (
+                                                    // W
+                                                    /* c8 ignore next */
+                                                    UnknownMessage
+                                                  )
+                                                )
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    ))(xs);
+  }
+  __name(handle, "handle");
+  function DataRow(x) {
+    let index = 7;
+    let length2;
+    let column;
+    let value;
+    const row = query2.isRaw ? new Array(query2.statement.columns.length) : {};
+    for (let i = 0; i < query2.statement.columns.length; i++) {
+      column = query2.statement.columns[i];
+      length2 = x.readInt32BE(index);
+      index += 4;
+      value = length2 === -1 ? null : query2.isRaw === true ? x.subarray(index, index += length2) : column.parser === void 0 ? x.toString("utf8", index, index += length2) : column.parser.array === true ? column.parser(x.toString("utf8", index + 1, index += length2)) : column.parser(x.toString("utf8", index, index += length2));
+      query2.isRaw ? row[i] = query2.isRaw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
+    }
+    query2.forEachFn ? query2.forEachFn(transform.row.from ? transform.row.from(row) : row, result) : result[rows2++] = transform.row.from ? transform.row.from(row) : row;
+  }
+  __name(DataRow, "DataRow");
+  function ParameterStatus(x) {
+    const [k, v] = x.toString("utf8", 5, x.length - 1).split(bytes_default.N);
+    backendParameters[k] = v;
+    if (options.parameters[k] !== v) {
+      options.parameters[k] = v;
+      onparameter && onparameter(k, v);
+    }
+  }
+  __name(ParameterStatus, "ParameterStatus");
+  function ReadyForQuery(x) {
+    query2 && query2.options.simple && query2.resolve(results || result);
+    query2 = results = null;
+    result = new Result();
+    connectTimer.cancel();
+    if (initial) {
+      if (target_session_attrs) {
+        if (!backendParameters.in_hot_standby || !backendParameters.default_transaction_read_only)
+          return fetchState();
+        else if (tryNext(target_session_attrs, backendParameters))
+          return terminate();
+      }
+      if (needsTypes) {
+        initial.reserve && (initial = null);
+        return fetchArrayTypes();
+      }
+      initial && !initial.reserve && execute(initial);
+      options.shared.retries = retries = 0;
+      initial = null;
+      return;
+    }
+    while (sent.length && (query2 = sent.shift()) && (query2.active = true, query2.cancelled))
+      Connection(options).cancel(query2.state, query2.cancelled.resolve, query2.cancelled.reject);
+    if (query2)
+      return;
+    connection3.reserved ? !connection3.reserved.release && x[5] === 73 ? ending ? terminate() : (connection3.reserved = null, onopen(connection3)) : connection3.reserved() : ending ? terminate() : onopen(connection3);
+  }
+  __name(ReadyForQuery, "ReadyForQuery");
+  function CommandComplete(x) {
+    rows2 = 0;
+    for (let i = x.length - 1; i > 0; i--) {
+      if (x[i] === 32 && x[i + 1] < 58 && result.count === null)
+        result.count = +x.toString("utf8", i + 1, x.length - 1);
+      if (x[i - 1] >= 65) {
+        result.command = x.toString("utf8", 5, i);
+        result.state = backend;
+        break;
+      }
+    }
+    final && (final(), final = null);
+    if (result.command === "BEGIN" && max !== 1 && !connection3.reserved)
+      return errored(Errors.generic("UNSAFE_TRANSACTION", "Only use sql.begin, sql.reserved or max: 1"));
+    if (query2.options.simple)
+      return BindComplete();
+    if (query2.cursorFn) {
+      result.count && query2.cursorFn(result);
+      write2(Sync);
+    }
+    query2.resolve(result);
+  }
+  __name(CommandComplete, "CommandComplete");
+  function ParseComplete() {
+    query2.parsing = false;
+  }
+  __name(ParseComplete, "ParseComplete");
+  function BindComplete() {
+    !result.statement && (result.statement = query2.statement);
+    result.columns = query2.statement.columns;
+  }
+  __name(BindComplete, "BindComplete");
+  function ParameterDescription(x) {
+    const length2 = x.readUInt16BE(5);
+    for (let i = 0; i < length2; ++i)
+      !query2.statement.types[i] && (query2.statement.types[i] = x.readUInt32BE(7 + i * 4));
+    query2.prepare && (statements[query2.signature] = query2.statement);
+    query2.describeFirst && !query2.onlyDescribe && (write2(prepared(query2)), query2.describeFirst = false);
+  }
+  __name(ParameterDescription, "ParameterDescription");
+  function RowDescription(x) {
+    if (result.command) {
+      results = results || [result];
+      results.push(result = new Result());
+      result.count = null;
+      query2.statement.columns = null;
+    }
+    const length2 = x.readUInt16BE(5);
+    let index = 7;
+    let start2;
+    query2.statement.columns = Array(length2);
+    for (let i = 0; i < length2; ++i) {
+      start2 = index;
+      while (x[index++] !== 0) ;
+      const table2 = x.readUInt32BE(index);
+      const number = x.readUInt16BE(index + 4);
+      const type = x.readUInt32BE(index + 6);
+      query2.statement.columns[i] = {
+        name: transform.column.from ? transform.column.from(x.toString("utf8", start2, index - 1)) : x.toString("utf8", start2, index - 1),
+        parser: parsers2[type],
+        table: table2,
+        number,
+        type
+      };
+      index += 18;
+    }
+    result.statement = query2.statement;
+    if (query2.onlyDescribe)
+      return query2.resolve(query2.statement), write2(Sync);
+  }
+  __name(RowDescription, "RowDescription");
+  async function Authentication(x, type = x.readUInt32BE(5)) {
+    (type === 3 ? AuthenticationCleartextPassword : type === 5 ? AuthenticationMD5Password : type === 10 ? SASL : type === 11 ? SASLContinue : type === 12 ? SASLFinal : type !== 0 ? UnknownAuth : noop)(x, type);
+  }
+  __name(Authentication, "Authentication");
+  async function AuthenticationCleartextPassword() {
+    const payload = await Pass();
+    write2(
+      bytes_default().p().str(payload).z(1).end()
+    );
+  }
+  __name(AuthenticationCleartextPassword, "AuthenticationCleartextPassword");
+  async function AuthenticationMD5Password(x) {
+    const payload = "md5" + await md5(
+      Buffer5.concat([
+        Buffer5.from(await md5(await Pass() + user)),
+        x.subarray(9)
+      ])
+    );
+    write2(
+      bytes_default().p().str(payload).z(1).end()
+    );
+  }
+  __name(AuthenticationMD5Password, "AuthenticationMD5Password");
+  async function SASL() {
+    nonce = (await crypto2.randomBytes(18)).toString("base64");
+    bytes_default().p().str("SCRAM-SHA-256" + bytes_default.N);
+    const i = bytes_default.i;
+    write2(bytes_default.inc(4).str("n,,n=*,r=" + nonce).i32(bytes_default.i - i - 4, i).end());
+  }
+  __name(SASL, "SASL");
+  async function SASLContinue(x) {
+    const res = x.toString("utf8", 9).split(",").reduce((acc, x2) => (acc[x2[0]] = x2.slice(2), acc), {});
+    const saltedPassword = await crypto2.pbkdf2Sync(
+      await Pass(),
+      Buffer5.from(res.s, "base64"),
+      parseInt(res.i),
+      32,
+      "sha256"
+    );
+    const clientKey = await hmac2(saltedPassword, "Client Key");
+    const auth = "n=*,r=" + nonce + ",r=" + res.r + ",s=" + res.s + ",i=" + res.i + ",c=biws,r=" + res.r;
+    serverSignature = (await hmac2(await hmac2(saltedPassword, "Server Key"), auth)).toString("base64");
+    const payload = "c=biws,r=" + res.r + ",p=" + xor(
+      clientKey,
+      Buffer5.from(await hmac2(await sha256(clientKey), auth))
+    ).toString("base64");
+    write2(
+      bytes_default().p().str(payload).end()
+    );
+  }
+  __name(SASLContinue, "SASLContinue");
+  function SASLFinal(x) {
+    if (x.toString("utf8", 9).split(bytes_default.N, 1)[0].slice(2) === serverSignature)
+      return;
+    errored(Errors.generic("SASL_SIGNATURE_MISMATCH", "The server did not return the correct signature"));
+    socket.destroy();
+  }
+  __name(SASLFinal, "SASLFinal");
+  function Pass() {
+    return Promise.resolve(
+      typeof options.pass === "function" ? options.pass() : options.pass
+    );
+  }
+  __name(Pass, "Pass");
+  function NoData() {
+    result.statement = query2.statement;
+    result.statement.columns = [];
+    if (query2.onlyDescribe)
+      return query2.resolve(query2.statement), write2(Sync);
+  }
+  __name(NoData, "NoData");
+  function BackendKeyData(x) {
+    backend.pid = x.readUInt32BE(5);
+    backend.secret = x.readUInt32BE(9);
+  }
+  __name(BackendKeyData, "BackendKeyData");
+  async function fetchArrayTypes() {
+    needsTypes = false;
+    const types2 = await new Query([`
+      select b.oid, b.typarray
+      from pg_catalog.pg_type a
+      left join pg_catalog.pg_type b on b.oid = a.typelem
+      where a.typcategory = 'A'
+      group by b.oid, b.typarray
+      order by b.oid
+    `], [], execute);
+    types2.forEach(({ oid, typarray }) => addArrayType(oid, typarray));
+  }
+  __name(fetchArrayTypes, "fetchArrayTypes");
+  function addArrayType(oid, typarray) {
+    if (!!options.parsers[typarray] && !!options.serializers[typarray]) return;
+    const parser = options.parsers[oid];
+    options.shared.typeArrayMap[oid] = typarray;
+    options.parsers[typarray] = (xs) => arrayParser(xs, parser, typarray);
+    options.parsers[typarray].array = true;
+    options.serializers[typarray] = (xs) => arraySerializer(xs, options.serializers[oid], options, typarray);
+  }
+  __name(addArrayType, "addArrayType");
+  function tryNext(x, xs) {
+    return x === "read-write" && xs.default_transaction_read_only === "on" || x === "read-only" && xs.default_transaction_read_only === "off" || x === "primary" && xs.in_hot_standby === "on" || x === "standby" && xs.in_hot_standby === "off" || x === "prefer-standby" && xs.in_hot_standby === "off" && options.host[retries];
+  }
+  __name(tryNext, "tryNext");
+  function fetchState() {
+    const query3 = new Query([`
+      show transaction_read_only;
+      select pg_catalog.pg_is_in_recovery()
+    `], [], execute, null, { simple: true });
+    query3.resolve = ([[a], [b2]]) => {
+      backendParameters.default_transaction_read_only = a.transaction_read_only;
+      backendParameters.in_hot_standby = b2.pg_is_in_recovery ? "on" : "off";
+    };
+    query3.execute();
+  }
+  __name(fetchState, "fetchState");
+  function ErrorResponse(x) {
+    query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
+    const error2 = Errors.postgres(parseError(x));
+    query2 && query2.retried ? errored(query2.retried) : query2 && query2.prepared && retryRoutines.has(error2.routine) ? retry(query2, error2) : errored(error2);
+  }
+  __name(ErrorResponse, "ErrorResponse");
+  function retry(q, error2) {
+    delete statements[q.signature];
+    q.retried = error2;
+    execute(q);
+  }
+  __name(retry, "retry");
+  function NotificationResponse(x) {
+    if (!onnotify)
+      return;
+    let index = 9;
+    while (x[index++] !== 0) ;
+    onnotify(
+      x.toString("utf8", 9, index - 1),
+      x.toString("utf8", index, x.length - 1)
+    );
+  }
+  __name(NotificationResponse, "NotificationResponse");
+  async function PortalSuspended() {
+    try {
+      const x = await Promise.resolve(query2.cursorFn(result));
+      rows2 = 0;
+      x === CLOSE ? write2(Close(query2.portal)) : (result = new Result(), write2(Execute("", query2.cursorRows)));
+    } catch (err) {
+      write2(Sync);
+      query2.reject(err);
+    }
+  }
+  __name(PortalSuspended, "PortalSuspended");
+  function CloseComplete() {
+    result.count && query2.cursorFn(result);
+    query2.resolve(result);
+  }
+  __name(CloseComplete, "CloseComplete");
+  function CopyInResponse() {
+    stream = new Stream.Writable({
+      autoDestroy: true,
+      write(chunk2, encoding, callback) {
+        socket.write(bytes_default().d().raw(chunk2).end(), callback);
+      },
+      destroy(error2, callback) {
+        callback(error2);
+        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
+        stream = null;
+      },
+      final(callback) {
+        socket.write(bytes_default().c().end());
+        final = callback;
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyInResponse, "CopyInResponse");
+  function CopyOutResponse() {
+    stream = new Stream.Readable({
+      read() {
+        socket.resume();
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyOutResponse, "CopyOutResponse");
+  function CopyBothResponse() {
+    stream = new Stream.Duplex({
+      autoDestroy: true,
+      read() {
+        socket.resume();
+      },
+      /* c8 ignore next 11 */
+      write(chunk2, encoding, callback) {
+        socket.write(bytes_default().d().raw(chunk2).end(), callback);
+      },
+      destroy(error2, callback) {
+        callback(error2);
+        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
+        stream = null;
+      },
+      final(callback) {
+        socket.write(bytes_default().c().end());
+        final = callback;
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyBothResponse, "CopyBothResponse");
+  function CopyData(x) {
+    stream && (stream.push(x.subarray(5)) || socket.pause());
+  }
+  __name(CopyData, "CopyData");
+  function CopyDone() {
+    stream && stream.push(null);
+    stream = null;
+  }
+  __name(CopyDone, "CopyDone");
+  function NoticeResponse(x) {
+    onnotice ? onnotice(parseError(x)) : console.log(parseError(x));
+  }
+  __name(NoticeResponse, "NoticeResponse");
+  function EmptyQueryResponse() {
+  }
+  __name(EmptyQueryResponse, "EmptyQueryResponse");
+  function FunctionCallResponse() {
+    errored(Errors.notSupported("FunctionCallResponse"));
+  }
+  __name(FunctionCallResponse, "FunctionCallResponse");
+  function NegotiateProtocolVersion() {
+    errored(Errors.notSupported("NegotiateProtocolVersion"));
+  }
+  __name(NegotiateProtocolVersion, "NegotiateProtocolVersion");
+  function UnknownMessage(x) {
+    console.error("Postgres.js : Unknown Message:", x[0]);
+  }
+  __name(UnknownMessage, "UnknownMessage");
+  function UnknownAuth(x, type) {
+    console.error("Postgres.js : Unknown Auth:", type);
+  }
+  __name(UnknownAuth, "UnknownAuth");
+  function Bind(parameters, types2, statement2 = "", portal = "") {
+    let prev, type;
+    bytes_default().B().str(portal + bytes_default.N).str(statement2 + bytes_default.N).i16(0).i16(parameters.length);
+    parameters.forEach((x, i) => {
+      if (x === null)
+        return bytes_default.i32(4294967295);
+      type = types2[i];
+      parameters[i] = x = type in options.serializers ? options.serializers[type](x) : "" + x;
+      prev = bytes_default.i;
+      bytes_default.inc(4).str(x).i32(bytes_default.i - prev - 4, prev);
+    });
+    bytes_default.i16(0);
+    return bytes_default.end();
+  }
+  __name(Bind, "Bind");
+  function Parse(str, parameters, types2, name = "") {
+    bytes_default().P().str(name + bytes_default.N).str(str + bytes_default.N).i16(parameters.length);
+    parameters.forEach((x, i) => bytes_default.i32(types2[i] || 0));
+    return bytes_default.end();
+  }
+  __name(Parse, "Parse");
+  function Describe(x, name = "") {
+    return bytes_default().D().str(x).str(name + bytes_default.N).end();
+  }
+  __name(Describe, "Describe");
+  function Execute(portal = "", rows3 = 0) {
+    return Buffer5.concat([
+      bytes_default().E().str(portal + bytes_default.N).i32(rows3).end(),
+      Flush
+    ]);
+  }
+  __name(Execute, "Execute");
+  function Close(portal = "") {
+    return Buffer5.concat([
+      bytes_default().C().str("P").str(portal + bytes_default.N).end(),
+      bytes_default().S().end()
+    ]);
+  }
+  __name(Close, "Close");
+  function StartupMessage() {
+    return cancelMessage || bytes_default().inc(4).i16(3).z(2).str(
+      Object.entries(Object.assign(
+        {
+          user,
+          database,
+          client_encoding: "UTF8"
+        },
+        options.connection
+      )).filter(([, v]) => v).map(([k, v]) => k + bytes_default.N + v).join(bytes_default.N)
+    ).z(2).end(0);
+  }
+  __name(StartupMessage, "StartupMessage");
+}
+__name(Connection, "Connection");
+function parseError(x) {
+  const error = {};
+  let start2 = 5;
+  for (let i = 5; i < x.length - 1; i++) {
+    if (x[i] === 0) {
+      error[errorFields[x[start2]]] = x.toString("utf8", start2 + 1, i);
+      start2 = i + 1;
+    }
+  }
+  return error;
+}
+__name(parseError, "parseError");
+function md5(x) {
+  return crypto2.createHash("md5").update(x).digest("hex");
+}
+__name(md5, "md5");
+function hmac2(key2, x) {
+  return crypto2.createHmac("sha256", key2).update(x).digest();
+}
+__name(hmac2, "hmac");
+function sha256(x) {
+  return crypto2.createHash("sha256").update(x).digest();
+}
+__name(sha256, "sha256");
+function xor(a, b2) {
+  const length = Math.max(a.length, b2.length);
+  const buffer2 = Buffer5.allocUnsafe(length);
+  for (let i = 0; i < length; i++)
+    buffer2[i] = a[i] ^ b2[i];
+  return buffer2;
+}
+__name(xor, "xor");
+function timer(fn, seconds) {
+  seconds = typeof seconds === "function" ? seconds() : seconds;
+  if (!seconds)
+    return { cancel: noop, start: noop };
+  let timer2;
+  return {
+    cancel() {
+      timer2 && (clearTimeout(timer2), timer2 = null);
+    },
+    start() {
+      timer2 && clearTimeout(timer2);
+      timer2 = setTimeout(done2, seconds * 1e3, arguments);
+    }
+  };
+  function done2(args) {
+    fn.apply(null, args);
+    timer2 = null;
+  }
+  __name(done2, "done");
+}
+__name(timer, "timer");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/subscribe.js
+import { Buffer as Buffer6 } from "node:buffer";
+var noop2 = /* @__PURE__ */ __name(() => {
+}, "noop");
+function Subscribe(postgres2, options) {
+  const subscribers = /* @__PURE__ */ new Map(), slot = "postgresjs_" + Math.random().toString(36).slice(2), state = {};
+  let connection3, stream, ended = false;
+  const sql = subscribe.sql = postgres2({
+    ...options,
+    transform: { column: {}, value: {}, row: {} },
+    max: 1,
+    fetch_types: false,
+    idle_timeout: null,
+    max_lifetime: null,
+    connection: {
+      ...options.connection,
+      replication: "database"
+    },
+    onclose: /* @__PURE__ */ __name(async function() {
+      if (ended)
+        return;
+      stream = null;
+      state.pid = state.secret = void 0;
+      connected(await init(sql, slot, options.publications));
+      subscribers.forEach((event2) => event2.forEach(({ onsubscribe }) => onsubscribe()));
+    }, "onclose"),
+    no_subscribe: true
+  });
+  const end = sql.end, close = sql.close;
+  sql.end = async () => {
+    ended = true;
+    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
+    return end();
+  };
+  sql.close = async () => {
+    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
+    return close();
+  };
+  return subscribe;
+  async function subscribe(event2, fn, onsubscribe = noop2, onerror = noop2) {
+    event2 = parseEvent(event2);
+    if (!connection3)
+      connection3 = init(sql, slot, options.publications);
+    const subscriber = { fn, onsubscribe };
+    const fns = subscribers.has(event2) ? subscribers.get(event2).add(subscriber) : subscribers.set(event2, /* @__PURE__ */ new Set([subscriber])).get(event2);
+    const unsubscribe = /* @__PURE__ */ __name(() => {
+      fns.delete(subscriber);
+      fns.size === 0 && subscribers.delete(event2);
+    }, "unsubscribe");
+    return connection3.then((x) => {
+      connected(x);
+      onsubscribe();
+      stream && stream.on("error", onerror);
+      return { unsubscribe, state, sql };
+    });
+  }
+  __name(subscribe, "subscribe");
+  function connected(x) {
+    stream = x.stream;
+    state.pid = x.state.pid;
+    state.secret = x.state.secret;
+  }
+  __name(connected, "connected");
+  async function init(sql2, slot2, publications) {
+    if (!publications)
+      throw new Error("Missing publication names");
+    const xs = await sql2.unsafe(
+      `CREATE_REPLICATION_SLOT ${slot2} TEMPORARY LOGICAL pgoutput NOEXPORT_SNAPSHOT`
+    );
+    const [x] = xs;
+    const stream2 = await sql2.unsafe(
+      `START_REPLICATION SLOT ${slot2} LOGICAL ${x.consistent_point} (proto_version '1', publication_names '${publications}')`
+    ).writable();
+    const state2 = {
+      lsn: Buffer6.concat(x.consistent_point.split("/").map((x2) => Buffer6.from(("00000000" + x2).slice(-8), "hex")))
+    };
+    stream2.on("data", data);
+    stream2.on("error", error);
+    stream2.on("close", sql2.close);
+    return { stream: stream2, state: xs.state };
+    function error(e) {
+      console.error("Unexpected error during logical streaming - reconnecting", e);
+    }
+    __name(error, "error");
+    function data(x2) {
+      if (x2[0] === 119) {
+        parse(x2.subarray(25), state2, sql2.options.parsers, handle, options.transform);
+      } else if (x2[0] === 107 && x2[17]) {
+        state2.lsn = x2.subarray(1, 9);
+        pong();
+      }
+    }
+    __name(data, "data");
+    function handle(a, b2) {
+      const path2 = b2.relation.schema + "." + b2.relation.table;
+      call("*", a, b2);
+      call("*:" + path2, a, b2);
+      b2.relation.keys.length && call("*:" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
+      call(b2.command, a, b2);
+      call(b2.command + ":" + path2, a, b2);
+      b2.relation.keys.length && call(b2.command + ":" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
+    }
+    __name(handle, "handle");
+    function pong() {
+      const x2 = Buffer6.alloc(34);
+      x2[0] = "r".charCodeAt(0);
+      x2.fill(state2.lsn, 1);
+      x2.writeBigInt64BE(BigInt(Date.now() - Date.UTC(2e3, 0, 1)) * BigInt(1e3), 25);
+      stream2.write(x2);
+    }
+    __name(pong, "pong");
+  }
+  __name(init, "init");
+  function call(x, a, b2) {
+    subscribers.has(x) && subscribers.get(x).forEach(({ fn }) => fn(a, b2, x));
+  }
+  __name(call, "call");
+}
+__name(Subscribe, "Subscribe");
+function Time(x) {
+  return new Date(Date.UTC(2e3, 0, 1) + Number(x / BigInt(1e3)));
+}
+__name(Time, "Time");
+function parse(x, state, parsers2, handle, transform) {
+  const char = /* @__PURE__ */ __name((acc, [k, v]) => (acc[k.charCodeAt(0)] = v, acc), "char");
+  Object.entries({
+    R: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const r = state[x2.readUInt32BE(i)] = {
+        schema: x2.toString("utf8", i += 4, i = x2.indexOf(0, i)) || "pg_catalog",
+        table: x2.toString("utf8", i + 1, i = x2.indexOf(0, i + 1)),
+        columns: Array(x2.readUInt16BE(i += 2)),
+        keys: []
+      };
+      i += 2;
+      let columnIndex = 0, column;
+      while (i < x2.length) {
+        column = r.columns[columnIndex++] = {
+          key: x2[i++],
+          name: transform.column.from ? transform.column.from(x2.toString("utf8", i, i = x2.indexOf(0, i))) : x2.toString("utf8", i, i = x2.indexOf(0, i)),
+          type: x2.readUInt32BE(i += 1),
+          parser: parsers2[x2.readUInt32BE(i)],
+          atttypmod: x2.readUInt32BE(i += 4)
+        };
+        column.key && r.keys.push(column);
+        i += 4;
+      }
+    }, "R"),
+    Y: /* @__PURE__ */ __name(() => {
+    }, "Y"),
+    // Type
+    O: /* @__PURE__ */ __name(() => {
+    }, "O"),
+    // Origin
+    B: /* @__PURE__ */ __name((x2) => {
+      state.date = Time(x2.readBigInt64BE(9));
+      state.lsn = x2.subarray(1, 9);
+    }, "B"),
+    I: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state[x2.readUInt32BE(i)];
+      const { row } = tuples(x2, relation.columns, i += 7, transform);
+      handle(row, {
+        command: "insert",
+        relation
+      });
+    }, "I"),
+    D: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state[x2.readUInt32BE(i)];
+      i += 4;
+      const key2 = x2[i] === 75;
+      handle(
+        key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
+        {
+          command: "delete",
+          relation,
+          key: key2
+        }
+      );
+    }, "D"),
+    U: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state[x2.readUInt32BE(i)];
+      i += 4;
+      const key2 = x2[i] === 75;
+      const xs = key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
+      xs && (i = xs.i);
+      const { row } = tuples(x2, relation.columns, i + 3, transform);
+      handle(row, {
+        command: "update",
+        relation,
+        key: key2,
+        old: xs && xs.row
+      });
+    }, "U"),
+    T: /* @__PURE__ */ __name(() => {
+    }, "T"),
+    // Truncate,
+    C: /* @__PURE__ */ __name(() => {
+    }, "C")
+    // Commit
+  }).reduce(char, {})[x[0]](x);
+}
+__name(parse, "parse");
+function tuples(x, columns, xi, transform) {
+  let type, column, value;
+  const row = transform.raw ? new Array(columns.length) : {};
+  for (let i = 0; i < columns.length; i++) {
+    type = x[xi++];
+    column = columns[i];
+    value = type === 110 ? null : type === 117 ? void 0 : column.parser === void 0 ? x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)) : column.parser.array === true ? column.parser(x.toString("utf8", xi + 5, xi += 4 + x.readUInt32BE(xi))) : column.parser(x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)));
+    transform.raw ? row[i] = transform.raw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
+  }
+  return { i: xi, row: transform.row.from ? transform.row.from(row) : row };
+}
+__name(tuples, "tuples");
+function parseEvent(x) {
+  const xs = x.match(/^(\*|insert|update|delete)?:?([^.]+?\.?[^=]+)?=?(.+)?/i) || [];
+  if (!xs)
+    throw new Error("Malformed subscribe pattern: " + x);
+  const [, command, path2, key2] = xs;
+  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key2 ? "=" + key2 : "");
+}
+__name(parseEvent, "parseEvent");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/large.js
+import Stream2 from "node:stream";
+function largeObject(sql, oid, mode = 131072 | 262144) {
+  return new Promise(async (resolve2, reject3) => {
+    await sql.begin(async (sql2) => {
+      let finish;
+      !oid && ([{ oid }] = await sql2`select lo_creat(-1) as oid`);
+      const [{ fd }] = await sql2`select lo_open(${oid}, ${mode}) as fd`;
+      const lo = {
+        writable,
+        readable,
+        close: /* @__PURE__ */ __name(() => sql2`select lo_close(${fd})`.then(finish), "close"),
+        tell: /* @__PURE__ */ __name(() => sql2`select lo_tell64(${fd})`, "tell"),
+        read: /* @__PURE__ */ __name((x) => sql2`select loread(${fd}, ${x}) as data`, "read"),
+        write: /* @__PURE__ */ __name((x) => sql2`select lowrite(${fd}, ${x})`, "write"),
+        truncate: /* @__PURE__ */ __name((x) => sql2`select lo_truncate64(${fd}, ${x})`, "truncate"),
+        seek: /* @__PURE__ */ __name((x, whence = 0) => sql2`select lo_lseek64(${fd}, ${x}, ${whence})`, "seek"),
+        size: /* @__PURE__ */ __name(() => sql2`
+          select
+            lo_lseek64(${fd}, location, 0) as position,
+            seek.size
+          from (
+            select
+              lo_lseek64($1, 0, 2) as size,
+              tell.location
+            from (select lo_tell64($1) as location) tell
+          ) seek
+        `, "size")
+      };
+      resolve2(lo);
+      return new Promise(async (r) => finish = r);
+      async function readable({
+        highWaterMark = 2048 * 8,
+        start: start2 = 0,
+        end = Infinity
+      } = {}) {
+        let max = end - start2;
+        start2 && await lo.seek(start2);
+        return new Stream2.Readable({
+          highWaterMark,
+          async read(size2) {
+            const l = size2 > max ? size2 - max : size2;
+            max -= size2;
+            const [{ data }] = await lo.read(l);
+            this.push(data);
+            if (data.length < size2)
+              this.push(null);
+          }
+        });
+      }
+      __name(readable, "readable");
+      async function writable({
+        highWaterMark = 2048 * 8,
+        start: start2 = 0
+      } = {}) {
+        start2 && await lo.seek(start2);
+        return new Stream2.Writable({
+          highWaterMark,
+          write(chunk, encoding, callback) {
+            lo.write(chunk).then(() => callback(), callback);
+          }
+        });
+      }
+      __name(writable, "writable");
+    }).catch(reject3);
+  });
+}
+__name(largeObject, "largeObject");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/index.js
+Object.assign(Postgres, {
+  PostgresError,
+  toPascal,
+  pascal,
+  toCamel,
+  camel,
+  toKebab,
+  kebab,
+  fromPascal,
+  fromCamel,
+  fromKebab,
+  BigInt: {
+    to: 20,
+    from: [20],
+    parse: /* @__PURE__ */ __name((x) => BigInt(x), "parse"),
+    // eslint-disable-line
+    serialize: /* @__PURE__ */ __name((x) => x.toString(), "serialize")
+  }
+});
+var src_default = Postgres;
+function Postgres(a, b2) {
+  const options = parseOptions(a, b2), subscribe = options.no_subscribe || Subscribe(Postgres, { ...options });
+  let ending = false;
+  const queries = queue_default(), connecting = queue_default(), reserved = queue_default(), closed = queue_default(), ended = queue_default(), open3 = queue_default(), busy = queue_default(), full = queue_default(), queues = { connecting, reserved, closed, ended, open: open3, busy, full };
+  const connections = [...Array(options.max)].map(() => connection_default(options, queues, { onopen, onend, onclose }));
+  const sql = Sql(handler);
+  Object.assign(sql, {
+    get parameters() {
+      return options.parameters;
+    },
+    largeObject: largeObject.bind(null, sql),
+    subscribe,
+    CLOSE,
+    END: CLOSE,
+    PostgresError,
+    options,
+    reserve,
+    listen,
+    begin,
+    close,
+    end
+  });
+  return sql;
+  function Sql(handler2) {
+    handler2.debug = options.debug;
+    Object.entries(options.types).reduce((acc, [name, type]) => {
+      acc[name] = (x) => new Parameter(x, type.to);
+      return acc;
+    }, typed);
+    Object.assign(sql2, {
+      types: typed,
+      typed,
+      unsafe,
+      notify,
+      array,
+      json: json3,
+      file
+    });
+    return sql2;
+    function typed(value, type) {
+      return new Parameter(value, type);
+    }
+    __name(typed, "typed");
+    function sql2(strings, ...args) {
+      const query2 = strings && Array.isArray(strings.raw) ? new Query(strings, args, handler2, cancel) : typeof strings === "string" && !args.length ? new Identifier(options.transform.column.to ? options.transform.column.to(strings) : strings) : new Builder(strings, args);
+      return query2;
+    }
+    __name(sql2, "sql");
+    function unsafe(string, args = [], options2 = {}) {
+      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
+      const query2 = new Query([string], args, handler2, cancel, {
+        prepare: false,
+        ...options2,
+        simple: "simple" in options2 ? options2.simple : args.length === 0
+      });
+      return query2;
+    }
+    __name(unsafe, "unsafe");
+    function file(path2, args = [], options2 = {}) {
+      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
+      const query2 = new Query([], args, (query3) => {
+        fs.readFile(path2, "utf8", (err, string) => {
+          if (err)
+            return query3.reject(err);
+          query3.strings = [string];
+          handler2(query3);
+        });
+      }, cancel, {
+        ...options2,
+        simple: "simple" in options2 ? options2.simple : args.length === 0
+      });
+      return query2;
+    }
+    __name(file, "file");
+  }
+  __name(Sql, "Sql");
+  async function listen(name, fn, onlisten) {
+    const listener = { fn, onlisten };
+    const sql2 = listen.sql || (listen.sql = Postgres({
+      ...options,
+      max: 1,
+      idle_timeout: null,
+      max_lifetime: null,
+      fetch_types: false,
+      onclose() {
+        Object.entries(listen.channels).forEach(([name2, { listeners }]) => {
+          delete listen.channels[name2];
+          Promise.all(listeners.map((l) => listen(name2, l.fn, l.onlisten).catch(() => {
+          })));
+        });
+      },
+      onnotify(c, x) {
+        c in listen.channels && listen.channels[c].listeners.forEach((l) => l.fn(x));
+      }
+    }));
+    const channels2 = listen.channels || (listen.channels = {}), exists = name in channels2;
+    if (exists) {
+      channels2[name].listeners.push(listener);
+      const result2 = await channels2[name].result;
+      listener.onlisten && listener.onlisten();
+      return { state: result2.state, unlisten };
+    }
+    channels2[name] = { result: sql2`listen ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`, listeners: [listener] };
+    const result = await channels2[name].result;
+    listener.onlisten && listener.onlisten();
+    return { state: result.state, unlisten };
+    async function unlisten() {
+      if (name in channels2 === false)
+        return;
+      channels2[name].listeners = channels2[name].listeners.filter((x) => x !== listener);
+      if (channels2[name].listeners.length)
+        return;
+      delete channels2[name];
+      return sql2`unlisten ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`;
+    }
+    __name(unlisten, "unlisten");
+  }
+  __name(listen, "listen");
+  async function notify(channel, payload) {
+    return await sql`select pg_notify(${channel}, ${"" + payload})`;
+  }
+  __name(notify, "notify");
+  async function reserve() {
+    const queue = queue_default();
+    const c = open3.length ? open3.shift() : await new Promise((resolve2, reject3) => {
+      const query2 = { reserve: resolve2, reject: reject3 };
+      queries.push(query2);
+      closed.length && connect(closed.shift(), query2);
+    });
+    move(c, reserved);
+    c.reserved = () => queue.length ? c.execute(queue.shift()) : move(c, reserved);
+    c.reserved.release = true;
+    const sql2 = Sql(handler2);
+    sql2.release = () => {
+      c.reserved = null;
+      onopen(c);
+    };
+    return sql2;
+    function handler2(q) {
+      c.queue === full ? queue.push(q) : c.execute(q) || move(c, full);
+    }
+    __name(handler2, "handler");
+  }
+  __name(reserve, "reserve");
+  async function begin(options2, fn) {
+    !fn && (fn = options2, options2 = "");
+    const queries2 = queue_default();
+    let savepoints = 0, connection3, prepare = null;
+    try {
+      await sql.unsafe("begin " + options2.replace(/[^a-z ]/ig, ""), [], { onexecute }).execute();
+      return await Promise.race([
+        scope4(connection3, fn),
+        new Promise((_, reject3) => connection3.onclose = reject3)
+      ]);
+    } catch (error) {
+      throw error;
+    }
+    async function scope4(c, fn2, name) {
+      const sql2 = Sql(handler2);
+      sql2.savepoint = savepoint;
+      sql2.prepare = (x) => prepare = x.replace(/[^a-z0-9$-_. ]/gi);
+      let uncaughtError, result;
+      name && await sql2`savepoint ${sql2(name)}`;
+      try {
+        result = await new Promise((resolve2, reject3) => {
+          const x = fn2(sql2);
+          Promise.resolve(Array.isArray(x) ? Promise.all(x) : x).then(resolve2, reject3);
+        });
+        if (uncaughtError)
+          throw uncaughtError;
+      } catch (e) {
+        await (name ? sql2`rollback to ${sql2(name)}` : sql2`rollback`);
+        throw e instanceof PostgresError && e.code === "25P02" && uncaughtError || e;
+      }
+      if (!name) {
+        prepare ? await sql2`prepare transaction '${sql2.unsafe(prepare)}'` : await sql2`commit`;
+      }
+      return result;
+      function savepoint(name2, fn3) {
+        if (name2 && Array.isArray(name2.raw))
+          return savepoint((sql3) => sql3.apply(sql3, arguments));
+        arguments.length === 1 && (fn3 = name2, name2 = null);
+        return scope4(c, fn3, "s" + savepoints++ + (name2 ? "_" + name2 : ""));
+      }
+      __name(savepoint, "savepoint");
+      function handler2(q) {
+        q.catch((e) => uncaughtError || (uncaughtError = e));
+        c.queue === full ? queries2.push(q) : c.execute(q) || move(c, full);
+      }
+      __name(handler2, "handler");
+    }
+    __name(scope4, "scope");
+    function onexecute(c) {
+      connection3 = c;
+      move(c, reserved);
+      c.reserved = () => queries2.length ? c.execute(queries2.shift()) : move(c, reserved);
+    }
+    __name(onexecute, "onexecute");
+  }
+  __name(begin, "begin");
+  function move(c, queue) {
+    c.queue.remove(c);
+    queue.push(c);
+    c.queue = queue;
+    queue === open3 ? c.idleTimer.start() : c.idleTimer.cancel();
+    return c;
+  }
+  __name(move, "move");
+  function json3(x) {
+    return new Parameter(x, 3802);
+  }
+  __name(json3, "json");
+  function array(x, type) {
+    if (!Array.isArray(x))
+      return array(Array.from(arguments));
+    return new Parameter(x, type || (x.length ? inferType(x) || 25 : 0), options.shared.typeArrayMap);
+  }
+  __name(array, "array");
+  function handler(query2) {
+    if (ending)
+      return query2.reject(Errors.connection("CONNECTION_ENDED", options, options));
+    if (open3.length)
+      return go(open3.shift(), query2);
+    if (closed.length)
+      return connect(closed.shift(), query2);
+    busy.length ? go(busy.shift(), query2) : queries.push(query2);
+  }
+  __name(handler, "handler");
+  function go(c, query2) {
+    return c.execute(query2) ? move(c, busy) : move(c, full);
+  }
+  __name(go, "go");
+  function cancel(query2) {
+    return new Promise((resolve2, reject3) => {
+      query2.state ? query2.active ? connection_default(options).cancel(query2.state, resolve2, reject3) : query2.cancelled = { resolve: resolve2, reject: reject3 } : (queries.remove(query2), query2.cancelled = true, query2.reject(Errors.generic("57014", "canceling statement due to user request")), resolve2());
+    });
+  }
+  __name(cancel, "cancel");
+  async function end({ timeout = null } = {}) {
+    if (ending)
+      return ending;
+    await 1;
+    let timer2;
+    return ending = Promise.race([
+      new Promise((r) => timeout !== null && (timer2 = setTimeout(destroy, timeout * 1e3, r))),
+      Promise.all(connections.map((c) => c.end()).concat(
+        listen.sql ? listen.sql.end({ timeout: 0 }) : [],
+        subscribe.sql ? subscribe.sql.end({ timeout: 0 }) : []
+      ))
+    ]).then(() => clearTimeout(timer2));
+  }
+  __name(end, "end");
+  async function close() {
+    await Promise.all(connections.map((c) => c.end()));
+  }
+  __name(close, "close");
+  async function destroy(resolve2) {
+    await Promise.all(connections.map((c) => c.terminate()));
+    while (queries.length)
+      queries.shift().reject(Errors.connection("CONNECTION_DESTROYED", options));
+    resolve2();
+  }
+  __name(destroy, "destroy");
+  function connect(c, query2) {
+    move(c, connecting);
+    c.connect(query2);
+    return c;
+  }
+  __name(connect, "connect");
+  function onend(c) {
+    move(c, ended);
+  }
+  __name(onend, "onend");
+  function onopen(c) {
+    if (queries.length === 0)
+      return move(c, open3);
+    let max = Math.ceil(queries.length / (connecting.length + 1)), ready2 = true;
+    while (ready2 && queries.length && max-- > 0) {
+      const query2 = queries.shift();
+      if (query2.reserve)
+        return query2.reserve(c);
+      ready2 = c.execute(query2);
+    }
+    ready2 ? move(c, busy) : move(c, full);
+  }
+  __name(onopen, "onopen");
+  function onclose(c, e) {
+    move(c, closed);
+    c.reserved = null;
+    c.onclose && (c.onclose(e), c.onclose = null);
+    options.onclose && options.onclose(c.id);
+    queries.length && connect(c, queries.shift());
+  }
+  __name(onclose, "onclose");
+}
+__name(Postgres, "Postgres");
+function parseOptions(a, b2) {
+  if (a && a.shared)
+    return a;
+  const env = process.env, o = (!a || typeof a === "string" ? b2 : a) || {}, { url, multihost } = parseUrl(a), query2 = [...url.searchParams].reduce((a2, [b3, c]) => (a2[b3] = c, a2), {}), host = o.hostname || o.host || multihost || url.hostname || env.PGHOST || "localhost", port = o.port || url.port || env.PGPORT || 5432, user = o.user || o.username || url.username || env.PGUSERNAME || env.PGUSER || osUsername();
+  o.no_prepare && (o.prepare = false);
+  query2.sslmode && (query2.ssl = query2.sslmode, delete query2.sslmode);
+  "timeout" in o && (console.log("The timeout option is deprecated, use idle_timeout instead"), o.idle_timeout = o.timeout);
+  query2.sslrootcert === "system" && (query2.ssl = "verify-full");
+  const ints = ["idle_timeout", "connect_timeout", "max_lifetime", "max_pipeline", "backoff", "keep_alive"];
+  const defaults = {
+    max: 10,
+    ssl: false,
+    idle_timeout: null,
+    connect_timeout: 30,
+    max_lifetime,
+    max_pipeline: 100,
+    backoff,
+    keep_alive: 60,
+    prepare: true,
+    debug: false,
+    fetch_types: true,
+    publications: "alltables",
+    target_session_attrs: null
+  };
+  return {
+    host: Array.isArray(host) ? host : host.split(",").map((x) => x.split(":")[0]),
+    port: Array.isArray(port) ? port : host.split(",").map((x) => parseInt(x.split(":")[1] || port)),
+    path: o.path || host.indexOf("/") > -1 && host + "/.s.PGSQL." + port,
+    database: o.database || o.db || (url.pathname || "").slice(1) || env.PGDATABASE || user,
+    user,
+    pass: o.pass || o.password || url.password || env.PGPASSWORD || "",
+    ...Object.entries(defaults).reduce(
+      (acc, [k, d]) => {
+        const value = k in o ? o[k] : k in query2 ? query2[k] === "disable" || query2[k] === "false" ? false : query2[k] : env["PG" + k.toUpperCase()] || d;
+        acc[k] = typeof value === "string" && ints.includes(k) ? +value : value;
+        return acc;
+      },
+      {}
+    ),
+    connection: {
+      application_name: env.PGAPPNAME || "postgres.js",
+      ...o.connection,
+      ...Object.entries(query2).reduce((acc, [k, v]) => (k in defaults || (acc[k] = v), acc), {})
+    },
+    types: o.types || {},
+    target_session_attrs: tsa(o, url, env),
+    onnotice: o.onnotice,
+    onnotify: o.onnotify,
+    onclose: o.onclose,
+    onparameter: o.onparameter,
+    socket: o.socket,
+    transform: parseTransform(o.transform || { undefined: void 0 }),
+    parameters: {},
+    shared: { retries: 0, typeArrayMap: {} },
+    ...mergeUserTypes(o.types)
+  };
+}
+__name(parseOptions, "parseOptions");
+function tsa(o, url, env) {
+  const x = o.target_session_attrs || url.searchParams.get("target_session_attrs") || env.PGTARGETSESSIONATTRS;
+  if (!x || ["read-write", "read-only", "primary", "standby", "prefer-standby"].includes(x))
+    return x;
+  throw new Error("target_session_attrs " + x + " is not supported");
+}
+__name(tsa, "tsa");
+function backoff(retries) {
+  return (0.5 + Math.random() / 2) * Math.min(3 ** retries / 100, 20);
+}
+__name(backoff, "backoff");
+function max_lifetime() {
+  return 60 * (30 + Math.random() * 30);
+}
+__name(max_lifetime, "max_lifetime");
+function parseTransform(x) {
+  return {
+    undefined: x.undefined,
+    column: {
+      from: typeof x.column === "function" ? x.column : x.column && x.column.from,
+      to: x.column && x.column.to
+    },
+    value: {
+      from: typeof x.value === "function" ? x.value : x.value && x.value.from,
+      to: x.value && x.value.to
+    },
+    row: {
+      from: typeof x.row === "function" ? x.row : x.row && x.row.from,
+      to: x.row && x.row.to
+    }
+  };
+}
+__name(parseTransform, "parseTransform");
+function parseUrl(url) {
+  if (!url || typeof url !== "string")
+    return { url: { searchParams: /* @__PURE__ */ new Map() } };
+  let host = url;
+  host = host.slice(host.indexOf("://") + 3).split(/[?/]/)[0];
+  host = decodeURIComponent(host.slice(host.indexOf("@") + 1));
+  const urlObj = new URL(url.replace(host, host.split(",")[0]));
+  return {
+    url: {
+      username: decodeURIComponent(urlObj.username),
+      password: decodeURIComponent(urlObj.password),
+      host: urlObj.host,
+      hostname: urlObj.hostname,
+      port: urlObj.port,
+      pathname: urlObj.pathname,
+      searchParams: urlObj.searchParams
+    },
+    multihost: host.indexOf(",") > -1 && host
+  };
+}
+__name(parseUrl, "parseUrl");
+function osUsername() {
+  try {
+    return os.userInfo().username;
+  } catch (_) {
+    return process.env.USERNAME || process.env.USER || process.env.LOGNAME;
+  }
+}
+__name(osUsername, "osUsername");
+
+// worker/pg/hyperdrive.ts
+var numbers = {
+  to: 20,
+  from: [20, 1700],
+  serialize: /* @__PURE__ */ __name((v) => String(v), "serialize"),
+  parse: /* @__PURE__ */ __name((v) => Number(v), "parse")
+};
+var asQuery = /* @__PURE__ */ __name((tx) => async (text6, params) => {
+  const rows2 = await tx.unsafe(
+    text6,
+    params
+  );
+  return {
+    rows: [...rows2],
+    // D1 counts changed rows; a SELECT changes none.
+    count: rows2.command === "SELECT" ? 0 : rows2.count
+  };
+}, "asQuery");
+async function inTransaction(connectionString, fn) {
+  for (let attempt = 0; ; attempt++) {
+    const sql = src_default(connectionString, {
+      max: 1,
+      connect_timeout: 10,
+      // Hyperdrive caches type lookups; skip the extra round trip.
+      fetch_types: false,
+      types: { bigint: numbers }
+    });
+    let started = false;
+    try {
+      return await sql.begin((tx) => {
+        started = true;
+        return fn(tx);
+      });
+    } catch (e) {
+      if (started || attempt > 0 || !connectionLost(e)) throw e;
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  }
+}
+__name(inTransaction, "inTransaction");
+var LOST = /* @__PURE__ */ new Set([
+  "CONNECT_TIMEOUT",
+  "CONNECTION_CLOSED",
+  "CONNECTION_ENDED",
+  "CONNECTION_DESTROYED",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ETIMEDOUT"
+]);
+function connectionLost(e) {
+  const code = e?.code;
+  return typeof code === "string" && LOST.has(code);
+}
+__name(connectionLost, "connectionLost");
+function hyperdrivePool(connectionString) {
+  return {
+    transaction: /* @__PURE__ */ __name((fn) => inTransaction(connectionString, (tx) => fn(asQuery(tx))), "transaction")
+  };
+}
+__name(hyperdrivePool, "hyperdrivePool");
+function hyperdriveAdmin(connectionString) {
+  return {
+    transaction: /* @__PURE__ */ __name((fn) => inTransaction(
+      connectionString,
+      (tx) => fn({
+        query: asQuery(tx),
+        exec: /* @__PURE__ */ __name(async (text6) => {
+          await tx.unsafe(text6).simple();
+        }, "exec")
+      })
+    ), "transaction")
+  };
+}
+__name(hyperdriveAdmin, "hyperdriveAdmin");
+
+// worker/data.ts
+function trialData(env) {
+  if (!env.PAYG_TEST_DB || env.PAYG_TEST_DB === env.CHECKOUT_DB || env.CONSOLE_WRITE_FREEZE === "true")
+    return;
+  return d1Data(env.PAYG_TEST_DB);
+}
+__name(trialData, "trialData");
+function consoleData(env) {
+  const data = chosen(env);
+  return data && env.CONSOLE_WRITE_FREEZE === "true" ? frozenData(data) : data;
+}
+__name(consoleData, "consoleData");
+function chosen(env) {
+  if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
+    const claws = env.CLAWS;
+    let list3;
+    const pools = {
+      app: hyperdrivePool(env.CONSOLE_PG.connectionString),
+      system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString)
+    };
+    return pgData(pools, async (account2) => {
+      if (!claws) return [];
+      list3 ??= claws.get("claws").then(parseClaws);
+      return (await list3).filter((r) => r.account === account2).map((r) => r.name);
+    });
+  }
+  return env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB) : void 0;
+}
+__name(chosen, "chosen");
+function pgSetupData(env) {
+  if (!env.CONSOLE_PG_ADMIN) return void 0;
+  return {
+    admin: hyperdriveAdmin(env.CONSOLE_PG_ADMIN.connectionString),
+    d1: env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB).system() : void 0,
+    passwords: {
+      app_a: env.PG_APP_A_PASSWORD ?? "",
+      app_b: env.PG_APP_B_PASSWORD ?? "",
+      system_a: env.PG_SYSTEM_A_PASSWORD ?? "",
+      system_b: env.PG_SYSTEM_B_PASSWORD ?? ""
+    },
+    onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
+    frozen: env.CONSOLE_WRITE_FREEZE === "true"
+  };
+}
+__name(pgSetupData, "pgSetupData");
+function pgBackupData(env) {
+  if (!(env.CONSOLE_PG_SYSTEM && env.CONSOLE_PG && env.PG_BACKUPS)) return;
+  if (!env.PG_BACKUP_KEY) return;
+  return {
+    system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString),
+    bucket: env.PG_BACKUPS,
+    key: env.PG_BACKUP_KEY
+  };
+}
+__name(pgBackupData, "pgBackupData");
 
 // worker/credits.ts
 function creditsMode(env) {
@@ -25386,7 +24275,7 @@ __name(creditsMode, "creditsMode");
 var METRONOME = "https://api.metronome.com";
 var LIFE_YEARS = 2;
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var reject2 = /* @__PURE__ */ __name((status2, message2) => {
+var reject = /* @__PURE__ */ __name((status2, message2) => {
   throw new Rejection(status2, message2);
 }, "reject");
 var faceValueSku = "credits-face-50";
@@ -25395,17 +24284,17 @@ function packs(env) {
   try {
     rows2 = JSON.parse(env.CREDIT_PACKS || "[]");
   } catch {
-    return reject2(503, "Credit packs unavailable");
+    return reject(503, "Credit packs unavailable");
   }
   const whole = /* @__PURE__ */ __name((n) => Number.isSafeInteger(n) && n > 0, "whole");
   if (!Array.isArray(rows2) || rows2.some(
     (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id) || !whole(p.price_cents) || !whole(p.commit_cents) || p.commit_cents > p.price_cents
   ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
-    reject2(503, "Credit packs unavailable");
+    reject(503, "Credit packs unavailable");
   return rows2;
 }
 __name(packs, "packs");
-function configured2(env) {
+function configured(env) {
   let mc;
   try {
     mc = JSON.parse(env.METRONOME_CONFIG || "null");
@@ -25415,7 +24304,7 @@ function configured2(env) {
   const live = creditsMode(env);
   const data = consoleData(env);
   if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") && !(live === false && env.CHECKOUT_ORIGIN === "http://127.0.0.1:32886") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.usage_product_id !== void 0 && (!UUID.test(mc.usage_product_id) || mc.usage_product_id === mc.credit_product_id || mc.ai_product_id != null) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
-    reject2(503, "Credits are not configured");
+    reject(503, "Credits are not configured");
   return {
     live,
     db: data.system(),
@@ -25428,7 +24317,7 @@ function configured2(env) {
     metronome: metronomeClient(env.METRONOME_API_KEY)
   };
 }
-__name(configured2, "configured");
+__name(configured, "configured");
 function metronomeClient(key2) {
   return async (method, path2, body8) => {
     const res = await fetch(METRONOME + path2, {
@@ -25456,7 +24345,7 @@ var at = /* @__PURE__ */ __name((value, ...path2) => path2.reduce(
   (o, k) => o && typeof o === "object" ? o[k] : void 0,
   value
 ), "at");
-var text2 = /* @__PURE__ */ __name((value) => typeof value === "string" && value ? value : void 0, "text");
+var text = /* @__PURE__ */ __name((value) => typeof value === "string" && value ? value : void 0, "text");
 var rows = /* @__PURE__ */ __name((value) => Array.isArray(value) ? value : [], "rows");
 var hour = /* @__PURE__ */ __name((ms) => {
   const d = new Date(ms);
@@ -25464,20 +24353,20 @@ var hour = /* @__PURE__ */ __name((ms) => {
   return d;
 }, "hour");
 function unavailable() {
-  return reject2(503, "Credits provider unavailable");
+  return reject(503, "Credits provider unavailable");
 }
 __name(unavailable, "unavailable");
 function single(reply2, requireCursor = false) {
   const data = at(reply2.data, "data");
-  if (reply2.status !== 200 || !Array.isArray(data) || data.length > 1 || requireCursor && at(reply2.data, "next_page") !== null || at(reply2.data, "cursor") != null || at(reply2.data, "next_page") != null || data.length && !text2(at(data[0], "id")))
+  if (reply2.status !== 200 || !Array.isArray(data) || data.length > 1 || requireCursor && at(reply2.data, "next_page") !== null || at(reply2.data, "cursor") != null || at(reply2.data, "next_page") != null || data.length && !text(at(data[0], "id")))
     unavailable();
   return data[0];
 }
 __name(single, "single");
 function active(record3, now) {
-  const start2 = Date.parse(text2(at(record3, "starting_at")) ?? "");
+  const start2 = Date.parse(text(at(record3, "starting_at")) ?? "");
   const end = at(record3, "ending_before");
-  return start2 <= now && (end == null || now < Date.parse(text2(end) ?? ""));
+  return start2 <= now && (end == null || now < Date.parse(text(end) ?? ""));
 }
 __name(active, "active");
 function noInvoiceSchedule(schedule) {
@@ -25489,7 +24378,7 @@ function noInvoiceSchedule(schedule) {
 }
 __name(noInvoiceSchedule, "noInvoiceSchedule");
 function checkContract(record3, customer, mc, now) {
-  const id4 = text2(at(record3, "id"));
+  const id4 = text(at(record3, "id"));
   const commits = at(record3, "commits");
   const credits = at(record3, "credits") ?? [];
   if (!Array.isArray(commits) || !Array.isArray(credits) || !Array.isArray(at(record3, "transitions")) || !Array.isArray(at(record3, "scheduled_charges")) || commits.some(
@@ -25521,8 +24410,8 @@ function checkContract(record3, customer, mc, now) {
     unavailable();
   if (mc.usage_product_id) {
     const schedule = at(record3, "usage_statement_schedule");
-    const anchor = text2(at(schedule, "billing_anchor_date")) ?? "";
-    if (!UUID.test(id4) || !Array.isArray(at(record3, "usage_filter")) || at(schedule, "minimum_config") != null || id4 === customer || !["MONTHLY", "monthly"].includes(text2(at(schedule, "frequency")) ?? "") || !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.test(anchor) || !Number.isFinite(Date.parse(anchor)))
+    const anchor = text(at(schedule, "billing_anchor_date")) ?? "";
+    if (!UUID.test(id4) || !Array.isArray(at(record3, "usage_filter")) || at(schedule, "minimum_config") != null || id4 === customer || !["MONTHLY", "monthly"].includes(text(at(schedule, "frequency")) ?? "") || !/^\d{4}-\d{2}-01T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.test(anchor) || !Number.isFinite(Date.parse(anchor)))
       unavailable();
   }
   return id4;
@@ -25546,7 +24435,7 @@ async function checkEntitlement(metronome, customer, contract, mc, now) {
   const rate = at(row, "override_rate") ?? at(row, "list_rate");
   const noGroups = /* @__PURE__ */ __name((value) => value == null || typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0, "noGroups");
   if (at(row, "product_id") !== mc.usage_product_id || at(row, "rate_card_id") !== mc.rate_card_id || at(row, "entitled") !== true || !active(row, now) || !noGroups(at(row, "pricing_group_values")) || !noGroups(at(rate, "pricing_group_values")) || at(row, "billing_frequency") !== void 0 && at(row, "billing_frequency") !== "MONTHLY" || at(row, "minimum_config") != null || at(rate, "rate_type") !== "FLAT" || at(rate, "price") !== 1 || at(rate, "minimum_config") != null || at(rate, "tiers") != null && (!Array.isArray(at(rate, "tiers")) || rows(at(rate, "tiers")).length) || at(rate, "credit_type", "id") !== mc.credit_type_id || !["AUD", "AUD (dollars)"].includes(
-    text2(at(rate, "credit_type", "name")) ?? ""
+    text(at(rate, "credit_type", "name")) ?? ""
   ))
     unavailable();
 }
@@ -25570,7 +24459,7 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
     ),
     true
   );
-  let customer = text2(at(found, "id"));
+  let customer = text(at(found, "id"));
   if (customer) {
     const aliases = at(found, "ingest_aliases");
     if (!Array.isArray(aliases) || aliases.length !== 1 || aliases[0] !== accountId || at(found, "archived_at") != null || row && row.metronome_customer_id !== customer)
@@ -25581,7 +24470,7 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
       name: accountId,
       ingest_aliases: [accountId]
     });
-    customer = text2(at(made.data, "data", "id"));
+    customer = text(at(made.data, "data", "id"));
     if (made.status !== 200 || !customer) unavailable();
   }
   if (mc.usage_product_id && !UUID.test(customer) || pin && customer !== pin.customer)
@@ -25617,7 +24506,7 @@ async function resolveContract(db, metronome, mc, accountId, now, pin) {
       }
     });
     if (made.status === 200) {
-      contract = text2(at(made.data, "data", "id"));
+      contract = text(at(made.data, "data", "id"));
       if (!contract) unavailable();
     } else if (made.status !== 409) unavailable();
     if (mc.usage_product_id || !contract) record3 = await list3();
@@ -25670,7 +24559,7 @@ __name(resolveContract, "resolveContract");
 async function meterOrder(env, orderId, month, now = Date.now()) {
   let c;
   try {
-    c = configured2(env);
+    c = configured(env);
   } catch {
     return "skipped";
   }
@@ -25691,7 +24580,7 @@ async function meterOrder(env, orderId, month, now = Date.now()) {
     return "made";
   } catch {
     if (month && owner2?.account_id && allowanceDue(env, c.mc, owner2.sku))
-      reject2(503, "AI allowance not added yet");
+      reject(503, "AI allowance not added yet");
     return "failed";
   }
 }
@@ -25703,7 +24592,7 @@ __name(allowanceDue, "allowanceDue");
 async function addAllowance(metronome, mc, ids2, month, amount3) {
   const start2 = hour(month.start);
   const end = hour(month.end);
-  if (end <= start2) reject2(502, "The paid month has no period");
+  if (end <= start2) reject(502, "The paid month has no period");
   const edit = await metronome("POST", "/v2/contracts/edit", {
     customer_id: ids2.customer,
     contract_id: ids2.contract,
@@ -25728,21 +24617,21 @@ async function addAllowance(metronome, mc, ids2, month, amount3) {
     ]
   });
   if (edit.status !== 200 && edit.status !== 409)
-    reject2(503, "AI allowance not added yet");
+    reject(503, "AI allowance not added yet");
 }
 __name(addAllowance, "addAllowance");
 async function createTopUp(env, input2) {
-  const { db, stripe, live } = configured2(env);
+  const { db, stripe, live } = configured(env);
   const pack = packs(env).find((p) => p.sku === input2.sku);
-  if (!pack) reject2(400, "Select an available credit pack");
+  if (!pack) reject(400, "Select an available credit pack");
   if (live && stripeTax(env) && !await australiaRegistered(stripe))
-    reject2(503, "Credits are not configured");
+    reject(503, "Credits are not configured");
   const face = pack.sku === faceValueSku;
   if (face && (live !== false || !stripeTax(env) || pack.price_cents !== 5e3 || pack.commit_cents !== 5e3))
-    reject2(503, "Credit price unavailable");
+    reject(503, "Credit price unavailable");
   const price = await stripe.prices.retrieve(pack.price_id);
   if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents || face && (price.id !== pack.price_id || price.tax_behavior !== "exclusive"))
-    reject2(503, "Credit price unavailable");
+    reject(503, "Credit price unavailable");
   const id4 = crypto.randomUUID();
   await db.prepare(
     "INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -25777,18 +24666,18 @@ async function createTopUp(env, input2) {
     { idempotencyKey: "topup-v1-" + id4 }
   );
   if (session.livemode !== live || !session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-    reject2(502, "Unexpected provider answer");
+    reject(502, "Unexpected provider answer");
   await db.prepare("UPDATE credit_topups SET session_id = ? WHERE id = ?").bind(session.id, id4).run();
   return { topup_id: id4, url: session.url };
 }
 __name(createTopUp, "createTopUp");
 async function creditEvent(env, event2) {
-  const { db, stripe, metronome, mc, live: mode } = configured2(env);
+  const { db, stripe, metronome, mc, live: mode } = configured(env);
   const session = event2.data.object;
   const topupId = session.metadata?.topup_id;
-  if (!topupId || !UUID.test(topupId)) reject2(400, "Missing top-up reference");
+  if (!topupId || !UUID.test(topupId)) reject(400, "Missing top-up reference");
   const row = await db.prepare("SELECT * FROM credit_topups WHERE id = ?").bind(topupId).first();
-  if (!row || row.session_id !== session.id) reject2(400, "Unknown top-up");
+  if (!row || row.session_id !== session.id) reject(400, "Unknown top-up");
   await db.prepare(
     "INSERT INTO credit_events(event_id, topup_id, type, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
   ).bind(event2.id, topupId, event2.type, Date.now()).run();
@@ -25799,7 +24688,7 @@ async function creditEvent(env, event2) {
     face ? { expand: ["line_items"] } : {}
   );
   if (live.livemode !== mode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || !face && live.amount_total !== row.price_cents)
-    reject2(502, "Provider top-up mismatch");
+    reject(502, "Provider top-up mismatch");
   if (live.payment_status !== "paid") {
     if (event2.type === "checkout.session.async_payment_failed")
       await db.prepare(
@@ -25812,11 +24701,11 @@ async function creditEvent(env, event2) {
     const line = live.line_items?.data[0];
     const tax = live.total_details?.amount_tax;
     if (mode !== false || !stripeTax(env) || row.commit_cents !== 5e3 || row.price_cents !== 5e3 || live.id !== row.session_id || live.client_reference_id !== row.id || live.metadata?.account_id !== row.account_id || live.status !== "complete" || live.automatic_tax?.enabled !== true || live.automatic_tax.status !== "complete" || live.line_items?.has_more !== false || live.line_items.data.length !== 1 || line?.price?.id !== row.price_id || line.price.tax_behavior !== "exclusive" || line.quantity !== 1 || line.amount_subtotal !== row.price_cents || live.amount_subtotal !== row.price_cents || live.total_details?.amount_discount !== 0 || live.total_details.amount_shipping !== 0 || tax == null || !Number.isSafeInteger(tax) || tax < 0 || live.amount_total !== row.price_cents + tax || line.amount_total !== live.amount_total)
-      reject2(502, "Provider top-up mismatch");
+      reject(502, "Provider top-up mismatch");
   }
   const commit = face ? row.commit_cents : stripeTax(env) ? row.price_cents - (live.total_details?.amount_tax ?? 0) : row.commit_cents;
   if (!Number.isInteger(commit) || commit <= 0 || commit > row.price_cents)
-    reject2(502, "Provider top-up mismatch");
+    reject(502, "Provider top-up mismatch");
   await db.prepare(
     "UPDATE credit_topups SET paid_at = ?, commit_cents = ? WHERE id = ? AND paid_at IS NULL"
   ).bind(paidAt, commit, row.id).run();
@@ -25860,13 +24749,13 @@ async function addCommit(db, metronome, mc, row, paidAt) {
   });
   let commitId;
   if (edit.status === 200)
-    commitId = text2(at(edit.data, "data", "edit", "add_commits", 0, "id"));
+    commitId = text(at(edit.data, "data", "edit", "add_commits", 0, "id"));
   else if (edit.status === 409) {
     const got = await metronome("POST", "/v2/contracts/get", {
       customer_id: customer,
       contract_id: contract
     });
-    commitId = text2(
+    commitId = text(
       at(
         rows(at(got.data, "data", "commits")).find(
           (c) => at(c, "name") === name
@@ -25875,7 +24764,7 @@ async function addCommit(db, metronome, mc, row, paidAt) {
       )
     );
   }
-  if (!commitId) reject2(503, "Credit not added yet");
+  if (!commitId) reject(503, "Credit not added yet");
   await db.prepare(
     "UPDATE credit_topups SET commit_id = ? WHERE id = ? AND commit_id IS NULL"
   ).bind(commitId, row.id).run();
@@ -26320,29 +25209,4153 @@ function bindTrial(env, orders, trialStore) {
 }
 __name(bindTrial, "bindTrial");
 
-// worker/billing/target2-relay.ts
-var id = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-var denied = /* @__PURE__ */ __name(() => new Response(null, { status: 404, headers: { "cache-control": "no-store" } }), "denied");
-var internal = "https://pair.invalid/";
-var gatewayPath = "/api/runner/target2-pair";
-var boxPath = "/api/target2/box-pair";
-function lease(env) {
-  const hold = env.TARGET2_HOLD;
-  if (!env.PAYG_TEST_SETTINGS || !hold || !id.test(hold) || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET)
-    return;
-  const { account: account2, order, uid: uid2, candidate, start: start2, expires } = JSON.parse(
-    env.PAYG_TEST_SETTINGS
-  );
-  if (account2 !== "cmanat" || !id.test(order) || !id.test(uid2) || (/* @__PURE__ */ new Set([uid2, order, hold])).size !== 3 || !/^[a-f0-9]{40}$/.test(candidate) || !Number.isSafeInteger(start2) || !Number.isSafeInteger(expires) || start2 > Date.now() || Date.now() >= expires || expires - start2 < 276e4 || expires - start2 > 36e5)
-    return;
-  return { order, hold, candidate, expires };
+// worker/routes/context.ts
+var headers = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff"
+};
+function json(body8, status2 = 200) {
+  return new Response(JSON.stringify(body8), { status: status2, headers });
 }
-__name(lease, "lease");
-async function active2(env, pin) {
-  const current5 = lease(env);
-  if (!current5 || JSON.stringify(current5) !== JSON.stringify(pin)) return false;
+__name(json, "json");
+
+// worker/cancel-feedback.ts
+var CANCEL_REASONS = [
+  ["too_expensive", "It costs too much"],
+  ["missing_features", "It does not have a feature I need"],
+  ["switched_service", "I found an alternative"],
+  ["unused", "I do not use it enough"],
+  ["too_complex", "It is difficult to use"],
+  ["customer_service", "Customer service was less than expected"],
+  ["low_quality", "Quality was less than expected"],
+  ["other", "Other reason"]
+];
+var KNOWN = new Set(CANCEL_REASONS.map(([value]) => value));
+var COMMENT_MAX = 5e3;
+function cancellationDetails(feedback, comment) {
+  const details = {};
+  if (typeof feedback === "string" && KNOWN.has(feedback))
+    details.feedback = feedback;
+  if (typeof comment === "string" && comment.trim())
+    details.comment = comment.trim().slice(0, COMMENT_MAX);
+  return details;
+}
+__name(cancellationDetails, "cancellationDetails");
+function cancelWrite(db, event2, orderId) {
+  if (event2.type !== "customer.subscription.updated" && event2.type !== "customer.subscription.deleted")
+    return null;
+  const sub = event2.data.object;
+  const ended = event2.type === "customer.subscription.deleted";
+  if (!ended && !sub.cancel_at && !sub.cancel_at_period_end && !sub.canceled_at)
+    return null;
+  const asked = cancellationDetails(
+    sub.cancellation_details?.feedback,
+    sub.cancellation_details?.comment
+  );
+  const requested = (sub.canceled_at ?? event2.created) * 1e3;
+  return db.prepare(
+    `INSERT INTO cancel_feedback(subscription_id, order_id, account_id, feedback, comment, reason, requested_at, ended_at, event_id)
+       VALUES (?, ?, (SELECT account_id FROM checkout_orders WHERE id = ?), ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(subscription_id) DO UPDATE SET
+         feedback = COALESCE(excluded.feedback, cancel_feedback.feedback),
+         comment = COALESCE(excluded.comment, cancel_feedback.comment),
+         reason = COALESCE(excluded.reason, cancel_feedback.reason),
+         account_id = COALESCE(cancel_feedback.account_id, excluded.account_id),
+         ended_at = COALESCE(cancel_feedback.ended_at, excluded.ended_at),
+         event_id = excluded.event_id`
+  ).bind(
+    sub.id,
+    orderId,
+    orderId,
+    asked.feedback ?? null,
+    asked.comment ?? null,
+    sub.cancellation_details?.reason ?? null,
+    requested,
+    ended ? (sub.ended_at ?? event2.created) * 1e3 : null,
+    event2.id
+  );
+}
+__name(cancelWrite, "cancelWrite");
+var handleCancelFeedback = /* @__PURE__ */ __name(async (request, ctx) => {
+  if (ctx.url.pathname !== "/api/staff/cancel-feedback") return null;
+  if (!ctx.dir || !ctx.staffAccount || !ctx.data)
+    return json({ error: "not found" }, 404);
+  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  const counts = await ctx.data.system().prepare(
+    "SELECT feedback, count(*) AS count FROM cancel_feedback GROUP BY feedback"
+  ).all();
+  const by = new Map(counts.results.map((r) => [r.feedback, r.count]));
+  const recent = await ctx.data.system().prepare(
+    "SELECT account_id, feedback, comment, reason, requested_at, ended_at FROM cancel_feedback ORDER BY requested_at DESC LIMIT 50"
+  ).all();
+  return json({
+    reasons: [
+      ...CANCEL_REASONS.map(([feedback, label]) => ({
+        feedback,
+        label,
+        count: by.get(feedback) ?? 0
+      })),
+      { feedback: null, label: "No answer", count: by.get(null) ?? 0 }
+    ],
+    recent: recent.results
+  });
+}, "handleCancelFeedback");
+
+// worker/errors.ts
+var PLACEHOLDER_DSN = "https://console@console.invalid/1";
+var MAX_REPORT = 64 * 1024;
+function parseDsn(value) {
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    const projectId = u.pathname.replace(/^\/+/, "");
+    if (u.protocol !== "https:" || !u.username || !/^\d+$/.test(projectId))
+      return null;
+    return { dsn: value, host: u.host, projectId };
+  } catch {
+    return null;
+  }
+}
+__name(parseDsn, "parseDsn");
+var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+function redact(text6) {
+  return text6.replace(EMAIL, "[email]");
+}
+__name(redact, "redact");
+function pathOnly(url) {
+  if (typeof url !== "string") return void 0;
+  try {
+    const u = new URL(url, "https://platform.invalid");
+    return u.pathname;
+  } catch {
+    return void 0;
+  }
+}
+__name(pathOnly, "pathOnly");
+function isObject3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+__name(isObject3, "isObject");
+var text2 = /* @__PURE__ */ __name((value, max = 200) => typeof value === "string" ? redact(value).slice(0, max) : void 0, "text");
+var num = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isFinite(value) ? value : void 0, "num");
+function scrubFrame(frame) {
+  if (!isObject3(frame)) return null;
+  const path2 = /* @__PURE__ */ __name((v) => {
+    if (typeof v !== "string") return void 0;
+    const p = v.startsWith("http") ? pathOnly(v) : v.split(/[?#]/)[0];
+    return p === void 0 ? void 0 : redact(p).slice(0, 500);
+  }, "path");
+  return {
+    filename: path2(frame.filename),
+    abs_path: path2(frame.abs_path),
+    function: text2(frame.function),
+    module: text2(frame.module),
+    lineno: num(frame.lineno),
+    colno: num(frame.colno),
+    in_app: typeof frame.in_app === "boolean" ? frame.in_app : void 0
+  };
+}
+__name(scrubFrame, "scrubFrame");
+function scrubStack(stack) {
+  if (!isObject3(stack) || !Array.isArray(stack.frames)) return void 0;
+  return {
+    frames: stack.frames.slice(-50).map(scrubFrame).filter((f) => f !== null)
+  };
+}
+__name(scrubStack, "scrubStack");
+function scrubMechanism(mechanism) {
+  if (!isObject3(mechanism)) return void 0;
+  return {
+    type: text2(mechanism.type, 50),
+    handled: typeof mechanism.handled === "boolean" ? mechanism.handled : void 0
+  };
+}
+__name(scrubMechanism, "scrubMechanism");
+function scrubTags(tags) {
+  if (!isObject3(tags)) return void 0;
+  const out = {};
+  for (const [k, v] of Object.entries(tags).slice(0, 20))
+    if (typeof v === "string") out[redact(k).slice(0, 32)] = text2(v);
+  return out;
+}
+__name(scrubTags, "scrubTags");
+function scrubEvent(event2) {
+  const out = {};
+  for (const k of [
+    "event_id",
+    "timestamp",
+    "platform",
+    "level",
+    "logger",
+    "release",
+    "environment"
+  ])
+    if (typeof event2[k] === "string" || typeof event2[k] === "number")
+      out[k] = event2[k];
+  const tags = scrubTags(event2.tags);
+  if (tags) out.tags = tags;
+  if (isObject3(event2.sdk))
+    out.sdk = {
+      name: text2(event2.sdk.name, 64),
+      version: text2(event2.sdk.version, 32)
+    };
+  if (typeof event2.message === "string") out.message = text2(event2.message, 2e3);
+  const exception = event2.exception;
+  if (isObject3(exception) && Array.isArray(exception.values))
+    out.exception = {
+      values: exception.values.slice(0, 5).filter(isObject3).map((v) => ({
+        type: text2(v.type),
+        value: text2(v.value, 2e3),
+        mechanism: scrubMechanism(v.mechanism),
+        stacktrace: scrubStack(v.stacktrace)
+      }))
+    };
+  const path2 = isObject3(event2.request) ? pathOnly(event2.request.url) : void 0;
+  if (path2) out.request = { url: path2 };
+  const contexts = event2.contexts;
+  if (isObject3(contexts)) {
+    const keep = {};
+    for (const k of ["browser", "os", "device", "runtime"]) {
+      const c = contexts[k];
+      if (isObject3(c))
+        keep[k] = Object.fromEntries(
+          ["name", "version", "family", "model"].filter((f) => typeof c[f] === "string").map((f) => [f, text2(c[f], 64)])
+        );
+    }
+    out.contexts = keep;
+  }
+  const crumbs = event2.breadcrumbs;
+  const list3 = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
+  if (Array.isArray(list3))
+    out.breadcrumbs = list3.filter(isObject3).filter((b2) => b2.category === "navigation").slice(-20).map((b2) => {
+      const data = isObject3(b2.data) ? b2.data : {};
+      return {
+        category: "navigation",
+        timestamp: num(b2.timestamp),
+        data: { from: pathOnly(data.from), to: pathOnly(data.to) }
+      };
+    });
+  return out;
+}
+__name(scrubEvent, "scrubEvent");
+function rewriteEnvelope(body8, dsn) {
+  const lines = body8.split("\n");
+  let header;
+  try {
+    header = JSON.parse(lines[0]);
+  } catch {
+    return null;
+  }
+  if (!isObject3(header) || header.dsn !== PLACEHOLDER_DSN) return null;
+  const items = [];
+  for (let i = 1; i + 1 < lines.length; i += 2) {
+    let item;
+    let payload;
+    try {
+      item = JSON.parse(lines[i]);
+      if (!isObject3(item) || item.type !== "event") continue;
+      payload = JSON.parse(lines[i + 1]);
+    } catch {
+      return null;
+    }
+    if (!isObject3(payload)) return null;
+    const clean = JSON.stringify(scrubEvent(payload));
+    items.push(
+      JSON.stringify({
+        type: "event",
+        length: new TextEncoder().encode(clean).length
+      }),
+      clean
+    );
+  }
+  if (!items.length) return null;
+  const head = {
+    event_id: text2(header.event_id, 64),
+    sent_at: text2(header.sent_at, 64),
+    dsn
+  };
+  return [JSON.stringify(head), ...items].join("\n") + "\n";
+}
+__name(rewriteEnvelope, "rewriteEnvelope");
+async function readCapped(request, max) {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size2 = 0;
+  for (; ; ) {
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
+    size2 += value.byteLength;
+    if (size2 > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size2);
+  let at2 = 0;
+  for (const c of chunks) {
+    all.set(c, at2);
+    at2 += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+__name(readCapped, "readCapped");
+async function forward(target, envelope2, fetcher) {
+  return fetcher(`https://${target.host}/api/${target.projectId}/envelope/`, {
+    method: "POST",
+    headers: { "content-type": "application/x-sentry-envelope" },
+    body: envelope2
+  });
+}
+__name(forward, "forward");
+async function handleErrorReport(request, env, fetcher = fetch) {
+  if (request.method !== "POST") return new Response(null, { status: 405 });
+  if (!env.CONSOLE_ORIGIN || request.headers.get("origin") !== env.CONSOLE_ORIGIN)
+    return new Response(null, { status: 403 });
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (!Number.isFinite(length) || length > MAX_REPORT)
+    return new Response(null, { status: 413 });
+  const target = parseDsn(env.SENTRY_DSN);
+  if (!target) return new Response(null, { status: 204 });
+  const body8 = await readCapped(request, MAX_REPORT);
+  if (body8 === null) return new Response(null, { status: 413 });
+  const envelope2 = rewriteEnvelope(body8, target.dsn);
+  if (!envelope2) return new Response(null, { status: 400 });
+  const res = await forward(target, envelope2, fetcher);
+  return new Response(null, { status: res.ok ? 200 : 502 });
+}
+__name(handleErrorReport, "handleErrorReport");
+function workerEvent(error, path2, now = Date.now()) {
+  const e = error instanceof Error ? error : new Error(String(error));
+  return {
+    event_id: crypto.randomUUID().replace(/-/g, ""),
+    timestamp: now / 1e3,
+    platform: "javascript",
+    level: "error",
+    logger: "worker",
+    environment: "production",
+    tags: { side: "worker" },
+    exception: {
+      values: [
+        {
+          type: redact(e.name),
+          value: redact(e.message),
+          stacktrace: e.stack ? {
+            frames: e.stack.split("\n").slice(1, 30).reverse().map((l) => ({ function: redact(l.trim()) }))
+          } : void 0
+        }
+      ]
+    },
+    request: { url: path2 }
+  };
+}
+__name(workerEvent, "workerEvent");
+async function reportWorkerError(error, path2, env, fetcher = fetch) {
+  await send(scrubEvent(workerEvent(error, path2)), env, fetcher);
+}
+__name(reportWorkerError, "reportWorkerError");
+async function reportPurchase(order, env, fetcher = fetch) {
+  const mode = order.live ? "live" : "test";
+  await send(
+    {
+      event_id: crypto.randomUUID().replace(/-/g, ""),
+      timestamp: Date.now() / 1e3,
+      platform: "javascript",
+      level: "info",
+      logger: "worker",
+      environment: "production",
+      message: `New purchase (${mode}): ${order.sku}`,
+      fingerprint: ["purchase", order.id],
+      tags: { side: "worker", notice: "purchase", plan: order.sku, mode }
+    },
+    env,
+    fetcher
+  );
+}
+__name(reportPurchase, "reportPurchase");
+async function send(body8, env, fetcher) {
+  const target = parseDsn(env.SENTRY_DSN);
+  if (!target) return;
+  const event2 = JSON.stringify(body8);
+  const envelope2 = [
+    JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
+    JSON.stringify({
+      type: "event",
+      length: new TextEncoder().encode(event2).length
+    }),
+    event2
+  ].join("\n") + "\n";
+  try {
+    await forward(target, envelope2, fetcher);
+  } catch {
+  }
+}
+__name(send, "send");
+
+// worker/checkout.ts
+var amount = /* @__PURE__ */ __name((v) => v === void 0 || v === null || typeof v === "number" && Number.isFinite(v) && v > 0, "amount");
+var Rejection = class extends Error {
+  constructor(status2, message2) {
+    super(message2);
+    this.status = status2;
+  }
+  status;
+  static {
+    __name(this, "Rejection");
+  }
+};
+var reject2 = /* @__PURE__ */ __name((status2, message2) => {
+  throw new Rejection(status2, message2);
+}, "reject");
+var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
+function catalogue(env) {
+  const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
+  if (!Array.isArray(rows2) || rows2.some(
+    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || p.summary != null && typeof p.summary !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
+  ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
+    reject2(503, "Catalogue unavailable");
+  return rows2;
+}
+__name(catalogue, "catalogue");
+function planAllowance(env, sku2) {
+  try {
+    return catalogue(env).find((p) => p.sku === sku2)?.router_budget_aud_month ?? null;
+  } catch {
+    return null;
+  }
+}
+__name(planAllowance, "planAllowance");
+function keyMode(key2) {
+  if (/^(?:sk|rk)_test_.+/.test(key2 || "")) return false;
+  if (/^rk_live_.+/.test(key2 || "")) return true;
+  return null;
+}
+__name(keyMode, "keyMode");
+function coupons(env) {
+  let rows2;
+  try {
+    rows2 = JSON.parse(env.CHECKOUT_COUPONS || "{}");
+  } catch {
+    return reject2(503, "Checkout is not configured");
+  }
+  if (!rows2 || typeof rows2 !== "object" || Array.isArray(rows2) || Object.values(rows2).some(
+    (c) => !c || !/^[A-Za-z0-9_-]{1,64}$/.test(c.coupon) || !Array.isArray(c.products) || c.products.some((p) => typeof p !== "string")
+  ))
+    reject2(503, "Checkout is not configured");
+  return rows2;
+}
+__name(coupons, "coupons");
+function gstRates(env) {
+  if (!env.GST_TAX_RATES) return null;
+  let rates;
+  try {
+    rates = JSON.parse(env.GST_TAX_RATES);
+  } catch {
+    return reject2(503, "Checkout is not configured");
+  }
+  const r = rates;
+  if (!r || typeof r !== "object" || Object.keys(r).length !== 2 || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || "") || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || ""))
+    reject2(503, "Checkout is not configured");
+  return r;
+}
+__name(gstRates, "gstRates");
+function stripeTax(env) {
+  if (env.STRIPE_TAX === void 0) return false;
+  if (env.STRIPE_TAX !== "automatic") reject2(503, "Checkout is not configured");
+  return true;
+}
+__name(stripeTax, "stripeTax");
+function checkoutTax(env, behaviour) {
+  if (stripeTax(env))
+    return {
+      line: {},
+      session: {
+        automatic_tax: { enabled: true },
+        billing_address_collection: "required",
+        tax_id_collection: { enabled: true }
+      }
+    };
+  const gst = gstRates(env);
+  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} };
+}
+__name(checkoutTax, "checkoutTax");
+async function australiaRegistered(stripe) {
+  try {
+    const list3 = await stripe.tax.registrations.list({
+      status: "active",
+      limit: 100
+    });
+    return list3.data.some((r) => r.country === "AU");
+  } catch {
+    return false;
+  }
+}
+__name(australiaRegistered, "australiaRegistered");
+async function admit(env, db, live, product, accountId) {
+  const grant3 = accountId ? await db.prepare(
+    "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
+  ).bind(accountId, product.sku).first() : null;
+  const known = grant3 ? coupons(env)[grant3.promotion] : void 0;
+  const coupon = known && known.products.includes(product.sku) ? known.coupon : null;
+  if (live && product.price_state !== "locked" && !coupon)
+    reject2(403, "This product is not on sale yet");
+  return coupon;
+}
+__name(admit, "admit");
+async function requireGst(env, stripe, live, coupon) {
+  if (!live) return;
+  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return;
+  if (coupon) {
+    const c = await stripe.coupons.retrieve(coupon);
+    if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
+      return;
+  }
+  reject2(503, "Checkout is not configured");
+}
+__name(requireGst, "requireGst");
+function configured2(env, webhookOnly = false) {
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  const data = consoleData(env);
+  if (live === null || !data || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://") && !(webhookOnly && live === false && env.CHECKOUT_ORIGIN === "http://127.0.0.1:32886"))
+    reject2(503, "Checkout is not configured");
+  return {
+    live,
+    db: data.system(),
+    stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
+      httpClient: stripe_esm_worker_default.createFetchHttpClient(),
+      maxNetworkRetries: 0,
+      timeout: 1e4
+    })
+  };
+}
+__name(configured2, "configured");
+async function bounded(request, max) {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks = [];
+  let size2 = 0;
+  for (; ; ) {
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
+    size2 += value.byteLength;
+    if (size2 > max) {
+      await reader.cancel();
+      reject2(413, "Request too large");
+    }
+    chunks.push(value);
+  }
+  const bytes2 = new Uint8Array(size2);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes2.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+    bytes2
+  );
+}
+__name(bounded, "bounded");
+async function input(request) {
+  try {
+    return JSON.parse(await bounded(request, 8192));
+  } catch (e) {
+    if (e instanceof Rejection) throw e;
+    return reject2(400, "Invalid JSON");
+  }
+}
+__name(input, "input");
+async function hash(value) {
+  return Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
+    ),
+    (b2) => b2.toString(16).padStart(2, "0")
+  ).join("");
+}
+__name(hash, "hash");
+async function limited(request, env) {
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!env.CHECKOUT_LIMITER || !ip)
+    reject2(503, "Checkout protection unavailable");
+  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash(ip) })).success)
+    reject2(429, "Too many requests. Try again later.");
+}
+__name(limited, "limited");
+async function owner(request, db) {
+  const raw = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-checkout=([a-f0-9-]{36})\.([a-f0-9]{64})(?:;|$)/);
+  if (!raw) reject2(404, "Order not found");
+  const order = await db.prepare(
+    "SELECT * FROM checkout_orders WHERE id = ? AND capability_hash = ?"
+  ).bind(raw[1], await hash(raw[2])).first();
+  if (!order) reject2(404, "Order not found");
+  return order;
+}
+__name(owner, "owner");
+async function verifyHuman(request, env, token) {
+  if (!env.TURNSTILE_SECRET_KEY || typeof token !== "string" || !token || token.length > 2048)
+    reject2(400, "Complete the security check");
+  const result = await fetch(
+    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    {
+      method: "POST",
+      body: new URLSearchParams({
+        secret: env.TURNSTILE_SECRET_KEY,
+        response: token,
+        remoteip: request.headers.get("CF-Connecting-IP")
+      }),
+      signal: AbortSignal.timeout(1e4)
+    }
+  );
+  const body8 = await result.json();
+  if (!result.ok || body8.success !== true || body8.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body8.action !== "checkout")
+    reject2(400, "Security check failed. Try again.");
+}
+__name(verifyHuman, "verifyHuman");
+async function createSession(order, env, returnPath = "/buy/status") {
+  const { db, stripe, live } = configured2(env);
+  if (order.session_id) {
+    const session2 = await stripe.checkout.sessions.retrieve(order.session_id);
+    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
+      reject2(502, "Provider order mismatch");
+    return session2;
+  }
+  if (Date.now() - order.created_at >= 23 * 36e5)
+    reject2(409, "Order expired. Contact support before starting again.");
+  if ((order.request_version ?? 1) >= 2) {
+    if (order.request_livemode !== Number(live))
+      reject2(409, "Order mode changed. Contact support.");
+    if (!order.request_params) reject2(409, "Order needs support reconciliation");
+    const session2 = await stripe.checkout.sessions.create(
+      JSON.parse(order.request_params),
+      {
+        idempotencyKey: `checkout-v${order.request_version}-${order.id}`,
+        apiVersion: "2026-10-28.endive"
+      }
+    );
+    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
+      reject2(502, "Provider order mismatch");
+    await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session2.id, order.id).run();
+    return session2;
+  }
+  await requireGst(env, stripe, live, order.coupon);
+  const tax = checkoutTax(env, "exclusive");
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: "subscription",
+      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
+      client_reference_id: order.id,
+      metadata: { order_id: order.id },
+      subscription_data: { metadata: { order_id: order.id } },
+      // The cost lever (12 and 13 November 2026): a waived price or
+      // a deal is a Stripe coupon that the account's grant names. We put it
+      // on the session; no person types a code. The order, subscription and
+      // account are the same as any other. A fully waived order asks for
+      // no card.
+      ...order.coupon ? { discounts: [{ coupon: order.coupon }] } : {},
+      payment_method_collection: "if_required",
+      success_url: order.origin + returnPath,
+      cancel_url: order.origin + returnPath
+    },
+    { idempotencyKey: "checkout-v1-" + order.id }
+  );
+  if (session.livemode !== live) reject2(502, "Unexpected provider mode");
+  await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session.id, order.id).run();
+  return session;
+}
+__name(createSession, "createSession");
+async function status(order, stripe, live) {
+  if (!order.session_id) return { status: "pending" };
+  const session = await stripe.checkout.sessions.retrieve(order.session_id, {
+    expand: ["line_items"]
+  });
+  if (session.livemode !== live || session.metadata?.order_id !== order.id || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
+    reject2(502, "Provider order mismatch");
+  if (!session.subscription)
+    return { status: session.status === "expired" ? "failure" : "pending" };
+  const subscription = await stripe.subscriptions.retrieve(
+    typeof session.subscription === "string" ? session.subscription : session.subscription.id,
+    { expand: ["latest_invoice"] }
+  );
+  if (subscription.livemode !== live || subscription.metadata.order_id !== order.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== order.price_id)
+    reject2(502, "Provider subscription mismatch");
+  const invoice = subscription.latest_invoice;
+  let paymentFailed = false;
+  if (invoice && typeof invoice !== "string") {
+    if (invoice.livemode !== live) reject2(502, "Unexpected provider mode");
+    paymentFailed = ["void", "uncollectible"].includes(invoice.status || "");
+    if (invoice.status === "open") {
+      const payments = await stripe.invoicePayments.list({
+        invoice: invoice.id,
+        limit: 100,
+        expand: ["data.payment.payment_intent"]
+      });
+      const payment = payments.data.find((p) => p.is_default);
+      const intent = payment?.payment.payment_intent;
+      if (payment && payment.livemode !== live || intent && typeof intent !== "string" && intent.livemode !== live)
+        reject2(502, "Unexpected provider mode");
+      paymentFailed ||= payment?.status === "canceled" || Boolean(
+        intent && typeof intent !== "string" && (intent.status === "canceled" || intent.status === "requires_payment_method" && intent.last_payment_error)
+      );
+    }
+  }
+  const paid = invoice && typeof invoice !== "string" && invoice.livemode === live && invoice.status === "paid";
+  return {
+    status: paid && subscription.status === "active" ? "confirmed" : paymentFailed || ["past_due", "unpaid", "canceled", "incomplete_expired"].includes(
+      subscription.status
+    ) ? "failure" : "pending"
+  };
+}
+__name(status, "status");
+async function flushCheckoutOutbox(env) {
   const db = consoleData(env)?.system();
-  if (!db || !bindTrial(env, db, trialData(env)?.system())) return false;
+  if (!db) throw new Error("Checkout outbox unavailable");
+  if (!env.PROVISIONING_QUEUE) return;
+  const rows2 = await db.prepare(
+    "SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50"
+  ).all();
+  for (const row of rows2.results) {
+    await env.PROVISIONING_QUEUE.send({
+      schema_version: 1,
+      source: "stripe",
+      event_id: row.event_id,
+      order_id: row.order_id,
+      subscription_id: row.subscription_id
+    });
+    await db.prepare("UPDATE checkout_outbox SET sent_at = ? WHERE event_id = ?").bind(Date.now(), row.event_id).run();
+  }
+}
+__name(flushCheckoutOutbox, "flushCheckoutOutbox");
+async function openAccount(db, orderId, accounts) {
+  const row = await db.prepare(
+    "SELECT created_by, account_name FROM checkout_orders WHERE id = ? AND account_id IS NULL AND account_name IS NOT NULL"
+  ).bind(orderId).first();
+  if (!row) return;
+  if (!accounts) reject2(503, "Accounts unavailable");
+  let made;
+  try {
+    made = await accounts.createAccount(row.created_by, row.account_name, {
+      orderId
+    });
+  } catch {
+    return reject2(503, "Account not made yet");
+  }
+  await db.batch([
+    db.prepare(
+      "UPDATE checkout_orders SET account_id = ? WHERE id = ? AND account_id IS NULL"
+    ).bind(made.id, orderId),
+    db.prepare(
+      "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(made.id, row.created_by, "account.create", orderId, Date.now())
+  ]);
+}
+__name(openAccount, "openAccount");
+var TEST_OFFER = "personal-sandbox";
+function grant(env) {
+  if (!env.SANDBOX_ORDER) return;
+  let g;
+  try {
+    g = JSON.parse(env.SANDBOX_ORDER);
+    if (!g || typeof g !== "object") return;
+  } catch {
+    return;
+  }
+  if (!/^c[0-9a-hjkmnp-tv-z]{5}$/.test(g.account) || !/^[a-f0-9]{64}$/.test(g.buyer) || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+    g.order
+  ) || !/^price_[a-zA-Z0-9]+$/.test(g.price) || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(env.SANDBOX_CHECKOUT_KEY ?? "") || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(env.SANDBOX_WEBHOOK_SECRET ?? "") || env.SANDBOX_WEBHOOK_SECRET === env.STRIPE_WEBHOOK_SECRET || keyMode(env.STRIPE_SECRET_KEY) !== true)
+    return;
+  return g;
+}
+__name(grant, "grant");
+function isolated(env, g) {
+  return {
+    ...env,
+    STRIPE_SECRET_KEY: env.SANDBOX_CHECKOUT_KEY,
+    STRIPE_WEBHOOK_SECRET: env.SANDBOX_WEBHOOK_SECRET,
+    STRIPE_PUBLISHABLE_KEY: void 0,
+    CHECKOUT_CATALOGUE: JSON.stringify([
+      {
+        sku: "personal",
+        label: "Sandbox",
+        price_id: g.price,
+        price_aud_month: 865
+      }
+    ]),
+    CHECKOUT_COUPONS: void 0,
+    STRIPE_TAX: void 0,
+    GST_TAX_RATES: void 0,
+    PORTAL_CONFIGURATION: void 0
+  };
+}
+__name(isolated, "isolated");
+async function permittedTest(env, account2, email) {
+  const g = grant(env);
+  return g && account2 === g.account && email && await hash(email.trim().toLowerCase()) === g.buyer ? g : void 0;
+}
+__name(permittedTest, "permittedTest");
+async function orderEnv(env, account2, email, id4) {
+  if (grant(env)?.order !== id4) return env;
+  const g = await permittedTest(env, account2, email);
+  if (!g) return reject2(403, "Test purchase unavailable");
+  return isolated(env, g);
+}
+__name(orderEnv, "orderEnv");
+async function testInvoice(env, g, event2) {
+  if (event2.type !== "invoice.paid") return json2({ received: true });
+  const invoice = event2.data.object;
+  const details = invoice.parent?.subscription_details;
+  if (details?.metadata?.order_id !== g.order || invoice.billing_reason !== "subscription_create")
+    return json2({ received: true });
+  const sub = typeof details.subscription === "string" ? details.subscription : details.subscription?.id;
+  const { db, stripe } = configured2(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(g.order, g.account).first();
+  if (!sub || !order?.session_id || order.request_livemode !== 0 || order.sku !== "personal" || order.price_id !== g.price || !order.created_by || invoice.status !== "paid" || invoice.livemode !== false)
+    return reject2(400, "Invalid test invoice");
+  const session = await stripe.checkout.sessions.retrieve(order.session_id);
+  if (session.livemode !== false || session.metadata?.order_id !== g.order || session.subscription !== sub || session.status !== "complete" || session.payment_status !== "paid" || session.mode !== "subscription")
+    return reject2(400, "Invalid test session");
+  const subscription = await stripe.subscriptions.retrieve(sub);
+  if (subscription.livemode !== false || subscription.metadata.order_id !== g.order || subscription.latest_invoice !== invoice.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== g.price || subscription.items.data[0].quantity !== 1)
+    return reject2(400, "Invalid test subscription");
+  await db.batch([
+    db.prepare(
+      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event2.id, g.order, sub, Date.now()),
+    db.prepare(
+      "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
+    ).bind(Date.now(), g.order)
+  ]);
+  return json2({ received: true });
+}
+__name(testInvoice, "testInvoice");
+async function webhook(request, env, accounts) {
+  const test = new URL(request.url).searchParams.get("sandbox") === "1";
+  const g = grant(env);
+  if (test) {
+    if (!g) return reject2(404, "Unavailable");
+    env = isolated(env, g);
+  }
+  const { db, stripe, live } = configured2(env, true);
+  if (!env.STRIPE_WEBHOOK_SECRET) reject2(503, "Webhook not configured");
+  const payload = await bounded(request, 262144);
+  let event2;
+  try {
+    event2 = await stripe.webhooks.constructEventAsync(
+      payload,
+      request.headers.get("stripe-signature") || "",
+      env.STRIPE_WEBHOOK_SECRET,
+      300,
+      stripe_esm_worker_default.createSubtleCryptoProvider()
+    );
+  } catch {
+    return reject2(400, "Invalid Stripe signature");
+  }
+  if (event2.livemode !== live || "livemode" in event2.data.object && event2.data.object.livemode !== live)
+    reject2(400, "Events from the other Stripe mode are not accepted");
+  if (test) return testInvoice(env, g, event2);
+  let orderId;
+  let subscriptionId;
+  switch (event2.type) {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded":
+    case "checkout.session.async_payment_failed": {
+      const session = event2.data.object;
+      if (session.mode === "payment" && session.metadata?.topup_id) {
+        await creditEvent(env, event2);
+        return json2({ received: true });
+      }
+      if (session.livemode !== live || session.mode !== "subscription")
+        reject2(400, "Invalid subscription");
+      orderId = session.metadata?.order_id;
+      subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
+      break;
+    }
+    case "invoice.paid":
+    case "invoice.payment_failed": {
+      const details = event2.data.object.parent?.subscription_details;
+      orderId = details?.metadata?.order_id;
+      subscriptionId = typeof details?.subscription === "string" ? details.subscription : details?.subscription?.id;
+      break;
+    }
+    case "customer.subscription.updated":
+    case "customer.subscription.deleted":
+      orderId = event2.data.object.metadata.order_id;
+      subscriptionId = event2.data.object.id;
+      break;
+    default:
+      return json2({ received: true });
+  }
+  if (!orderId || !subscriptionId) reject2(400, "Missing order reference");
+  const order = await db.prepare(
+    "SELECT id, sku, origin, request_livemode FROM checkout_orders WHERE id = ?"
+  ).bind(orderId).first();
+  if (order?.origin === "prepaid-sandbox")
+    reject2(400, "Invalid subscription order");
+  if (order?.request_livemode != null && order.request_livemode !== Number(live))
+    return reject2(400, "Wrong order mode");
+  if (!order) reject2(400, "Unknown order");
+  const writes = [
+    db.prepare(
+      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event2.id, orderId, subscriptionId, Date.now()),
+    db.prepare(
+      "INSERT INTO checkout_outbox(event_id) VALUES (?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event2.id)
+  ];
+  const cancel = cancelWrite(db, event2, orderId);
+  if (cancel) writes.push(cancel);
+  const marksPaid = event2.type === "invoice.paid" ? writes.length : -1;
+  if (marksPaid >= 0)
+    writes.push(
+      db.prepare(
+        "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
+      ).bind(Date.now(), orderId)
+    );
+  const done2 = await db.batch(writes);
+  if (marksPaid >= 0 && done2[marksPaid]?.meta?.changes === 1)
+    await reportPurchase(
+      { id: orderId, sku: order.sku, live },
+      env
+    );
+  if (event2.type === "invoice.paid") await openAccount(db, orderId, accounts);
+  await flushCheckoutOutbox(env);
+  if (event2.type === "invoice.paid") {
+    const invoice = event2.data.object;
+    const period = invoice.lines?.data?.[0]?.period;
+    await meterOrder(
+      env,
+      orderId,
+      invoice.id && period ? {
+        invoice: invoice.id,
+        start: period.start * 1e3,
+        end: period.end * 1e3
+      } : void 0
+    );
+  }
+  return json2({ received: true });
+}
+__name(webhook, "webhook");
+function trialFrom(env) {
+  if (!env.PAYG_TEST_SETTINGS) return;
+  return bindTrial(env, consoleData(env)?.system(), trialData(env)?.system());
+}
+__name(trialFrom, "trialFrom");
+async function handleCheckout(request, env, accounts) {
+  try {
+    const path2 = new URL(request.url).pathname;
+    if (path2 === "/webhooks/stripe/payg") {
+      if (request.method !== "POST") reject2(405, "Method not allowed");
+      const trial = trialFrom(env);
+      if (!trial) return new Response(null, { status: 404 });
+      return await trial.webhook(request);
+    }
+    if (path2 === "/webhooks/stripe") {
+      if (request.method !== "POST") reject2(405, "Method not allowed");
+      return await webhook(request, env, accounts);
+    }
+    if (path2 === "/checkout/catalogue" && request.method === "GET") {
+      return json2({
+        products: catalogue(env).map(({ sku: sku2, label }) => ({ sku: sku2, label })),
+        site_key: env.TURNSTILE_SITE_KEY || null
+      });
+    }
+    const { db, stripe, live } = configured2(env);
+    await limited(request, env);
+    if (request.method === "GET" && path2 === "/checkout/status")
+      return json2(await status(await owner(request, db), stripe, live));
+    if (request.method !== "POST") reject2(405, "Method not allowed");
+    if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
+      reject2(403, "Origin not allowed");
+    if (path2 === "/checkout/orders") {
+      if (live)
+        reject2(410, "Plans are in the console. Sign in and create an agent.");
+      const body8 = await input(request);
+      if (!body8 || Object.keys(body8).some((k) => !["sku", "turnstile_token"].includes(k)))
+        reject2(400, "Only a catalogue selection is accepted");
+      const product = catalogue(env).find((p) => p.sku === body8.sku);
+      if (!product) reject2(400, "Select an available product");
+      await verifyHuman(request, env, body8.turnstile_token);
+      const price = await stripe.prices.retrieve(product.price_id);
+      if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
+        reject2(503, "Subscription price unavailable");
+      const id4 = crypto.randomUUID();
+      const secret = Array.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+        (b2) => b2.toString(16).padStart(2, "0")
+      ).join("");
+      await db.prepare(
+        "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(
+        id4,
+        await hash(secret),
+        product.sku,
+        product.price_id,
+        Date.now(),
+        env.CHECKOUT_ORIGIN
+      ).run();
+      const response = json2({ order_id: id4 }, 201);
+      response.headers.set(
+        "set-cookie",
+        "__Host-checkout=" + id4 + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
+      );
+      return response;
+    }
+    if (path2 === "/checkout/session") {
+      const session = await createSession(await owner(request, db), env);
+      if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+        reject2(409, "Checkout is closed. Check payment status.");
+      return json2({ url: session.url });
+    }
+    return json2({ error: "Not found" }, 404);
+  } catch (error) {
+    if (error instanceof Rejection)
+      return json2({ error: error.message }, error.status);
+    return json2({ error: "Checkout unavailable. Retry this order later." }, 503);
+  }
+}
+__name(handleCheckout, "handleCheckout");
+async function readSubscription(env, id4) {
+  const { stripe, live } = configured2(env);
+  if (!/^sub_[A-Za-z0-9]{8,64}$/.test(id4)) reject2(400, "Give a subscription ID");
+  let sub;
+  try {
+    sub = await stripe.subscriptions.retrieve(id4, {
+      expand: ["latest_invoice"]
+    });
+  } catch {
+    return reject2(404, "Subscription not found");
+  }
+  if (sub.livemode !== live)
+    reject2(400, "The subscription is in the other Stripe mode");
+  const invoice = typeof sub.latest_invoice === "object" ? sub.latest_invoice : null;
+  const item = sub.items.data[0];
+  return {
+    id: sub.id,
+    livemode: sub.livemode,
+    active: sub.status === "active",
+    paid: invoice?.status === "paid",
+    priceId: item?.price.id ?? "",
+    quantity: item?.quantity ?? null,
+    items: sub.items.data.length,
+    orderId: sub.metadata?.order_id ?? null
+  };
+}
+__name(readSubscription, "readSubscription");
+function publishableKey(env) {
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  const key2 = env.STRIPE_PUBLISHABLE_KEY || "";
+  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key2))
+    reject2(503, "Embedded checkout is not configured");
+  return key2;
+}
+__name(publishableKey, "publishableKey");
+async function buyerLimit(env, uid2) {
+  if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
+  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + uid2) })).success)
+    reject2(429, "Too many requests. Try again later.");
+}
+__name(buyerLimit, "buyerLimit");
+async function createAccountOrder(env, input2, email = "") {
+  const test = input2.sku === TEST_OFFER;
+  const g = test ? await permittedTest(env, input2.accountId, email) : void 0;
+  if (test && !g) return reject2(403, "Test purchase unavailable");
+  if (g) env = isolated(env, g);
+  const { db, stripe, live } = configured2(env);
+  if (!test) publishableKey(env);
+  await buyerLimit(env, input2.uid);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+    input2.requestId || ""
+  ))
+    reject2(400, "A purchase request ID is required");
+  const scope4 = input2.accountId || "first";
+  const selectionFor = /* @__PURE__ */ __name((name) => JSON.stringify([scope4, input2.sku, name, input2.accountName ?? null]), "selectionFor");
+  const selection = selectionFor(input2.agentName);
+  const matches2 = /* @__PURE__ */ __name((saved2) => saved2.selection === selection || input2.previousDefaultAgentName !== void 0 && saved2.selection === selectionFor(input2.previousDefaultAgentName), "matches");
+  const find = /* @__PURE__ */ __name(() => db.prepare(
+    "SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?"
+  ).bind(input2.uid, input2.requestId).first(), "find");
+  const existing = await find();
+  if (existing) {
+    if (g && existing.id !== g.order || !matches2(existing))
+      reject2(409, "Purchase request already used for another selection");
+    return { order_id: existing.id };
+  }
+  const product = catalogue(env).find(
+    (p) => p.sku === (test ? "personal" : input2.sku)
+  );
+  if (!product) reject2(400, "Select an available product");
+  const coupon = await admit(env, db, live, product, input2.accountId);
+  await requireGst(env, stripe, live, coupon);
+  const price = await stripe.prices.retrieve(product.price_id);
+  if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
+    reject2(503, "Subscription price unavailable");
+  const id4 = g?.order ?? crypto.randomUUID();
+  const tax = checkoutTax(env, "exclusive");
+  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id4 + (input2.accountId ? "?account=" + input2.accountId : "");
+  const params = {
+    mode: "subscription",
+    ui_mode: "hosted_page",
+    line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
+    ...tax.session,
+    client_reference_id: id4,
+    metadata: { order_id: id4 },
+    subscription_data: { metadata: { order_id: id4 } },
+    ...coupon ? { discounts: [{ coupon }] } : {},
+    payment_method_collection: "if_required",
+    adaptive_pricing: { enabled: false },
+    success_url: back2,
+    cancel_url: env.CHECKOUT_ORIGIN + (input2.accountId ? "/create-agent" : "/")
+  };
+  await db.prepare(
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+  ).bind(
+    id4,
+    await hash(crypto.randomUUID()),
+    product.sku,
+    product.price_id,
+    Date.now(),
+    test ? "sandbox-order" : env.CHECKOUT_ORIGIN,
+    input2.accountId,
+    input2.uid,
+    input2.agentName,
+    input2.accountId ? null : input2.accountName ?? null,
+    coupon,
+    JSON.stringify(params),
+    input2.requestId,
+    selection,
+    Number(live)
+  ).run();
+  const saved = await find();
+  if (!saved || g && saved.id !== g.order || !matches2(saved))
+    reject2(409, "Purchase request already used for another selection");
+  return { order_id: saved.id };
+}
+__name(createAccountOrder, "createAccountOrder");
+async function resumeAccountOrder(env, uid2, orderId, accountId) {
+  const { db, stripe, live } = configured2(env);
+  await buyerLimit(env, uid2);
+  const order = await db.prepare(
+    accountId ? "SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?" : "SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL"
+  ).bind(orderId, accountId || uid2).first();
+  if (!order) reject2(404, "Order not found");
+  const version = order.request_version ?? 1;
+  const embedded = version === 2;
+  if (version < 2 && !order.session_id)
+    reject2(
+      409,
+      "Legacy checkout needs support reconciliation. Do not start another order."
+    );
+  if (version >= 2) {
+    if (embedded) publishableKey(env);
+    if (order.request_livemode !== Number(live))
+      reject2(409, "Order mode changed. Contact support.");
+  }
+  const sessionId = order.session_id || (await createSession(order, env)).id;
+  const session = await stripe.checkout.sessions.retrieve(sessionId, {
+    expand: ["line_items"]
+  });
+  if (session.livemode !== live || session.mode !== "subscription" || session.metadata?.order_id !== orderId || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
+    reject2(502, "Provider order mismatch");
+  if (session.ui_mode !== (embedded ? "embedded_page" : "hosted_page"))
+    reject2(502, "Provider presentation mismatch");
+  if (session.status === "complete") return { state: "complete" };
+  if (session.status === "expired") return { state: "expired" };
+  if (session.status !== "open") reject2(502, "Unexpected provider state");
+  if (embedded) {
+    if (session.ui_mode !== "embedded_page" || !session.client_secret)
+      reject2(502, "Provider presentation mismatch");
+    return {
+      state: "embedded",
+      client_secret: session.client_secret,
+      publishable_key: publishableKey(env)
+    };
+  }
+  if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+    reject2(502, "Provider presentation mismatch");
+  return { state: "hosted", url: session.url };
+}
+__name(resumeAccountOrder, "resumeAccountOrder");
+async function setupStatus(db, orderId) {
+  const row = await db.prepare("SELECT state FROM runner_orders WHERE order_id = ?").bind(orderId).first();
+  return row?.state === "built" ? "ready" : row?.state === "building" ? "in_progress" : row?.state === "halted" ? "stopped" : "pending";
+}
+__name(setupStatus, "setupStatus");
+async function accountOrderStatus(env, accountId, orderId) {
+  const { db, stripe, live } = configured2(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(orderId, accountId).first();
+  if (!order) reject2(404, "Order not found");
+  return {
+    ...await status(order, stripe, live),
+    setup: await setupStatus(db, orderId)
+  };
+}
+__name(accountOrderStatus, "accountOrderStatus");
+async function firstBoxStatus(env, uid2, orderId) {
+  const { db, stripe, live } = configured2(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid2).first();
+  if (!order) reject2(404, "Order not found");
+  return {
+    ...await status(order, stripe, live),
+    account_id: order.account_id,
+    // A safe route hint for old /?order= returns, not payment authority.
+    purchase_account: order.account_name ? null : order.account_id,
+    setup: await setupStatus(db, orderId)
+  };
+}
+__name(firstBoxStatus, "firstBoxStatus");
+function shownPrice(product, price) {
+  return product.price_aud_month == null || price.currency === "aud" && price.unit_amount === Math.round(product.price_aud_month * 100);
+}
+__name(shownPrice, "shownPrice");
+async function accountProducts(env, accountId = null) {
+  const { db, live } = configured2(env);
+  const automatic = stripeTax(env);
+  const gst = automatic || gstRates(env) ? 10 : 0;
+  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
+  const granted = /* @__PURE__ */ new Set();
+  if (live && accountId) {
+    const known = coupons(env);
+    const { results } = await db.prepare("SELECT sku, promotion FROM account_grants WHERE account_id = ?").bind(accountId).all();
+    for (const g of results ?? [])
+      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku);
+  }
+  return catalogue(env).map((p) => ({
+    sku: p.sku,
+    label: p.label,
+    ...p.price_aud_month != null ? {
+      price_aud_month: p.price_aud_month,
+      gst_percent: gst,
+      ...gst && automatic ? { gst_australia_only: true } : {}
+    } : {},
+    ...p.summary ? { summary: p.summary } : {},
+    ...p.router_budget_aud_month != null ? { ai_allowance: true } : {},
+    cancel_anytime: cancel,
+    on_sale: !live || p.price_state === "locked" || granted.has(p.sku)
+  }));
+}
+__name(accountProducts, "accountProducts");
+
+// worker/pg/schema.ts
+var schema_default = (
+  /* sql */
+  `
+-- The console database on PlanetScale Postgres (#1909). It holds the same
+-- tables as the D1 migrations 0001 to 0025 (ui/worker/migrations), and
+-- row-level security keeps each account's rows apart. pg/setup runs it as
+-- console_owner with search_path console, both for this transaction only.
+--
+-- Roles (made by roles.ts, which runs once as the database owner):
+--   console_owner   owns every table and runs this file. It never serves a page.
+--   console_app     an account's pages. RLS shows it only rows of the account
+--                   and boxes the console set for this transaction.
+--   console_system  the runner, the Stripe and Metronome webhooks, staff
+--                   pages and the checkout before an account exists. It
+--                   sees every row. The console picks it only in db.ts.
+--   console_app_login_a/_b, console_system_login_a/_b
+--                   the Hyperdrive logins, two slots per scope. NOINHERIT: no
+--                   table rights until db.ts sets the role in a transaction.
+--
+-- Every table has FORCE ROW LEVEL SECURITY, so even the owner is filtered.
+-- A query that forgets "WHERE account_id = ?" gets only the current
+-- account's rows, never another account's.
+--
+-- Times stay integer milliseconds (BIGINT), as in D1.
+
+-- The account and boxes db.ts set for this transaction. Empty outside one.
+CREATE FUNCTION app_account() RETURNS text
+  LANGUAGE sql STABLE
+  AS $$ SELECT nullif(current_setting('app.account_id', true), '') $$;
+
+CREATE FUNCTION app_boxes() RETURNS text[]
+  LANGUAGE sql STABLE
+  AS $$ SELECT coalesce(string_to_array(nullif(current_setting('app.box_ids', true), ''), ','), '{}') $$;
+
+-- True for console_system and the owner (console_app is not a member).
+CREATE FUNCTION app_system() RETURNS boolean
+  LANGUAGE sql STABLE
+  AS $$ SELECT pg_has_role(current_user, 'console_system', 'USAGE') $$;
+
+-- Orders precede provider effects. Capabilities are hashed, never stored in clear.
+CREATE TABLE checkout_orders (
+  id TEXT PRIMARY KEY,
+  capability_hash TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  price_id TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  origin TEXT NOT NULL,
+  session_id TEXT UNIQUE,
+  account_id TEXT,
+  created_by TEXT,
+  agent_name TEXT,
+  paid_at BIGINT,
+  account_name TEXT,
+  coupon TEXT,
+  request_version BIGINT NOT NULL DEFAULT 1,
+  request_params TEXT,
+  request_id TEXT,
+  selection TEXT,
+  request_livemode BIGINT
+);
+CREATE INDEX checkout_orders_account ON checkout_orders (account_id);
+CREATE UNIQUE INDEX checkout_orders_request ON checkout_orders (created_by, request_id);
+
+CREATE FUNCTION checkout_request_immutable() RETURNS trigger
+  LANGUAGE plpgsql
+  AS $$ BEGIN RAISE EXCEPTION 'checkout request is immutable'; END $$;
+CREATE TRIGGER checkout_request_immutable
+  BEFORE UPDATE OF request_version, request_params, request_id, selection, request_livemode
+  ON checkout_orders FOR EACH ROW EXECUTE FUNCTION checkout_request_immutable();
+
+CREATE TABLE stripe_events (
+  event_id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
+  subscription_id TEXT NOT NULL,
+  received_at BIGINT NOT NULL
+);
+
+-- Receipt and outbox are inserted in one transaction.
+CREATE TABLE checkout_outbox (
+  event_id TEXT PRIMARY KEY REFERENCES stripe_events (event_id),
+  sent_at BIGINT
+);
+
+CREATE TABLE account_audit (
+  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  actor_uid TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL,
+  at BIGINT NOT NULL
+);
+CREATE INDEX account_audit_by_account ON account_audit (account_id, at);
+
+CREATE TABLE credit_topups (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  price_id TEXT NOT NULL,
+  -- What the person pays, GST included, and the commit (price less GST).
+  price_cents BIGINT NOT NULL,
+  commit_cents BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  session_id TEXT UNIQUE,
+  paid_at BIGINT,
+  failed_at BIGINT,
+  commit_id TEXT
+);
+CREATE INDEX credit_topups_account ON credit_topups (account_id);
+
+CREATE TABLE credit_accounts (
+  account_id TEXT PRIMARY KEY,
+  metronome_customer_id TEXT NOT NULL,
+  metronome_contract_id TEXT
+);
+
+CREATE TABLE credit_events (
+  event_id TEXT PRIMARY KEY,
+  topup_id TEXT NOT NULL REFERENCES credit_topups (id),
+  type TEXT NOT NULL,
+  received_at BIGINT NOT NULL
+);
+
+CREATE TABLE runner_orders (
+  order_id TEXT PRIMARY KEY REFERENCES checkout_orders (id),
+  state TEXT NOT NULL,
+  stage BIGINT NOT NULL,
+  box_id TEXT,
+  updated_at BIGINT NOT NULL,
+  progress TEXT
+);
+CREATE UNIQUE INDEX runner_orders_box ON runner_orders (box_id) WHERE box_id IS NOT NULL;
+
+CREATE TABLE credit_usage (
+  transaction_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  -- The cost against the credit, GST excluded, as the commit is.
+  cents BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  sent_at BIGINT
+);
+CREATE INDEX credit_usage_account ON credit_usage (account_id);
+
+CREATE TABLE account_grants (
+  account_id TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  promotion TEXT NOT NULL,
+  granted_by TEXT NOT NULL,
+  granted_at BIGINT NOT NULL,
+  PRIMARY KEY (account_id, sku)
+);
+
+CREATE TABLE cancel_feedback (
+  subscription_id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
+  account_id TEXT,
+  feedback TEXT,
+  comment TEXT,
+  reason TEXT,
+  requested_at BIGINT NOT NULL,
+  ended_at BIGINT,
+  event_id TEXT NOT NULL
+);
+CREATE INDEX cancel_feedback_requested ON cancel_feedback (requested_at);
+
+CREATE TABLE backup_requests (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('on', 'off', 'now', 'restore', 'delete', 'export', 'update', 'import', 'support',
+                                     'devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')),
+  point TEXT,
+  state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('uploading', 'queued', 'running', 'done', 'failed')),
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  object TEXT,
+  report TEXT
+);
+CREATE INDEX backup_requests_box ON backup_requests (box_id, requested_at);
+CREATE INDEX backup_requests_open ON backup_requests (state, requested_at);
+
+CREATE TABLE box_backups (
+  box_id TEXT PRIMARY KEY,
+  state TEXT NOT NULL CHECK (state IN ('on', 'off')),
+  points TEXT NOT NULL,
+  reported_at BIGINT NOT NULL
+);
+
+CREATE TABLE agent_appearance (
+  box_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  palette TEXT NOT NULL,
+  style TEXT NOT NULL DEFAULT 'lobster' CHECK (style IN ('lobster', 'pixel')),
+  mascot TEXT,
+  label TEXT
+);
+CREATE INDEX agent_appearance_account ON agent_appearance (account_id, palette);
+CREATE INDEX agent_appearance_mascot ON agent_appearance (account_id, mascot);
+
+CREATE TABLE local_gateway_pairings (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+
+CREATE TABLE local_gateways (
+  id TEXT PRIMARY KEY REFERENCES local_gateway_pairings (id),
+  account_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  connector_key TEXT NOT NULL,
+  paired_at BIGINT NOT NULL,
+  revoked_at BIGINT
+);
+CREATE INDEX local_gateways_account ON local_gateways (account_id, revoked_at);
+CREATE UNIQUE INDEX local_gateways_active_key ON local_gateways (connector_key) WHERE revoked_at IS NULL;
+
+CREATE TABLE box_device_refusals (
+  box_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  refused_by TEXT NOT NULL,
+  refused_at BIGINT NOT NULL,
+  PRIMARY KEY (box_id, device_id)
+);
+
+CREATE TABLE runner_halt (
+  id BIGINT PRIMARY KEY CHECK (id = 1),
+  tag TEXT NOT NULL CHECK (tag IN ('console', 'orders', 'manual')),
+  at BIGINT NOT NULL
+);
+
+CREATE TABLE support_tickets (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  -- The box the ticket is for, or NULL for the whole account.
+  box_id TEXT,
+  -- The box whose agent opened the ticket, or NULL when a person opened it.
+  origin_box TEXT,
+  title TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'waiting', 'closed')),
+  opened_by TEXT NOT NULL,
+  opened_name TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('console', 'agent')),
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX support_tickets_account ON support_tickets (account_id, updated_at);
+CREATE INDEX support_tickets_state ON support_tickets (state, updated_at);
+CREATE INDEX support_tickets_box ON support_tickets (box_id);
+CREATE INDEX support_tickets_origin ON support_tickets (origin_box);
+
+CREATE TABLE support_messages (
+  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES support_tickets (id),
+  author_uid TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  author_kind TEXT NOT NULL CHECK (author_kind IN ('customer', 'staff', 'agent')),
+  body TEXT NOT NULL,
+  at BIGINT NOT NULL
+);
+CREATE INDEX support_messages_ticket ON support_messages (ticket_id, id);
+
+CREATE TABLE ticket_agent_access (
+  box_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  -- JSON, ticket-access.ts parseAccess: {own, for, boxes, anyBox, account}.
+  access TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+
+CREATE TABLE box_wanted_state (
+  box_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  version BIGINT NOT NULL CHECK (version > 0),
+  fields TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+
+CREATE TABLE box_reported_state (
+  box_id TEXT PRIMARY KEY,
+  applied_version BIGINT NOT NULL CHECK (applied_version >= 0),
+  fields TEXT NOT NULL,
+  results TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reported_at BIGINT NOT NULL
+);
+
+CREATE TABLE box_connectors (
+  client_id TEXT PRIMARY KEY,
+  box_id TEXT NOT NULL UNIQUE,
+  created_at BIGINT NOT NULL
+);
+
+-- Delete a box (migration 0024): one removal for each box, ever.
+CREATE TABLE box_removals (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
+  state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN ('requested', 'removing', 'removed', 'halted')),
+  stage BIGINT NOT NULL DEFAULT 0,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX box_removals_box ON box_removals (box_id);
+CREATE INDEX box_removals_state ON box_removals (state, requested_at);
+
+-- Grow a box (migration 0025): one open resize for each box at a time.
+CREATE TABLE box_resizes (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
+  from_sku TEXT NOT NULL,
+  to_sku TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN ('requested', 'resizing', 'resized', 'halted')),
+  stage BIGINT NOT NULL DEFAULT 0,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX box_resizes_open ON box_resizes (box_id) WHERE state IN ('requested', 'resizing', 'halted');
+CREATE INDEX box_resizes_state ON box_resizes (state, requested_at);
+
+-- Row-level security. Three kinds of rule:
+--   account: the row's account_id is the current account.
+--   parent:  the parent row is visible (the parent's own rule applies).
+--   box:     the row's box is one of the current account's boxes.
+-- runner_halt has no account rule: only console_system sees it.
+DO $$
+DECLARE
+  t text;
+  account_tables text[] := ARRAY[
+    'checkout_orders', 'account_audit', 'credit_topups', 'credit_accounts',
+    'credit_usage', 'account_grants', 'cancel_feedback',
+    'local_gateway_pairings', 'local_gateways'];
+  -- Account rows that name a box: a page reads every row of its account,
+  -- and writes only rows of the account's boxes.
+  account_box_tables text[] := ARRAY[
+    'backup_requests', 'agent_appearance', 'ticket_agent_access', 'box_wanted_state',
+    'box_removals', 'box_resizes'];
+  box_tables text[] := ARRAY[
+    'box_backups', 'box_device_refusals', 'box_reported_state', 'box_connectors'];
+BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'console' LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format('CREATE POLICY system_all ON %I USING (app_system()) WITH CHECK (app_system())', t);
+  END LOOP;
+  FOREACH t IN ARRAY account_tables LOOP
+    EXECUTE format(
+      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account())', t);
+  END LOOP;
+  FOREACH t IN ARRAY account_box_tables LOOP
+    EXECUTE format(
+      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()))', t);
+  END LOOP;
+  FOREACH t IN ARRAY box_tables LOOP
+    EXECUTE format(
+      'CREATE POLICY box_rows ON %I TO console_app USING (box_id = ANY (app_boxes())) WITH CHECK (box_id = ANY (app_boxes()))', t);
+  END LOOP;
+END $$;
+
+-- A ticket can be for the whole account (no box), or name boxes of the account.
+CREATE POLICY account_rows ON support_tickets TO console_app
+  USING (account_id = app_account())
+  WITH CHECK (account_id = app_account()
+         AND (box_id IS NULL OR box_id = ANY (app_boxes()))
+         AND (origin_box IS NULL OR origin_box = ANY (app_boxes())));
+
+CREATE POLICY parent_rows ON stripe_events TO console_app
+  USING (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id))
+  WITH CHECK (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id));
+CREATE POLICY parent_rows ON checkout_outbox TO console_app
+  USING (EXISTS (SELECT 1 FROM stripe_events e WHERE e.event_id = checkout_outbox.event_id))
+  WITH CHECK (EXISTS (SELECT 1 FROM stripe_events e WHERE e.event_id = checkout_outbox.event_id));
+CREATE POLICY parent_rows ON credit_events TO console_app
+  USING (EXISTS (SELECT 1 FROM credit_topups p WHERE p.id = topup_id))
+  WITH CHECK (EXISTS (SELECT 1 FROM credit_topups p WHERE p.id = topup_id));
+CREATE POLICY parent_rows ON runner_orders TO console_app
+  USING (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id))
+  WITH CHECK (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id));
+CREATE POLICY parent_rows ON support_messages TO console_app
+  USING (EXISTS (SELECT 1 FROM support_tickets p WHERE p.id = ticket_id))
+  WITH CHECK (EXISTS (SELECT 1 FROM support_tickets p WHERE p.id = ticket_id));
+
+GRANT USAGE ON SCHEMA console TO console_app, console_system;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA console TO console_app, console_system;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA console TO console_app, console_system;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA console TO console_app, console_system;
+-- Least rights for account pages. Orders, payments, credit and the runner's
+-- rows are written only by system code (checkout, webhooks, the runner).
+-- The activity log and billable usage are never changed or removed by an
+-- account page. No hard delete of orders and payments (tofu/console/d1.tf).
+REVOKE INSERT, UPDATE, DELETE ON checkout_orders, stripe_events, checkout_outbox,
+  credit_topups, credit_events, credit_accounts, credit_usage, runner_orders,
+  runner_halt FROM console_app;
+-- runner_halt has no account rule: an account page has no right on it.
+REVOKE ALL ON runner_halt FROM console_app;
+REVOKE UPDATE, DELETE ON account_audit FROM console_app;
+-- An Owner asks for a removal or resize; only the runner moves it on.
+REVOKE UPDATE, DELETE ON box_removals, box_resizes FROM console_app;
+`
+);
+
+// worker/pg/migrations.ts
+var range = /* @__PURE__ */ __name((from, to2, skip = []) => Array.from({ length: to2 - from + 1 }, (_, i) => from + i).filter((n) => !skip.includes(n)).map((n) => String(n).padStart(4, "0")), "range");
+var migrations = [
+  // D1 has no 0019.
+  { version: 1, d1: range(1, 25, [19]), sql: schema_default },
+  {
+    version: 2,
+    d1: ["0026"],
+    sql: `
+CREATE TABLE staff_box_build_requests (
+  id TEXT PRIMARY KEY NOT NULL,
+  account TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  agent_name TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL
+);
+CREATE INDEX staff_box_build_requests_recent ON staff_box_build_requests (requested_at, id);
+CREATE TABLE staff_box_build_results (
+  request_id TEXT PRIMARY KEY NOT NULL REFERENCES staff_box_build_requests(id),
+  box_id TEXT UNIQUE NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('building', 'needs_attention', 'ready'))
+);
+ALTER TABLE staff_box_build_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE staff_box_build_results FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON staff_box_build_results USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE (status) ON staff_box_build_results TO console_system;
+ALTER TABLE staff_box_build_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE staff_box_build_requests FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON staff_box_build_requests USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT ON staff_box_build_requests TO console_system;
+`
+  },
+  {
+    version: 3,
+    d1: ["0027"],
+    sql: `
+CREATE TABLE box_archives (
+  id TEXT PRIMARY KEY NOT NULL,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES checkout_orders(id),
+  requested_by TEXT NOT NULL,
+  requested_at BIGINT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'requested'
+    CHECK (state IN ('requested', 'verified', 'archived', 'restoring', 'restored', 'cancelled')),
+  backup_key TEXT,
+  backup_sha256 TEXT,
+  source_server_id TEXT,
+  restore_requested_by TEXT,
+  restore_requested_at BIGINT,
+  retry_at BIGINT,
+  retry_by TEXT,
+  cancel_by TEXT,
+  blocked_at BIGINT,
+  CHECK ((state IN ('requested', 'cancelled') AND backup_key IS NULL AND backup_sha256 IS NULL AND source_server_id IS NULL)
+      OR (state <> 'requested' AND backup_key IS NOT NULL AND backup_sha256 IS NOT NULL AND source_server_id IS NOT NULL)),
+  CHECK ((restore_requested_by IS NULL) = (restore_requested_at IS NULL)),
+  CHECK ((retry_by IS NULL) = (retry_at IS NULL)),
+  CHECK (state NOT IN ('restoring', 'restored') OR restore_requested_at IS NOT NULL)
+);
+CREATE UNIQUE INDEX box_archives_open ON box_archives (box_id) WHERE state NOT IN ('restored', 'cancelled');
+CREATE INDEX box_archives_queue ON box_archives (state, requested_at);
+-- The three account routes must serialize even when two tabs submit at once.
+CREATE FUNCTION lock_box_lifecycle() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.box_id, 0));
+  IF TG_TABLE_NAME = 'box_archives' THEN
+    IF NEW.state NOT IN ('restored', 'cancelled') AND (
+      EXISTS (SELECT 1 FROM box_removals WHERE box_id = NEW.box_id) OR
+      EXISTS (SELECT 1 FROM box_resizes WHERE box_id = NEW.box_id AND state <> 'resized')
+    ) THEN
+      RAISE EXCEPTION 'box lifecycle conflict';
+    END IF;
+  ELSIF EXISTS (SELECT 1 FROM box_archives WHERE box_id = NEW.box_id AND state NOT IN ('restored', 'cancelled')) THEN
+    RAISE EXCEPTION 'box lifecycle conflict';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER archive_blocks_removal BEFORE INSERT ON box_removals
+  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
+CREATE TRIGGER archive_blocks_resize BEFORE INSERT ON box_resizes
+  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
+CREATE TRIGGER lifecycle_blocks_archive BEFORE INSERT ON box_archives
+  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
+ALTER TABLE box_archives ENABLE ROW LEVEL SECURITY;
+ALTER TABLE box_archives FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON box_archives TO console_system USING (app_system()) WITH CHECK (app_system());
+CREATE POLICY account_read ON box_archives FOR SELECT TO console_app USING (account_id = app_account());
+CREATE POLICY account_ask ON box_archives FOR INSERT TO console_app
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()));
+CREATE POLICY account_followup ON box_archives FOR UPDATE TO console_app
+  USING (account_id = app_account() AND box_id = ANY (app_boxes()) AND state NOT IN ('restored', 'cancelled'))
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()) AND state NOT IN ('restored', 'cancelled'));
+GRANT SELECT, INSERT, UPDATE ON box_archives TO console_system;
+GRANT SELECT, INSERT (id, account_id, box_id, order_id, requested_by, requested_at),
+  UPDATE (restore_requested_by, restore_requested_at, retry_at, retry_by, cancel_by) ON box_archives TO console_app;
+`
+  },
+  {
+    version: 4,
+    d1: ["0028"],
+    sql: `
+ALTER TABLE local_gateways ADD COLUMN remote_owner TEXT;
+ALTER TABLE local_gateways ADD COLUMN remote_revision BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE local_gateways ADD COLUMN remote_changed_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN rpc_seen_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN tunnel_seen_at BIGINT;
+ALTER TABLE local_gateways ADD COLUMN remote_seen_at BIGINT;
+`
+  },
+  {
+    version: 5,
+    d1: ["0029"],
+    sql: `
+ALTER TABLE support_messages ADD COLUMN origin_session_key TEXT;
+ALTER TABLE support_messages ADD COLUMN origin_session_id TEXT;
+ALTER TABLE support_messages ADD COLUMN origin_session_revision TEXT;
+`
+  },
+  {
+    version: 6,
+    d1: ["0030"],
+    sql: `
+CREATE TABLE support_chatwoot_inbound (
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  revision TEXT NOT NULL,
+  available_at BIGINT NOT NULL,
+  lease_token TEXT,
+  lease_until BIGINT,
+  PRIMARY KEY (account_id, inbox_id, conversation_id)
+);
+CREATE INDEX support_chatwoot_inbound_ready
+  ON support_chatwoot_inbound (available_at, lease_until);
+ALTER TABLE support_chatwoot_inbound ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_inbound FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_inbound TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_inbound TO console_system;
+`
+  },
+  {
+    version: 7,
+    d1: ["0031"],
+    sql: `
+CREATE TABLE support_chatwoot_links (
+  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets (id),
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  contact_id BIGINT NOT NULL,
+  remote_updated_at DOUBLE PRECISION,
+  applied_revision TEXT,
+  UNIQUE (account_id, conversation_id)
+);
+ALTER TABLE support_messages ADD COLUMN chatwoot_message_id BIGINT;
+ALTER TABLE support_messages ADD COLUMN chatwoot_seen_revision TEXT;
+CREATE UNIQUE INDEX support_messages_chatwoot_id
+  ON support_messages (ticket_id, chatwoot_message_id);
+ALTER TABLE support_chatwoot_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_links FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_links TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_links TO console_system;
+`
+  },
+  {
+    version: 8,
+    d1: ["0032"],
+    sql: `
+CREATE TABLE support_chatwoot_delivery (
+  message_id BIGINT PRIMARY KEY REFERENCES support_messages (id),
+  source_id TEXT NOT NULL UNIQUE,
+  attempted_at BIGINT,
+  remote_message_id BIGINT,
+  check_at BIGINT NOT NULL DEFAULT 0
+);
+ALTER TABLE support_chatwoot_delivery ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_delivery FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_delivery TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_delivery TO console_system;
+`
+  },
+  {
+    version: 9,
+    d1: ["0033"],
+    sql: `
+CREATE TABLE support_chatwoot_provision (
+  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets (id),
+  ticket_ref TEXT NOT NULL UNIQUE,
+  contact_id BIGINT,
+  attempted_at BIGINT,
+  check_at BIGINT NOT NULL
+);
+CREATE INDEX support_chatwoot_provision_ready ON support_chatwoot_provision (check_at, ticket_id);
+ALTER TABLE support_chatwoot_provision ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_provision FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_provision TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+CREATE POLICY account_enqueue ON support_chatwoot_provision FOR INSERT TO console_app
+  WITH CHECK (EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = ticket_id));
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_provision TO console_system;
+GRANT INSERT (ticket_id, ticket_ref, check_at) ON support_chatwoot_provision TO console_app;
+`
+  },
+  {
+    version: 10,
+    d1: ["0034"],
+    sql: `
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_revision TEXT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_check_at BIGINT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_lease TEXT;
+ALTER TABLE support_tickets ADD COLUMN chatwoot_status_lease_until BIGINT;
+CREATE INDEX support_tickets_chatwoot_status_ready
+  ON support_tickets (chatwoot_status_check_at)
+  WHERE chatwoot_status_revision IS NOT NULL;
+
+ALTER TABLE support_chatwoot_links ADD COLUMN remote_status_updated_at DOUBLE PRECISION;
+UPDATE support_chatwoot_links SET remote_status_updated_at = remote_updated_at;
+`
+  },
+  {
+    version: 11,
+    d1: ["0035"],
+    sql: `
+CREATE TABLE support_chatwoot_claims (
+  account_id BIGINT NOT NULL,
+  inbox_id BIGINT NOT NULL,
+  conversation_id BIGINT NOT NULL,
+  contact_id BIGINT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  code_digest TEXT NOT NULL UNIQUE,
+  expires_at BIGINT NOT NULL,
+  claimed_ticket_id TEXT,
+  PRIMARY KEY (account_id, conversation_id)
+);
+ALTER TABLE support_chatwoot_claims ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_claims FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_claims TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_claims TO console_system;
+`
+  },
+  {
+    version: 12,
+    d1: ["0036"],
+    sql: `
+CREATE INDEX support_messages_ticket_time ON support_messages (ticket_id, at, id);
+`
+  },
+  {
+    version: 13,
+    d1: ["0037"],
+    sql: `
+ALTER TABLE support_chatwoot_links ADD COLUMN reconcile_after BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX support_chatwoot_links_reconcile
+  ON support_chatwoot_links (account_id, reconcile_after, inbox_id, conversation_id);
+`
+  },
+  {
+    version: 14,
+    d1: ["0038"],
+    sql: `
+ALTER TABLE support_chatwoot_claims ADD COLUMN address_proof TEXT;
+`
+  },
+  {
+    version: 15,
+    d1: ["0039"],
+    sql: `
+ALTER TABLE support_chatwoot_links ADD COLUMN destination_proof TEXT;
+ALTER TABLE support_chatwoot_links ADD COLUMN destination_blocked BIGINT NOT NULL DEFAULT 0;
+`
+  },
+  {
+    version: 16,
+    d1: ["0040"],
+    sql: `
+CREATE TABLE support_chatwoot_webhook_receipts (
+  receipt TEXT PRIMARY KEY,
+  revision TEXT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX support_chatwoot_webhook_receipts_expiry
+  ON support_chatwoot_webhook_receipts (expires_at);
+ALTER TABLE support_chatwoot_webhook_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_chatwoot_webhook_receipts FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_chatwoot_webhook_receipts TO console_system
+  USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_webhook_receipts TO console_system;
+`
+  },
+  {
+    version: 17,
+    d1: ["0041"],
+    sql: `
+ALTER TABLE support_tickets ADD COLUMN request_channel TEXT
+  CHECK (request_channel IN ('email', 'sms'));
+
+UPDATE support_tickets
+   SET request_channel = claims.channel
+  FROM support_chatwoot_claims AS claims
+ WHERE support_tickets.id = claims.claimed_ticket_id
+   AND support_tickets.source = 'console';
+`
+  },
+  {
+    version: 18,
+    d1: ["0042"],
+    sql: `
+CREATE TABLE rpc_grants (
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  id TEXT NOT NULL UNIQUE,
+  action TEXT NOT NULL CHECK(action = 'support.channels.status'),
+  approved_by TEXT NOT NULL,
+  starts_ms BIGINT NOT NULL,
+  ends_ms BIGINT NOT NULL,
+  ended_ms BIGINT,
+  PRIMARY KEY (account_id, box_id, action),
+  CHECK (ends_ms > starts_ms AND ends_ms - starts_ms <= 604800000)
+);
+CREATE TABLE rpc_jobs (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  action TEXT NOT NULL CHECK(action = 'support.channels.status'),
+  grant_id TEXT NOT NULL,
+  staff_subject TEXT NOT NULL,
+  issued_ms BIGINT NOT NULL,
+  expires_ms BIGINT NOT NULL,
+  claimed_ms BIGINT,
+  result TEXT CHECK(result IN ('connected','disconnected','unknown')),
+  checked_ms BIGINT,
+  CHECK (expires_ms > issued_ms AND expires_ms - issued_ms <= 60000)
+);
+CREATE INDEX rpc_jobs_pending ON rpc_jobs (box_id, claimed_ms, expires_ms);
+CREATE TABLE rpc_events (
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  job_id TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK(outcome IN ('claimed','checked','withheld')),
+  at_ms BIGINT NOT NULL,
+  PRIMARY KEY (job_id,outcome)
+);
+ALTER TABLE rpc_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rpc_grants FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON rpc_grants TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON rpc_grants TO console_system;
+CREATE POLICY account_grant ON rpc_grants TO console_app
+  USING (account_id = app_account() AND box_id = ANY (app_boxes()) AND box_id = 'cw42km' AND account_id = 'cw42km')
+  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()) AND box_id = 'cw42km' AND account_id = 'cw42km');
+GRANT SELECT, INSERT, UPDATE (id, approved_by, starts_ms, ends_ms, ended_ms) ON rpc_grants TO console_app;
+ALTER TABLE rpc_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rpc_jobs FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON rpc_jobs TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON rpc_jobs TO console_system;
+ALTER TABLE rpc_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rpc_events FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON rpc_events TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON rpc_events TO console_system;
+`
+  },
+  {
+    version: 19,
+    d1: ["0043"],
+    sql: `
+ALTER TABLE rpc_jobs ADD COLUMN reason TEXT CHECK(reason IS NULL OR (result IS NOT NULL AND result = 'unknown' AND reason IN ('none_enabled','mixed','unreported','invalid_reply','call_failed','call_timeout','setup_failed')));
+`
+  },
+  {
+    version: 20,
+    d1: ["0044"],
+    sql: `
+CREATE TABLE member_grants (
+  account_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  revision TEXT NOT NULL CHECK (revision <> ''),
+  previous_revision TEXT NOT NULL,
+  membership_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  organisation_role TEXT NOT NULL CHECK (organisation_role IN ('admin','member')),
+  assignment TEXT,
+  changed_at BIGINT NOT NULL,
+  PRIMARY KEY (account_id, member_id, revision),
+  UNIQUE (account_id, member_id, previous_revision),
+  CHECK (actor_id <> member_id AND revision <> previous_revision)
+);
+ALTER TABLE member_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE member_grants FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON member_grants TO console_system USING (app_system()) WITH CHECK (app_system());
+CREATE POLICY account_rows ON member_grants TO console_app
+  USING (account_id = app_account()) WITH CHECK (account_id = app_account());
+GRANT SELECT, INSERT ON member_grants TO console_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON member_grants TO console_system;
+`
+  },
+  {
+    version: 21,
+    d1: ["0045"],
+    sql: `
+CREATE TABLE gateway_hosts (
+ account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
+ gateway_id TEXT NOT NULL, generation INTEGER NOT NULL CHECK (generation > 0),
+ inventory_revision TEXT NOT NULL, observed_at BIGINT NOT NULL,
+ PRIMARY KEY (account_id, computer_id, gateway_id, generation),
+ UNIQUE (account_id, gateway_id, generation)
+);
+CREATE TABLE gateway_agents (
+ account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
+ gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
+ agent_id TEXT NOT NULL, upstream_agent_id TEXT NOT NULL,
+ PRIMARY KEY (account_id, agent_id),
+ UNIQUE (account_id, gateway_id, generation, upstream_agent_id),
+ FOREIGN KEY (account_id,computer_id,gateway_id,generation)
+ REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
+);
+CREATE TABLE gateway_machines (
+ account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
+ gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
+ machine_id TEXT NOT NULL, node_id TEXT,
+ PRIMARY KEY (account_id,computer_id,gateway_id,generation,machine_id),
+ UNIQUE (account_id,computer_id,gateway_id,generation,node_id),
+ FOREIGN KEY (account_id,computer_id,gateway_id,generation)
+ REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
+);
+CREATE UNIQUE INDEX gateway_one_desktop ON gateway_machines
+ (account_id,computer_id,gateway_id,generation) WHERE node_id IS NULL;
+-- Server only. Keys encoded by provisioning.ts bind the request or order
+-- within the account. Store the full record, including provider operation ID.
+CREATE TABLE gateway_operations (
+ account_id TEXT NOT NULL, operation_key TEXT NOT NULL, payload TEXT NOT NULL,
+ PRIMARY KEY (account_id,operation_key)
+);
+ALTER TABLE gateway_hosts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gateway_hosts FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON gateway_hosts TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON gateway_hosts TO console_system;
+ALTER TABLE gateway_agents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gateway_agents FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON gateway_agents TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON gateway_agents TO console_system;
+ALTER TABLE gateway_machines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gateway_machines FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON gateway_machines TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON gateway_machines TO console_system;
+ALTER TABLE gateway_operations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gateway_operations FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON gateway_operations TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON gateway_operations TO console_system;
+`
+  },
+  {
+    version: 22,
+    d1: ["0046"],
+    sql: `
+CREATE TABLE signal_streams (
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  gateway_id TEXT NOT NULL,
+  generation BIGINT NOT NULL CHECK (generation > 0),
+  resource TEXT NOT NULL,
+  source TEXT NOT NULL,
+  sequence BIGINT NOT NULL,
+  observed_ms BIGINT NOT NULL,
+  expires_ms BIGINT NOT NULL,
+  revision TEXT NOT NULL,
+  state TEXT NOT NULL,
+  occurrence TEXT UNIQUE,
+  opened_ms BIGINT,
+  PRIMARY KEY (account_id, box_id, gateway_id, generation, resource, source)
+);
+CREATE TABLE signal_receipts (
+  account_id TEXT NOT NULL,
+  box_id TEXT NOT NULL,
+  occurrence TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  read_ms BIGINT NOT NULL,
+  dismissed_ms BIGINT,
+  PRIMARY KEY (account_id, box_id, occurrence, recipient)
+);
+ALTER TABLE signal_streams ENABLE ROW LEVEL SECURITY;
+ALTER TABLE signal_streams FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON signal_streams TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON signal_streams TO console_system;
+ALTER TABLE signal_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE signal_receipts FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON signal_receipts TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON signal_receipts TO console_system;
+`
+  },
+  {
+    version: 23,
+    d1: ["0047"],
+    sql: `
+CREATE TABLE customize_operations (
+  account_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL,
+  computer_id TEXT NOT NULL,
+  gateway_id TEXT NOT NULL,
+  generation INTEGER NOT NULL CHECK (generation > 0),
+  agent_id TEXT NOT NULL,
+  upstream_agent_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  stage TEXT NOT NULL CHECK (stage IN ('queued','claimed','dispatched','applied','cancelled','superseded')),
+  receipt TEXT,
+  PRIMARY KEY (account_id, actor_id, operation_id),
+  CHECK ((stage = 'applied') = (receipt IS NOT NULL))
+);
+CREATE UNIQUE INDEX customize_pending_target ON customize_operations
+  (account_id, computer_id, gateway_id, generation, agent_id)
+  WHERE stage IN ('queued','claimed','dispatched');
+
+CREATE TABLE customize_versions (
+  account_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  computer_id TEXT NOT NULL,
+  gateway_id TEXT NOT NULL,
+  generation INTEGER NOT NULL CHECK (generation > 0),
+  agent_id TEXT NOT NULL,
+  upstream_agent_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('template','workshop')),
+  document_id TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK (version > 0),
+  profile_revision TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, version),
+  UNIQUE (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, profile_revision, digest)
+);
+ALTER TABLE customize_operations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customize_operations FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON customize_operations TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE (stage, receipt) ON customize_operations TO console_system;
+ALTER TABLE customize_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customize_versions FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON customize_versions TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT ON customize_versions TO console_system;
+`
+  },
+  {
+    version: 24,
+    d1: ["0048"],
+    sql: `
+-- Access registers this definition with the matched PG 24 policy.
+-- A revision fences an entire serializable billing operation per account.
+CREATE TABLE billing_heads (
+  account_id TEXT PRIMARY KEY NOT NULL,
+  revision TEXT NOT NULL
+);
+CREATE TABLE billing_records (
+  account_id TEXT NOT NULL REFERENCES billing_heads(account_id),
+  record_key TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  PRIMARY KEY(account_id, record_key),
+  UNIQUE(record_key)
+);
+-- A provider event is global in a mode, even across organisations.
+-- Only rated amounts, never raw prompts or card details.
+CREATE TABLE billing_usage (
+  account_id TEXT NOT NULL,
+  event_id TEXT PRIMARY KEY NOT NULL,
+  service_day TEXT NOT NULL,
+  service TEXT NOT NULL CHECK(service IN ('tokens','backups')),
+  amount_minor BIGINT NOT NULL,
+  units BIGINT NOT NULL,
+  pending INTEGER NOT NULL CHECK(pending IN (0,1))
+);
+CREATE INDEX billing_service_day ON billing_usage(account_id,service_day);
+-- Applied under console_owner after the common 0048 definition.
+-- Billing service only. A console account session alone has no financial authority.
+ALTER TABLE billing_heads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE billing_heads FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON billing_heads TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON billing_heads TO console_system;
+ALTER TABLE billing_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE billing_records FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON billing_records TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON billing_records TO console_system;
+ALTER TABLE billing_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE billing_usage FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON billing_usage TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON billing_usage TO console_system;
+-- After billing.manage, the account route may aggregate only its own costs.
+CREATE POLICY account_read ON billing_usage FOR SELECT TO console_app USING (account_id = app_account());
+GRANT SELECT (account_id, service_day, service, amount_minor, units, pending) ON billing_usage TO console_app;
+`
+  },
+  {
+    version: 25,
+    d1: ["0049"],
+    sql: `
+-- Register with PG 25 after earlier slots.
+ALTER TABLE support_tickets ADD COLUMN creation_key TEXT;
+ALTER TABLE support_tickets ADD COLUMN creation_digest TEXT;
+CREATE UNIQUE INDEX support_ticket_create_retry ON support_tickets (account_id, opened_by, creation_key);
+ALTER TABLE support_messages ADD COLUMN notice_published_at BIGINT;
+ALTER TABLE support_messages ADD COLUMN request_id TEXT;
+CREATE UNIQUE INDEX support_messages_retry ON support_messages (ticket_id, author_uid, request_id);
+CREATE TABLE notice_preferences (
+  account_id TEXT NOT NULL,
+  recipient_id TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('agent.ready','backup.failed','billing','support.reply','incident')),
+  channel TEXT NOT NULL CHECK (channel IN ('email','inbox')),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
+  revision TEXT NOT NULL,
+  PRIMARY KEY (account_id,recipient_id,category,channel)
+);
+CREATE TABLE notice_delivery (
+  account_id TEXT NOT NULL,
+  delivery_key TEXT NOT NULL,
+  category TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('queued','sending','sent','dead','suppressed','uncertain')),
+  entry_json TEXT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  PRIMARY KEY (account_id,delivery_key)
+);
+CREATE INDEX notice_delivery_queue ON notice_delivery (state,updated_at,delivery_key);
+-- The route binds the verified recipient. PG independently enforces the account.
+ALTER TABLE notice_preferences ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notice_preferences FORCE ROW LEVEL SECURITY;
+CREATE POLICY account_rows ON notice_preferences TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account());
+GRANT SELECT, INSERT, UPDATE ON notice_preferences TO console_app;
+CREATE POLICY system_all ON notice_preferences TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON notice_preferences TO console_system;
+ALTER TABLE notice_delivery ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notice_delivery FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON notice_delivery TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON notice_delivery TO console_system;
+`
+  },
+  {
+    version: 26,
+    d1: ["0050"],
+    sql: `
+CREATE INDEX backup_requests_member_activity ON backup_requests (account_id, box_id, requested_at DESC, id DESC);
+
+-- Additional restrictions on the member reader only. Existing account
+-- and system queries retain their policies during shadow comparison.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['backup_requests','agent_appearance','ticket_agent_access','box_wanted_state','box_removals','box_resizes','box_archives'] LOOP
+    EXECUTE format(
+      'CREATE POLICY member_visibility ON %I AS RESTRICTIVE FOR SELECT TO console_app USING (current_setting(''app.member_scope'',true) IS DISTINCT FROM ''on'' OR box_id = ANY (app_boxes()))', t);
+  END LOOP;
+END $$;
+CREATE POLICY member_visibility ON support_tickets AS RESTRICTIVE FOR SELECT TO console_app
+  USING (current_setting('app.member_scope',true) IS DISTINCT FROM 'on' OR
+    ((box_id IS NULL OR box_id = ANY (app_boxes()))
+      AND (origin_box IS NULL OR origin_box = ANY (app_boxes()))));
+`
+  },
+  {
+    version: 27,
+    d1: ["0051"],
+    sql: `
+CREATE TABLE support_read_positions (
+  ticket_id TEXT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+  viewer TEXT NOT NULL,
+  message_id BIGINT NOT NULL,
+  unread BIGINT NOT NULL CHECK (unread IN (0,1)),
+  PRIMARY KEY (ticket_id, viewer)
+);
+ALTER TABLE support_read_positions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_read_positions FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_read_positions TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_read_positions TO console_system;
+`
+  },
+  {
+    version: 28,
+    d1: ["0052"],
+    sql: "ALTER TABLE support_messages ADD COLUMN image_data TEXT;"
+  },
+  {
+    version: 29,
+    d1: ["0053"],
+    sql: `
+ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_attempted_at BIGINT;
+ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_note_id BIGINT;
+`
+  },
+  {
+    version: 30,
+    d1: ["0054"],
+    sql: `
+ALTER TABLE support_tickets ADD COLUMN closed_by_uid TEXT;
+ALTER TABLE support_tickets ADD COLUMN closed_by_name TEXT;
+ALTER TABLE support_tickets ADD COLUMN closed_by_kind TEXT;
+ALTER TABLE support_tickets ADD COLUMN closed_at BIGINT;
+`
+  },
+  {
+    version: 31,
+    d1: ["0055"],
+    sql: `
+CREATE TABLE support_files (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES support_tickets (id) ON DELETE CASCADE,
+  message_id BIGINT UNIQUE REFERENCES support_messages (id) ON DELETE CASCADE,
+  author_uid TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  request_digest TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('application/pdf', 'text/plain')),
+  size BIGINT NOT NULL,
+  sha256 TEXT NOT NULL,
+  scan_engine TEXT NOT NULL,
+  source_id TEXT NOT NULL UNIQUE,
+  attempted_at BIGINT,
+  created_at BIGINT NOT NULL,
+  UNIQUE (ticket_id, author_uid, request_id)
+);
+ALTER TABLE support_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE support_files FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON support_files TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_files TO console_system;
+`
+  }
+];
+
+// worker/pg/roles.ts
+var roles_default = (
+  /* sql */
+  `
+-- Console roles on PlanetScale Postgres (#1909). Run before schema.ts, as
+-- the PlanetScale default role, by the runner API's pg/setup (pg/setup.ts).
+-- It can run again: it makes only what is missing. The login passwords are
+-- never in this file: pg/setup sets them from the Worker's secrets.
+--
+-- Two logins per scope, slots a and b (tofu/console console_pg_slot), so a
+-- password changes with no outage. Each has NOINHERIT and is a member of
+-- one scope role only: it holds no table rights until db.ts sets that role
+-- in the transaction, and an app login can never become console_system.
+-- Time limits stop a slow query or an open transaction from holding locks
+-- or a connection.
+--
+-- Limit: row-level security here stops a query that forgets its account
+-- filter. SQL injected into an app statement could still change
+-- app.account_id; parameters (never string-built SQL) are the guard there.
+
+DO $$
+DECLARE r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['console_owner', 'console_app', 'console_system'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('CREATE ROLE %I NOLOGIN', r);
+    END IF;
+  END LOOP;
+  FOREACH r IN ARRAY ARRAY['console_app_login_a', 'console_app_login_b',
+                           'console_system_login_a', 'console_system_login_b'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('CREATE ROLE %I LOGIN NOINHERIT', r);
+    END IF;
+    EXECUTE format('GRANT %I TO %I',
+      CASE WHEN r LIKE 'console_app_%' THEN 'console_app' ELSE 'console_system' END, r);
+    EXECUTE format('ALTER ROLE %I SET search_path = console', r);
+    EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', r,
+      CASE WHEN r LIKE 'console_app_%' THEN '10s' ELSE '30s' END);
+    EXECUTE format('ALTER ROLE %I SET lock_timeout = %L', r, '5s');
+    EXECUTE format('ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', r, '15s');
+  END LOOP;
+END $$;
+-- The owner's rows are filtered like the app's (FORCE ROW LEVEL SECURITY),
+-- except through console_system.
+GRANT console_system TO console_owner;
+-- The setup role runs schema.ts as the owner (SET ROLE console_owner).
+GRANT console_owner TO CURRENT_USER;
+CREATE SCHEMA IF NOT EXISTS console AUTHORIZATION console_owner;
+-- The schema version (pg/migrations.ts), outside console so the parity
+-- test still sees only D1's tables. The logins never read it.
+CREATE SCHEMA IF NOT EXISTS console_meta AUTHORIZATION console_owner;
+REVOKE ALL ON SCHEMA console_meta FROM PUBLIC;
+-- No login makes tables or temporary tables outside console. Only the
+-- owner can take a PUBLIC right away: where the setup role is not the
+-- owner, pg/setup reports what is still open.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'public'
+              AND pg_has_role(current_user, nspowner, 'USAGE')) THEN
+    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+  END IF;
+END $$;
+-- TEMPORARY ON DATABASE: pg/setup, as its own statement.
+`
+);
+
+// worker/pg/setup.ts
+var LOGINS = ["app_a", "app_b", "system_a", "system_b"];
+var PASSWORD = /^[A-Za-z0-9]{32,128}$/;
+var b64 = /* @__PURE__ */ __name((bytes2) => btoa(String.fromCharCode(...new Uint8Array(bytes2))), "b64");
+async function hmac3(key2, text6) {
+  const k = await crypto.subtle.importKey(
+    "raw",
+    key2,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  return crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text6));
+}
+__name(hmac3, "hmac");
+async function scram(password, iterations = 4096) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key2 = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const salted = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    key2,
+    256
+  );
+  const stored = await crypto.subtle.digest(
+    "SHA-256",
+    await hmac3(salted, "Client Key")
+  );
+  const server = await hmac3(salted, "Server Key");
+  return `SCRAM-SHA-256$${iterations}:${b64(salt)}$${b64(stored)}:${b64(server)}`;
+}
+__name(scram, "scram");
+async function setup(admin, passwords) {
+  if (!LOGINS.every((l) => PASSWORD.test(passwords[l] ?? "")))
+    throw new Error(
+      "login passwords are missing or not 32 to 128 letters and digits"
+    );
+  const db = await admin.transaction(async ({ query: query2, exec }) => {
+    const [db2] = (await query2(
+      `SELECT quote_ident(datname) AS name,
+                pg_has_role(current_user, datdba, 'USAGE') AND datname <> 'template1' AS owner
+           FROM pg_database WHERE datname = current_database()`,
+      []
+    )).rows;
+    if (db2.owner)
+      await exec(`REVOKE TEMPORARY ON DATABASE ${db2.name} FROM PUBLIC`);
+    return db2;
+  });
+  const result = await admin.transaction(async ({ query: query2, exec }) => {
+    await exec(roles_default);
+    await exec(`CREATE TABLE IF NOT EXISTS console_meta.schema_version (
+                  version integer PRIMARY KEY,
+                  applied_at bigint NOT NULL)`);
+    const done2 = new Set(
+      (await query2("SELECT version FROM console_meta.schema_version", [])).rows.map((r) => Number(r.version))
+    );
+    const applied = [];
+    for (const m of migrations) {
+      if (done2.has(m.version)) continue;
+      await query2(
+        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+        []
+      );
+      await exec(m.sql);
+      await exec("RESET ROLE; RESET search_path");
+      await query2(
+        `INSERT INTO console_meta.schema_version (version, applied_at) VALUES ($1, $2)`,
+        [m.version, Date.now()]
+      );
+      applied.push(m.version);
+    }
+    for (const l of LOGINS) {
+      const verifier = await scram(passwords[l]);
+      await exec(
+        `ALTER ROLE console_${l.replace("_", "_login_")} PASSWORD '${verifier}'`
+      );
+    }
+    return {
+      roles: "ok",
+      schema: applied.length ? "migrated" : "present",
+      version: migrations[migrations.length - 1].version,
+      applied,
+      passwords: "set"
+    };
+  });
+  if (db.owner)
+    await admin.transaction(async ({ exec }) => {
+      await exec(`GRANT TEMPORARY ON DATABASE ${db.name} TO console_system`);
+    });
+  return { ...result, open: await stillOpen(admin) };
+}
+__name(setup, "setup");
+async function stillOpen(admin) {
+  return admin.transaction(async ({ query: query2 }) => {
+    const [r] = (await query2(
+      `SELECT has_schema_privilege('console_app_login_a', 'public', 'CREATE') AS public_create,
+                has_database_privilege('console_app_login_a', current_database(), 'TEMPORARY') AS temp`,
+      []
+    )).rows;
+    return { public_create: Boolean(r.public_create), temp: Boolean(r.temp) };
+  });
+}
+__name(stillOpen, "stillOpen");
+async function tables(query2) {
+  const names2 = (await query2(
+    `SELECT tablename AS t FROM pg_tables WHERE schemaname = 'console' ORDER BY 1`,
+    []
+  )).rows.map((r) => r.t);
+  const links = (await query2(
+    `SELECT c.relname AS child, p.relname AS parent
+         FROM pg_constraint k
+         JOIN pg_class c ON c.oid = k.conrelid
+         JOIN pg_class p ON p.oid = k.confrelid
+        WHERE k.contype = 'f' AND k.connamespace = 'console'::regnamespace`,
+    []
+  )).rows;
+  const order = [];
+  const visit = /* @__PURE__ */ __name((t, path2 = []) => {
+    if (order.includes(t)) return;
+    if (path2.includes(t)) throw new Error("foreign key loop");
+    for (const l of links)
+      if (l.child === t && l.parent !== t) visit(l.parent, [...path2, t]);
+    order.push(t);
+  }, "visit");
+  names2.forEach((t) => visit(t));
+  return order;
+}
+__name(tables, "tables");
+var NAME = /^[a-z_][a-z0-9_]*$/;
+async function checksum(rows2) {
+  const lines = rows2.map(
+    (r) => JSON.stringify(
+      Object.keys(r).sort().map((k) => [k, r[k] ?? null])
+    )
+  ).sort();
+  const digest2 = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(lines.join("\n"))
+  );
+  return [...new Uint8Array(digest2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+}
+__name(checksum, "checksum");
+async function pgRows(query2, table2) {
+  return (await query2(`SELECT * FROM console.${table2}`, [])).rows;
+}
+__name(pgRows, "pgRows");
+var CopyRefused = class extends Error {
+  static {
+    __name(this, "CopyRefused");
+  }
+};
+var Mismatch = class extends Error {
+  constructor(report2) {
+    super("copy did not match");
+    this.report = report2;
+  }
+  report;
+  static {
+    __name(this, "Mismatch");
+  }
+};
+var PART2 = 500;
+var STAMP = /^copy:[0-9a-f]{64}$/;
+async function sha2562(text6) {
+  const digest2 = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text6)
+  );
+  return [...new Uint8Array(digest2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+}
+__name(sha2562, "sha256");
+var stampOf = /* @__PURE__ */ __name(async (sums) => "copy:" + await sha2562(sums.join("\n")), "stampOf");
+async function stampNow(query2) {
+  return String(
+    (await query2(
+      `SELECT coalesce(obj_description('console'::regnamespace, 'pg_namespace'), '') AS c`,
+      []
+    )).rows[0].c
+  );
+}
+__name(stampNow, "stampNow");
+async function stamp(query2, sums) {
+  const value = await stampOf(sums);
+  if (!STAMP.test(value)) throw new Error("bad stamp");
+  await query2(`COMMENT ON SCHEMA console IS '${value}'`, []);
+}
+__name(stamp, "stamp");
+var D1_OWN = /^(d1_migrations$|_cf_|sqlite_)/;
+async function sameTables(d1, order) {
+  const names2 = (await d1.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map((r) => r.name).filter((n) => !D1_OWN.test(n));
+  const missing = names2.filter((n) => !order.includes(n));
+  if (missing.length)
+    throw new CopyRefused(
+      `D1 has tables Postgres lacks (a Postgres migration is missing): ${missing.map((n) => NAME.test(n) ? n : "?").join(", ")}`
+    );
+}
+__name(sameTables, "sameTables");
+async function load(query2, order, source, identities = true, named, schema = "console") {
+  for (const t of order) {
+    const rows2 = source.get(t) ?? [];
+    const cols = named?.get(t);
+    if (cols && !cols.every((c) => NAME.test(c)))
+      throw new Error("bad column name");
+    const list3 = cols ? cols.join(", ") : "*";
+    const into = cols ? `${schema}.${t} (${list3})` : `${schema}.${t}`;
+    try {
+      for (let i = 0; i < rows2.length; i += PART2)
+        await query2(
+          `INSERT INTO ${into} SELECT ${list3} FROM jsonb_populate_recordset(NULL::${schema}.${t}, $1::text::jsonb)`,
+          [JSON.stringify(rows2.slice(i, i + PART2))]
+        );
+    } catch {
+      throw new CopyRefused(`a row of ${t} did not fit its Postgres table`);
+    }
+  }
+  if (!identities) return;
+  const columns = (await query2(
+    `SELECT table_name AS t, column_name AS c FROM information_schema.columns
+          WHERE table_schema = 'console' AND is_identity = 'YES'`,
+    []
+  )).rows;
+  for (const { t, c } of columns) {
+    if (!NAME.test(t) || !NAME.test(c)) throw new Error("bad column name");
+    await query2(
+      `SELECT setval(pg_get_serial_sequence('console.${t}', '${c}'),
+                       coalesce((SELECT max(${c}) FROM ${t}), 0) + 1, false)`,
+      []
+    );
+  }
+}
+__name(load, "load");
+async function copy(admin, d1, options) {
+  if (options.write && options.onPostgres)
+    throw new CopyRefused(
+      "the Worker is on Postgres (CONSOLE_PG bound): copy would overwrite newer rows"
+    );
+  if (options.write && !options.frozen)
+    throw new CopyRefused(
+      "copy writes only during the write freeze (tofu/console console_write_freeze)"
+    );
+  try {
+    return await admin.transaction(async ({ query: query2 }) => {
+      await query2(
+        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+        []
+      );
+      const order = await tables(query2);
+      await sameTables(d1, order);
+      const source = /* @__PURE__ */ new Map();
+      for (const t of order) {
+        if (!NAME.test(t)) throw new Error("bad table name");
+        source.set(t, (await d1.prepare(`SELECT * FROM ${t}`).all()).results);
+      }
+      if (options.write) {
+        const before = [];
+        let held2 = 0;
+        for (const t of order) {
+          const now = await pgRows(query2, t);
+          held2 += now.length;
+          before.push(await checksum(now));
+        }
+        if (held2 > 0 && await stampNow(query2) !== await stampOf(before))
+          throw new CopyRefused(
+            "Postgres has rows the last copy did not write: copy would overwrite them"
+          );
+        await query2(`TRUNCATE ${order.join(", ")}`, []);
+        await load(query2, order, source);
+      }
+      const report2 = [];
+      const after = [];
+      for (const t of order) {
+        const from = source.get(t);
+        const to2 = await pgRows(query2, t);
+        const sum = await checksum(to2);
+        after.push(sum);
+        report2.push({
+          table: t,
+          d1: from.length,
+          postgres: to2.length,
+          match: from.length === to2.length && await checksum(from) === sum
+        });
+      }
+      const match = report2.every((r) => r.match);
+      if (options.write) {
+        if (!match) throw new Mismatch(report2);
+        await stamp(query2, after);
+      }
+      return { written: options.write, match, tables: report2 };
+    });
+  } catch (e) {
+    if (e instanceof Mismatch)
+      return { written: false, match: false, tables: e.report };
+    throw e;
+  }
+}
+__name(copy, "copy");
+var D1_PART = 200;
+async function copyBack(admin, d1, options) {
+  if (options.write && !(options.onPostgres && options.frozen))
+    throw new CopyRefused(
+      "copy-back writes only while the Worker is on Postgres and frozen (console_pg and console_write_freeze)"
+    );
+  return admin.transaction(async ({ query: query2 }) => {
+    await query2(
+      `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+      []
+    );
+    const order = await tables(query2);
+    await sameTables(d1, order);
+    const source = /* @__PURE__ */ new Map();
+    for (const t of order) {
+      if (!NAME.test(t)) throw new Error("bad table name");
+      source.set(t, await pgRows(query2, t));
+    }
+    if (options.write) {
+      const statements = [...order].reverse().map((t) => d1.prepare(`DELETE FROM ${t}`));
+      for (const t of order) {
+        const rows2 = source.get(t);
+        if (!rows2.length) continue;
+        const columns = (await d1.prepare(`PRAGMA table_info(${t})`).all()).results.map((c) => c.name);
+        if (!columns.every((c) => NAME.test(c)))
+          throw new Error("bad column name");
+        const insert = `INSERT INTO ${t} (${columns.join(", ")})
+          SELECT ${columns.map((c) => `json_extract(value, '$.${c}')`).join(", ")}
+            FROM json_each(?)`;
+        for (let i = 0; i < rows2.length; i += D1_PART)
+          statements.push(
+            d1.prepare(insert).bind(JSON.stringify(rows2.slice(i, i + D1_PART)))
+          );
+      }
+      try {
+        await d1.batch(statements);
+      } catch {
+        throw new CopyRefused("a Postgres row did not fit its D1 table");
+      }
+    }
+    const report2 = [];
+    const sums = [];
+    for (const t of order) {
+      const from = source.get(t);
+      const to2 = (await d1.prepare(`SELECT * FROM ${t}`).all()).results;
+      const sum = await checksum(from);
+      sums.push(sum);
+      report2.push({
+        table: t,
+        d1: to2.length,
+        postgres: from.length,
+        match: from.length === to2.length && await checksum(to2) === sum
+      });
+    }
+    const match = report2.every((r) => r.match);
+    if (options.write && match) await stamp(query2, sums);
+    return { written: options.write, match, tables: report2 };
+  });
+}
+__name(copyBack, "copyBack");
+
+// worker/pg/backup.ts
+var FORMAT = "arcforge-console-pg";
+var BACKUP_CRON = "30 16 * * *";
+async function columnsOf(query2, schema, table2) {
+  return (await query2(
+    `SELECT column_name AS c FROM information_schema.columns
+        WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position`,
+    [schema, table2]
+  )).rows.map((r) => r.c);
+}
+__name(columnsOf, "columnsOf");
+async function dump(system, now = Date.now()) {
+  return system.transaction(async (query2) => {
+    await query2("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY", []);
+    await enter(query2, { role: "system" });
+    const order = await tables(query2);
+    const out = [];
+    for (const name of order) {
+      if (!NAME.test(name)) throw new Error("bad table name");
+      const rows2 = (await query2(`SELECT * FROM console.${name}`, [])).rows;
+      out.push({
+        name,
+        columns: await columnsOf(query2, "console", name),
+        count: rows2.length,
+        checksum: await checksum(rows2),
+        rows: rows2
+      });
+    }
+    return {
+      format: FORMAT,
+      version: 1,
+      at: now,
+      migration: Math.max(...migrations.map((m) => m.version)),
+      tables: out
+    };
+  });
+}
+__name(dump, "dump");
+var MAGIC = new TextEncoder().encode("ACPG1");
+var IV = 12;
+var BackupRefused = class extends Error {
+  static {
+    __name(this, "BackupRefused");
+  }
+};
+async function aesKey(base64) {
+  const raw = Uint8Array.from(atob(base64 ?? ""), (c) => c.charCodeAt(0));
+  if (raw.length !== 32)
+    throw new BackupRefused("PG_BACKUP_KEY is not 32 bytes in base64");
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, [
+    "encrypt",
+    "decrypt"
+  ]);
+}
+__name(aesKey, "aesKey");
+async function keyId(base64) {
+  const digest2 = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`console-pg-backup:${base64 ?? ""}`)
+  );
+  return [...new Uint8Array(digest2).slice(0, 8)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
+}
+__name(keyId, "keyId");
+async function streamBytes(data, stream) {
+  const out = new Response(
+    new Blob([data]).stream().pipeThrough(stream)
+  ).arrayBuffer();
+  return new Uint8Array(await out);
+}
+__name(streamBytes, "streamBytes");
+async function seal(dumped, key2, objectKey2) {
+  const plain = await streamBytes(
+    new TextEncoder().encode(JSON.stringify(dumped)),
+    new CompressionStream("gzip")
+  );
+  const iv = crypto.getRandomValues(new Uint8Array(IV));
+  const sealed = new Uint8Array(
+    await crypto.subtle.encrypt(
+      {
+        name: "AES-GCM",
+        iv,
+        additionalData: new TextEncoder().encode(objectKey2)
+      },
+      await aesKey(key2),
+      plain
+    )
+  );
+  const out = new Uint8Array(MAGIC.length + IV + sealed.length);
+  out.set(MAGIC, 0);
+  out.set(iv, MAGIC.length);
+  out.set(sealed, MAGIC.length + IV);
+  return out;
+}
+__name(seal, "seal");
+async function open(bytes2, key2, objectKey2) {
+  if (bytes2.length < MAGIC.length + IV + 16 || !MAGIC.every((b2, i) => bytes2[i] === b2))
+    throw new BackupRefused("not a console backup");
+  let plain;
+  try {
+    plain = new Uint8Array(
+      await crypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: bytes2.slice(MAGIC.length, MAGIC.length + IV),
+          additionalData: new TextEncoder().encode(objectKey2)
+        },
+        await aesKey(key2),
+        bytes2.slice(MAGIC.length + IV)
+      )
+    );
+  } catch (e) {
+    if (e instanceof BackupRefused) throw e;
+    throw new BackupRefused(
+      "the backup does not open with this key and name (changed, renamed or another key)"
+    );
+  }
+  const dumped = JSON.parse(
+    new TextDecoder().decode(
+      await streamBytes(plain, new DecompressionStream("gzip"))
+    )
+  );
+  if (dumped.format !== FORMAT || dumped.version !== 1)
+    throw new BackupRefused("not a console backup of version 1");
+  return dumped;
+}
+__name(open, "open");
+async function verify(dumped) {
+  const out = [];
+  for (const t of dumped.tables)
+    out.push({
+      table: t.name,
+      rows: t.rows.length,
+      match: t.rows.length === t.count && await checksum(t.rows) === t.checksum
+    });
+  return out;
+}
+__name(verify, "verify");
+function objectKey(at2) {
+  const iso = new Date(at2).toISOString();
+  const [d, t] = iso.split("T");
+  return `console/${d.replaceAll("-", "/")}/${d.replaceAll("-", "")}T${t.slice(0, 8).replaceAll(":", "")}Z.acpg`;
+}
+__name(objectKey, "objectKey");
+var OBJECT = /^console\/\d{4}\/\d{2}\/\d{2}\/\d{8}T\d{6}Z\.acpg$/;
+async function nightly(b2, now = Date.now()) {
+  const dumped = await dump(b2.system, now);
+  const name = objectKey(now);
+  const sealed = await seal(dumped, b2.key, name);
+  const id4 = await keyId(b2.key);
+  const rows2 = dumped.tables.reduce((n, t) => n + t.count, 0);
+  await b2.bucket.put(name, sealed, {
+    sha256: await crypto.subtle.digest("SHA-256", sealed),
+    customMetadata: {
+      key_id: id4,
+      migration: String(dumped.migration),
+      tables: String(dumped.tables.length),
+      rows: String(rows2)
+    }
+  });
+  const stored = await b2.bucket.get(name);
+  if (!stored) throw new Error(`console backup ${name} is not in R2`);
+  const back2 = await open(
+    new Uint8Array(await stored.arrayBuffer()),
+    b2.key,
+    name
+  );
+  const report2 = await verify(back2);
+  const match = report2.length === dumped.tables.length && report2.every(
+    (r, i) => r.match && r.table === dumped.tables[i].name && back2.tables[i].checksum === dumped.tables[i].checksum
+  );
+  if (!match) throw new Error(`console backup ${name} did not read back`);
+  return {
+    object: name,
+    bytes: sealed.length,
+    key_id: id4,
+    tables: report2,
+    match
+  };
+}
+__name(nightly, "nightly");
+async function listBackups(bucket, limit = 7) {
+  const found = [];
+  let cursor2;
+  do {
+    const page = await bucket.list({
+      prefix: "console/",
+      cursor: cursor2,
+      include: ["customMetadata"]
+    });
+    found.push(...page.objects);
+    cursor2 = page.truncated ? page.cursor : void 0;
+  } while (cursor2);
+  return found.filter((o) => OBJECT.test(o.key)).sort((a, b2) => a.key < b2.key ? 1 : -1).slice(0, limit).map((o) => ({
+    object: o.key,
+    bytes: o.size,
+    uploaded: o.uploaded.getTime(),
+    key_id: o.customMetadata?.key_id ?? "",
+    tables: Number(o.customMetadata?.tables ?? 0),
+    rows: Number(o.customMetadata?.rows ?? 0)
+  }));
+}
+__name(listBackups, "listBackups");
+async function fetchBackup(bucket, key2, name) {
+  const object3 = name ?? (await listBackups(bucket, 1))[0]?.object;
+  if (!object3) throw new BackupRefused("there is no console backup yet");
+  if (!OBJECT.test(object3)) throw new BackupRefused("not a backup name");
+  const stored = await bucket.get(object3);
+  if (!stored) throw new BackupRefused("there is no backup with that name");
+  return {
+    object: object3,
+    dumped: await open(new Uint8Array(await stored.arrayBuffer()), key2, object3)
+  };
+}
+__name(fetchBackup, "fetchBackup");
+async function restore(target, object3, dumped, options) {
+  if (options.write && !("admin" in target))
+    throw new Error("a restore that writes needs the admin pool");
+  const run = /* @__PURE__ */ __name((fn) => "admin" in target ? target.admin.transaction(({ query: query2 }) => fn(query2)) : target.system.transaction(fn), "run");
+  const result = await run(async (query2) => {
+    if (options.write)
+      await query2(
+        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
+        []
+      );
+    else if ("system" in target) await enter(query2, { role: "system" });
+    else
+      await query2(
+        `SELECT set_config('search_path', 'console, pg_temp', true)`,
+        []
+      );
+    const order = await tables(query2);
+    const names2 = dumped.tables.map((t) => t.name);
+    const extra = names2.filter((n) => !order.includes(n));
+    if (extra.length)
+      throw new CopyRefused(
+        "the backup has tables this database lacks (a migration is missing here)"
+      );
+    const named = /* @__PURE__ */ new Map();
+    for (const t of dumped.tables) {
+      if (!NAME.test(t.name)) throw new Error("bad table name");
+      const now = (await query2(
+        `SELECT column_name AS c,
+                    is_nullable = 'YES' OR column_default IS NOT NULL
+                      OR is_identity = 'YES' OR is_generated = 'ALWAYS' AS optional
+               FROM information_schema.columns
+              WHERE table_schema = 'console' AND table_name = $1`,
+        [t.name]
+      )).rows;
+      const have = new Set(now.map((r) => r.c));
+      if (!t.columns.every((c) => have.has(c)))
+        throw new CopyRefused(
+          `the backup's ${t.name} has columns this database lacks`
+        );
+      const added = now.filter((r) => !t.columns.includes(r.c));
+      if (added.some((r) => !r.optional))
+        throw new CopyRefused(
+          `${t.name} has a required column the backup lacks`
+        );
+      named.set(t.name, t.columns);
+    }
+    const at2 = /* @__PURE__ */ __name((t) => options.write ? t : `pg_temp.${t}`, "at");
+    if (options.write) {
+      const held2 = await query2(
+        `SELECT ${order.map((t) => `(SELECT count(*) FROM ${t})`).join(" + ")} AS n`,
+        []
+      );
+      if (Number(held2.rows[0].n) > 0)
+        throw new CopyRefused(
+          "the console tables are not empty: restore writes only into a new database"
+        );
+    } else {
+      for (const t of order)
+        await query2(
+          `CREATE TEMPORARY TABLE pg_temp.${t} (LIKE console.${t} INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING GENERATED) ON COMMIT DROP`,
+          []
+        );
+    }
+    const source = new Map(dumped.tables.map((t) => [t.name, t.rows]));
+    await load(
+      query2,
+      order,
+      source,
+      options.write,
+      named,
+      options.write ? "console" : "pg_temp"
+    );
+    const report2 = [];
+    const sums = [];
+    for (const t of order) {
+      const all = (await query2(`SELECT * FROM ${at2(t)}`, [])).rows;
+      sums.push(await checksum(all));
+      const want = dumped.tables.find((d) => d.name === t);
+      if (!want) {
+        report2.push({
+          table: t,
+          backup: 0,
+          postgres: all.length,
+          match: all.length === 0
+        });
+        continue;
+      }
+      const rows2 = all.map(
+        (r) => Object.fromEntries(want.columns.map((c) => [c, r[c]]))
+      );
+      report2.push({
+        table: t,
+        backup: want.count,
+        postgres: rows2.length,
+        match: rows2.length === want.count && await checksum(rows2) === want.checksum
+      });
+    }
+    const match = report2.every((r) => r.match);
+    if (options.write && !match) throw new RestoreMismatch(report2);
+    if (options.write) await stamp(query2, sums);
+    if (!options.write) throw new RestoreMismatch(report2, true);
+    return { object: object3, written: true, match, tables: report2 };
+  }).catch((e) => {
+    if (e instanceof RestoreMismatch)
+      return {
+        object: object3,
+        written: false,
+        match: e.check && e.report.every((r) => r.match),
+        tables: e.report
+      };
+    throw e;
+  });
+  return result;
+}
+__name(restore, "restore");
+var RestoreMismatch = class extends Error {
+  constructor(report2, check2 = false) {
+    super("restore rolled back");
+    this.report = report2;
+    this.check = check2;
+  }
+  report;
+  check;
+  static {
+    __name(this, "RestoreMismatch");
+  }
+};
+
+// worker/audit.ts
+async function audit(ctx, accountId, action3, target) {
+  if (!ctx.data) return;
+  await auditIn(
+    await ctx.data.forAccount(accountId),
+    ctx.identity.uid ?? "",
+    accountId,
+    action3,
+    target
+  );
+}
+__name(audit, "audit");
+async function auditIn(db, actor, accountId, action3, target) {
+  await db.prepare(
+    "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(accountId, actor, action3, target, Date.now()).run();
+}
+__name(auditIn, "auditIn");
+
+// worker/routes/backups.ts
+var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
+var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
+var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+var LIST = /^\/api\/backups$/;
+var SCHEDULE = new RegExp(`^/api/backups/${BOX2}$`);
+var NOW2 = new RegExp(`^/api/backups/${BOX2}/now$`);
+var RESTORE = new RegExp(`^/api/backups/${BOX2}/restore$`);
+var ONE = new RegExp(`^/api/backups/${BOX2}/${POINT}$`);
+var EXPORT = new RegExp(`^/api/claws/${BOX2}/export$`);
+var DOWNLOAD = new RegExp(`^/api/claws/${BOX2}/export/${UUID2}$`);
+var UPDATE = new RegExp(`^/api/claws/${BOX2}/update$`);
+var IMPORT = new RegExp(`^/api/claws/${BOX2}/import$`);
+var IMPORT_PART = new RegExp(
+  `^/api/claws/${BOX2}/import/${UUID2}/(\\d{1,5})$`
+);
+var IMPORT_DONE = new RegExp(`^/api/claws/${BOX2}/import/${UUID2}/done$`);
+var IMPORT_MAX_BYTES = 5 * 1024 ** 3;
+var IMPORT_PART_BYTES = 32 * 1024 * 1024;
+var MAX_PARTS = Math.ceil(IMPORT_MAX_BYTES / IMPORT_PART_BYTES);
+var UPLOAD_LIFE_MS = 24 * 60 * 60 * 1e3;
+var EXPORT_LIFE_MS = 24 * 60 * 60 * 1e3;
+var BadRequest = class extends Error {
+  static {
+    __name(this, "BadRequest");
+  }
+};
+async function body(request) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new BadRequest("send a JSON object");
+  return value;
+}
+__name(body, "body");
+function only(value, keys) {
+  if (Object.keys(value).some((k) => !keys.includes(k)))
+    throw new BadRequest("unknown field");
+}
+__name(only, "only");
+async function managedBox(ctx, boxId) {
+  const record3 = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === boxId && r.account
+  );
+  if (!record3 || !ctx.dir) throw new HttpError(404, "not found");
+  await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    record3.account,
+    record3.name,
+    "boxes.backups.manage"
+  );
+  return record3;
+}
+__name(managedBox, "managedBox");
+async function openRequest(db, boxId) {
+  await db.prepare(
+    `UPDATE backup_requests SET state = 'failed', updated_at = ?1
+        WHERE box_id = ?2 AND state = 'uploading' AND updated_at < ?3`
+  ).bind(Date.now(), boxId, Date.now() - UPLOAD_LIFE_MS).run();
+  return db.prepare(
+    `SELECT id, kind, state FROM backup_requests
+        WHERE box_id = ? AND state IN ('uploading', 'queued', 'running') LIMIT 1`
+  ).bind(boxId).first();
+}
+__name(openRequest, "openRequest");
+async function ask(ctx, db, record3, kind, point = null, start2) {
+  const open3 = await openRequest(db, record3.name);
+  if (open3)
+    return json(
+      {
+        error: "Another job (a backup or an update) is still running on this box. Try again when it ends."
+      },
+      409
+    );
+  const id4 = crypto.randomUUID();
+  const now = Date.now();
+  const extra = start2 ? await start2(id4) : {};
+  await db.prepare(
+    `INSERT INTO backup_requests
+         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at, object)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    id4,
+    record3.account,
+    record3.name,
+    kind,
+    point,
+    start2 ? "uploading" : "queued",
+    ctx.identity.uid ?? "",
+    now,
+    now,
+    start2 ? importObject(record3.name, id4) : null
+  ).run();
+  await audit(
+    ctx,
+    record3.account,
+    kind === "update" ? "box.update" : `backup.${kind}`,
+    point ? `${record3.name}/${point}` : record3.name
+  );
+  if (start2) return json({ request: id4, state: "uploading", ...extra }, 201);
+  return json({ request: id4, state: "queued" }, 202);
+}
+__name(ask, "ask");
+var importObject = /* @__PURE__ */ __name((box5, id4) => `imports/${box5}/${id4}.tar.gz`, "importObject");
+function startImport(ctx, db, record3, value) {
+  only(value, ["bytes"]);
+  const { bytes: bytes2 } = value;
+  if (typeof bytes2 !== "number" || !Number.isInteger(bytes2) || bytes2 < 1)
+    throw new BadRequest('send {"bytes": the archive size}');
+  if (bytes2 > IMPORT_MAX_BYTES)
+    return Promise.resolve(
+      json({ error: "The archive is larger than 5 GB." }, 413)
+    );
+  const exports = ctx.exports;
+  if (!exports) throw new HttpError(404, "not found");
+  return ask(ctx, db, record3, "import", null, async (id4) => {
+    const upload = await exports.createMultipartUpload(
+      importObject(record3.name, id4),
+      { httpMetadata: { contentType: "application/gzip" } }
+    );
+    return { upload: upload.uploadId, part_bytes: IMPORT_PART_BYTES };
+  });
+}
+__name(startImport, "startImport");
+async function uploading(db, box5, id4) {
+  const row = await db.prepare(
+    `SELECT state, object FROM backup_requests
+        WHERE id = ? AND box_id = ? AND kind = 'import'`
+  ).bind(id4, box5).first();
+  if (!row) throw new HttpError(404, "not found");
+  if (row.state !== "uploading") throw new BadRequest("this upload is finished");
+  return row.object;
+}
+__name(uploading, "uploading");
+async function putImportPart(ctx, db, record3, id4, n, request) {
+  const exports = ctx.exports;
+  if (!exports) throw new HttpError(404, "not found");
+  const uploadId = ctx.url.searchParams.get("upload") ?? "";
+  const length = Number(request.headers.get("content-length") ?? "NaN");
+  if (n < 1 || n > MAX_PARTS) throw new BadRequest(`part is 1 to ${MAX_PARTS}`);
+  if (!uploadId || uploadId.length > 1024)
+    throw new BadRequest("name the upload");
+  if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
+    throw new BadRequest("a part is 1 byte to 32 MiB");
+  const key2 = await uploading(db, record3.name, id4);
+  const bytes2 = await request.arrayBuffer();
+  if (bytes2.byteLength !== length) throw new BadRequest("send the whole part");
+  const part = await exports.resumeMultipartUpload(key2, uploadId).uploadPart(n, bytes2);
+  return json({ part: part.partNumber, etag: part.etag });
+}
+__name(putImportPart, "putImportPart");
+async function finishImport(ctx, db, record3, id4, value) {
+  const exports = ctx.exports;
+  if (!exports) throw new HttpError(404, "not found");
+  only(value, ["upload", "parts"]);
+  const { upload, parts } = value;
+  if (typeof upload !== "string" || !upload || upload.length > 1024)
+    throw new BadRequest("name the upload");
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS)
+    throw new BadRequest("parts is a list of {part, etag}");
+  const list3 = parts.map((p, i) => {
+    const { part, etag } = p ?? {};
+    if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
+      throw new BadRequest("parts is a list of {part, etag}, in order");
+    return { partNumber: part, etag };
+  });
+  const key2 = await uploading(db, record3.name, id4);
+  const done2 = await exports.resumeMultipartUpload(key2, upload).complete(list3);
+  if (done2.size > IMPORT_MAX_BYTES) {
+    await exports.delete(key2);
+    await db.prepare(
+      `UPDATE backup_requests SET state = 'failed', updated_at = ? WHERE id = ?`
+    ).bind(Date.now(), id4).run();
+    return json({ error: "The archive is larger than 5 GB." }, 413);
+  }
+  await db.prepare(
+    `UPDATE backup_requests SET state = 'queued', updated_at = ?
+        WHERE id = ? AND state = 'uploading'`
+  ).bind(Date.now(), id4).run();
+  await audit(ctx, record3.account, "backup.import", `${record3.name}/${id4}`);
+  return json({ request: id4, state: "queued" }, 202);
+}
+__name(finishImport, "finishImport");
+function report(text6) {
+  if (!text6) return null;
+  try {
+    const value = JSON.parse(text6);
+    return typeof value === "object" && value && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+__name(report, "report");
+function points(text6) {
+  if (!text6) return [];
+  try {
+    const list3 = JSON.parse(text6);
+    return Array.isArray(list3) ? list3 : [];
+  } catch {
+    return [];
+  }
+}
+__name(points, "points");
+async function list(ctx, data) {
+  if (!ctx.dir || !ctx.identity.uid) return json({ error: "not found" }, 404);
+  const managed = new Set(
+    (await ctx.dir.accountsOf(ctx.identity.uid)).filter((a) => a.role === "owner" || a.role === "admin").map((a) => a.id)
+  );
+  const mine = parseClaws(await ctx.claws.get("claws")).filter(
+    (r) => r.account && managed.has(r.account)
+  );
+  const blocked = await Promise.all(
+    mine.map((r) => blockedFrom(ctx.dir, r.account, r.name, ctx.identity.uid))
+  );
+  const boxes = mine.filter((_, i) => !blocked[i]).sort((a, b2) => (a.label || a.name).localeCompare(b2.label || b2.name));
+  const out = [];
+  for (const r of boxes) {
+    const db = await data.forAccount(r.account);
+    const seen = await db.prepare("SELECT state, points FROM box_backups WHERE box_id = ?").bind(r.name).first();
+    const recent = await db.prepare(
+      `SELECT id, kind, point, state, updated_at, object, report FROM backup_requests
+          WHERE box_id = ? ORDER BY requested_at DESC LIMIT 20`
+    ).bind(r.name).all();
+    const rows2 = recent.results;
+    const open3 = rows2.find(
+      (q) => q.state === "uploading" || q.state === "queued" || q.state === "running"
+    );
+    const imported = rows2.find((q) => q.kind === "import");
+    const restore2 = rows2.find((q) => q.kind === "restore");
+    const exported = rows2.find((q) => q.kind === "export");
+    const updated = rows2.find((q) => q.kind === "update");
+    out.push({
+      claw: r.name,
+      label: r.label || r.name,
+      // No receipt means the installed schedule has not been checked.
+      state: seen?.state ?? "unknown",
+      every: "6 h",
+      keeps: "7 daily, 4 weekly, 12 monthly",
+      points: points(seen?.points),
+      importAvailable: Boolean(ctx.exports),
+      ...open3 ? { job: { kind: open3.kind, state: open3.state } } : {},
+      ...restore2 && restore2.point ? {
+        restore: {
+          state: restore2.state === "done" ? "done" : restore2.state === "failed" ? "failed" : "running",
+          point: restore2.point,
+          at: new Date(restore2.updated_at).toISOString()
+        }
+      } : {},
+      ...exported ? {
+        export: {
+          id: exported.id,
+          state: exported.state === "done" && Date.now() - exported.updated_at > EXPORT_LIFE_MS ? "expired" : exported.state,
+          at: new Date(exported.updated_at).toISOString()
+        }
+      } : {},
+      ...updated ? {
+        update: {
+          state: updated.state,
+          at: new Date(updated.updated_at).toISOString()
+        }
+      } : {},
+      ...imported ? {
+        import: {
+          id: imported.id,
+          state: imported.state,
+          at: new Date(imported.updated_at).toISOString(),
+          ...imported.report ? { report: report(imported.report) } : {}
+        }
+      } : {}
+    });
+  }
+  return json(out);
+}
+__name(list, "list");
+async function download(ctx, db, record3, requestId) {
+  const row = await db.prepare(
+    `SELECT state, updated_at, object FROM backup_requests
+        WHERE id = ? AND box_id = ? AND kind = 'export'`
+  ).bind(requestId, record3.name).first();
+  if (!row || row.state !== "done" || !row.object || Date.now() - row.updated_at > EXPORT_LIFE_MS || !ctx.exports)
+    throw new HttpError(404, "not found");
+  const file = await ctx.exports.get(row.object);
+  if (!file) throw new HttpError(404, "not found");
+  await audit(
+    ctx,
+    record3.account,
+    "backup.download",
+    `${record3.name}/${requestId}`
+  );
+  return new Response(file.body, {
+    headers: {
+      "content-type": "application/gzip",
+      "content-disposition": `attachment; filename="${record3.name}-openclaw-backup.tar.gz"`,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    }
+  });
+}
+__name(download, "download");
+var notYet = /* @__PURE__ */ __name(() => json(
+  {
+    error: "Deleting backups is not available yet."
+  },
+  501
+), "notYet");
+var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path2 = ctx.url.pathname;
+  const m = {
+    list: LIST.exec(path2),
+    schedule: SCHEDULE.exec(path2),
+    now: NOW2.exec(path2),
+    restore: RESTORE.exec(path2),
+    one: ONE.exec(path2),
+    exp: EXPORT.exec(path2),
+    dl: DOWNLOAD.exec(path2),
+    update: UPDATE.exec(path2),
+    imp: IMPORT.exec(path2),
+    part: IMPORT_PART.exec(path2),
+    impDone: IMPORT_DONE.exec(path2)
+  };
+  if (!Object.values(m).some(Boolean)) return null;
+  if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
+  const data = ctx.data;
+  const managed = /* @__PURE__ */ __name(async (boxId) => {
+    const record3 = await managedBox(ctx, boxId);
+    return { record: record3, db: await data.forAccount(record3.account) };
+  }, "managed");
+  const method = request.method;
+  try {
+    if (m.list) {
+      if (method !== "GET") return json({ error: "method not allowed" }, 405);
+      return await list(ctx, data);
+    }
+    if (m.dl) {
+      if (method !== "GET") return json({ error: "method not allowed" }, 405);
+      const { record: record3, db } = await managed(m.dl[1]);
+      return await download(ctx, db, record3, m.dl[2]);
+    }
+    if (m.schedule) {
+      const { record: record3, db } = await managed(m.schedule[1]);
+      if (method === "DELETE") return notYet();
+      if (method !== "POST") return json({ error: "method not allowed" }, 405);
+      const value = await body(request);
+      only(value, ["on"]);
+      if (typeof value.on !== "boolean")
+        throw new BadRequest('send {"on": true | false}');
+      if (value.on)
+        return json({ error: "New backup schedules are paused." }, 409);
+      return await ask(ctx, db, record3, "off");
+    }
+    if (m.one) {
+      if (method !== "DELETE") return json({ error: "method not allowed" }, 405);
+      await managedBox(ctx, m.one[1]);
+      return notYet();
+    }
+    if (m.part) {
+      if (method !== "PUT") return json({ error: "method not allowed" }, 405);
+      const { record: record3, db } = await managed(m.part[1]);
+      return await putImportPart(
+        ctx,
+        db,
+        record3,
+        m.part[2],
+        Number(m.part[3]),
+        request
+      );
+    }
+    if (method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (m.imp) {
+      const { record: record3, db } = await managed(m.imp[1]);
+      return await startImport(ctx, db, record3, await body(request));
+    }
+    if (m.impDone) {
+      const { record: record3, db } = await managed(m.impDone[1]);
+      return await finishImport(
+        ctx,
+        db,
+        record3,
+        m.impDone[2],
+        await body(request)
+      );
+    }
+    const asked = m.now ?? m.exp ?? m.update;
+    if (asked) {
+      const { record: record3, db } = await managed(asked[1]);
+      if (m.now) return json({ error: "New backups are paused." }, 409);
+      return await ask(ctx, db, record3, m.exp ? "export" : "update");
+    }
+    await managedBox(ctx, m.restore[1]);
+    return json(
+      {
+        error: "Restore is not in the console yet. Contact Arc Forge support and name the backup time; we restore it for you."
+      },
+      501
+    );
+  } catch (e) {
+    if (e instanceof BadRequest) return json({ error: e.message }, 400);
+    throw e;
+  }
+}, "handleBackups");
+
+// worker/staff.ts
+var SUPPORT_GROUP = "staff/support";
+var STEP_UP_PREFIX = "/api/staff/high/";
+var STEP_UP_SECONDS = 15 * 60;
+var SKEW_SECONDS = 60;
+function stepUpFresh(identity3, now = Date.now()) {
+  const t = identity3.authTime;
+  if (!t || !identity3.amr?.includes("hwk")) return false;
+  const age = now / 1e3 - t;
+  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
+}
+__name(stepUpFresh, "stepUpFresh");
+var MATRIX2 = {
+  "staff.read": { roles: ["admin", "support"], stepUp: false },
+  "staff.invite": { roles: ["admin", "support"], stepUp: false },
+  "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
+  "staff.roles": { roles: ["admin"], stepUp: true },
+  "staff.grants.read": { roles: ["admin"], stepUp: false },
+  "staff.support.manage": { roles: ["admin"], stepUp: true },
+  "staff.remove": { roles: ["admin"], stepUp: true },
+  "staff.accounts.create": { roles: ["admin"], stepUp: true },
+  "staff.accounts.rename": { roles: ["admin"], stepUp: false },
+  "staff.boxes.requests.read": { roles: ["admin"], stepUp: false },
+  "staff.boxes.requests.create": { roles: ["admin"], stepUp: false },
+  "staff.boxes.build": { roles: ["admin"], stepUp: true },
+  "staff.grants": { roles: ["admin"], stepUp: true },
+  // Read and answer every account's support tickets (routes/tickets.ts).
+  "staff.tickets": { roles: ["admin", "support"], stepUp: false }
+};
+function staffAllowed(role, action3) {
+  return MATRIX2[action3].roles.includes(role);
+}
+__name(staffAllowed, "staffAllowed");
+function needsStepUp(action3) {
+  return MATRIX2[action3].stepUp;
+}
+__name(needsStepUp, "needsStepUp");
+async function staffRoleOf(dir, staffAccount, uid2) {
+  if (!uid2) return null;
+  const role = await dir.roleOf(staffAccount, uid2);
+  if (role === "owner") return "admin";
+  if (!role) return null;
+  return await dir.inGroup(staffAccount, uid2, SUPPORT_GROUP) ? "support" : null;
+}
+__name(staffRoleOf, "staffRoleOf");
+async function authorizeStaff(dir, staffAccount, identity3, action3) {
+  if (!dir || !staffAccount) throw new HttpError(404, "not found");
+  const role = await staffRoleOf(dir, staffAccount, identity3.uid);
+  if (!role) throw new HttpError(404, "not found");
+  if (!staffAllowed(role, action3)) throw new HttpError(403, "forbidden");
+  if (needsStepUp(action3) && !identity3.stepUp)
+    throw new HttpError(403, "step-up needed");
+  return role;
+}
+__name(authorizeStaff, "authorizeStaff");
+
+// worker/routes/box-build-requests.ts
+var PATH = "/api/staff/box-build-requests";
+var FIELDS = "id, account, recipient, agent_name, requested_by, requested_at";
+var REQUESTS = `SELECT ${FIELDS}, box_id, status FROM staff_box_build_requests
+  LEFT JOIN staff_box_build_results ON request_id = id`;
+function display(row) {
+  return {
+    ...row,
+    status: row.status ?? "awaiting_review",
+    plan: "g6-standard-2"
+  };
+}
+__name(display, "display");
+var ACCOUNT2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var UID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var NAME2 = /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/;
+var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path2 = ctx.url.pathname;
+  if (path2 !== PATH) return null;
+  if (!ctx.dir || !ctx.staffAccount || !ctx.data)
+    return json({ error: "not found" }, 404);
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    request.method === "GET" ? "staff.boxes.requests.read" : "staff.boxes.requests.create"
+  );
+  if (request.method !== "GET" && request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const db = ctx.data.system();
+  if (request.method === "GET") {
+    const rows2 = await db.prepare(`${REQUESTS} ORDER BY requested_at DESC, id DESC LIMIT 25`).all();
+    return json({ requests: rows2.results.map(display) });
+  }
+  const input2 = await request.json().catch(() => null);
+  if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).some(
+    (key2) => !["id", "account", "recipient", "agent_name"].includes(key2)
+  ))
+    throw new HttpError(
+      400,
+      "Send only the request ID, account, owner ID and agent name"
+    );
+  const { id: id4, account: account2, recipient, agent_name } = input2;
+  if (typeof id4 !== "string" || !REQUEST_ID.test(id4) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID2.test(recipient) || typeof agent_name !== "string" || !NAME2.test(agent_name.trim()))
+    throw new HttpError(
+      400,
+      "Give a request UUID, an account ID, an owner UUID and an agent name (1 to 40 letters, digits, spaces or dashes; start and end with a letter or digit)"
+    );
+  if (!await ctx.dir.account(account2))
+    throw new HttpError(404, "No such account");
+  if (await ctx.dir.roleOf(account2, recipient) !== "owner")
+    return json({ error: "The recipient is not an owner of this account" }, 409);
+  const actor = ctx.identity.uid;
+  const name = agent_name.trim();
+  const inserted = await db.prepare(
+    `INSERT INTO staff_box_build_requests (${FIELDS}) VALUES (?, ?, ?, ?, ?, ?)
+              ON CONFLICT (id) DO NOTHING`
+  ).bind(id4, account2, recipient, name, actor, Date.now()).run();
+  const row = await db.prepare(`${REQUESTS} WHERE id = ?`).bind(id4).first();
+  if (!row || row.account !== account2 || row.recipient !== recipient || row.agent_name !== name || row.requested_by !== actor)
+    return json({ error: "Request ID is already in use" }, 409);
+  return json(display(row), inserted.meta.changes ? 201 : 200);
+}, "handleBoxBuildRequests");
+var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+var BOX3 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
+async function readStaffBoxBuild(db, id4, account2) {
+  if (!REQUEST_ID.test(id4) || !ACCOUNT2.test(account2))
+    return json({ error: "not found" }, 404);
+  const row = await db.prepare(
+    `SELECT id, account, recipient, agent_name, box_id
+       FROM staff_box_build_requests
+       LEFT JOIN staff_box_build_results ON request_id = id
+       WHERE id = ? AND account = ?`
+  ).bind(id4, account2).first();
+  if (!row) return json({ error: "not found" }, 404);
+  return json(row);
+}
+__name(readStaffBoxBuild, "readStaffBoxBuild");
+async function reportStaffBoxBuild(db, id4, input2) {
+  if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).length !== 5)
+    return json({ error: "invalid build report" }, 400);
+  const { account: account2, recipient, agent_name, box_id, status: status2 } = input2;
+  if (typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID2.test(recipient) || typeof agent_name !== "string" || !NAME2.test(agent_name) || typeof box_id !== "string" || !BOX3.test(box_id) || status2 !== "building" && status2 !== "ready" && status2 !== "needs_attention")
+    return json({ error: "invalid build report" }, 400);
+  if (status2 === "building") {
+    await db.prepare(
+      `INSERT INTO staff_box_build_results (request_id, box_id, status)
+       SELECT id, ?, 'building' FROM staff_box_build_requests
+        WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ?
+       ON CONFLICT DO NOTHING`
+    ).bind(box_id, id4, account2, recipient, agent_name).run();
+  }
+  const row = await db.prepare(
+    `${REQUESTS} WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ? AND box_id = ?`
+  ).bind(id4, account2, recipient, agent_name, box_id).first();
+  if (!row) return json({ error: "request or slot does not match" }, 409);
+  await db.prepare(
+    `UPDATE staff_box_build_results SET status = ?
+      WHERE request_id = ? AND box_id = ? AND status <> 'ready'`
+  ).bind(status2, id4, box_id).run();
+  return json({ recorded: true });
+}
+__name(reportStaffBoxBuild, "reportStaffBoxBuild");
+
+// worker/routes/devices.ts
+var ACCOUNT3 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX4 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var REQUEST_ID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var DEVICE_ID = /^[0-9a-f]{32,128}$/;
+var BASE = `^/api/accounts/${ACCOUNT3}/boxes/${BOX4}/devices`;
+var LIST2 = new RegExp(`${BASE}$`);
+var CHECK = new RegExp(`${BASE}/check$`);
+var CONNECT = new RegExp(`${BASE}/connect$`);
+var DECIDE = new RegExp(`${BASE}/requests/([0-9a-f-]{36})$`);
+var REMOVE = new RegExp(`${BASE}/([0-9a-f]{32,128})$`);
+var ALLOW = new RegExp(`${BASE}/refusals/([0-9a-f]{32,128})$`);
+var DEVICE_KINDS = [
+  "devices",
+  "device-auto",
+  "device-approve",
+  "device-refuse",
+  "device-remove"
+];
+var AUTO_WINDOW_MS = 10 * 60 * 1e3;
+var BadRequest2 = class extends Error {
+  static {
+    __name(this, "BadRequest");
+  }
+};
+async function box(ctx, accountId, boxId) {
+  const record3 = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === boxId && r.account === accountId
+  );
+  if (!record3) throw new HttpError(404, "not found");
+  return record3;
+}
+__name(box, "box");
+async function viewer(ctx, accountId, boxId) {
+  const role = await authorize(ctx.dir, ctx.identity, accountId, "boxes.read");
+  if (role === "owner" || role === "admin") return role;
+  const users = await ctx.dir.boxUsers(accountId, boxId);
+  if (!users.some((u) => u.uid === ctx.identity.uid))
+    throw new HttpError(404, "not found");
+  return role;
+}
+__name(viewer, "viewer");
+function parse2(text6) {
+  if (!text6) return null;
+  try {
+    const value = JSON.parse(text6);
+    return Array.isArray(value.requests) && Array.isArray(value.devices) ? value : null;
+  } catch {
+    return null;
+  }
+}
+__name(parse2, "parse");
+async function lastRead(db, boxId) {
+  return db.prepare(
+    `SELECT report, updated_at FROM backup_requests
+        WHERE box_id = ? AND kind IN ('devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')
+          AND report IS NOT NULL
+        ORDER BY updated_at DESC LIMIT 1`
+  ).bind(boxId).first();
+}
+__name(lastRead, "lastRead");
+async function openJob(db, boxId) {
+  return db.prepare(
+    `SELECT id, kind, point, state FROM backup_requests
+        WHERE box_id = ? AND state IN ('uploading', 'queued', 'running')
+        ORDER BY requested_at LIMIT 1`
+  ).bind(boxId).first();
+}
+__name(openJob, "openJob");
+async function lastDecision(db, boxId) {
+  return db.prepare(
+    `SELECT kind, point, state, report, updated_at FROM backup_requests
+        WHERE box_id = ? AND kind IN ('devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')
+          AND state IN ('done', 'failed')
+        ORDER BY updated_at DESC LIMIT 1`
+  ).bind(boxId).first();
+}
+__name(lastDecision, "lastDecision");
+async function refusals(db, boxId) {
+  const rows2 = await db.prepare(
+    `SELECT device_id, name, refused_at FROM box_device_refusals
+        WHERE box_id = ? ORDER BY refused_at DESC`
+  ).bind(boxId).all();
+  return rows2.results;
+}
+__name(refusals, "refusals");
+async function list2(db, record3, role) {
+  const [read2, job, decision, refused2] = await Promise.all([
+    lastRead(db, record3.name),
+    openJob(db, record3.name),
+    lastDecision(db, record3.name),
+    refusals(db, record3.name)
+  ]);
+  const report2 = parse2(read2?.report ?? null);
+  const no = new Set(refused2.map((r) => r.device_id));
+  const manage = allowed(role, "boxes.devices.manage");
+  return json({
+    box: record3.name,
+    url: `https://${record3.hostname}/`,
+    can_approve: manage,
+    checked_at: read2 ? read2.updated_at : null,
+    requests: (report2?.requests ?? []).filter((r) => !no.has(r.device_id)),
+    refused: manage ? refused2 : [],
+    devices: report2?.devices ?? [],
+    job: job ? { kind: job.kind, state: job.state } : null,
+    last: decision ? {
+      kind: decision.kind,
+      state: decision.state,
+      at: decision.updated_at,
+      ...decision.kind === "device-auto" ? { approved: parse2(decision.report)?.approved ?? null } : {}
+    } : null
+  });
+}
+__name(list2, "list");
+async function ask2(ctx, db, record3, kind, point) {
+  const open3 = await openJob(db, record3.name);
+  if (open3) {
+    if (kind === "devices" && open3.kind === "devices")
+      return json({ request: open3.id, state: open3.state }, 202);
+    return json(
+      {
+        error: "Another job is still running on this box. Try again when it ends."
+      },
+      409
+    );
+  }
+  const id4 = crypto.randomUUID();
+  const now = Date.now();
+  await db.prepare(
+    `INSERT INTO backup_requests
+         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
+  ).bind(
+    id4,
+    record3.account,
+    record3.name,
+    kind,
+    point,
+    ctx.identity.uid ?? "",
+    now,
+    now
+  ).run();
+  if (kind !== "devices")
+    await audit(
+      ctx,
+      record3.account,
+      `box.${kind}`,
+      kind === "device-auto" ? record3.name : `${record3.name}/${point}`
+    );
+  return json({ request: id4, state: "queued" }, 202);
+}
+__name(ask2, "ask");
+async function action(request) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  const a = value?.action;
+  if (typeof value !== "object" || value === null || Object.keys(value).some((k) => k !== "action") || a !== "approve" && a !== "refuse")
+    throw new BadRequest2('send {"action": "approve" | "refuse"}');
+  return a;
+}
+__name(action, "action");
+var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path2 = ctx.url.pathname;
+  const m = {
+    list: LIST2.exec(path2),
+    check: CHECK.exec(path2),
+    connect: CONNECT.exec(path2),
+    decide: DECIDE.exec(path2),
+    remove: REMOVE.exec(path2),
+    allow: ALLOW.exec(path2)
+  };
+  const hit = m.list ?? m.check ?? m.connect ?? m.decide ?? m.remove ?? m.allow;
+  if (!hit) return null;
+  if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
+  const [, accountId, boxId] = hit;
+  try {
+    const record3 = await box(ctx, accountId, boxId);
+    const db = await ctx.data.forAccount(accountId);
+    if (m.list) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return await list2(db, record3, await viewer(ctx, accountId, boxId));
+    }
+    if (m.check) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      await viewer(ctx, accountId, boxId);
+      return await ask2(ctx, db, record3, "devices", null);
+    }
+    if (m.connect) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
+      return await ask2(ctx, db, record3, "device-auto", String(Date.now()));
+    }
+    if (m.decide) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
+      const id4 = m.decide[3];
+      if (!REQUEST_ID2.test(id4)) throw new BadRequest2("invalid request id");
+      const verb = await action(request);
+      const report3 = parse2((await lastRead(db, record3.name))?.report ?? null);
+      const asked = report3?.requests.find((r) => r.id === id4);
+      if (!asked) throw new HttpError(404, "not found");
+      const answer = await ask2(
+        ctx,
+        db,
+        record3,
+        verb === "approve" ? "device-approve" : "device-refuse",
+        id4
+      );
+      if (verb === "approve" && answer.status === 202)
+        await db.prepare(
+          "DELETE FROM box_device_refusals WHERE box_id = ? AND device_id = ?"
+        ).bind(record3.name, asked.device_id).run();
+      if (verb === "refuse" && answer.status === 202)
+        await db.prepare(
+          `INSERT INTO box_device_refusals (box_id, device_id, name, refused_by, refused_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (box_id, device_id) DO NOTHING`
+        ).bind(
+          record3.name,
+          asked.device_id,
+          asked.name,
+          ctx.identity.uid ?? "",
+          Date.now()
+        ).run();
+      return answer;
+    }
+    if (m.allow) {
+      if (request.method !== "DELETE")
+        return json({ error: "method not allowed" }, 405);
+      await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
+      const device2 = m.allow[3];
+      const done2 = await db.prepare(
+        "DELETE FROM box_device_refusals WHERE box_id = ? AND device_id = ?"
+      ).bind(record3.name, device2).run();
+      if (!done2.meta.changes) throw new HttpError(404, "not found");
+      await audit(
+        ctx,
+        accountId,
+        "box.device-allow",
+        `${record3.name}/${device2}`
+      );
+      return json({ box: record3.name, device: device2, refused: false });
+    }
+    if (request.method !== "DELETE")
+      return json({ error: "method not allowed" }, 405);
+    await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
+    const device = m.remove[3];
+    const report2 = parse2((await lastRead(db, record3.name))?.report ?? null);
+    if (!report2?.devices.some((d) => d.id === device))
+      throw new HttpError(404, "not found");
+    return await ask2(ctx, db, record3, "device-remove", device);
+  } catch (e) {
+    if (e instanceof BadRequest2) return json({ error: e.message }, 400);
+    throw e;
+  }
+}, "handleDevices");
+var MAX_ITEMS = 100;
+var text3 = /* @__PURE__ */ __name((v) => typeof v === "string" ? v.slice(0, 80) : "", "text");
+var roles = /* @__PURE__ */ __name((v) => Array.isArray(v) ? v.filter((r) => typeof r === "string").map((r) => r.slice(0, 32)).slice(0, 8) : [], "roles");
+var time = /* @__PURE__ */ __name((v) => typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null, "time");
+function deviceReport(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const { requests, devices } = value;
+  if (!Array.isArray(requests) || !Array.isArray(devices) || requests.length > MAX_ITEMS || devices.length > MAX_ITEMS)
+    return null;
+  const out = { requests: [], devices: [] };
+  const approved = value.approved;
+  if (approved !== void 0 && approved !== null) {
+    if (typeof approved !== "string" || !DEVICE_ID.test(approved)) return null;
+    out.approved = approved;
+  }
+  for (const r of requests) {
+    const o = r ?? {};
+    if (typeof o.id !== "string" || !REQUEST_ID2.test(o.id)) return null;
+    if (typeof o.device_id !== "string" || !DEVICE_ID.test(o.device_id))
+      return null;
+    out.requests.push({
+      id: o.id,
+      device_id: o.device_id,
+      name: text3(o.name),
+      platform: text3(o.platform),
+      roles: roles(o.roles),
+      requested_at: time(o.requested_at) ?? 0
+    });
+  }
+  for (const d of devices) {
+    const o = d ?? {};
+    if (typeof o.id !== "string" || !DEVICE_ID.test(o.id)) return null;
+    out.devices.push({
+      id: o.id,
+      name: text3(o.name),
+      platform: text3(o.platform),
+      roles: roles(o.roles),
+      connected: o.connected === true,
+      last_seen: time(o.last_seen)
+    });
+  }
+  return out;
+}
+__name(deviceReport, "deviceReport");
+
+// worker/runner.ts
+var UUID3 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+var BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var SUPPORT_RECEIPT = new RegExp(
+  `^/api/runner/support-receipt-1534(?:/${UUID3})?$`
+);
+var STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID3}$`);
+var STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID3}$`);
+var ORDER = new RegExp(`^/api/runner/orders/${UUID3}$`);
+var TRIAL_CLAIM = new RegExp(`^/api/runner/orders/${UUID3}/trial-claim$`);
+var TRIAL_PREFIX = "target2-claimed:";
+var TRIAL_EXPIRY = new RegExp(`^/api/runner/orders/${UUID3}/trial-expiry$`);
+var FUNDING = new RegExp(`^/api/runner/orders/${UUID3}/funding$`);
+var HEALTH = new RegExp(`^/api/runner/orders/${UUID3}/health$`);
+var PROGRESS = new RegExp(`^/api/runner/orders/${UUID3}/progress$`);
+var MAX_PROGRESS = 24 * 1024;
+var HALT_TAGS = ["console", "orders", "manual"];
+var BACKUP = new RegExp(`^/api/runner/backups/${UUID3}$`);
+var REMOVAL = new RegExp(`^/api/runner/removals/${UUID3}$`);
+var REMOVAL_MOVES = {
+  requested: ["removing", "halted"],
+  removing: ["removing", "removed", "halted"],
+  halted: ["removing", "halted"],
+  removed: []
+};
+var ARCHIVE = new RegExp(`^/api/runner/archives/${UUID3}$`);
+var RESIZE = new RegExp(`^/api/runner/resizes/${UUID3}$`);
+var RESIZE_MOVES = {
+  requested: ["resizing", "halted"],
+  resizing: ["resizing", "resized", "halted"],
+  halted: ["resizing", "halted"],
+  resized: []
+};
+var UPLOAD = new RegExp(`^/api/runner/backups/${UUID3}/upload$`);
+var PART3 = new RegExp(`^/api/runner/backups/${UUID3}/upload/(\\d{1,5})$`);
+var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID3}/upload/done$`);
+var IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID3}/import$`);
+var MAX_REPORT2 = 8 * 1024;
+var MAX_DEVICE_REPORT = 48 * 1024;
+var PART_BYTES = 32 * 1024 * 1024;
+var MAX_PARTS2 = 1e4;
+var BOX_REFUSED = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/devices\/refused$/;
+var BOX_BACKUPS = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/;
+var EXPORT_OBJECT = /^exports\/[bc][0-9a-hjkmnp-tv-z]{5}\/[0-9a-f-]{36}\.tar\.gz$/;
+var POINT_KINDS = ["scheduled", "manual", "before-restore"];
+var MAX_POINTS = 200;
+var STATES = ["building", "built", "halted"];
+var MAX_BODY = 1024;
+var MAX_LIST_BODY = 32 * 1024;
+var PAGE = 20;
+var RECEIPT_START = Date.parse("2026-11-19T00:00:00Z");
+var RECEIPT_END = Date.parse("2026-11-19T11:59:08Z");
+async function supportReceipt(db, requestId) {
+  const { results } = await db.prepare(
+    `WITH candidates AS (
+        SELECT id AS request_id, account_id, box_id, kind, state,
+               requested_by, requested_at, updated_at
+        FROM backup_requests
+        WHERE account_id = 'c235hc' AND box_id = 'c235hc' AND kind = 'support'
+          AND requested_at >= ?1 AND requested_at < ?2
+          AND (CAST(?3 AS TEXT) IS NULL OR id = CAST(?3 AS TEXT))
+        LIMIT 2
+      )
+      SELECT c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at,
+             CASE WHEN COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant'
+                  THEN 1 ELSE 0 END AS grant_matches
+      FROM candidates c
+      LEFT JOIN account_audit a
+        ON a.account_id = c.account_id AND a.target = c.box_id
+        AND a.actor_uid = c.requested_by AND a.at = c.requested_at
+        AND a.action IN ('support.grant', 'support.end')
+      GROUP BY c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at`
+  ).bind(RECEIPT_START, RECEIPT_END, requestId).all();
+  if (results.length === 0) return json({ lookup: "not_found" });
+  if (results.length > 1) return json({ lookup: "ambiguous" });
+  const { grant_matches, ...request } = results[0];
+  if (grant_matches !== 1 || !new RegExp(`^${UUID3}$`).test(request.request_id))
+    return json({ lookup: "unconfirmed_grant" });
+  return json({ lookup: requestId === null ? "candidate" : "matched", request });
+}
+__name(supportReceipt, "supportReceipt");
+var BadRequest3 = class extends Error {
+  static {
+    __name(this, "BadRequest");
+  }
+};
+async function body2(request, max = MAX_BODY) {
+  const type = request.headers.get("content-type") ?? "";
+  const length = Number(request.headers.get("content-length") ?? "NaN");
+  if (!type.startsWith("application/json")) throw new BadRequest3("send JSON");
+  if (!Number.isFinite(length) || length > max)
+    throw new BadRequest3("too large");
+  let value;
+  try {
+    value = JSON.parse(await request.text());
+  } catch {
+    throw new BadRequest3("send JSON");
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new BadRequest3("send a JSON object");
+  return value;
+}
+__name(body2, "body");
+function only2(value, keys) {
+  if (Object.keys(value).some((k) => !keys.includes(k)))
+    throw new BadRequest3("unknown field");
+}
+__name(only2, "only");
+async function target2Built(env) {
+  const db = consoleData(env)?.system();
+  if (!db || !env.PAYG_TEST_SETTINGS || !trialFrom(env)) return false;
   const p = JSON.parse(env.PAYG_TEST_SETTINGS);
   return !!await db.prepare(
     `SELECT 1 AS ok FROM checkout_orders o JOIN runner_orders r ON o.id=r.order_id
@@ -26368,6 +29381,916 @@ async function active2(env, pin) {
       p.expires
     ])
   ).first();
+}
+__name(target2Built, "target2Built");
+async function handleRunner(request, env, deps = {}) {
+  const db = consoleData(env)?.system();
+  if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !db)
+    return json({ error: "not found" }, 404);
+  const url = new URL(request.url);
+  const path2 = url.pathname;
+  const preview = STAFF_PREVIEW.exec(path2);
+  const audience = preview ? env.STAFF_PREVIEW_ACCESS_AUD : env.RUNNER_ACCESS_AUD;
+  const clientId = preview ? env.STAFF_PREVIEW_CLIENT_ID : env.RUNNER_CLIENT_ID;
+  if (!audience || !clientId || preview && (audience === env.RUNNER_ACCESS_AUD || clientId === env.RUNNER_CLIENT_ID))
+    return json({ error: "not found" }, 404);
+  try {
+    await (deps.verify ?? verifyService)(request, {
+      teamDomain: env.ACCESS_TEAM_DOMAIN,
+      audience,
+      clientId
+    });
+  } catch (e) {
+    if (e instanceof AccessError) return json({ error: "forbidden" }, 403);
+    throw e;
+  }
+  if (preview) {
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
+    const account2 = request.headers.get("X-Staff-Build-Account");
+    if (!account2 || url.search) return json({ error: "not found" }, 404);
+    return await readStaffBoxBuild(db, preview[1], account2);
+  }
+  try {
+    if (path2 === "/api/runner/reef-diagnostics" && deps.reef)
+      return await deps.reef(db);
+    const staffBox = STAFF_BOX.exec(path2);
+    if (staffBox) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportStaffBoxBuild(db, staffBox[1], await body2(request));
+    }
+    const receipt2 = SUPPORT_RECEIPT.exec(path2);
+    if (receipt2) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      if (url.search) return json({ error: "query not allowed" }, 400);
+      return await supportReceipt(db, receipt2[1] ?? null);
+    }
+    if (path2 === "/api/runner/orders") {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return json({ orders: await openOrders(db), ...await latch(db) });
+    }
+    const claim3 = TRIAL_CLAIM.exec(path2);
+    if (claim3) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      if (url.search || !env.PAYG_TEST_SETTINGS || !trialData(env) || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET)
+        return json({ error: "not found" }, 404);
+      return await claimPartial(
+        db,
+        claim3[1],
+        JSON.parse(env.PAYG_TEST_SETTINGS),
+        await body2(request, 4 * MAX_PROGRESS + MAX_BODY)
+      );
+    }
+    const expiry = TRIAL_EXPIRY.exec(path2);
+    if (expiry) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      if (url.search || !env.PAYG_TEST_SETTINGS || !trialData(env) || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET)
+        return json({ error: "not found" }, 404);
+      const pin = JSON.parse(env.PAYG_TEST_SETTINGS);
+      const { box: box6, removal: removal2, candidate, expires } = await body2(request);
+      const now = Date.now();
+      const id4 = new RegExp("^" + UUID3 + "$");
+      if (pin.order !== expiry[1] || pin.account !== "cmanat" || typeof pin.uid !== "string" || !id4.test(pin.uid) || pin.uid === pin.order || typeof candidate !== "string" || !/^[a-f0-9]{40}$/.test(candidate) || candidate !== pin.candidate || typeof box6 !== "string" || !BOX_ID.test(box6) || typeof removal2 !== "string" || !id4.test(removal2) || removal2 === pin.uid || removal2 === pin.order || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || expires !== pin.expires || pin.expires > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5)
+        return json({ error: "not due" }, 409);
+      await db.prepare(
+        `INSERT INTO box_removals
+        (id,account_id,box_id,order_id,requested_by,requested_at,updated_at)
+        SELECT ?1,o.account_id,r.box_id,o.id,'target2-expiry',?2,?2
+        FROM checkout_orders o JOIN runner_orders r ON r.order_id=o.id
+        WHERE o.id=?3 AND o.account_id='cmanat' AND o.created_by=?4
+        AND o.origin='prepaid-sandbox' AND o.request_livemode=0 AND o.sku='personal'
+        AND o.price_id=?5 AND o.paid_at>=?6 AND o.paid_at<?7
+        AND r.state='built' AND r.stage=9 AND r.box_id=?8 AND o.selection=?9
+        AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=o.id)
+        ON CONFLICT(box_id) DO NOTHING`
+      ).bind(
+        removal2,
+        now,
+        pin.order,
+        pin.uid,
+        pin.price,
+        pin.start,
+        pin.expires,
+        box6,
+        JSON.stringify([
+          candidate,
+          pin.price,
+          pin.usageProduct,
+          pin.stripeAccount,
+          pin.hourlyE8,
+          pin.holdE8,
+          pin.expires
+        ])
+      ).run();
+      const row = await db.prepare(
+        "SELECT id,requested_by FROM box_removals WHERE order_id=? AND box_id=? AND account_id='cmanat'"
+      ).bind(pin.order, box6).first();
+      if (row?.requested_by === pin.uid && row?.id !== removal2)
+        return json({ state: "owner-requested" });
+      if (row && (row.id !== removal2 || row.requested_by !== "target2-expiry"))
+        return json({ error: "conflicting removal" }, 409);
+      return json({ state: row ? "recorded" : "not-built" });
+    }
+    const funding = FUNDING.exec(path2);
+    if (funding) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      if (url.search) return json({ error: "query not allowed" }, 400);
+      const references = await trialFrom(env)?.fundingReferences(funding[1]);
+      if (!references) return json({ error: "not found" }, 404);
+      return Response.json(references, {
+        headers: { "Cache-Control": "private, no-store" }
+      });
+    }
+    const health = HEALTH.exec(path2);
+    if (health) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      const row = await db.prepare(
+        `SELECT r.box_id FROM runner_orders r JOIN checkout_orders o ON r.order_id = o.id
+         WHERE r.order_id = ? AND o.paid_at IS NOT NULL AND r.state = 'building' AND r.stage = 8`
+      ).bind(health[1]).first();
+      if (!row?.box_id || !BOX_ID.test(row.box_id))
+        return json({ error: "not found" }, 404);
+      return json({
+        box_id: row.box_id,
+        checked_at: await gatewayCheck(env, row.box_id)
+      });
+    }
+    const order = ORDER.exec(path2);
+    if (order) {
+      if (request.method === "GET") return await oneOrder(db, order[1]);
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportOrder(db, order[1], await body2(request));
+    }
+    const progress = PROGRESS.exec(path2);
+    if (progress) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await saveProgress(
+        db,
+        progress[1],
+        await body2(request, MAX_PROGRESS + MAX_BODY)
+      );
+    }
+    if (path2 === "/api/runner/pg/backups") {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      if (!env.PG_BACKUPS) return json({ error: "not found" }, 404);
+      return json({ backups: await listBackups(env.PG_BACKUPS) });
+    }
+    if (path2 === "/api/runner/pg/restore") {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await restoreRoute(env, await body2(request));
+    }
+    const pgMode = PG_ROUTES[path2];
+    if (pgMode) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await pgRoute(env, pgMode, await body2(request));
+    }
+    if (path2 === "/api/runner/halt" || path2 === "/api/runner/halt/clear") {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await setHalt(db, path2.endsWith("/clear"), await body2(request));
+    }
+    const archive = ARCHIVE.exec(path2);
+    if (path2 === "/api/runner/archives" || archive) {
+      if (archive && request.method === "POST")
+        return await reportArchive(db, archive[1], await body2(request));
+      if (!archive && request.method === "GET")
+        return json({ archives: await queuedArchives(db) });
+      return json({ error: "method not allowed" }, 405);
+    }
+    if (path2 === "/api/runner/removals") {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      const removals = await openRemovals(db);
+      if (url.searchParams.get("reviews") !== "due") return json({ removals });
+      try {
+        return json({ removals, reviews: await dueReviews(db) });
+      } catch {
+        return json({ removals, reviews: null });
+      }
+    }
+    const removal = REMOVAL.exec(path2);
+    if (removal) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportRemoval(db, removal[1], await body2(request));
+    }
+    if (path2 === "/api/runner/resizes") {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return json({ resizes: await openResizes(db) });
+    }
+    const resize = RESIZE.exec(path2);
+    if (resize) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportResize(db, resize[1], await body2(request));
+    }
+    if (path2 === "/api/runner/backups") {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return json({ requests: await openBackups(db) });
+    }
+    const imp = IMPORT_GET.exec(path2);
+    if (imp) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return await importArchive(db, env.BOX_EXPORTS, imp[1]);
+    }
+    const backup = BACKUP.exec(path2);
+    if (backup) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportBackup(
+        db,
+        env.BOX_EXPORTS,
+        backup[1],
+        // A devices read carries the box's list; other reports stay small.
+        await body2(request, MAX_DEVICE_REPORT + MAX_BODY)
+      );
+    }
+    const upload = UPLOAD.exec(path2);
+    if (upload) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await startUpload(db, env.BOX_EXPORTS, upload[1]);
+    }
+    const done2 = UPLOAD_DONE.exec(path2);
+    if (done2) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await finishUpload(
+        db,
+        env.BOX_EXPORTS,
+        done2[1],
+        await body2(request, MAX_LIST_BODY * 16)
+      );
+    }
+    const part = PART3.exec(path2);
+    if (part) {
+      if (request.method !== "PUT")
+        return json({ error: "method not allowed" }, 405);
+      return await putPart(
+        db,
+        env.BOX_EXPORTS,
+        part[1],
+        Number(part[2]),
+        request
+      );
+    }
+    const refused2 = BOX_REFUSED.exec(path2);
+    if (refused2) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      const rows2 = await refusals(db, refused2[1]);
+      return json({ devices: rows2.map((r) => r.device_id) });
+    }
+    const box5 = BOX_BACKUPS.exec(path2);
+    if (box5) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportBox(db, box5[1], await body2(request, MAX_LIST_BODY));
+    }
+    return json({ error: "not found" }, 404);
+  } catch (e) {
+    if (e instanceof BadRequest3) return json({ error: e.message }, 400);
+    throw e;
+  }
+}
+__name(handleRunner, "handleRunner");
+async function openOrders(db) {
+  const rows2 = await db.prepare(
+    `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
+              o.sku, o.agent_name, o.paid_at, o.request_livemode, o.origin,
+              (SELECT e.subscription_id FROM stripe_events e
+                 WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
+                AS subscription_id,
+              r.state, r.stage, r.box_id, r.progress
+         FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
+        WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
+          AND (o.created_by IS NOT NULL OR o.origin = 'staff-adoption')
+          AND o.agent_name IS NOT NULL
+          AND (r.state IS NULL OR r.state != 'built')
+        ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
+  ).bind(PAGE).all();
+  return rows2.results.map((r) => ({
+    order_id: r.order_id,
+    account_id: r.account_id,
+    buyer_uid: r.buyer_uid ?? null,
+    sku: r.sku,
+    agent_name: r.agent_name,
+    paid_at: r.paid_at,
+    ...r.request_livemode === 0 ? { sandbox: true } : {},
+    ...r.origin === "prepaid-sandbox" ? {
+      funding: r.request_livemode === 0 && r.subscription_id == null ? "prepaid" : "invalid"
+    } : { subscription_id: r.subscription_id ?? null },
+    runner: r.state === null || r.state === void 0 ? null : { state: r.state, stage: r.stage, box_id: r.box_id ?? null },
+    progress: r.progress ?? null
+  }));
+}
+__name(openOrders, "openOrders");
+async function queuedArchives(db) {
+  const { results } = await db.prepare(
+    `
+    SELECT a.id, a.account_id, a.box_id, a.order_id, a.state, a.backup_key,
+           a.backup_sha256, a.source_server_id, a.requested_by, a.requested_at, a.restore_requested_by,
+           a.retry_at, a.retry_by, a.cancel_by,
+           EXISTS (SELECT 1 FROM box_removals d WHERE d.box_id = a.box_id) AS removal,
+           EXISTS (SELECT 1 FROM box_resizes z WHERE z.box_id = a.box_id AND z.state <> 'resized') AS resize
+      FROM box_archives a
+     WHERE (a.state IN ('requested', 'verified', 'restoring')
+            OR (a.state = 'archived' AND a.restore_requested_at IS NOT NULL))
+       AND (a.blocked_at IS NULL OR a.retry_at > a.blocked_at)
+     ORDER BY a.requested_at ASC, a.id ASC
+  `
+  ).all();
+  return results;
+}
+__name(queuedArchives, "queuedArchives");
+async function reportArchive(db, id4, value) {
+  const row = await db.prepare(
+    `
+    SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by FROM box_archives WHERE id = ?
+  `
+  ).bind(id4).first();
+  if (!row) return json({ error: "not found" }, 404);
+  if (value.from !== row.state || row.state === "restored" || row.state === "cancelled")
+    return json({ error: "This archive has already advanced." }, 409);
+  const now = Date.now();
+  let write2;
+  if (value.effect === "blocked") {
+    const revision = value.retry_at ?? null;
+    if (revision !== null && (typeof revision !== "number" || !Number.isSafeInteger(revision)))
+      throw new BadRequest3("The archive request revision is invalid");
+    write2 = db.prepare(
+      `UPDATE box_archives SET blocked_at = ?1 WHERE id = ?2 AND state = ?3
+          AND (retry_at = ?4 OR (retry_at IS NULL AND ?4 IS NULL))`
+    ).bind(now, id4, row.state, revision);
+  } else if (value.effect === "cancelled" && row.cancel_by && (row.state === "requested" || row.state === "verified") && (value.point ?? null) === row.backup_key) {
+    write2 = db.prepare(
+      "UPDATE box_archives SET state = 'cancelled', blocked_at = NULL WHERE id = ?1 AND state = ?2 AND cancel_by IS NOT NULL"
+    ).bind(id4, row.state);
+  } else if (value.effect === "verified" && row.state === "requested" && !row.cancel_by) {
+    if (typeof value.point !== "string" || !POINT_KEY.test(value.point) || typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256) || typeof value.source_server_id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(
+      value.source_server_id
+    ))
+      throw new BadRequest3(
+        "The verified backup and its original server are required"
+      );
+    write2 = db.prepare(
+      `UPDATE box_archives SET state = 'verified', backup_key = ?1, backup_sha256 = ?2,
+                          source_server_id = ?3, blocked_at = NULL WHERE id = ?4 AND state = 'requested'`
+    ).bind(value.point, value.sha256, value.source_server_id, id4);
+  } else {
+    const next = row.state === "verified" ? "archived" : row.state === "archived" && row.restore_requested_at != null ? "restoring" : row.state === "restoring" ? "restored" : null;
+    if (!next || next !== value.effect || !row.backup_key || value.point !== row.backup_key)
+      return json(
+        { error: "The transition requires the original verified backup." },
+        409
+      );
+    write2 = db.prepare(
+      `UPDATE box_archives SET state = ?1, blocked_at = NULL
+                          WHERE id = ?2 AND state = ?3 AND backup_key = ?4`
+    ).bind(next, id4, row.state, row.backup_key);
+  }
+  const result = await write2.run();
+  return result.meta.changes ? json({ ok: true }) : json({ error: "This archive has already advanced." }, 409);
+}
+__name(reportArchive, "reportArchive");
+async function openRemovals(db) {
+  const rows2 = await db.prepare(
+    `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
+              d.requested_by, d.requested_at, o.sku, o.request_livemode, o.origin,
+              (SELECT e.subscription_id FROM stripe_events e
+                 WHERE e.order_id = d.order_id ORDER BY e.received_at LIMIT 1)
+                AS subscription_id
+         FROM box_removals d JOIN checkout_orders o ON o.id = d.order_id
+        WHERE d.state IN ('requested', 'removing', 'halted')
+        ORDER BY d.state = 'halted', d.requested_at, d.id LIMIT ?`
+  ).bind(PAGE).all();
+  return rows2.results.map((r) => ({
+    removal_id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    order_id: r.order_id,
+    sku: r.sku,
+    ...r.request_livemode === 0 ? { sandbox: true } : {},
+    ...r.origin === "prepaid-sandbox" ? {
+      funding: r.request_livemode === 0 && r.subscription_id == null ? "prepaid" : "invalid"
+    } : { subscription_id: r.subscription_id ?? null },
+    requested_by: r.requested_by,
+    requested_at: r.requested_at,
+    state: r.state,
+    stage: r.stage
+  }));
+}
+__name(openRemovals, "openRemovals");
+var retentionMs = 30 * 86400 * 1e3;
+async function dueReviews(db) {
+  const rows2 = await db.prepare(
+    `SELECT id AS removal_id,order_id,account_id,box_id,updated_at AS removed_at FROM box_removals
+ WHERE state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
+ AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))
+ ORDER BY updated_at,id`
+  ).bind(Date.now() - retentionMs).all();
+  return rows2.results;
+}
+__name(dueReviews, "dueReviews");
+async function reportRemoval(db, id4, value) {
+  only2(value, ["state", "stage"]);
+  const { state, stage } = value;
+  if (typeof state !== "string" || !["removing", "removed", "halted"].includes(state))
+    throw new BadRequest3("state is removing, removed or halted");
+  if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
+    throw new BadRequest3("stage is a whole number from 0 to 9");
+  const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id4).first();
+  if (!row) return json({ error: "not found" }, 404);
+  if (row.state === "removed" && state === "removed" && stage === 9) {
+    const result = await db.prepare(
+      `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
+ AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))`
+    ).bind(id4, Date.now() - retentionMs).run();
+    return result.meta.changes === 1 ? json({ ok: true }) : json({ error: "No due review" }, 409);
+  }
+  if (!REMOVAL_MOVES[row.state]?.includes(state))
+    return json({ error: `a ${row.state} removal cannot be ${state}` }, 409);
+  await db.prepare(
+    "UPDATE box_removals SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
+  ).bind(state, stage, Date.now(), id4, row.state).run();
+  return json({ ok: true });
+}
+__name(reportRemoval, "reportRemoval");
+async function openResizes(db) {
+  const rows2 = await db.prepare(
+    `SELECT z.id, z.account_id, z.box_id, z.order_id, z.from_sku, z.to_sku,
+              z.state, z.stage, z.requested_by, z.requested_at,
+              (SELECT e.subscription_id FROM stripe_events e
+                 WHERE e.order_id = z.order_id ORDER BY e.received_at LIMIT 1)
+                AS subscription_id
+         FROM box_resizes z
+        WHERE z.state IN ('requested', 'resizing', 'halted')
+        ORDER BY z.state = 'halted', z.requested_at, z.id LIMIT ?`
+  ).bind(PAGE).all();
+  return rows2.results.map((r) => ({
+    resize_id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    order_id: r.order_id,
+    from_sku: r.from_sku,
+    to_sku: r.to_sku,
+    subscription_id: r.subscription_id ?? null,
+    requested_by: r.requested_by,
+    requested_at: r.requested_at,
+    state: r.state,
+    stage: r.stage
+  }));
+}
+__name(openResizes, "openResizes");
+async function reportResize(db, id4, value) {
+  only2(value, ["state", "stage"]);
+  const { state, stage } = value;
+  if (typeof state !== "string" || !["resizing", "resized", "halted"].includes(state))
+    throw new BadRequest3("state is resizing, resized or halted");
+  if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
+    throw new BadRequest3("stage is a whole number from 0 to 9");
+  const row = await db.prepare("SELECT state FROM box_resizes WHERE id = ?").bind(id4).first();
+  if (!row) return json({ error: "not found" }, 404);
+  if (!RESIZE_MOVES[row.state]?.includes(state))
+    return json({ error: `a ${row.state} resize cannot be ${state}` }, 409);
+  await db.prepare(
+    "UPDATE box_resizes SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
+  ).bind(state, stage, Date.now(), id4, row.state).run();
+  return json({ ok: true });
+}
+__name(reportResize, "reportResize");
+async function latch(db) {
+  const [halt, halted] = await db.batch([
+    db.prepare("SELECT tag FROM runner_halt WHERE id = 1"),
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM runner_orders WHERE state = 'halted'`
+    )
+  ]);
+  return {
+    halt: halt.results[0]?.tag ?? null,
+    halted: halted.results[0]?.n ?? 0
+  };
+}
+__name(latch, "latch");
+async function oneOrder(db, orderId) {
+  const row = await db.prepare(
+    `SELECT o.id AS order_id, r.state, r.stage, r.box_id, r.progress
+         FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
+        WHERE o.id = ? AND o.paid_at IS NOT NULL`
+  ).bind(orderId).first();
+  if (!row) return json({ error: "not found" }, 404);
+  return json({
+    order: {
+      order_id: row.order_id,
+      runner: row.state === null ? null : { state: row.state, stage: row.stage, box_id: row.box_id },
+      progress: row.progress
+    }
+  });
+}
+__name(oneOrder, "oneOrder");
+async function claimPartial(db, id4, pin, value) {
+  only2(value, ["previous", "next"]);
+  const { previous: previous2, next } = value;
+  if (typeof previous2 !== "string" || typeof next !== "string" || previous2.length > MAX_PROGRESS || next.length + TRIAL_PREFIX.length > MAX_PROGRESS)
+    throw new BadRequest3("invalid claim");
+  const parse3 = /* @__PURE__ */ __name((text6) => {
+    try {
+      return JSON.parse(text6);
+    } catch {
+      throw new BadRequest3("invalid progress");
+    }
+  }, "parse");
+  const before = parse3(previous2), after = parse3(next);
+  const data = before?.data, dispatch = after?.data?.trial_dispatch;
+  const now = Date.now();
+  const uuid3 = new RegExp("^" + UUID3 + "$");
+  const sha = /^[a-f0-9]{40}$/;
+  if (pin.account !== "cmanat" || pin.order !== id4 || typeof pin.uid !== "string" || !uuid3.test(pin.uid) || typeof pin.candidate !== "string" || !sha.test(pin.candidate) || typeof pin.start !== "number" || typeof pin.expires !== "number" || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || pin.start > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5 || data?.order?.order_id !== id4 || data.order.buyer_uid !== pin.uid || data.order.account_id !== pin.account || data.order.livemode !== false || data.order.sku !== "personal" || data.box !== "cmanat" || data.build !== "standard" || data.cut !== pin.candidate || data.test_candidate !== pin.candidate || typeof data.trial_hold !== "string" || !uuid3.test(data.trial_hold) || [id4, pin.uid].includes(data.trial_hold) || "test_subscription" in data || "trial_dispatch" in data || !Number.isInteger(data.stage) || data.stage < 4 || data.stage >= 9 || (data.done === void 0 ? data.stage !== 4 : !Array.isArray(data.done) || data.done.includes(9)) || now < pin.expires && data.halted !== true || !dispatch || typeof dispatch.provider_id !== "string" || !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) || typeof dispatch.retired_commit !== "string" || !sha.test(dispatch.retired_commit) || dispatch.removal_id !== data.trial_hold || !/^[a-f0-9]{64}$/.test(after.mac) || after.v !== before.v || JSON.stringify({ ...after.data, trial_dispatch: void 0 }) !== JSON.stringify(data))
+    return json({ error: "claim mismatch" }, 409);
+  const result = await db.prepare(
+    `UPDATE runner_orders SET state='halted',progress=?1,updated_at=?2
+    WHERE order_id=?3 AND box_id='cmanat' AND progress=?4 AND stage BETWEEN 3 AND 8
+    AND (state='halted' OR (state='building' AND CAST(?2 AS BIGINT)>=CAST(?7 AS BIGINT)))
+    AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
+    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE box_id='cmanat' OR order_id=?3)
+    AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=?3)
+    AND EXISTS(SELECT 1 FROM checkout_orders WHERE id=?3 AND account_id='cmanat'
+      AND created_by=?5 AND sku='personal' AND origin='prepaid-sandbox'
+      AND request_livemode=0 AND paid_at>=?6 AND paid_at<?7 AND selection=?8 AND price_id=?9)`
+  ).bind(
+    TRIAL_PREFIX + next,
+    now,
+    id4,
+    previous2,
+    pin.uid,
+    pin.start,
+    pin.expires,
+    JSON.stringify([
+      pin.candidate,
+      pin.price,
+      pin.usageProduct,
+      pin.stripeAccount,
+      pin.hourlyE8,
+      pin.holdE8,
+      pin.expires
+    ]),
+    pin.price
+  ).run();
+  return result.meta.changes === 1 ? json({ state: "claimed" }) : json({ error: "claim unavailable" }, 409);
+}
+__name(claimPartial, "claimPartial");
+async function saveProgress(db, orderId, value) {
+  only2(value, ["progress"]);
+  const { progress } = value;
+  if (typeof progress !== "string" || progress.length === 0 || progress.startsWith(TRIAL_PREFIX) || progress.length > MAX_PROGRESS)
+    throw new BadRequest3("progress is one signed value");
+  const done2 = await db.prepare(
+    `UPDATE runner_orders SET progress = ?2, updated_at = ?3
+        WHERE order_id = ?1 AND state != 'built' AND substr(coalesce(progress,''),1,16) <> 'target2-claimed:'`
+  ).bind(orderId, progress, Date.now()).run();
+  if (!done2.meta.changes)
+    return json({ error: "no started order that is not built" }, 404);
+  return json({ order_id: orderId });
+}
+__name(saveProgress, "saveProgress");
+async function setHalt(db, clear, value) {
+  only2(value, ["tag"]);
+  const { tag: tag2 } = value;
+  if (!HALT_TAGS.includes(tag2))
+    throw new BadRequest3("tag is console, orders or manual");
+  if (clear)
+    await db.prepare("DELETE FROM runner_halt WHERE id = 1 AND tag = ?").bind(tag2).run();
+  else
+    await db.prepare(
+      "INSERT INTO runner_halt (id, tag, at) VALUES (1, ?, ?) ON CONFLICT DO NOTHING"
+    ).bind(tag2, Date.now()).run();
+  return json(await latch(db));
+}
+__name(setHalt, "setHalt");
+async function reportOrder(db, orderId, value) {
+  only2(value, ["state", "stage", "box_id"]);
+  const { state, stage } = value;
+  const boxId = value.box_id ?? null;
+  if (!STATES.includes(state))
+    throw new BadRequest3("state is building, built or halted");
+  if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
+    throw new BadRequest3("stage is a whole number from 0 to 9");
+  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID.test(boxId)))
+    throw new BadRequest3("invalid box id");
+  if (state === "built" && (boxId === null || stage !== 9))
+    throw new BadRequest3("a built order names its box at stage 9");
+  const paid = await db.prepare(
+    `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
+         AND account_id IS NOT NULL
+         AND (created_by IS NOT NULL OR origin = 'staff-adoption')
+         AND agent_name IS NOT NULL`
+  ).bind(orderId).first();
+  if (!paid) return json({ error: "not found" }, 404);
+  const now = Date.now();
+  const done2 = await db.prepare(
+    `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT(order_id) DO UPDATE SET
+         state = ?2, stage = ?3, box_id = COALESCE(?4, runner_orders.box_id), updated_at = ?5
+       WHERE substr(coalesce(runner_orders.progress,''),1,16) <> 'target2-claimed:'
+         AND (runner_orders.state != 'built'
+              OR (?2 = 'built' AND runner_orders.box_id = ?4))
+         AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
+  ).bind(orderId, state, stage, boxId, now).run();
+  if (!done2.meta.changes)
+    return json({ error: "the order is built, or names another box" }, 409);
+  return json({ order_id: orderId, state, stage, box_id: boxId });
+}
+__name(reportOrder, "reportOrder");
+async function openBackups(db) {
+  const rows2 = await db.prepare(
+    `SELECT id, account_id, box_id, kind, point, state, requested_at
+         FROM backup_requests WHERE state IN ('queued', 'running')
+        ORDER BY requested_at, id LIMIT ?`
+  ).bind(PAGE).all();
+  return rows2.results.map((r) => ({
+    id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    kind: r.kind,
+    point: r.point ?? null,
+    state: r.state,
+    requested_at: r.requested_at
+  }));
+}
+__name(openBackups, "openBackups");
+async function reportBackup(db, exports, id4, value) {
+  only2(value, ["state", "object", "report"]);
+  const { state } = value;
+  const object3 = value.object ?? null;
+  const report2 = value.report ?? null;
+  if (state !== "running" && state !== "done" && state !== "failed")
+    throw new BadRequest3("state is running, done or failed");
+  const row = await db.prepare(
+    "SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?"
+  ).bind(id4).first();
+  if (!row) return json({ error: "not found" }, 404);
+  let reportText = null;
+  const listing = DEVICE_KINDS.includes(row.kind);
+  if (listing && report2 !== null) {
+    const list3 = state !== "running" ? deviceReport(report2) : null;
+    if (!list3) throw new BadRequest3("report is the finished devices job's list");
+    reportText = JSON.stringify(list3);
+    if (reportText.length > MAX_DEVICE_REPORT)
+      throw new BadRequest3("the devices list is too long");
+  } else if (report2 !== null) {
+    reportText = JSON.stringify(report2);
+    if (row.kind !== "import" || state === "running" || typeof report2 !== "object" || Array.isArray(report2) || reportText.length > MAX_REPORT2)
+      throw new BadRequest3("report is the finished import job's report");
+  }
+  if (listing) {
+    if (object3 !== null) throw new BadRequest3("a devices read names no object");
+    if (row.kind === "devices" && state === "done" && reportText === null)
+      throw new BadRequest3("a done devices read gives its list");
+    const finished2 = row.state === "done" || row.state === "failed";
+    if (finished2) {
+      if (row.state === state) return json({ id: id4, state });
+      return json({ error: "the ask is finished" }, 409);
+    }
+    await db.prepare(
+      "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
+    ).bind(state, reportText, Date.now(), id4).run();
+    return json({ id: id4, state });
+  }
+  if (row.kind === "import") {
+    if (object3 !== null) throw new BadRequest3("an import names no object");
+    const finished2 = row.state === "done" || row.state === "failed";
+    if (finished2) {
+      if (row.state === state) return json({ id: id4, state });
+      return json({ error: "the ask is finished" }, 409);
+    }
+    if (row.state !== "queued" && row.state !== "running")
+      return json({ error: "the upload is not finished" }, 409);
+    await db.prepare(
+      "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
+    ).bind(state, reportText, Date.now(), id4).run();
+    if (state !== "running" && row.object) await exports?.delete(row.object);
+    return json({ id: id4, state });
+  }
+  if (object3 !== null) {
+    if (row.kind !== "export" || state !== "done" || typeof object3 !== "string" || !EXPORT_OBJECT.test(object3) || !object3.startsWith(`exports/${row.box_id}/${id4}`))
+      throw new BadRequest3(
+        "object is the export archive of this ask, when done"
+      );
+  } else if (row.kind === "export" && state === "done")
+    throw new BadRequest3("a done export names its archive");
+  const finished = row.state === "done" || row.state === "failed";
+  if (!finished && typeof object3 === "string" && !await exports?.head(object3))
+    throw new BadRequest3("the archive is not in the export bucket");
+  if (finished) {
+    if (row.state === state && row.object === object3) return json({ id: id4, state });
+    return json({ error: "the ask is finished" }, 409);
+  }
+  await db.prepare(
+    "UPDATE backup_requests SET state = ?, object = ?, updated_at = ? WHERE id = ?"
+  ).bind(state, object3, Date.now(), id4).run();
+  return json({ id: id4, state });
+}
+__name(reportBackup, "reportBackup");
+async function importArchive(db, exports, id4) {
+  if (!exports) return json({ error: "not found" }, 404);
+  const row = await db.prepare(
+    "SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?"
+  ).bind(id4).first();
+  if (!row || row.kind !== "import") return json({ error: "not found" }, 404);
+  if (row.state !== "running")
+    return json({ error: "report the import running first" }, 409);
+  if (row.object !== `imports/${row.box_id}/${id4}.tar.gz`)
+    return json({ error: "not found" }, 404);
+  const file = await exports.get(row.object);
+  if (!file) return json({ error: "not found" }, 404);
+  return new Response(file.body, {
+    headers: {
+      "content-type": "application/gzip",
+      "content-length": String(file.size),
+      "cache-control": "no-store"
+    }
+  });
+}
+__name(importArchive, "importArchive");
+async function reportBox(db, boxId, value) {
+  only2(value, ["state", "points"]);
+  if (value.state !== "on" && value.state !== "off")
+    throw new BadRequest3("state is on or off");
+  const list3 = value.points;
+  if (!Array.isArray(list3) || list3.length > MAX_POINTS)
+    throw new BadRequest3(`points is a list of at most ${MAX_POINTS}`);
+  const points2 = list3.map((p) => {
+    if (typeof p !== "object" || p === null || Array.isArray(p))
+      throw new BadRequest3("a point is {id, at, kind}");
+    const { id: id4, at: at2, kind } = p;
+    if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id4 !== "string" || !POINT_KEY.test(id4) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
+      throw new BadRequest3("a point is {id, at, kind}");
+    return { id: id4, at: at2, kind };
+  });
+  await db.prepare(
+    `INSERT INTO box_backups (box_id, state, points, reported_at) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(box_id) DO UPDATE SET state = ?2, points = ?3, reported_at = ?4`
+  ).bind(boxId, value.state, JSON.stringify(points2), Date.now()).run();
+  return json({ box_id: boxId, state: value.state, points: points2.length });
+}
+__name(reportBox, "reportBox");
+async function exportAsk(db, id4) {
+  const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id4).first();
+  if (!row || row.kind !== "export") throw new BadRequest3("not an export ask");
+  if (row.state !== "running")
+    throw new BadRequest3("report the export running first");
+  return `exports/${row.box_id}/${id4}.tar.gz`;
+}
+__name(exportAsk, "exportAsk");
+async function startUpload(db, exports, id4) {
+  if (!exports) return json({ error: "not found" }, 404);
+  const key2 = await exportAsk(db, id4);
+  const upload = await exports.createMultipartUpload(key2, {
+    httpMetadata: { contentType: "application/gzip" }
+  });
+  return json({ upload: upload.uploadId, part_bytes: PART_BYTES });
+}
+__name(startUpload, "startUpload");
+async function putPart(db, exports, id4, n, request) {
+  if (!exports) return json({ error: "not found" }, 404);
+  const uploadId = new URL(request.url).searchParams.get("upload") ?? "";
+  const length = Number(request.headers.get("content-length") ?? "NaN");
+  if (n < 1 || n > MAX_PARTS2) throw new BadRequest3("part is 1 to 10000");
+  if (!uploadId || uploadId.length > 1024)
+    throw new BadRequest3("name the upload");
+  if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
+    throw new BadRequest3("a part is 1 byte to 32 MiB");
+  const key2 = await exportAsk(db, id4);
+  const bytes2 = await request.arrayBuffer();
+  if (bytes2.byteLength !== length) throw new BadRequest3("send the whole part");
+  const part = await exports.resumeMultipartUpload(key2, uploadId).uploadPart(n, bytes2);
+  return json({ part: part.partNumber, etag: part.etag });
+}
+__name(putPart, "putPart");
+async function finishUpload(db, exports, id4, value) {
+  if (!exports) return json({ error: "not found" }, 404);
+  only2(value, ["upload", "parts"]);
+  const { upload, parts } = value;
+  if (typeof upload !== "string" || !upload || upload.length > 1024)
+    throw new BadRequest3("name the upload");
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS2)
+    throw new BadRequest3("parts is a list of {part, etag}");
+  const list3 = parts.map((p, i) => {
+    const { part, etag } = p ?? {};
+    if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
+      throw new BadRequest3("parts is a list of {part, etag}, in order");
+    return { partNumber: part, etag };
+  });
+  const key2 = await exportAsk(db, id4);
+  await exports.resumeMultipartUpload(key2, upload).complete(list3);
+  return json({ object: key2 });
+}
+__name(finishUpload, "finishUpload");
+var PG_ROUTES = {
+  "/api/runner/pg/setup": "setup",
+  "/api/runner/pg/copy": "copy",
+  "/api/runner/pg/copy-back": "copy-back"
+};
+async function pgRoute(env, mode, value) {
+  const pg = pgSetupData(env);
+  if (!pg) return json({ error: "not found" }, 404);
+  only2(value, mode === "setup" ? [] : ["write"]);
+  if (mode === "setup") return json(await setup(pg.admin, pg.passwords));
+  if (value.write !== void 0 && typeof value.write !== "boolean")
+    throw new BadRequest3("write is true or false");
+  if (!pg.d1) return json({ error: "no D1 database to copy" }, 409);
+  try {
+    return json(
+      await (mode === "copy" ? copy : copyBack)(pg.admin, pg.d1, {
+        write: value.write === true,
+        onPostgres: pg.onPostgres,
+        frozen: pg.frozen
+      })
+    );
+  } catch (e) {
+    if (e instanceof CopyRefused) return json({ error: e.message }, 409);
+    throw e;
+  }
+}
+__name(pgRoute, "pgRoute");
+var BACKUP_NAME = /^console\/[0-9/]{10}\/[0-9]{8}T[0-9]{6}Z\.acpg$/;
+async function restoreRoute(env, value) {
+  only2(value, ["write", "object"]);
+  if (value.write !== void 0 && typeof value.write !== "boolean")
+    throw new BadRequest3("write is true or false");
+  if (value.object !== void 0 && (typeof value.object !== "string" || !BACKUP_NAME.test(value.object)))
+    throw new BadRequest3("object is a backup name from pg/backups");
+  const write2 = value.write === true;
+  const backup = pgBackupData(env);
+  const pg = write2 ? pgSetupData(env) : void 0;
+  if (!env.PG_BACKUPS || !env.PG_BACKUP_KEY || (write2 ? !pg : !backup))
+    return json({ error: "not found" }, 404);
+  try {
+    if (write2 && !pg.frozen)
+      throw new CopyRefused(
+        "restore writes only during the write freeze (tofu/console console_write_freeze)"
+      );
+    const { object: object3, dumped } = await fetchBackup(
+      env.PG_BACKUPS,
+      env.PG_BACKUP_KEY,
+      value.object
+    );
+    return json(
+      await restore(
+        write2 ? { admin: pg.admin } : { system: backup.system },
+        object3,
+        dumped,
+        { write: write2 }
+      )
+    );
+  } catch (e) {
+    if (e instanceof CopyRefused || e instanceof BackupRefused)
+      return json({ error: e.message }, 409);
+    throw e;
+  }
+}
+__name(restoreRoute, "restoreRoute");
+
+// worker/billing/target2-relay.ts
+var id = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+var denied = /* @__PURE__ */ __name(() => new Response(null, { status: 404, headers: { "cache-control": "no-store" } }), "denied");
+var internal = "https://pair.invalid/";
+var gatewayPath = "/api/runner/target2-pair";
+var boxPath = "/api/target2/box-pair";
+function lease(env) {
+  const hold = env.TARGET2_HOLD;
+  if (!env.PAYG_TEST_SETTINGS || !hold || !id.test(hold) || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET)
+    return;
+  const { account: account2, order, uid: uid2, candidate, start: start2, expires } = JSON.parse(
+    env.PAYG_TEST_SETTINGS
+  );
+  if (account2 !== "cmanat" || !id.test(order) || !id.test(uid2) || (/* @__PURE__ */ new Set([uid2, order, hold])).size !== 3 || !/^[a-f0-9]{40}$/.test(candidate) || !Number.isSafeInteger(start2) || !Number.isSafeInteger(expires) || start2 > Date.now() || Date.now() >= expires || expires - start2 < 276e4 || expires - start2 > 36e5)
+    return;
+  return { order, hold, candidate, expires };
+}
+__name(lease, "lease");
+async function active2(env, pin) {
+  const current5 = lease(env);
+  if (!current5 || JSON.stringify(current5) !== JSON.stringify(pin)) return false;
+  return target2Built(env);
 }
 __name(active2, "active");
 async function connectTrial(req, env, verify2 = verifyService) {
@@ -26500,125 +30423,6 @@ var Target2Pair = class {
   }
 };
 
-// worker/box-status.ts
-var NOW = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))';
-var CHECKS = 24;
-var STEP = 60;
-var RANGE = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[1m]))';
-function parseRead(raw) {
-  if (!raw) return null;
-  try {
-    const v = JSON.parse(raw);
-    if (typeof v.url === "string" && /^https:\/\/[a-z0-9.-]+\/api\/prom$/.test(v.url) && typeof v.user === "string" && typeof v.token === "string")
-      return v;
-  } catch {
-  }
-  return null;
-}
-__name(parseRead, "parseRead");
-async function query(read2, promql, fetcher) {
-  const res = await fetcher(
-    `${read2.url}/api/v1/query?query=${encodeURIComponent(promql)}`,
-    {
-      headers: {
-        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
-        accept: "application/json"
-      },
-      signal: AbortSignal.timeout(3e3)
-    }
-  );
-  if (!res.ok) throw new Error(`grafana ${res.status}`);
-  const body8 = await res.json();
-  const out = /* @__PURE__ */ new Map();
-  for (const r of body8.data?.result ?? []) {
-    const box5 = r.metric?.box;
-    const value = Number(r.value?.[1]);
-    if (box5 && Number.isFinite(value)) out.set(box5, value);
-  }
-  return out;
-}
-__name(query, "query");
-async function gatewayCheck(env, box5, fetcher = fetch) {
-  const read2 = parseRead(env.BOX_STATUS_READ);
-  if (!read2 || !/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(box5)) return null;
-  try {
-    const metric = `probe_success{collector="alloy-status",box="${box5}",host="prod-gw-${box5}-01"}`;
-    const result = await query(
-      read2,
-      `timestamp(${metric}) and (${metric} == 1)`,
-      fetcher
-    );
-    return result.get(box5) ?? null;
-  } catch {
-    return null;
-  }
-}
-__name(gatewayCheck, "gatewayCheck");
-async function history(read2, end, fetcher) {
-  const start2 = end - (CHECKS - 1) * STEP;
-  const res = await fetcher(
-    `${read2.url}/api/v1/query_range?query=${encodeURIComponent(RANGE)}&start=${start2}&end=${end}&step=${STEP}`,
-    {
-      headers: {
-        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
-        accept: "application/json"
-      },
-      signal: AbortSignal.timeout(3e3)
-    }
-  );
-  if (!res.ok) throw new Error(`grafana ${res.status}`);
-  const body8 = await res.json();
-  const out = /* @__PURE__ */ new Map();
-  for (const r of body8.data?.result ?? []) {
-    const box5 = r.metric?.box;
-    if (!box5) continue;
-    const points2 = /* @__PURE__ */ new Map();
-    for (const [at2, v] of r.values ?? []) {
-      const value = Number(v);
-      if (Number.isFinite(value)) points2.set(Math.round(at2), value);
-    }
-    out.set(box5, points2);
-  }
-  return out;
-}
-__name(history, "history");
-function checksOf(points2, end) {
-  const checks = [];
-  if (!points2) return checks;
-  for (let i = CHECKS - 1; i >= 0; i--) {
-    const at2 = end - i * STEP;
-    const v = points2.get(at2);
-    if (v === void 0 && checks.length === 0) continue;
-    checks.push({
-      at: new Date(at2 * 1e3).toISOString(),
-      state: v === void 0 ? "unknown" : v === 1 ? "ok" : "down"
-    });
-  }
-  return checks;
-}
-__name(checksOf, "checksOf");
-async function boxStatuses(env, boxes, fetcher = fetch, nowMs = Date.now()) {
-  const out = /* @__PURE__ */ new Map();
-  const read2 = parseRead(env.BOX_STATUS_READ);
-  if (!read2 || boxes.length === 0) return out;
-  const end = Math.floor(nowMs / 1e3 / STEP) * STEP;
-  try {
-    const [now, past] = await Promise.all([
-      query(read2, NOW, fetcher),
-      history(read2, end, fetcher)
-    ]);
-    for (const box5 of boxes) {
-      const checks = checksOf(past.get(box5), end);
-      if (now.get(box5) === 1) out.set(box5, { status: "online", checks });
-      else if (now.get(box5) === 0) out.set(box5, { status: "offline", checks });
-    }
-  } catch {
-    return /* @__PURE__ */ new Map();
-  }
-  return out;
-}
-__name(boxStatuses, "boxStatuses");
-
 // worker/support-desk.ts
 var SUPPORT_DESK_PAGE = "/desk-panel";
 function deskOrigin(env) {
@@ -26659,11 +30463,11 @@ async function supportChat(env, uid2) {
     url,
     websiteToken: token,
     identifier: uid2,
-    identifierHash: await hmac3(key2, uid2)
+    identifierHash: await hmac4(key2, uid2)
   };
 }
 __name(supportChat, "supportChat");
-async function hmac3(key2, text6) {
+async function hmac4(key2, text6) {
   const enc3 = new TextEncoder();
   const k = await crypto.subtle.importKey(
     "raw",
@@ -26675,7 +30479,7 @@ async function hmac3(key2, text6) {
   const sig2 = await crypto.subtle.sign("HMAC", k, enc3.encode(text6));
   return [...new Uint8Array(sig2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
 }
-__name(hmac3, "hmac");
+__name(hmac4, "hmac");
 function withDesk(csp, origin3) {
   if (!origin3) return csp;
   return csp.replace("script-src 'self'", `script-src 'self' ${origin3}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin3} `);
@@ -26804,7 +30608,7 @@ var invitation = /^(.{1,80}) asks to check channel connections on cw42km for 15 
 
 // worker/support-tickets.ts
 var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
-var STATES = ["open", "waiting", "closed"];
+var STATES2 = ["open", "waiting", "closed"];
 var TITLE_MAX = 120;
 var BODY_MAX = 4e3;
 var OPEN_MAX = 50;
@@ -26854,13 +30658,13 @@ async function readBody(request, keys, hint) {
   return value;
 }
 __name(readBody, "readBody");
-function text3(value, max, what) {
+function text4(value, max, what) {
   const v = typeof value === "string" ? value.trim() : "";
   if (!v || v.length > max)
     throw new HttpError(400, `Give ${what} in 1 to ${max} characters.`);
   return v;
 }
-__name(text3, "text");
+__name(text4, "text");
 var AGENT_ORIGIN = /^agent:([bc][0-9a-hjkmnp-tv-z]{5})$/;
 var AGENT_SESSION_KEY = /^agent:([a-z0-9][a-z0-9_-]{0,63}):/;
 async function acceptsSessionOrigin(db) {
@@ -27339,7 +31143,7 @@ function retryAt(header) {
   return Number.isSafeInteger(time3) ? time3 : void 0;
 }
 __name(retryAt, "retryAt");
-var STATES2 = /* @__PURE__ */ new Map([
+var STATES3 = /* @__PURE__ */ new Map([
   ["open", "open"],
   ["pending", "waiting"],
   ["snoozed", "waiting"],
@@ -27418,7 +31222,7 @@ function createChatwootReader(config2, fetchImpl = fetch) {
     const channel = chatwootExternalChannel(conversation.channel);
     if (!channel || !conversation.externalAddress || !config2.destinationKey)
       return;
-    return hmac3(
+    return hmac4(
       config2.destinationKey,
       JSON.stringify([
         "chatwoot-external-destination-v1",
@@ -27621,7 +31425,7 @@ function createChatwootReader(config2, fetchImpl = fetch) {
     },
     async conversation(ref2) {
       const payload = await request(conversationPath(ref2));
-      const state = typeof payload.status === "string" ? STATES2.get(payload.status) : void 0;
+      const state = typeof payload.status === "string" ? STATES3.get(payload.status) : void 0;
       if (ref2.inboxId === void 0 && (!positiveId(payload.inbox_id) || !config2.inboxIds.has(payload.inbox_id)))
         throw new ChatwootApiError(404, "Chatwoot inbox is outside the bridge");
       if (payload.id !== ref2.conversationId || payload.account_id !== ref2.accountId || !positiveId(payload.inbox_id) || ref2.inboxId !== void 0 && payload.inbox_id !== ref2.inboxId || !state || !timestamp(payload.updated_at))
@@ -27751,7 +31555,7 @@ function createChatwootReader(config2, fetchImpl = fetch) {
     },
     async createPlatformConversation(input2, identityKey, title, state, beforeSend) {
       verifyConversationRequest(input2);
-      const identifierHash = await hmac3(identityKey, input2.identifier);
+      const identifierHash = await hmac4(identityKey, input2.identifier);
       if (!await beforeSend()) return;
       const conversation = await request(`${accountPath}/conversations`, {
         inbox_id: input2.inboxId,
@@ -27819,7 +31623,7 @@ function createChatwootReader(config2, fetchImpl = fetch) {
         redirect: "manual",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          identifier_hash: await hmac3(identityKey, identifier)
+          identifier_hash: await hmac4(identityKey, identifier)
         }),
         signal: AbortSignal.timeout(1e4)
       });
@@ -29753,25 +33557,6 @@ async function flushBridge(env, db) {
 }
 __name(flushBridge, "flushBridge");
 
-// worker/audit.ts
-async function audit(ctx, accountId, action3, target) {
-  if (!ctx.data) return;
-  await auditIn(
-    await ctx.data.forAccount(accountId),
-    ctx.identity.uid ?? "",
-    accountId,
-    action3,
-    target
-  );
-}
-__name(audit, "audit");
-async function auditIn(db, actor, accountId, action3, target) {
-  await db.prepare(
-    "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
-  ).bind(accountId, actor, action3, target, Date.now()).run();
-}
-__name(auditIn, "auditIn");
-
 // worker/ticket-access.ts
 var DEFAULT_ACCESS = {
   own: "write",
@@ -29782,7 +33567,7 @@ var DEFAULT_ACCESS = {
 };
 var RANK = { none: 0, read: 1, write: 2 };
 var LEVELS = Object.keys(RANK);
-var BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var MAX_BOXES = 50;
 var higher = /* @__PURE__ */ __name((a, b2) => RANK[b2] > RANK[a] ? b2 : a, "higher");
 var atLeast = /* @__PURE__ */ __name((have, need) => RANK[have] >= RANK[need], "atLeast");
@@ -29824,7 +33609,7 @@ function parseAccess(value, accountBoxes2, self) {
   if (entries.length > MAX_BOXES)
     throw new HttpError(400, `Name at most ${MAX_BOXES} boxes.`);
   for (const [box5, b2] of entries) {
-    if (!BOX_ID.test(box5) || box5 === self || !accountBoxes2.has(box5))
+    if (!BOX_ID2.test(box5) || box5 === self || !accountBoxes2.has(box5))
       throw new HttpError(400, `${box5} is not another box of this account`);
     if (!b2 || typeof b2 !== "object" || Array.isArray(b2) || Object.keys(b2).some((k) => k !== "opened" && k !== "for"))
       throw new HttpError(400, "each box is {opened, for}");
@@ -29860,8 +33645,8 @@ async function saveAccess(db, account2, box5, access, by, now = Date.now()) {
 __name(saveAccess, "saveAccess");
 
 // worker/connector-tickets.ts
-var PATH = /^\/api\/connector\/tickets(?:\/(s[0-9a-hjkmnp-tv-z]{9})(\/messages)?)?$/;
-var MAX_BODY = 16 * 1024;
+var PATH2 = /^\/api\/connector\/tickets(?:\/(s[0-9a-hjkmnp-tv-z]{9})(\/messages)?)?$/;
+var MAX_BODY2 = 16 * 1024;
 var TRANSCRIPT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 function sessionOrigin(value) {
   if (value === void 0) return void 0;
@@ -29880,12 +33665,12 @@ async function availableOrigin(db, value) {
   return origin3 && await acceptsSessionOrigin(db) ? origin3 : void 0;
 }
 __name(availableOrigin, "availableOrigin");
-async function body(request, keys) {
+async function body3(request, keys) {
   const hint = `send {${keys.join(", ")}}`;
   if (!(request.headers.get("content-type") ?? "").startsWith("application/json"))
     throw new HttpError(400, hint);
   const raw = await request.text();
-  if (raw.length > MAX_BODY) throw new HttpError(400, "too large");
+  if (raw.length > MAX_BODY2) throw new HttpError(400, "too large");
   let v;
   try {
     v = JSON.parse(raw);
@@ -29896,7 +33681,7 @@ async function body(request, keys) {
     throw new HttpError(400, hint);
   return v;
 }
-__name(body, "body");
+__name(body3, "body");
 async function handleConnectorTickets(request, db, box5, claws, provisionInChatwoot = false, syncStatusInChatwoot = false) {
   try {
     return await route(
@@ -29915,7 +33700,7 @@ async function handleConnectorTickets(request, db, box5, claws, provisionInChatw
 __name(handleConnectorTickets, "handleConnectorTickets");
 async function route(request, db, self, claws, provisionInChatwoot, syncStatusInChatwoot) {
   const url = new URL(request.url);
-  const m = PATH.exec(url.pathname);
+  const m = PATH2.exec(url.pathname);
   if (!m) return json({ error: "not found" }, 404);
   const records = parseClaws(await claws.get("claws"));
   const record3 = records.find((r) => r.name === self && r.account);
@@ -29939,7 +33724,7 @@ async function route(request, db, self, claws, provisionInChatwoot, syncStatusIn
     }
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await body(request, ["title", "body", "box", "originSession"]);
+    const v2 = await body3(request, ["title", "body", "box", "originSession"]);
     let target = self;
     if (v2.box === null) target = null;
     else if (v2.box !== void 0) {
@@ -29955,8 +33740,8 @@ async function route(request, db, self, claws, provisionInChatwoot, syncStatusIn
       account: account2,
       box: target,
       originBox: self,
-      title: text3(v2.title, TITLE_MAX, "a title"),
-      body: text3(v2.body, BODY_MAX, "the details"),
+      title: text4(v2.title, TITLE_MAX, "a title"),
+      body: text4(v2.body, BODY_MAX, "the details"),
       by: `agent:${self}`,
       name,
       kind: "agent",
@@ -29976,13 +33761,13 @@ async function route(request, db, self, claws, provisionInChatwoot, syncStatusIn
   if (m[2]) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
-    const v2 = await body(request, ["body", "originSession"]);
+    const v2 = await body3(request, ["body", "originSession"]);
     await reply(db, ticket, {
       by: `agent:${self}`,
       name,
       kind: "agent",
       originSession: await availableOrigin(db, v2.originSession),
-      body: text3(v2.body, BODY_MAX, "a reply"),
+      body: text4(v2.body, BODY_MAX, "a reply"),
       state: "open",
       syncStatusInChatwoot
     });
@@ -29990,7 +33775,7 @@ async function route(request, db, self, claws, provisionInChatwoot, syncStatusIn
   }
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
-  const v = await body(request, ["state"]);
+  const v = await body3(request, ["state"]);
   if (v.state !== "open" && v.state !== "closed")
     throw new HttpError(400, "An agent can close or open a ticket again.");
   await setState(
@@ -30014,7 +33799,7 @@ var MAX_CONSOLE_PICTURE_BYTES = 512 * 1024;
 var MAX_BOX_PICTURE_BYTES = 2 * 1024 * 1024;
 var SHA256 = /^[0-9a-f]{64}$/;
 var VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/;
-var NAME = /^[^\p{Cc}\p{Zl}\p{Zp}]{1,64}$/u;
+var NAME3 = /^[^\p{Cc}\p{Zl}\p{Zp}]{1,64}$/u;
 var ContractError = class extends Error {
   static {
     __name(this, "ContractError");
@@ -30043,11 +33828,11 @@ function picture(v, from) {
   }
 }
 __name(picture, "picture");
-var FIELDS = {
+var FIELDS2 = {
   "agent.picture": { owner: "user", check: picture },
   "agent.name": {
     owner: "user",
-    check: /* @__PURE__ */ __name((v) => typeof v === "string" && v.trim() === v && NAME.test(v), "check")
+    check: /* @__PURE__ */ __name((v) => typeof v === "string" && v.trim() === v && NAME3.test(v), "check")
   },
   // The box's plan sets the release channel; the gateway role keeps it
   // (openclaw_gateway_enforced_settings), so it is never the user's.
@@ -30062,11 +33847,11 @@ var FIELDS = {
   }
 };
 function ownerOf(name) {
-  return FIELDS[name].owner;
+  return FIELDS2[name].owner;
 }
 __name(ownerOf, "ownerOf");
 function isField(name) {
-  return Object.prototype.hasOwnProperty.call(FIELDS, name);
+  return Object.prototype.hasOwnProperty.call(FIELDS2, name);
 }
 __name(isField, "isField");
 function parseChange(input2) {
@@ -30075,7 +33860,7 @@ function parseChange(input2) {
   const out = {};
   for (const [name, value] of Object.entries(input2)) {
     if (!isField(name)) throw new ContractError(`unknown field ${name}`);
-    if (value !== null && !FIELDS[name].check(value, "console"))
+    if (value !== null && !FIELDS2[name].check(value, "console"))
       throw new ContractError(`bad value for ${name}`);
     out[name] = value;
   }
@@ -30102,7 +33887,7 @@ function parseReport(input2) {
   if (!isObject4(fields2) || !isObject4(results) || !isObject4(status2))
     throw new ContractError("report parts must be objects");
   for (const [name, value] of Object.entries(fields2)) {
-    if (!isField(name) || !FIELDS[name].check(value, "box"))
+    if (!isField(name) || !FIELDS2[name].check(value, "box"))
       throw new ContractError(`bad reported field ${name}`);
   }
   for (const [name, value] of Object.entries(results)) {
@@ -30320,7 +34105,7 @@ function publicWanted(wanted) {
 __name(publicWanted, "publicWanted");
 
 // worker/connector-api.ts
-var MAX_REPORT2 = 16 * 1024;
+var MAX_REPORT3 = 16 * 1024;
 async function handleConnector(request, env, deps = {}) {
   const data = consoleData(env);
   if (!env.CONNECTOR_ACCESS_AUD || !data)
@@ -30379,10 +34164,10 @@ async function handleConnector(request, env, deps = {}) {
     ))
       return json({ error: "unsupported media type" }, 415);
     const length = Number(request.headers.get("content-length") ?? "NaN");
-    if (!Number.isFinite(length) || length > MAX_REPORT2)
+    if (!Number.isFinite(length) || length > MAX_REPORT3)
       return json({ error: "too large" }, 413);
     const text6 = await request.text();
-    if (text6.length > MAX_REPORT2) return json({ error: "too large" }, 413);
+    if (text6.length > MAX_REPORT3) return json({ error: "too large" }, 413);
     let report2;
     try {
       report2 = parseReport(JSON.parse(text6));
@@ -30718,12 +34503,12 @@ __name(resolveAgentOpen, "resolveAgentOpen");
 
 // worker/pg/access.ts
 var guest = ["discover", "agent.open"];
-var viewer = [...guest, "telemetry", "desktop.view"];
-var operator = [...viewer, "desktop.control", "desktop.audio"];
+var viewer2 = [...guest, "telemetry", "desktop.view"];
+var operator = [...viewer2, "desktop.control", "desktop.audio"];
 var ceiling = {
   none: [],
   guest,
-  viewer,
+  viewer: viewer2,
   operator,
   admin: [...operator, "agent.edit", "gateway.edit"]
 };
@@ -31205,7 +34990,7 @@ function importTemplate(type, bytes2) {
       return null;
     const result = {};
     if ("name" in obj) {
-      if (!FIELDS["agent.name"].check(obj.name, "console")) return null;
+      if (!FIELDS2["agent.name"].check(obj.name, "console")) return null;
       result.name = obj.name;
     }
     for (const k of [...fields, "plugins"]) {
@@ -31347,7 +35132,7 @@ async function verifyInventory(source, query2) {
 }
 __name(verifyInventory, "verifyInventory");
 function profile(input2) {
-  if (!input2 || typeof input2 !== "object" || !("name" in input2) || input2.name !== null && (typeof input2.name !== "string" || !FIELDS["agent.name"].check(input2.name, "console")))
+  if (!input2 || typeof input2 !== "object" || !("name" in input2) || input2.name !== null && (typeof input2.name !== "string" || !FIELDS2["agent.name"].check(input2.name, "console")))
     return;
   const result = { name: input2.name ?? "" };
   if ("picture" in input2) {
@@ -32008,7 +35793,7 @@ var ConflictError = class extends Error {
 };
 var ACCOUNT_ID2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var ID_LETTERS = "0123456789abcdefghjkmnpqrstvwxyz";
 var globalFetch = /* @__PURE__ */ __name((input2, init) => fetch(input2, init), "globalFetch");
 function directoryFrom(env, fetcher = globalFetch) {
@@ -32692,7 +36477,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
   }
   // The box group owns its grant, next to its users.
   async supportGrant(accountId, boxId) {
-    if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
+    if (!BOX_ID3.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const group = await this.group(org, `boxes/${boxId}`, true);
     const raw = group?.attributes?.support_grant?.[0];
@@ -32707,7 +36492,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     }
   }
   async setSupportGrant(accountId, boxId, grant3) {
-    if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
+    if (!BOX_ID3.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const group = await this.group(org, `boxes/${boxId}`, true) ?? await this.ensureGroup(org, `boxes/${boxId}`);
     await this.ok(
@@ -32723,7 +36508,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     );
   }
   async supportGrants(accountId, boxId) {
-    if (boxId !== null && !BOX_ID2.test(boxId))
+    if (boxId !== null && !BOX_ID3.test(boxId))
       throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     if (boxId === null) return org.attributes?.support_grants ?? [];
@@ -32731,7 +36516,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     return group?.attributes?.support_grants ?? [];
   }
   async setSupportGrants(accountId, boxId, values2) {
-    if (boxId !== null && !BOX_ID2.test(boxId))
+    if (boxId !== null && !BOX_ID3.test(boxId))
       throw new KeycloakError(404, "no such box");
     if (values2.some((v) => typeof v !== "string" || v.length > 255))
       throw new ConflictError("a grant line is too long");
@@ -32762,7 +36547,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // that, and the box's no-access list (/blocked) takes a person off.
   // platform-customer-gateway reads the same lists in the same way.
   async boxUsers(accountId, boxId) {
-    if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
+    if (!BOX_ID3.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const out = /* @__PURE__ */ new Map();
     const all = accountId === ARC_FORGE_ACCOUNT ? [] : await this.json(
@@ -32797,7 +36582,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     return [...out.values()];
   }
   async setBoxUser(accountId, boxId, uid2, level3) {
-    if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
+    if (!BOX_ID3.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const groups = await this.memberGroups(org, uid2);
     if (!groups) throw new KeycloakError(404, "not a member");
@@ -33386,1982 +37171,16 @@ async function replacePrimary(req, store, uid2, account2, visible2) {
 }
 __name(replacePrimary, "replacePrimary");
 
-// worker/pg/schema.ts
-var schema_default = (
-  /* sql */
-  `
--- The console database on PlanetScale Postgres (#1909). It holds the same
--- tables as the D1 migrations 0001 to 0025 (ui/worker/migrations), and
--- row-level security keeps each account's rows apart. pg/setup runs it as
--- console_owner with search_path console, both for this transaction only.
---
--- Roles (made by roles.ts, which runs once as the database owner):
---   console_owner   owns every table and runs this file. It never serves a page.
---   console_app     an account's pages. RLS shows it only rows of the account
---                   and boxes the console set for this transaction.
---   console_system  the runner, the Stripe and Metronome webhooks, staff
---                   pages and the checkout before an account exists. It
---                   sees every row. The console picks it only in db.ts.
---   console_app_login_a/_b, console_system_login_a/_b
---                   the Hyperdrive logins, two slots per scope. NOINHERIT: no
---                   table rights until db.ts sets the role in a transaction.
---
--- Every table has FORCE ROW LEVEL SECURITY, so even the owner is filtered.
--- A query that forgets "WHERE account_id = ?" gets only the current
--- account's rows, never another account's.
---
--- Times stay integer milliseconds (BIGINT), as in D1.
-
--- The account and boxes db.ts set for this transaction. Empty outside one.
-CREATE FUNCTION app_account() RETURNS text
-  LANGUAGE sql STABLE
-  AS $$ SELECT nullif(current_setting('app.account_id', true), '') $$;
-
-CREATE FUNCTION app_boxes() RETURNS text[]
-  LANGUAGE sql STABLE
-  AS $$ SELECT coalesce(string_to_array(nullif(current_setting('app.box_ids', true), ''), ','), '{}') $$;
-
--- True for console_system and the owner (console_app is not a member).
-CREATE FUNCTION app_system() RETURNS boolean
-  LANGUAGE sql STABLE
-  AS $$ SELECT pg_has_role(current_user, 'console_system', 'USAGE') $$;
-
--- Orders precede provider effects. Capabilities are hashed, never stored in clear.
-CREATE TABLE checkout_orders (
-  id TEXT PRIMARY KEY,
-  capability_hash TEXT NOT NULL,
-  sku TEXT NOT NULL,
-  price_id TEXT NOT NULL,
-  created_at BIGINT NOT NULL,
-  origin TEXT NOT NULL,
-  session_id TEXT UNIQUE,
-  account_id TEXT,
-  created_by TEXT,
-  agent_name TEXT,
-  paid_at BIGINT,
-  account_name TEXT,
-  coupon TEXT,
-  request_version BIGINT NOT NULL DEFAULT 1,
-  request_params TEXT,
-  request_id TEXT,
-  selection TEXT,
-  request_livemode BIGINT
-);
-CREATE INDEX checkout_orders_account ON checkout_orders (account_id);
-CREATE UNIQUE INDEX checkout_orders_request ON checkout_orders (created_by, request_id);
-
-CREATE FUNCTION checkout_request_immutable() RETURNS trigger
-  LANGUAGE plpgsql
-  AS $$ BEGIN RAISE EXCEPTION 'checkout request is immutable'; END $$;
-CREATE TRIGGER checkout_request_immutable
-  BEFORE UPDATE OF request_version, request_params, request_id, selection, request_livemode
-  ON checkout_orders FOR EACH ROW EXECUTE FUNCTION checkout_request_immutable();
-
-CREATE TABLE stripe_events (
-  event_id TEXT PRIMARY KEY,
-  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
-  subscription_id TEXT NOT NULL,
-  received_at BIGINT NOT NULL
-);
-
--- Receipt and outbox are inserted in one transaction.
-CREATE TABLE checkout_outbox (
-  event_id TEXT PRIMARY KEY REFERENCES stripe_events (event_id),
-  sent_at BIGINT
-);
-
-CREATE TABLE account_audit (
-  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  actor_uid TEXT NOT NULL,
-  action TEXT NOT NULL,
-  target TEXT NOT NULL,
-  at BIGINT NOT NULL
-);
-CREATE INDEX account_audit_by_account ON account_audit (account_id, at);
-
-CREATE TABLE credit_topups (
-  id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  created_by TEXT NOT NULL,
-  sku TEXT NOT NULL,
-  price_id TEXT NOT NULL,
-  -- What the person pays, GST included, and the commit (price less GST).
-  price_cents BIGINT NOT NULL,
-  commit_cents BIGINT NOT NULL,
-  created_at BIGINT NOT NULL,
-  session_id TEXT UNIQUE,
-  paid_at BIGINT,
-  failed_at BIGINT,
-  commit_id TEXT
-);
-CREATE INDEX credit_topups_account ON credit_topups (account_id);
-
-CREATE TABLE credit_accounts (
-  account_id TEXT PRIMARY KEY,
-  metronome_customer_id TEXT NOT NULL,
-  metronome_contract_id TEXT
-);
-
-CREATE TABLE credit_events (
-  event_id TEXT PRIMARY KEY,
-  topup_id TEXT NOT NULL REFERENCES credit_topups (id),
-  type TEXT NOT NULL,
-  received_at BIGINT NOT NULL
-);
-
-CREATE TABLE runner_orders (
-  order_id TEXT PRIMARY KEY REFERENCES checkout_orders (id),
-  state TEXT NOT NULL,
-  stage BIGINT NOT NULL,
-  box_id TEXT,
-  updated_at BIGINT NOT NULL,
-  progress TEXT
-);
-CREATE UNIQUE INDEX runner_orders_box ON runner_orders (box_id) WHERE box_id IS NOT NULL;
-
-CREATE TABLE credit_usage (
-  transaction_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  -- The cost against the credit, GST excluded, as the commit is.
-  cents BIGINT NOT NULL,
-  created_at BIGINT NOT NULL,
-  sent_at BIGINT
-);
-CREATE INDEX credit_usage_account ON credit_usage (account_id);
-
-CREATE TABLE account_grants (
-  account_id TEXT NOT NULL,
-  sku TEXT NOT NULL,
-  promotion TEXT NOT NULL,
-  granted_by TEXT NOT NULL,
-  granted_at BIGINT NOT NULL,
-  PRIMARY KEY (account_id, sku)
-);
-
-CREATE TABLE cancel_feedback (
-  subscription_id TEXT PRIMARY KEY,
-  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
-  account_id TEXT,
-  feedback TEXT,
-  comment TEXT,
-  reason TEXT,
-  requested_at BIGINT NOT NULL,
-  ended_at BIGINT,
-  event_id TEXT NOT NULL
-);
-CREATE INDEX cancel_feedback_requested ON cancel_feedback (requested_at);
-
-CREATE TABLE backup_requests (
-  id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('on', 'off', 'now', 'restore', 'delete', 'export', 'update', 'import', 'support',
-                                     'devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')),
-  point TEXT,
-  state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('uploading', 'queued', 'running', 'done', 'failed')),
-  requested_by TEXT NOT NULL,
-  requested_at BIGINT NOT NULL,
-  updated_at BIGINT NOT NULL,
-  object TEXT,
-  report TEXT
-);
-CREATE INDEX backup_requests_box ON backup_requests (box_id, requested_at);
-CREATE INDEX backup_requests_open ON backup_requests (state, requested_at);
-
-CREATE TABLE box_backups (
-  box_id TEXT PRIMARY KEY,
-  state TEXT NOT NULL CHECK (state IN ('on', 'off')),
-  points TEXT NOT NULL,
-  reported_at BIGINT NOT NULL
-);
-
-CREATE TABLE agent_appearance (
-  box_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  palette TEXT NOT NULL,
-  style TEXT NOT NULL DEFAULT 'lobster' CHECK (style IN ('lobster', 'pixel')),
-  mascot TEXT,
-  label TEXT
-);
-CREATE INDEX agent_appearance_account ON agent_appearance (account_id, palette);
-CREATE INDEX agent_appearance_mascot ON agent_appearance (account_id, mascot);
-
-CREATE TABLE local_gateway_pairings (
-  id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  owner_id TEXT NOT NULL,
-  expires_at BIGINT NOT NULL
-);
-
-CREATE TABLE local_gateways (
-  id TEXT PRIMARY KEY REFERENCES local_gateway_pairings (id),
-  account_id TEXT NOT NULL,
-  name TEXT NOT NULL,
-  connector_key TEXT NOT NULL,
-  paired_at BIGINT NOT NULL,
-  revoked_at BIGINT
-);
-CREATE INDEX local_gateways_account ON local_gateways (account_id, revoked_at);
-CREATE UNIQUE INDEX local_gateways_active_key ON local_gateways (connector_key) WHERE revoked_at IS NULL;
-
-CREATE TABLE box_device_refusals (
-  box_id TEXT NOT NULL,
-  device_id TEXT NOT NULL,
-  name TEXT NOT NULL DEFAULT '',
-  refused_by TEXT NOT NULL,
-  refused_at BIGINT NOT NULL,
-  PRIMARY KEY (box_id, device_id)
-);
-
-CREATE TABLE runner_halt (
-  id BIGINT PRIMARY KEY CHECK (id = 1),
-  tag TEXT NOT NULL CHECK (tag IN ('console', 'orders', 'manual')),
-  at BIGINT NOT NULL
-);
-
-CREATE TABLE support_tickets (
-  id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  -- The box the ticket is for, or NULL for the whole account.
-  box_id TEXT,
-  -- The box whose agent opened the ticket, or NULL when a person opened it.
-  origin_box TEXT,
-  title TEXT NOT NULL,
-  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'waiting', 'closed')),
-  opened_by TEXT NOT NULL,
-  opened_name TEXT NOT NULL,
-  source TEXT NOT NULL CHECK (source IN ('console', 'agent')),
-  created_at BIGINT NOT NULL,
-  updated_at BIGINT NOT NULL
-);
-CREATE INDEX support_tickets_account ON support_tickets (account_id, updated_at);
-CREATE INDEX support_tickets_state ON support_tickets (state, updated_at);
-CREATE INDEX support_tickets_box ON support_tickets (box_id);
-CREATE INDEX support_tickets_origin ON support_tickets (origin_box);
-
-CREATE TABLE support_messages (
-  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-  ticket_id TEXT NOT NULL REFERENCES support_tickets (id),
-  author_uid TEXT NOT NULL,
-  author_name TEXT NOT NULL,
-  author_kind TEXT NOT NULL CHECK (author_kind IN ('customer', 'staff', 'agent')),
-  body TEXT NOT NULL,
-  at BIGINT NOT NULL
-);
-CREATE INDEX support_messages_ticket ON support_messages (ticket_id, id);
-
-CREATE TABLE ticket_agent_access (
-  box_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  -- JSON, ticket-access.ts parseAccess: {own, for, boxes, anyBox, account}.
-  access TEXT NOT NULL,
-  updated_by TEXT NOT NULL,
-  updated_at BIGINT NOT NULL
-);
-
-CREATE TABLE box_wanted_state (
-  box_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  version BIGINT NOT NULL CHECK (version > 0),
-  fields TEXT NOT NULL,
-  updated_by TEXT NOT NULL,
-  updated_at BIGINT NOT NULL
-);
-
-CREATE TABLE box_reported_state (
-  box_id TEXT PRIMARY KEY,
-  applied_version BIGINT NOT NULL CHECK (applied_version >= 0),
-  fields TEXT NOT NULL,
-  results TEXT NOT NULL,
-  status TEXT NOT NULL,
-  reported_at BIGINT NOT NULL
-);
-
-CREATE TABLE box_connectors (
-  client_id TEXT PRIMARY KEY,
-  box_id TEXT NOT NULL UNIQUE,
-  created_at BIGINT NOT NULL
-);
-
--- Delete a box (migration 0024): one removal for each box, ever.
-CREATE TABLE box_removals (
-  id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
-  state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN ('requested', 'removing', 'removed', 'halted')),
-  stage BIGINT NOT NULL DEFAULT 0,
-  requested_by TEXT NOT NULL,
-  requested_at BIGINT NOT NULL,
-  updated_at BIGINT NOT NULL
-);
-CREATE UNIQUE INDEX box_removals_box ON box_removals (box_id);
-CREATE INDEX box_removals_state ON box_removals (state, requested_at);
-
--- Grow a box (migration 0025): one open resize for each box at a time.
-CREATE TABLE box_resizes (
-  id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  order_id TEXT NOT NULL REFERENCES checkout_orders (id),
-  from_sku TEXT NOT NULL,
-  to_sku TEXT NOT NULL,
-  state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN ('requested', 'resizing', 'resized', 'halted')),
-  stage BIGINT NOT NULL DEFAULT 0,
-  requested_by TEXT NOT NULL,
-  requested_at BIGINT NOT NULL,
-  updated_at BIGINT NOT NULL
-);
-CREATE UNIQUE INDEX box_resizes_open ON box_resizes (box_id) WHERE state IN ('requested', 'resizing', 'halted');
-CREATE INDEX box_resizes_state ON box_resizes (state, requested_at);
-
--- Row-level security. Three kinds of rule:
---   account: the row's account_id is the current account.
---   parent:  the parent row is visible (the parent's own rule applies).
---   box:     the row's box is one of the current account's boxes.
--- runner_halt has no account rule: only console_system sees it.
-DO $$
-DECLARE
-  t text;
-  account_tables text[] := ARRAY[
-    'checkout_orders', 'account_audit', 'credit_topups', 'credit_accounts',
-    'credit_usage', 'account_grants', 'cancel_feedback',
-    'local_gateway_pairings', 'local_gateways'];
-  -- Account rows that name a box: a page reads every row of its account,
-  -- and writes only rows of the account's boxes.
-  account_box_tables text[] := ARRAY[
-    'backup_requests', 'agent_appearance', 'ticket_agent_access', 'box_wanted_state',
-    'box_removals', 'box_resizes'];
-  box_tables text[] := ARRAY[
-    'box_backups', 'box_device_refusals', 'box_reported_state', 'box_connectors'];
-BEGIN
-  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'console' LOOP
-    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('CREATE POLICY system_all ON %I USING (app_system()) WITH CHECK (app_system())', t);
-  END LOOP;
-  FOREACH t IN ARRAY account_tables LOOP
-    EXECUTE format(
-      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account())', t);
-  END LOOP;
-  FOREACH t IN ARRAY account_box_tables LOOP
-    EXECUTE format(
-      'CREATE POLICY account_rows ON %I TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()))', t);
-  END LOOP;
-  FOREACH t IN ARRAY box_tables LOOP
-    EXECUTE format(
-      'CREATE POLICY box_rows ON %I TO console_app USING (box_id = ANY (app_boxes())) WITH CHECK (box_id = ANY (app_boxes()))', t);
-  END LOOP;
-END $$;
-
--- A ticket can be for the whole account (no box), or name boxes of the account.
-CREATE POLICY account_rows ON support_tickets TO console_app
-  USING (account_id = app_account())
-  WITH CHECK (account_id = app_account()
-         AND (box_id IS NULL OR box_id = ANY (app_boxes()))
-         AND (origin_box IS NULL OR origin_box = ANY (app_boxes())));
-
-CREATE POLICY parent_rows ON stripe_events TO console_app
-  USING (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id))
-  WITH CHECK (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id));
-CREATE POLICY parent_rows ON checkout_outbox TO console_app
-  USING (EXISTS (SELECT 1 FROM stripe_events e WHERE e.event_id = checkout_outbox.event_id))
-  WITH CHECK (EXISTS (SELECT 1 FROM stripe_events e WHERE e.event_id = checkout_outbox.event_id));
-CREATE POLICY parent_rows ON credit_events TO console_app
-  USING (EXISTS (SELECT 1 FROM credit_topups p WHERE p.id = topup_id))
-  WITH CHECK (EXISTS (SELECT 1 FROM credit_topups p WHERE p.id = topup_id));
-CREATE POLICY parent_rows ON runner_orders TO console_app
-  USING (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id))
-  WITH CHECK (EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id = order_id));
-CREATE POLICY parent_rows ON support_messages TO console_app
-  USING (EXISTS (SELECT 1 FROM support_tickets p WHERE p.id = ticket_id))
-  WITH CHECK (EXISTS (SELECT 1 FROM support_tickets p WHERE p.id = ticket_id));
-
-GRANT USAGE ON SCHEMA console TO console_app, console_system;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA console TO console_app, console_system;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA console TO console_app, console_system;
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA console TO console_app, console_system;
--- Least rights for account pages. Orders, payments, credit and the runner's
--- rows are written only by system code (checkout, webhooks, the runner).
--- The activity log and billable usage are never changed or removed by an
--- account page. No hard delete of orders and payments (tofu/console/d1.tf).
-REVOKE INSERT, UPDATE, DELETE ON checkout_orders, stripe_events, checkout_outbox,
-  credit_topups, credit_events, credit_accounts, credit_usage, runner_orders,
-  runner_halt FROM console_app;
--- runner_halt has no account rule: an account page has no right on it.
-REVOKE ALL ON runner_halt FROM console_app;
-REVOKE UPDATE, DELETE ON account_audit FROM console_app;
--- An Owner asks for a removal or resize; only the runner moves it on.
-REVOKE UPDATE, DELETE ON box_removals, box_resizes FROM console_app;
-`
-);
-
-// worker/pg/migrations.ts
-var range = /* @__PURE__ */ __name((from, to2, skip = []) => Array.from({ length: to2 - from + 1 }, (_, i) => from + i).filter((n) => !skip.includes(n)).map((n) => String(n).padStart(4, "0")), "range");
-var migrations = [
-  // D1 has no 0019.
-  { version: 1, d1: range(1, 25, [19]), sql: schema_default },
-  {
-    version: 2,
-    d1: ["0026"],
-    sql: `
-CREATE TABLE staff_box_build_requests (
-  id TEXT PRIMARY KEY NOT NULL,
-  account TEXT NOT NULL,
-  recipient TEXT NOT NULL,
-  agent_name TEXT NOT NULL,
-  requested_by TEXT NOT NULL,
-  requested_at BIGINT NOT NULL
-);
-CREATE INDEX staff_box_build_requests_recent ON staff_box_build_requests (requested_at, id);
-CREATE TABLE staff_box_build_results (
-  request_id TEXT PRIMARY KEY NOT NULL REFERENCES staff_box_build_requests(id),
-  box_id TEXT UNIQUE NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('building', 'needs_attention', 'ready'))
-);
-ALTER TABLE staff_box_build_results ENABLE ROW LEVEL SECURITY;
-ALTER TABLE staff_box_build_results FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON staff_box_build_results USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE (status) ON staff_box_build_results TO console_system;
-ALTER TABLE staff_box_build_requests ENABLE ROW LEVEL SECURITY;
-ALTER TABLE staff_box_build_requests FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON staff_box_build_requests USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT ON staff_box_build_requests TO console_system;
-`
-  },
-  {
-    version: 3,
-    d1: ["0027"],
-    sql: `
-CREATE TABLE box_archives (
-  id TEXT PRIMARY KEY NOT NULL,
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  order_id TEXT NOT NULL REFERENCES checkout_orders(id),
-  requested_by TEXT NOT NULL,
-  requested_at BIGINT NOT NULL,
-  state TEXT NOT NULL DEFAULT 'requested'
-    CHECK (state IN ('requested', 'verified', 'archived', 'restoring', 'restored', 'cancelled')),
-  backup_key TEXT,
-  backup_sha256 TEXT,
-  source_server_id TEXT,
-  restore_requested_by TEXT,
-  restore_requested_at BIGINT,
-  retry_at BIGINT,
-  retry_by TEXT,
-  cancel_by TEXT,
-  blocked_at BIGINT,
-  CHECK ((state IN ('requested', 'cancelled') AND backup_key IS NULL AND backup_sha256 IS NULL AND source_server_id IS NULL)
-      OR (state <> 'requested' AND backup_key IS NOT NULL AND backup_sha256 IS NOT NULL AND source_server_id IS NOT NULL)),
-  CHECK ((restore_requested_by IS NULL) = (restore_requested_at IS NULL)),
-  CHECK ((retry_by IS NULL) = (retry_at IS NULL)),
-  CHECK (state NOT IN ('restoring', 'restored') OR restore_requested_at IS NOT NULL)
-);
-CREATE UNIQUE INDEX box_archives_open ON box_archives (box_id) WHERE state NOT IN ('restored', 'cancelled');
-CREATE INDEX box_archives_queue ON box_archives (state, requested_at);
--- The three account routes must serialize even when two tabs submit at once.
-CREATE FUNCTION lock_box_lifecycle() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.box_id, 0));
-  IF TG_TABLE_NAME = 'box_archives' THEN
-    IF NEW.state NOT IN ('restored', 'cancelled') AND (
-      EXISTS (SELECT 1 FROM box_removals WHERE box_id = NEW.box_id) OR
-      EXISTS (SELECT 1 FROM box_resizes WHERE box_id = NEW.box_id AND state <> 'resized')
-    ) THEN
-      RAISE EXCEPTION 'box lifecycle conflict';
-    END IF;
-  ELSIF EXISTS (SELECT 1 FROM box_archives WHERE box_id = NEW.box_id AND state NOT IN ('restored', 'cancelled')) THEN
-    RAISE EXCEPTION 'box lifecycle conflict';
-  END IF;
-  RETURN NEW;
-END $$;
-CREATE TRIGGER archive_blocks_removal BEFORE INSERT ON box_removals
-  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
-CREATE TRIGGER archive_blocks_resize BEFORE INSERT ON box_resizes
-  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
-CREATE TRIGGER lifecycle_blocks_archive BEFORE INSERT ON box_archives
-  FOR EACH ROW EXECUTE FUNCTION lock_box_lifecycle();
-ALTER TABLE box_archives ENABLE ROW LEVEL SECURITY;
-ALTER TABLE box_archives FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON box_archives TO console_system USING (app_system()) WITH CHECK (app_system());
-CREATE POLICY account_read ON box_archives FOR SELECT TO console_app USING (account_id = app_account());
-CREATE POLICY account_ask ON box_archives FOR INSERT TO console_app
-  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()));
-CREATE POLICY account_followup ON box_archives FOR UPDATE TO console_app
-  USING (account_id = app_account() AND box_id = ANY (app_boxes()) AND state NOT IN ('restored', 'cancelled'))
-  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()) AND state NOT IN ('restored', 'cancelled'));
-GRANT SELECT, INSERT, UPDATE ON box_archives TO console_system;
-GRANT SELECT, INSERT (id, account_id, box_id, order_id, requested_by, requested_at),
-  UPDATE (restore_requested_by, restore_requested_at, retry_at, retry_by, cancel_by) ON box_archives TO console_app;
-`
-  },
-  {
-    version: 4,
-    d1: ["0028"],
-    sql: `
-ALTER TABLE local_gateways ADD COLUMN remote_owner TEXT;
-ALTER TABLE local_gateways ADD COLUMN remote_revision BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE local_gateways ADD COLUMN remote_changed_at BIGINT;
-ALTER TABLE local_gateways ADD COLUMN rpc_seen_at BIGINT;
-ALTER TABLE local_gateways ADD COLUMN tunnel_seen_at BIGINT;
-ALTER TABLE local_gateways ADD COLUMN remote_seen_at BIGINT;
-`
-  },
-  {
-    version: 5,
-    d1: ["0029"],
-    sql: `
-ALTER TABLE support_messages ADD COLUMN origin_session_key TEXT;
-ALTER TABLE support_messages ADD COLUMN origin_session_id TEXT;
-ALTER TABLE support_messages ADD COLUMN origin_session_revision TEXT;
-`
-  },
-  {
-    version: 6,
-    d1: ["0030"],
-    sql: `
-CREATE TABLE support_chatwoot_inbound (
-  account_id BIGINT NOT NULL,
-  inbox_id BIGINT NOT NULL,
-  conversation_id BIGINT NOT NULL,
-  revision TEXT NOT NULL,
-  available_at BIGINT NOT NULL,
-  lease_token TEXT,
-  lease_until BIGINT,
-  PRIMARY KEY (account_id, inbox_id, conversation_id)
-);
-CREATE INDEX support_chatwoot_inbound_ready
-  ON support_chatwoot_inbound (available_at, lease_until);
-ALTER TABLE support_chatwoot_inbound ENABLE ROW LEVEL SECURITY;
-ALTER TABLE support_chatwoot_inbound FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON support_chatwoot_inbound TO console_system
-  USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_inbound TO console_system;
-`
-  },
-  {
-    version: 7,
-    d1: ["0031"],
-    sql: `
-CREATE TABLE support_chatwoot_links (
-  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets (id),
-  account_id BIGINT NOT NULL,
-  inbox_id BIGINT NOT NULL,
-  conversation_id BIGINT NOT NULL,
-  contact_id BIGINT NOT NULL,
-  remote_updated_at DOUBLE PRECISION,
-  applied_revision TEXT,
-  UNIQUE (account_id, conversation_id)
-);
-ALTER TABLE support_messages ADD COLUMN chatwoot_message_id BIGINT;
-ALTER TABLE support_messages ADD COLUMN chatwoot_seen_revision TEXT;
-CREATE UNIQUE INDEX support_messages_chatwoot_id
-  ON support_messages (ticket_id, chatwoot_message_id);
-ALTER TABLE support_chatwoot_links ENABLE ROW LEVEL SECURITY;
-ALTER TABLE support_chatwoot_links FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON support_chatwoot_links TO console_system
-  USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_links TO console_system;
-`
-  },
-  {
-    version: 8,
-    d1: ["0032"],
-    sql: `
-CREATE TABLE support_chatwoot_delivery (
-  message_id BIGINT PRIMARY KEY REFERENCES support_messages (id),
-  source_id TEXT NOT NULL UNIQUE,
-  attempted_at BIGINT,
-  remote_message_id BIGINT,
-  check_at BIGINT NOT NULL DEFAULT 0
-);
-ALTER TABLE support_chatwoot_delivery ENABLE ROW LEVEL SECURITY;
-ALTER TABLE support_chatwoot_delivery FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON support_chatwoot_delivery TO console_system
-  USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_delivery TO console_system;
-`
-  },
-  {
-    version: 9,
-    d1: ["0033"],
-    sql: `
-CREATE TABLE support_chatwoot_provision (
-  ticket_id TEXT PRIMARY KEY REFERENCES support_tickets (id),
-  ticket_ref TEXT NOT NULL UNIQUE,
-  contact_id BIGINT,
-  attempted_at BIGINT,
-  check_at BIGINT NOT NULL
-);
-CREATE INDEX support_chatwoot_provision_ready ON support_chatwoot_provision (check_at, ticket_id);
-ALTER TABLE support_chatwoot_provision ENABLE ROW LEVEL SECURITY;
-ALTER TABLE support_chatwoot_provision FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON support_chatwoot_provision TO console_system
-  USING (app_system()) WITH CHECK (app_system());
-CREATE POLICY account_enqueue ON support_chatwoot_provision FOR INSERT TO console_app
-  WITH CHECK (EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = ticket_id));
-GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_provision TO console_system;
-GRANT INSERT (ticket_id, ticket_ref, check_at) ON support_chatwoot_provision TO console_app;
-`
-  },
-  {
-    version: 10,
-    d1: ["0034"],
-    sql: `
-ALTER TABLE support_tickets ADD COLUMN chatwoot_status_revision TEXT;
-ALTER TABLE support_tickets ADD COLUMN chatwoot_status_check_at BIGINT;
-ALTER TABLE support_tickets ADD COLUMN chatwoot_status_lease TEXT;
-ALTER TABLE support_tickets ADD COLUMN chatwoot_status_lease_until BIGINT;
-CREATE INDEX support_tickets_chatwoot_status_ready
-  ON support_tickets (chatwoot_status_check_at)
-  WHERE chatwoot_status_revision IS NOT NULL;
-
-ALTER TABLE support_chatwoot_links ADD COLUMN remote_status_updated_at DOUBLE PRECISION;
-UPDATE support_chatwoot_links SET remote_status_updated_at = remote_updated_at;
-`
-  },
-  {
-    version: 11,
-    d1: ["0035"],
-    sql: `
-CREATE TABLE support_chatwoot_claims (
-  account_id BIGINT NOT NULL,
-  inbox_id BIGINT NOT NULL,
-  conversation_id BIGINT NOT NULL,
-  contact_id BIGINT NOT NULL,
-  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
-  code_digest TEXT NOT NULL UNIQUE,
-  expires_at BIGINT NOT NULL,
-  claimed_ticket_id TEXT,
-  PRIMARY KEY (account_id, conversation_id)
-);
-ALTER TABLE support_chatwoot_claims ENABLE ROW LEVEL SECURITY;
-ALTER TABLE support_chatwoot_claims FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON support_chatwoot_claims TO console_system
-  USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_claims TO console_system;
-`
-  },
-  {
-    version: 12,
-    d1: ["0036"],
-    sql: `
-CREATE INDEX support_messages_ticket_time ON support_messages (ticket_id, at, id);
-`
-  },
-  {
-    version: 13,
-    d1: ["0037"],
-    sql: `
-ALTER TABLE support_chatwoot_links ADD COLUMN reconcile_after BIGINT NOT NULL DEFAULT 0;
-CREATE INDEX support_chatwoot_links_reconcile
-  ON support_chatwoot_links (account_id, reconcile_after, inbox_id, conversation_id);
-`
-  },
-  {
-    version: 14,
-    d1: ["0038"],
-    sql: `
-ALTER TABLE support_chatwoot_claims ADD COLUMN address_proof TEXT;
-`
-  },
-  {
-    version: 15,
-    d1: ["0039"],
-    sql: `
-ALTER TABLE support_chatwoot_links ADD COLUMN destination_proof TEXT;
-ALTER TABLE support_chatwoot_links ADD COLUMN destination_blocked BIGINT NOT NULL DEFAULT 0;
-`
-  },
-  {
-    version: 16,
-    d1: ["0040"],
-    sql: `
-CREATE TABLE support_chatwoot_webhook_receipts (
-  receipt TEXT PRIMARY KEY,
-  revision TEXT NOT NULL,
-  expires_at BIGINT NOT NULL
-);
-CREATE INDEX support_chatwoot_webhook_receipts_expiry
-  ON support_chatwoot_webhook_receipts (expires_at);
-ALTER TABLE support_chatwoot_webhook_receipts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE support_chatwoot_webhook_receipts FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON support_chatwoot_webhook_receipts TO console_system
-  USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON support_chatwoot_webhook_receipts TO console_system;
-`
-  },
-  {
-    version: 17,
-    d1: ["0041"],
-    sql: `
-ALTER TABLE support_tickets ADD COLUMN request_channel TEXT
-  CHECK (request_channel IN ('email', 'sms'));
-
-UPDATE support_tickets
-   SET request_channel = claims.channel
-  FROM support_chatwoot_claims AS claims
- WHERE support_tickets.id = claims.claimed_ticket_id
-   AND support_tickets.source = 'console';
-`
-  },
-  {
-    version: 18,
-    d1: ["0042"],
-    sql: `
-CREATE TABLE rpc_grants (
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  id TEXT NOT NULL UNIQUE,
-  action TEXT NOT NULL CHECK(action = 'support.channels.status'),
-  approved_by TEXT NOT NULL,
-  starts_ms BIGINT NOT NULL,
-  ends_ms BIGINT NOT NULL,
-  ended_ms BIGINT,
-  PRIMARY KEY (account_id, box_id, action),
-  CHECK (ends_ms > starts_ms AND ends_ms - starts_ms <= 604800000)
-);
-CREATE TABLE rpc_jobs (
-  id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  action TEXT NOT NULL CHECK(action = 'support.channels.status'),
-  grant_id TEXT NOT NULL,
-  staff_subject TEXT NOT NULL,
-  issued_ms BIGINT NOT NULL,
-  expires_ms BIGINT NOT NULL,
-  claimed_ms BIGINT,
-  result TEXT CHECK(result IN ('connected','disconnected','unknown')),
-  checked_ms BIGINT,
-  CHECK (expires_ms > issued_ms AND expires_ms - issued_ms <= 60000)
-);
-CREATE INDEX rpc_jobs_pending ON rpc_jobs (box_id, claimed_ms, expires_ms);
-CREATE TABLE rpc_events (
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  job_id TEXT NOT NULL,
-  outcome TEXT NOT NULL CHECK(outcome IN ('claimed','checked','withheld')),
-  at_ms BIGINT NOT NULL,
-  PRIMARY KEY (job_id,outcome)
-);
-ALTER TABLE rpc_grants ENABLE ROW LEVEL SECURITY;
-ALTER TABLE rpc_grants FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON rpc_grants TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON rpc_grants TO console_system;
-CREATE POLICY account_grant ON rpc_grants TO console_app
-  USING (account_id = app_account() AND box_id = ANY (app_boxes()) AND box_id = 'cw42km' AND account_id = 'cw42km')
-  WITH CHECK (account_id = app_account() AND box_id = ANY (app_boxes()) AND box_id = 'cw42km' AND account_id = 'cw42km');
-GRANT SELECT, INSERT, UPDATE (id, approved_by, starts_ms, ends_ms, ended_ms) ON rpc_grants TO console_app;
-ALTER TABLE rpc_jobs ENABLE ROW LEVEL SECURITY;
-ALTER TABLE rpc_jobs FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON rpc_jobs TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON rpc_jobs TO console_system;
-ALTER TABLE rpc_events ENABLE ROW LEVEL SECURITY;
-ALTER TABLE rpc_events FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON rpc_events TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON rpc_events TO console_system;
-`
-  },
-  {
-    version: 19,
-    d1: ["0043"],
-    sql: `
-ALTER TABLE rpc_jobs ADD COLUMN reason TEXT CHECK(reason IS NULL OR (result IS NOT NULL AND result = 'unknown' AND reason IN ('none_enabled','mixed','unreported','invalid_reply','call_failed','call_timeout','setup_failed')));
-`
-  },
-  {
-    version: 20,
-    d1: ["0044"],
-    sql: `
-CREATE TABLE member_grants (
-  account_id TEXT NOT NULL,
-  member_id TEXT NOT NULL,
-  revision TEXT NOT NULL CHECK (revision <> ''),
-  previous_revision TEXT NOT NULL,
-  membership_id TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  organisation_role TEXT NOT NULL CHECK (organisation_role IN ('admin','member')),
-  assignment TEXT,
-  changed_at BIGINT NOT NULL,
-  PRIMARY KEY (account_id, member_id, revision),
-  UNIQUE (account_id, member_id, previous_revision),
-  CHECK (actor_id <> member_id AND revision <> previous_revision)
-);
-ALTER TABLE member_grants ENABLE ROW LEVEL SECURITY;
-ALTER TABLE member_grants FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON member_grants TO console_system USING (app_system()) WITH CHECK (app_system());
-CREATE POLICY account_rows ON member_grants TO console_app
-  USING (account_id = app_account()) WITH CHECK (account_id = app_account());
-GRANT SELECT, INSERT ON member_grants TO console_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON member_grants TO console_system;
-`
-  },
-  {
-    version: 21,
-    d1: ["0045"],
-    sql: `
-CREATE TABLE gateway_hosts (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL CHECK (generation > 0),
- inventory_revision TEXT NOT NULL, observed_at BIGINT NOT NULL,
- PRIMARY KEY (account_id, computer_id, gateway_id, generation),
- UNIQUE (account_id, gateway_id, generation)
-);
-CREATE TABLE gateway_agents (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
- agent_id TEXT NOT NULL, upstream_agent_id TEXT NOT NULL,
- PRIMARY KEY (account_id, agent_id),
- UNIQUE (account_id, gateway_id, generation, upstream_agent_id),
- FOREIGN KEY (account_id,computer_id,gateway_id,generation)
- REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
-);
-CREATE TABLE gateway_machines (
- account_id TEXT NOT NULL, computer_id TEXT NOT NULL,
- gateway_id TEXT NOT NULL, generation INTEGER NOT NULL,
- machine_id TEXT NOT NULL, node_id TEXT,
- PRIMARY KEY (account_id,computer_id,gateway_id,generation,machine_id),
- UNIQUE (account_id,computer_id,gateway_id,generation,node_id),
- FOREIGN KEY (account_id,computer_id,gateway_id,generation)
- REFERENCES gateway_hosts(account_id,computer_id,gateway_id,generation)
-);
-CREATE UNIQUE INDEX gateway_one_desktop ON gateway_machines
- (account_id,computer_id,gateway_id,generation) WHERE node_id IS NULL;
--- Server only. Keys encoded by provisioning.ts bind the request or order
--- within the account. Store the full record, including provider operation ID.
-CREATE TABLE gateway_operations (
- account_id TEXT NOT NULL, operation_key TEXT NOT NULL, payload TEXT NOT NULL,
- PRIMARY KEY (account_id,operation_key)
-);
-ALTER TABLE gateway_hosts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_hosts FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_hosts TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_hosts TO console_system;
-ALTER TABLE gateway_agents ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_agents FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_agents TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_agents TO console_system;
-ALTER TABLE gateway_machines ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_machines FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_machines TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_machines TO console_system;
-ALTER TABLE gateway_operations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gateway_operations FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON gateway_operations TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON gateway_operations TO console_system;
-`
-  },
-  {
-    version: 22,
-    d1: ["0046"],
-    sql: `
-CREATE TABLE signal_streams (
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation BIGINT NOT NULL CHECK (generation > 0),
-  resource TEXT NOT NULL,
-  source TEXT NOT NULL,
-  sequence BIGINT NOT NULL,
-  observed_ms BIGINT NOT NULL,
-  expires_ms BIGINT NOT NULL,
-  revision TEXT NOT NULL,
-  state TEXT NOT NULL,
-  occurrence TEXT UNIQUE,
-  opened_ms BIGINT,
-  PRIMARY KEY (account_id, box_id, gateway_id, generation, resource, source)
-);
-CREATE TABLE signal_receipts (
-  account_id TEXT NOT NULL,
-  box_id TEXT NOT NULL,
-  occurrence TEXT NOT NULL,
-  recipient TEXT NOT NULL,
-  read_ms BIGINT NOT NULL,
-  dismissed_ms BIGINT,
-  PRIMARY KEY (account_id, box_id, occurrence, recipient)
-);
-ALTER TABLE signal_streams ENABLE ROW LEVEL SECURITY;
-ALTER TABLE signal_streams FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON signal_streams TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON signal_streams TO console_system;
-ALTER TABLE signal_receipts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE signal_receipts FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON signal_receipts TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON signal_receipts TO console_system;
-`
-  },
-  {
-    version: 23,
-    d1: ["0047"],
-    sql: `
-CREATE TABLE customize_operations (
-  account_id TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  operation_id TEXT NOT NULL,
-  computer_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation INTEGER NOT NULL CHECK (generation > 0),
-  agent_id TEXT NOT NULL,
-  upstream_agent_id TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  stage TEXT NOT NULL CHECK (stage IN ('queued','claimed','dispatched','applied','cancelled','superseded')),
-  receipt TEXT,
-  PRIMARY KEY (account_id, actor_id, operation_id),
-  CHECK ((stage = 'applied') = (receipt IS NOT NULL))
-);
-CREATE UNIQUE INDEX customize_pending_target ON customize_operations
-  (account_id, computer_id, gateway_id, generation, agent_id)
-  WHERE stage IN ('queued','claimed','dispatched');
-
-CREATE TABLE customize_versions (
-  account_id TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  computer_id TEXT NOT NULL,
-  gateway_id TEXT NOT NULL,
-  generation INTEGER NOT NULL CHECK (generation > 0),
-  agent_id TEXT NOT NULL,
-  upstream_agent_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('template','workshop')),
-  document_id TEXT NOT NULL,
-  version INTEGER NOT NULL CHECK (version > 0),
-  profile_revision TEXT NOT NULL,
-  digest TEXT NOT NULL,
-  content TEXT NOT NULL,
-  created_at BIGINT NOT NULL,
-  PRIMARY KEY (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, version),
-  UNIQUE (account_id, actor_id, computer_id, gateway_id, generation, agent_id, upstream_agent_id, kind, document_id, profile_revision, digest)
-);
-ALTER TABLE customize_operations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE customize_operations FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON customize_operations TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE (stage, receipt) ON customize_operations TO console_system;
-ALTER TABLE customize_versions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE customize_versions FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON customize_versions TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT ON customize_versions TO console_system;
-`
-  },
-  {
-    version: 24,
-    d1: ["0048"],
-    sql: `
--- Access registers this definition with the matched PG 24 policy.
--- A revision fences an entire serializable billing operation per account.
-CREATE TABLE billing_heads (
-  account_id TEXT PRIMARY KEY NOT NULL,
-  revision TEXT NOT NULL
-);
-CREATE TABLE billing_records (
-  account_id TEXT NOT NULL REFERENCES billing_heads(account_id),
-  record_key TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  PRIMARY KEY(account_id, record_key),
-  UNIQUE(record_key)
-);
--- A provider event is global in a mode, even across organisations.
--- Only rated amounts, never raw prompts or card details.
-CREATE TABLE billing_usage (
-  account_id TEXT NOT NULL,
-  event_id TEXT PRIMARY KEY NOT NULL,
-  service_day TEXT NOT NULL,
-  service TEXT NOT NULL CHECK(service IN ('tokens','backups')),
-  amount_minor BIGINT NOT NULL,
-  units BIGINT NOT NULL,
-  pending INTEGER NOT NULL CHECK(pending IN (0,1))
-);
-CREATE INDEX billing_service_day ON billing_usage(account_id,service_day);
--- Applied under console_owner after the common 0048 definition.
--- Billing service only. A console account session alone has no financial authority.
-ALTER TABLE billing_heads ENABLE ROW LEVEL SECURITY;
-ALTER TABLE billing_heads FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON billing_heads TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON billing_heads TO console_system;
-ALTER TABLE billing_records ENABLE ROW LEVEL SECURITY;
-ALTER TABLE billing_records FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON billing_records TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON billing_records TO console_system;
-ALTER TABLE billing_usage ENABLE ROW LEVEL SECURITY;
-ALTER TABLE billing_usage FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON billing_usage TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE ON billing_usage TO console_system;
--- After billing.manage, the account route may aggregate only its own costs.
-CREATE POLICY account_read ON billing_usage FOR SELECT TO console_app USING (account_id = app_account());
-GRANT SELECT (account_id, service_day, service, amount_minor, units, pending) ON billing_usage TO console_app;
-`
-  },
-  {
-    version: 25,
-    d1: ["0049"],
-    sql: `
--- Register with PG 25 after earlier slots.
-ALTER TABLE support_tickets ADD COLUMN creation_key TEXT;
-ALTER TABLE support_tickets ADD COLUMN creation_digest TEXT;
-CREATE UNIQUE INDEX support_ticket_create_retry ON support_tickets (account_id, opened_by, creation_key);
-ALTER TABLE support_messages ADD COLUMN notice_published_at BIGINT;
-ALTER TABLE support_messages ADD COLUMN request_id TEXT;
-CREATE UNIQUE INDEX support_messages_retry ON support_messages (ticket_id, author_uid, request_id);
-CREATE TABLE notice_preferences (
-  account_id TEXT NOT NULL,
-  recipient_id TEXT NOT NULL,
-  category TEXT NOT NULL CHECK (category IN ('agent.ready','backup.failed','billing','support.reply','incident')),
-  channel TEXT NOT NULL CHECK (channel IN ('email','inbox')),
-  enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
-  revision TEXT NOT NULL,
-  PRIMARY KEY (account_id,recipient_id,category,channel)
-);
-CREATE TABLE notice_delivery (
-  account_id TEXT NOT NULL,
-  delivery_key TEXT NOT NULL,
-  category TEXT NOT NULL,
-  revision TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('queued','sending','sent','dead','suppressed','uncertain')),
-  entry_json TEXT NOT NULL,
-  updated_at BIGINT NOT NULL,
-  PRIMARY KEY (account_id,delivery_key)
-);
-CREATE INDEX notice_delivery_queue ON notice_delivery (state,updated_at,delivery_key);
--- The route binds the verified recipient. PG independently enforces the account.
-ALTER TABLE notice_preferences ENABLE ROW LEVEL SECURITY;
-ALTER TABLE notice_preferences FORCE ROW LEVEL SECURITY;
-CREATE POLICY account_rows ON notice_preferences TO console_app USING (account_id = app_account()) WITH CHECK (account_id = app_account());
-GRANT SELECT, INSERT, UPDATE ON notice_preferences TO console_app;
-CREATE POLICY system_all ON notice_preferences TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON notice_preferences TO console_system;
-ALTER TABLE notice_delivery ENABLE ROW LEVEL SECURITY;
-ALTER TABLE notice_delivery FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON notice_delivery TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON notice_delivery TO console_system;
-`
-  },
-  {
-    version: 26,
-    d1: ["0050"],
-    sql: `
-CREATE INDEX backup_requests_member_activity ON backup_requests (account_id, box_id, requested_at DESC, id DESC);
-
--- Additional restrictions on the member reader only. Existing account
--- and system queries retain their policies during shadow comparison.
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['backup_requests','agent_appearance','ticket_agent_access','box_wanted_state','box_removals','box_resizes','box_archives'] LOOP
-    EXECUTE format(
-      'CREATE POLICY member_visibility ON %I AS RESTRICTIVE FOR SELECT TO console_app USING (current_setting(''app.member_scope'',true) IS DISTINCT FROM ''on'' OR box_id = ANY (app_boxes()))', t);
-  END LOOP;
-END $$;
-CREATE POLICY member_visibility ON support_tickets AS RESTRICTIVE FOR SELECT TO console_app
-  USING (current_setting('app.member_scope',true) IS DISTINCT FROM 'on' OR
-    ((box_id IS NULL OR box_id = ANY (app_boxes()))
-      AND (origin_box IS NULL OR origin_box = ANY (app_boxes()))));
-`
-  },
-  {
-    version: 27,
-    d1: ["0051"],
-    sql: `
-CREATE TABLE support_read_positions (
-  ticket_id TEXT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
-  viewer TEXT NOT NULL,
-  message_id BIGINT NOT NULL,
-  unread BIGINT NOT NULL CHECK (unread IN (0,1)),
-  PRIMARY KEY (ticket_id, viewer)
-);
-ALTER TABLE support_read_positions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE support_read_positions FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON support_read_positions TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON support_read_positions TO console_system;
-`
-  },
-  {
-    version: 28,
-    d1: ["0052"],
-    sql: "ALTER TABLE support_messages ADD COLUMN image_data TEXT;"
-  },
-  {
-    version: 29,
-    d1: ["0053"],
-    sql: `
-ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_attempted_at BIGINT;
-ALTER TABLE support_chatwoot_delivery ADD COLUMN draft_note_id BIGINT;
-`
-  },
-  {
-    version: 30,
-    d1: ["0054"],
-    sql: `
-ALTER TABLE support_tickets ADD COLUMN closed_by_uid TEXT;
-ALTER TABLE support_tickets ADD COLUMN closed_by_name TEXT;
-ALTER TABLE support_tickets ADD COLUMN closed_by_kind TEXT;
-ALTER TABLE support_tickets ADD COLUMN closed_at BIGINT;
-`
-  },
-  {
-    version: 31,
-    d1: ["0055"],
-    sql: `
-CREATE TABLE support_files (
-  id TEXT PRIMARY KEY,
-  ticket_id TEXT NOT NULL REFERENCES support_tickets (id) ON DELETE CASCADE,
-  message_id BIGINT UNIQUE REFERENCES support_messages (id) ON DELETE CASCADE,
-  author_uid TEXT NOT NULL,
-  request_id TEXT NOT NULL,
-  request_digest TEXT NOT NULL,
-  name TEXT NOT NULL,
-  type TEXT NOT NULL CHECK (type IN ('application/pdf', 'text/plain')),
-  size BIGINT NOT NULL,
-  sha256 TEXT NOT NULL,
-  scan_engine TEXT NOT NULL,
-  source_id TEXT NOT NULL UNIQUE,
-  attempted_at BIGINT,
-  created_at BIGINT NOT NULL,
-  UNIQUE (ticket_id, author_uid, request_id)
-);
-ALTER TABLE support_files ENABLE ROW LEVEL SECURITY;
-ALTER TABLE support_files FORCE ROW LEVEL SECURITY;
-CREATE POLICY system_all ON support_files TO console_system USING (app_system()) WITH CHECK (app_system());
-GRANT SELECT, INSERT, UPDATE, DELETE ON support_files TO console_system;
-`
-  }
-];
-
-// worker/pg/roles.ts
-var roles_default = (
-  /* sql */
-  `
--- Console roles on PlanetScale Postgres (#1909). Run before schema.ts, as
--- the PlanetScale default role, by the runner API's pg/setup (pg/setup.ts).
--- It can run again: it makes only what is missing. The login passwords are
--- never in this file: pg/setup sets them from the Worker's secrets.
---
--- Two logins per scope, slots a and b (tofu/console console_pg_slot), so a
--- password changes with no outage. Each has NOINHERIT and is a member of
--- one scope role only: it holds no table rights until db.ts sets that role
--- in the transaction, and an app login can never become console_system.
--- Time limits stop a slow query or an open transaction from holding locks
--- or a connection.
---
--- Limit: row-level security here stops a query that forgets its account
--- filter. SQL injected into an app statement could still change
--- app.account_id; parameters (never string-built SQL) are the guard there.
-
-DO $$
-DECLARE r text;
-BEGIN
-  FOREACH r IN ARRAY ARRAY['console_owner', 'console_app', 'console_system'] LOOP
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
-      EXECUTE format('CREATE ROLE %I NOLOGIN', r);
-    END IF;
-  END LOOP;
-  FOREACH r IN ARRAY ARRAY['console_app_login_a', 'console_app_login_b',
-                           'console_system_login_a', 'console_system_login_b'] LOOP
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
-      EXECUTE format('CREATE ROLE %I LOGIN NOINHERIT', r);
-    END IF;
-    EXECUTE format('GRANT %I TO %I',
-      CASE WHEN r LIKE 'console_app_%' THEN 'console_app' ELSE 'console_system' END, r);
-    EXECUTE format('ALTER ROLE %I SET search_path = console', r);
-    EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', r,
-      CASE WHEN r LIKE 'console_app_%' THEN '10s' ELSE '30s' END);
-    EXECUTE format('ALTER ROLE %I SET lock_timeout = %L', r, '5s');
-    EXECUTE format('ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', r, '15s');
-  END LOOP;
-END $$;
--- The owner's rows are filtered like the app's (FORCE ROW LEVEL SECURITY),
--- except through console_system.
-GRANT console_system TO console_owner;
--- The setup role runs schema.ts as the owner (SET ROLE console_owner).
-GRANT console_owner TO CURRENT_USER;
-CREATE SCHEMA IF NOT EXISTS console AUTHORIZATION console_owner;
--- The schema version (pg/migrations.ts), outside console so the parity
--- test still sees only D1's tables. The logins never read it.
-CREATE SCHEMA IF NOT EXISTS console_meta AUTHORIZATION console_owner;
-REVOKE ALL ON SCHEMA console_meta FROM PUBLIC;
--- No login makes tables or temporary tables outside console. Only the
--- owner can take a PUBLIC right away: where the setup role is not the
--- owner, pg/setup reports what is still open.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'public'
-              AND pg_has_role(current_user, nspowner, 'USAGE')) THEN
-    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-  END IF;
-END $$;
--- TEMPORARY ON DATABASE: pg/setup, as its own statement.
-`
-);
-
-// worker/pg/setup.ts
-var LOGINS = ["app_a", "app_b", "system_a", "system_b"];
-var PASSWORD = /^[A-Za-z0-9]{32,128}$/;
-var b64 = /* @__PURE__ */ __name((bytes2) => btoa(String.fromCharCode(...new Uint8Array(bytes2))), "b64");
-async function hmac4(key2, text6) {
-  const k = await crypto.subtle.importKey(
-    "raw",
-    key2,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  return crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text6));
-}
-__name(hmac4, "hmac");
-async function scram(password, iterations = 4096) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const key2 = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(password),
-    "PBKDF2",
-    false,
-    ["deriveBits"]
-  );
-  const salted = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
-    key2,
-    256
-  );
-  const stored = await crypto.subtle.digest(
-    "SHA-256",
-    await hmac4(salted, "Client Key")
-  );
-  const server = await hmac4(salted, "Server Key");
-  return `SCRAM-SHA-256$${iterations}:${b64(salt)}$${b64(stored)}:${b64(server)}`;
-}
-__name(scram, "scram");
-async function setup(admin, passwords) {
-  if (!LOGINS.every((l) => PASSWORD.test(passwords[l] ?? "")))
-    throw new Error(
-      "login passwords are missing or not 32 to 128 letters and digits"
-    );
-  const db = await admin.transaction(async ({ query: query2, exec }) => {
-    const [db2] = (await query2(
-      `SELECT quote_ident(datname) AS name,
-                pg_has_role(current_user, datdba, 'USAGE') AND datname <> 'template1' AS owner
-           FROM pg_database WHERE datname = current_database()`,
-      []
-    )).rows;
-    if (db2.owner)
-      await exec(`REVOKE TEMPORARY ON DATABASE ${db2.name} FROM PUBLIC`);
-    return db2;
-  });
-  const result = await admin.transaction(async ({ query: query2, exec }) => {
-    await exec(roles_default);
-    await exec(`CREATE TABLE IF NOT EXISTS console_meta.schema_version (
-                  version integer PRIMARY KEY,
-                  applied_at bigint NOT NULL)`);
-    const done2 = new Set(
-      (await query2("SELECT version FROM console_meta.schema_version", [])).rows.map((r) => Number(r.version))
-    );
-    const applied = [];
-    for (const m of migrations) {
-      if (done2.has(m.version)) continue;
-      await query2(
-        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
-        []
-      );
-      await exec(m.sql);
-      await exec("RESET ROLE; RESET search_path");
-      await query2(
-        `INSERT INTO console_meta.schema_version (version, applied_at) VALUES ($1, $2)`,
-        [m.version, Date.now()]
-      );
-      applied.push(m.version);
-    }
-    for (const l of LOGINS) {
-      const verifier = await scram(passwords[l]);
-      await exec(
-        `ALTER ROLE console_${l.replace("_", "_login_")} PASSWORD '${verifier}'`
-      );
-    }
-    return {
-      roles: "ok",
-      schema: applied.length ? "migrated" : "present",
-      version: migrations[migrations.length - 1].version,
-      applied,
-      passwords: "set"
-    };
-  });
-  if (db.owner)
-    await admin.transaction(async ({ exec }) => {
-      await exec(`GRANT TEMPORARY ON DATABASE ${db.name} TO console_system`);
-    });
-  return { ...result, open: await stillOpen(admin) };
-}
-__name(setup, "setup");
-async function stillOpen(admin) {
-  return admin.transaction(async ({ query: query2 }) => {
-    const [r] = (await query2(
-      `SELECT has_schema_privilege('console_app_login_a', 'public', 'CREATE') AS public_create,
-                has_database_privilege('console_app_login_a', current_database(), 'TEMPORARY') AS temp`,
-      []
-    )).rows;
-    return { public_create: Boolean(r.public_create), temp: Boolean(r.temp) };
-  });
-}
-__name(stillOpen, "stillOpen");
-async function tables(query2) {
-  const names2 = (await query2(
-    `SELECT tablename AS t FROM pg_tables WHERE schemaname = 'console' ORDER BY 1`,
-    []
-  )).rows.map((r) => r.t);
-  const links = (await query2(
-    `SELECT c.relname AS child, p.relname AS parent
-         FROM pg_constraint k
-         JOIN pg_class c ON c.oid = k.conrelid
-         JOIN pg_class p ON p.oid = k.confrelid
-        WHERE k.contype = 'f' AND k.connamespace = 'console'::regnamespace`,
-    []
-  )).rows;
-  const order = [];
-  const visit = /* @__PURE__ */ __name((t, path2 = []) => {
-    if (order.includes(t)) return;
-    if (path2.includes(t)) throw new Error("foreign key loop");
-    for (const l of links)
-      if (l.child === t && l.parent !== t) visit(l.parent, [...path2, t]);
-    order.push(t);
-  }, "visit");
-  names2.forEach((t) => visit(t));
-  return order;
-}
-__name(tables, "tables");
-var NAME2 = /^[a-z_][a-z0-9_]*$/;
-async function checksum(rows2) {
-  const lines = rows2.map(
-    (r) => JSON.stringify(
-      Object.keys(r).sort().map((k) => [k, r[k] ?? null])
-    )
-  ).sort();
-  const digest2 = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(lines.join("\n"))
-  );
-  return [...new Uint8Array(digest2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
-}
-__name(checksum, "checksum");
-async function pgRows(query2, table2) {
-  return (await query2(`SELECT * FROM console.${table2}`, [])).rows;
-}
-__name(pgRows, "pgRows");
-var CopyRefused = class extends Error {
-  static {
-    __name(this, "CopyRefused");
-  }
-};
-var Mismatch = class extends Error {
-  constructor(report2) {
-    super("copy did not match");
-    this.report = report2;
-  }
-  report;
-  static {
-    __name(this, "Mismatch");
-  }
-};
-var PART2 = 500;
-var STAMP = /^copy:[0-9a-f]{64}$/;
-async function sha2562(text6) {
-  const digest2 = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(text6)
-  );
-  return [...new Uint8Array(digest2)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
-}
-__name(sha2562, "sha256");
-var stampOf = /* @__PURE__ */ __name(async (sums) => "copy:" + await sha2562(sums.join("\n")), "stampOf");
-async function stampNow(query2) {
-  return String(
-    (await query2(
-      `SELECT coalesce(obj_description('console'::regnamespace, 'pg_namespace'), '') AS c`,
-      []
-    )).rows[0].c
-  );
-}
-__name(stampNow, "stampNow");
-async function stamp(query2, sums) {
-  const value = await stampOf(sums);
-  if (!STAMP.test(value)) throw new Error("bad stamp");
-  await query2(`COMMENT ON SCHEMA console IS '${value}'`, []);
-}
-__name(stamp, "stamp");
-var D1_OWN = /^(d1_migrations$|_cf_|sqlite_)/;
-async function sameTables(d1, order) {
-  const names2 = (await d1.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map((r) => r.name).filter((n) => !D1_OWN.test(n));
-  const missing = names2.filter((n) => !order.includes(n));
-  if (missing.length)
-    throw new CopyRefused(
-      `D1 has tables Postgres lacks (a Postgres migration is missing): ${missing.map((n) => NAME2.test(n) ? n : "?").join(", ")}`
-    );
-}
-__name(sameTables, "sameTables");
-async function load(query2, order, source, identities = true, named, schema = "console") {
-  for (const t of order) {
-    const rows2 = source.get(t) ?? [];
-    const cols = named?.get(t);
-    if (cols && !cols.every((c) => NAME2.test(c)))
-      throw new Error("bad column name");
-    const list3 = cols ? cols.join(", ") : "*";
-    const into = cols ? `${schema}.${t} (${list3})` : `${schema}.${t}`;
-    try {
-      for (let i = 0; i < rows2.length; i += PART2)
-        await query2(
-          `INSERT INTO ${into} SELECT ${list3} FROM jsonb_populate_recordset(NULL::${schema}.${t}, $1::text::jsonb)`,
-          [JSON.stringify(rows2.slice(i, i + PART2))]
-        );
-    } catch {
-      throw new CopyRefused(`a row of ${t} did not fit its Postgres table`);
-    }
-  }
-  if (!identities) return;
-  const columns = (await query2(
-    `SELECT table_name AS t, column_name AS c FROM information_schema.columns
-          WHERE table_schema = 'console' AND is_identity = 'YES'`,
-    []
-  )).rows;
-  for (const { t, c } of columns) {
-    if (!NAME2.test(t) || !NAME2.test(c)) throw new Error("bad column name");
-    await query2(
-      `SELECT setval(pg_get_serial_sequence('console.${t}', '${c}'),
-                       coalesce((SELECT max(${c}) FROM ${t}), 0) + 1, false)`,
-      []
-    );
-  }
-}
-__name(load, "load");
-async function copy(admin, d1, options) {
-  if (options.write && options.onPostgres)
-    throw new CopyRefused(
-      "the Worker is on Postgres (CONSOLE_PG bound): copy would overwrite newer rows"
-    );
-  if (options.write && !options.frozen)
-    throw new CopyRefused(
-      "copy writes only during the write freeze (tofu/console console_write_freeze)"
-    );
-  try {
-    return await admin.transaction(async ({ query: query2 }) => {
-      await query2(
-        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
-        []
-      );
-      const order = await tables(query2);
-      await sameTables(d1, order);
-      const source = /* @__PURE__ */ new Map();
-      for (const t of order) {
-        if (!NAME2.test(t)) throw new Error("bad table name");
-        source.set(t, (await d1.prepare(`SELECT * FROM ${t}`).all()).results);
-      }
-      if (options.write) {
-        const before = [];
-        let held2 = 0;
-        for (const t of order) {
-          const now = await pgRows(query2, t);
-          held2 += now.length;
-          before.push(await checksum(now));
-        }
-        if (held2 > 0 && await stampNow(query2) !== await stampOf(before))
-          throw new CopyRefused(
-            "Postgres has rows the last copy did not write: copy would overwrite them"
-          );
-        await query2(`TRUNCATE ${order.join(", ")}`, []);
-        await load(query2, order, source);
-      }
-      const report2 = [];
-      const after = [];
-      for (const t of order) {
-        const from = source.get(t);
-        const to2 = await pgRows(query2, t);
-        const sum = await checksum(to2);
-        after.push(sum);
-        report2.push({
-          table: t,
-          d1: from.length,
-          postgres: to2.length,
-          match: from.length === to2.length && await checksum(from) === sum
-        });
-      }
-      const match = report2.every((r) => r.match);
-      if (options.write) {
-        if (!match) throw new Mismatch(report2);
-        await stamp(query2, after);
-      }
-      return { written: options.write, match, tables: report2 };
-    });
-  } catch (e) {
-    if (e instanceof Mismatch)
-      return { written: false, match: false, tables: e.report };
-    throw e;
-  }
-}
-__name(copy, "copy");
-var D1_PART = 200;
-async function copyBack(admin, d1, options) {
-  if (options.write && !(options.onPostgres && options.frozen))
-    throw new CopyRefused(
-      "copy-back writes only while the Worker is on Postgres and frozen (console_pg and console_write_freeze)"
-    );
-  return admin.transaction(async ({ query: query2 }) => {
-    await query2(
-      `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
-      []
-    );
-    const order = await tables(query2);
-    await sameTables(d1, order);
-    const source = /* @__PURE__ */ new Map();
-    for (const t of order) {
-      if (!NAME2.test(t)) throw new Error("bad table name");
-      source.set(t, await pgRows(query2, t));
-    }
-    if (options.write) {
-      const statements = [...order].reverse().map((t) => d1.prepare(`DELETE FROM ${t}`));
-      for (const t of order) {
-        const rows2 = source.get(t);
-        if (!rows2.length) continue;
-        const columns = (await d1.prepare(`PRAGMA table_info(${t})`).all()).results.map((c) => c.name);
-        if (!columns.every((c) => NAME2.test(c)))
-          throw new Error("bad column name");
-        const insert = `INSERT INTO ${t} (${columns.join(", ")})
-          SELECT ${columns.map((c) => `json_extract(value, '$.${c}')`).join(", ")}
-            FROM json_each(?)`;
-        for (let i = 0; i < rows2.length; i += D1_PART)
-          statements.push(
-            d1.prepare(insert).bind(JSON.stringify(rows2.slice(i, i + D1_PART)))
-          );
-      }
-      try {
-        await d1.batch(statements);
-      } catch {
-        throw new CopyRefused("a Postgres row did not fit its D1 table");
-      }
-    }
-    const report2 = [];
-    const sums = [];
-    for (const t of order) {
-      const from = source.get(t);
-      const to2 = (await d1.prepare(`SELECT * FROM ${t}`).all()).results;
-      const sum = await checksum(from);
-      sums.push(sum);
-      report2.push({
-        table: t,
-        d1: to2.length,
-        postgres: from.length,
-        match: from.length === to2.length && await checksum(to2) === sum
-      });
-    }
-    const match = report2.every((r) => r.match);
-    if (options.write && match) await stamp(query2, sums);
-    return { written: options.write, match, tables: report2 };
-  });
-}
-__name(copyBack, "copyBack");
-
-// worker/pg/backup.ts
-var FORMAT = "arcforge-console-pg";
-var BACKUP_CRON = "30 16 * * *";
-async function columnsOf(query2, schema, table2) {
-  return (await query2(
-    `SELECT column_name AS c FROM information_schema.columns
-        WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position`,
-    [schema, table2]
-  )).rows.map((r) => r.c);
-}
-__name(columnsOf, "columnsOf");
-async function dump(system, now = Date.now()) {
-  return system.transaction(async (query2) => {
-    await query2("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY", []);
-    await enter(query2, { role: "system" });
-    const order = await tables(query2);
-    const out = [];
-    for (const name of order) {
-      if (!NAME2.test(name)) throw new Error("bad table name");
-      const rows2 = (await query2(`SELECT * FROM console.${name}`, [])).rows;
-      out.push({
-        name,
-        columns: await columnsOf(query2, "console", name),
-        count: rows2.length,
-        checksum: await checksum(rows2),
-        rows: rows2
-      });
-    }
-    return {
-      format: FORMAT,
-      version: 1,
-      at: now,
-      migration: Math.max(...migrations.map((m) => m.version)),
-      tables: out
-    };
-  });
-}
-__name(dump, "dump");
-var MAGIC = new TextEncoder().encode("ACPG1");
-var IV = 12;
-var BackupRefused = class extends Error {
-  static {
-    __name(this, "BackupRefused");
-  }
-};
-async function aesKey(base64) {
-  const raw = Uint8Array.from(atob(base64 ?? ""), (c) => c.charCodeAt(0));
-  if (raw.length !== 32)
-    throw new BackupRefused("PG_BACKUP_KEY is not 32 bytes in base64");
-  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, [
-    "encrypt",
-    "decrypt"
-  ]);
-}
-__name(aesKey, "aesKey");
-async function keyId(base64) {
-  const digest2 = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(`console-pg-backup:${base64 ?? ""}`)
-  );
-  return [...new Uint8Array(digest2).slice(0, 8)].map((b2) => b2.toString(16).padStart(2, "0")).join("");
-}
-__name(keyId, "keyId");
-async function streamBytes(data, stream) {
-  const out = new Response(
-    new Blob([data]).stream().pipeThrough(stream)
-  ).arrayBuffer();
-  return new Uint8Array(await out);
-}
-__name(streamBytes, "streamBytes");
-async function seal(dumped, key2, objectKey2) {
-  const plain = await streamBytes(
-    new TextEncoder().encode(JSON.stringify(dumped)),
-    new CompressionStream("gzip")
-  );
-  const iv = crypto.getRandomValues(new Uint8Array(IV));
-  const sealed = new Uint8Array(
-    await crypto.subtle.encrypt(
-      {
-        name: "AES-GCM",
-        iv,
-        additionalData: new TextEncoder().encode(objectKey2)
-      },
-      await aesKey(key2),
-      plain
-    )
-  );
-  const out = new Uint8Array(MAGIC.length + IV + sealed.length);
-  out.set(MAGIC, 0);
-  out.set(iv, MAGIC.length);
-  out.set(sealed, MAGIC.length + IV);
-  return out;
-}
-__name(seal, "seal");
-async function open(bytes2, key2, objectKey2) {
-  if (bytes2.length < MAGIC.length + IV + 16 || !MAGIC.every((b2, i) => bytes2[i] === b2))
-    throw new BackupRefused("not a console backup");
-  let plain;
-  try {
-    plain = new Uint8Array(
-      await crypto.subtle.decrypt(
-        {
-          name: "AES-GCM",
-          iv: bytes2.slice(MAGIC.length, MAGIC.length + IV),
-          additionalData: new TextEncoder().encode(objectKey2)
-        },
-        await aesKey(key2),
-        bytes2.slice(MAGIC.length + IV)
-      )
-    );
-  } catch (e) {
-    if (e instanceof BackupRefused) throw e;
-    throw new BackupRefused(
-      "the backup does not open with this key and name (changed, renamed or another key)"
-    );
-  }
-  const dumped = JSON.parse(
-    new TextDecoder().decode(
-      await streamBytes(plain, new DecompressionStream("gzip"))
-    )
-  );
-  if (dumped.format !== FORMAT || dumped.version !== 1)
-    throw new BackupRefused("not a console backup of version 1");
-  return dumped;
-}
-__name(open, "open");
-async function verify(dumped) {
-  const out = [];
-  for (const t of dumped.tables)
-    out.push({
-      table: t.name,
-      rows: t.rows.length,
-      match: t.rows.length === t.count && await checksum(t.rows) === t.checksum
-    });
-  return out;
-}
-__name(verify, "verify");
-function objectKey(at2) {
-  const iso = new Date(at2).toISOString();
-  const [d, t] = iso.split("T");
-  return `console/${d.replaceAll("-", "/")}/${d.replaceAll("-", "")}T${t.slice(0, 8).replaceAll(":", "")}Z.acpg`;
-}
-__name(objectKey, "objectKey");
-var OBJECT = /^console\/\d{4}\/\d{2}\/\d{2}\/\d{8}T\d{6}Z\.acpg$/;
-async function nightly(b2, now = Date.now()) {
-  const dumped = await dump(b2.system, now);
-  const name = objectKey(now);
-  const sealed = await seal(dumped, b2.key, name);
-  const id4 = await keyId(b2.key);
-  const rows2 = dumped.tables.reduce((n, t) => n + t.count, 0);
-  await b2.bucket.put(name, sealed, {
-    sha256: await crypto.subtle.digest("SHA-256", sealed),
-    customMetadata: {
-      key_id: id4,
-      migration: String(dumped.migration),
-      tables: String(dumped.tables.length),
-      rows: String(rows2)
-    }
-  });
-  const stored = await b2.bucket.get(name);
-  if (!stored) throw new Error(`console backup ${name} is not in R2`);
-  const back2 = await open(
-    new Uint8Array(await stored.arrayBuffer()),
-    b2.key,
-    name
-  );
-  const report2 = await verify(back2);
-  const match = report2.length === dumped.tables.length && report2.every(
-    (r, i) => r.match && r.table === dumped.tables[i].name && back2.tables[i].checksum === dumped.tables[i].checksum
-  );
-  if (!match) throw new Error(`console backup ${name} did not read back`);
-  return {
-    object: name,
-    bytes: sealed.length,
-    key_id: id4,
-    tables: report2,
-    match
-  };
-}
-__name(nightly, "nightly");
-async function listBackups(bucket, limit = 7) {
-  const found = [];
-  let cursor2;
-  do {
-    const page = await bucket.list({
-      prefix: "console/",
-      cursor: cursor2,
-      include: ["customMetadata"]
-    });
-    found.push(...page.objects);
-    cursor2 = page.truncated ? page.cursor : void 0;
-  } while (cursor2);
-  return found.filter((o) => OBJECT.test(o.key)).sort((a, b2) => a.key < b2.key ? 1 : -1).slice(0, limit).map((o) => ({
-    object: o.key,
-    bytes: o.size,
-    uploaded: o.uploaded.getTime(),
-    key_id: o.customMetadata?.key_id ?? "",
-    tables: Number(o.customMetadata?.tables ?? 0),
-    rows: Number(o.customMetadata?.rows ?? 0)
-  }));
-}
-__name(listBackups, "listBackups");
-async function fetchBackup(bucket, key2, name) {
-  const object3 = name ?? (await listBackups(bucket, 1))[0]?.object;
-  if (!object3) throw new BackupRefused("there is no console backup yet");
-  if (!OBJECT.test(object3)) throw new BackupRefused("not a backup name");
-  const stored = await bucket.get(object3);
-  if (!stored) throw new BackupRefused("there is no backup with that name");
-  return {
-    object: object3,
-    dumped: await open(new Uint8Array(await stored.arrayBuffer()), key2, object3)
-  };
-}
-__name(fetchBackup, "fetchBackup");
-async function restore(target, object3, dumped, options) {
-  if (options.write && !("admin" in target))
-    throw new Error("a restore that writes needs the admin pool");
-  const run = /* @__PURE__ */ __name((fn) => "admin" in target ? target.admin.transaction(({ query: query2 }) => fn(query2)) : target.system.transaction(fn), "run");
-  const result = await run(async (query2) => {
-    if (options.write)
-      await query2(
-        `SELECT set_config('role', 'console_owner', true), set_config('search_path', 'console', true)`,
-        []
-      );
-    else if ("system" in target) await enter(query2, { role: "system" });
-    else
-      await query2(
-        `SELECT set_config('search_path', 'console, pg_temp', true)`,
-        []
-      );
-    const order = await tables(query2);
-    const names2 = dumped.tables.map((t) => t.name);
-    const extra = names2.filter((n) => !order.includes(n));
-    if (extra.length)
-      throw new CopyRefused(
-        "the backup has tables this database lacks (a migration is missing here)"
-      );
-    const named = /* @__PURE__ */ new Map();
-    for (const t of dumped.tables) {
-      if (!NAME2.test(t.name)) throw new Error("bad table name");
-      const now = (await query2(
-        `SELECT column_name AS c,
-                    is_nullable = 'YES' OR column_default IS NOT NULL
-                      OR is_identity = 'YES' OR is_generated = 'ALWAYS' AS optional
-               FROM information_schema.columns
-              WHERE table_schema = 'console' AND table_name = $1`,
-        [t.name]
-      )).rows;
-      const have = new Set(now.map((r) => r.c));
-      if (!t.columns.every((c) => have.has(c)))
-        throw new CopyRefused(
-          `the backup's ${t.name} has columns this database lacks`
-        );
-      const added = now.filter((r) => !t.columns.includes(r.c));
-      if (added.some((r) => !r.optional))
-        throw new CopyRefused(
-          `${t.name} has a required column the backup lacks`
-        );
-      named.set(t.name, t.columns);
-    }
-    const at2 = /* @__PURE__ */ __name((t) => options.write ? t : `pg_temp.${t}`, "at");
-    if (options.write) {
-      const held2 = await query2(
-        `SELECT ${order.map((t) => `(SELECT count(*) FROM ${t})`).join(" + ")} AS n`,
-        []
-      );
-      if (Number(held2.rows[0].n) > 0)
-        throw new CopyRefused(
-          "the console tables are not empty: restore writes only into a new database"
-        );
-    } else {
-      for (const t of order)
-        await query2(
-          `CREATE TEMPORARY TABLE pg_temp.${t} (LIKE console.${t} INCLUDING DEFAULTS INCLUDING IDENTITY INCLUDING GENERATED) ON COMMIT DROP`,
-          []
-        );
-    }
-    const source = new Map(dumped.tables.map((t) => [t.name, t.rows]));
-    await load(
-      query2,
-      order,
-      source,
-      options.write,
-      named,
-      options.write ? "console" : "pg_temp"
-    );
-    const report2 = [];
-    const sums = [];
-    for (const t of order) {
-      const all = (await query2(`SELECT * FROM ${at2(t)}`, [])).rows;
-      sums.push(await checksum(all));
-      const want = dumped.tables.find((d) => d.name === t);
-      if (!want) {
-        report2.push({
-          table: t,
-          backup: 0,
-          postgres: all.length,
-          match: all.length === 0
-        });
-        continue;
-      }
-      const rows2 = all.map(
-        (r) => Object.fromEntries(want.columns.map((c) => [c, r[c]]))
-      );
-      report2.push({
-        table: t,
-        backup: want.count,
-        postgres: rows2.length,
-        match: rows2.length === want.count && await checksum(rows2) === want.checksum
-      });
-    }
-    const match = report2.every((r) => r.match);
-    if (options.write && !match) throw new RestoreMismatch(report2);
-    if (options.write) await stamp(query2, sums);
-    if (!options.write) throw new RestoreMismatch(report2, true);
-    return { object: object3, written: true, match, tables: report2 };
-  }).catch((e) => {
-    if (e instanceof RestoreMismatch)
-      return {
-        object: object3,
-        written: false,
-        match: e.check && e.report.every((r) => r.match),
-        tables: e.report
-      };
-    throw e;
-  });
-  return result;
-}
-__name(restore, "restore");
-var RestoreMismatch = class extends Error {
-  constructor(report2, check2 = false) {
-    super("restore rolled back");
-    this.report = report2;
-    this.check = check2;
-  }
-  report;
-  check;
-  static {
-    __name(this, "RestoreMismatch");
-  }
-};
-
-// worker/staff.ts
-var SUPPORT_GROUP = "staff/support";
-var STEP_UP_PREFIX = "/api/staff/high/";
-var STEP_UP_SECONDS = 15 * 60;
-var SKEW_SECONDS = 60;
-function stepUpFresh(identity3, now = Date.now()) {
-  const t = identity3.authTime;
-  if (!t || !identity3.amr?.includes("hwk")) return false;
-  const age = now / 1e3 - t;
-  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
-}
-__name(stepUpFresh, "stepUpFresh");
-var MATRIX2 = {
-  "staff.read": { roles: ["admin", "support"], stepUp: false },
-  "staff.invite": { roles: ["admin", "support"], stepUp: false },
-  "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
-  "staff.roles": { roles: ["admin"], stepUp: true },
-  "staff.grants.read": { roles: ["admin"], stepUp: false },
-  "staff.support.manage": { roles: ["admin"], stepUp: true },
-  "staff.remove": { roles: ["admin"], stepUp: true },
-  "staff.accounts.create": { roles: ["admin"], stepUp: true },
-  "staff.accounts.rename": { roles: ["admin"], stepUp: false },
-  "staff.boxes.requests.read": { roles: ["admin"], stepUp: false },
-  "staff.boxes.requests.create": { roles: ["admin"], stepUp: false },
-  "staff.boxes.build": { roles: ["admin"], stepUp: true },
-  "staff.grants": { roles: ["admin"], stepUp: true },
-  // Read and answer every account's support tickets (routes/tickets.ts).
-  "staff.tickets": { roles: ["admin", "support"], stepUp: false }
-};
-function staffAllowed(role, action3) {
-  return MATRIX2[action3].roles.includes(role);
-}
-__name(staffAllowed, "staffAllowed");
-function needsStepUp(action3) {
-  return MATRIX2[action3].stepUp;
-}
-__name(needsStepUp, "needsStepUp");
-async function staffRoleOf(dir, staffAccount, uid2) {
-  if (!uid2) return null;
-  const role = await dir.roleOf(staffAccount, uid2);
-  if (role === "owner") return "admin";
-  if (!role) return null;
-  return await dir.inGroup(staffAccount, uid2, SUPPORT_GROUP) ? "support" : null;
-}
-__name(staffRoleOf, "staffRoleOf");
-async function authorizeStaff(dir, staffAccount, identity3, action3) {
-  if (!dir || !staffAccount) throw new HttpError(404, "not found");
-  const role = await staffRoleOf(dir, staffAccount, identity3.uid);
-  if (!role) throw new HttpError(404, "not found");
-  if (!staffAllowed(role, action3)) throw new HttpError(403, "forbidden");
-  if (needsStepUp(action3) && !identity3.stepUp)
-    throw new HttpError(403, "step-up needed");
-  return role;
-}
-__name(authorizeStaff, "authorizeStaff");
-
 // worker/routes/accounts.ts
 var MAX_OWNED = 5;
-var NAME3 = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
+var NAME4 = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
 var AGENT = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 var ACCOUNT_ID3 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var ORDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function accountName2(raw) {
   if (typeof raw !== "string") return null;
   const name = raw.normalize("NFC").trim().replace(/\s+/g, " ");
-  return NAME3.test(name) ? name : null;
+  return NAME4.test(name) ? name : null;
 }
 __name(accountName2, "accountName");
 function ordersFrom(env, email = "") {
@@ -35396,7 +37215,7 @@ function ordersFrom(env, email = "") {
   };
 }
 __name(ordersFrom, "ordersFrom");
-async function body2(request) {
+async function body4(request) {
   try {
     const value = await request.json();
     if (value && typeof value === "object" && !Array.isArray(value))
@@ -35405,7 +37224,7 @@ async function body2(request) {
   }
   return {};
 }
-__name(body2, "body");
+__name(body4, "body");
 function accountsRoute(orders) {
   const route3 = /* @__PURE__ */ __name(async (request, ctx) => {
     const path2 = ctx.url.pathname;
@@ -35455,7 +37274,7 @@ async function emptyAccount(request, ctx) {
     return json({ error: "not connected" }, 404);
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
-  const input2 = await body2(request);
+  const input2 = await body4(request);
   if (Object.keys(input2).some((k) => k !== "name"))
     return json({ error: "Only a name is accepted" }, 400);
   const name = accountName2(input2.name);
@@ -35489,7 +37308,7 @@ async function firstBox(request, ctx, orders, orderId) {
     return json({ products: await orders.products(null) });
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
-  const input2 = await body2(request);
+  const input2 = await body4(request);
   if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
     return json({ error: "A purchase request ID is required" }, 400);
   if (Object.keys(input2).some(
@@ -35609,7 +37428,7 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
     return json({ products: [], prepaid: await prepaid.status(actor) });
   if (request.method === "GET")
     return json({ products: await orders.products(accountId) });
-  const input2 = await body2(request);
+  const input2 = await body4(request);
   if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
     return json({ error: "A purchase request ID is required" }, 400);
   if (Object.keys(input2).some(
@@ -35645,9 +37464,9 @@ var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) 
 ), "handleAccounts");
 
 // worker/routes/account-name.ts
-var PATH2 = /^\/api\/(staff\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/name$/;
+var PATH3 = /^\/api\/(staff\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/name$/;
 var handleAccountName = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH2.exec(ctx.url.pathname);
+  const m = PATH3.exec(ctx.url.pathname);
   if (!m) return null;
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
@@ -35696,12 +37515,12 @@ var handleAccountName = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleAccountName");
 
 // worker/routes/activity.ts
-var PATH3 = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
+var PATH4 = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
 var STAFF_ACTIONS = /* @__PURE__ */ new Set(["grant.set", "grant.remove", "order.adopt"]);
 var STAFF_ROW = /^(support\.)?staff\./;
 var BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/;
 var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH3.exec(ctx.url.pathname);
+  const m = PATH4.exec(ctx.url.pathname);
   if (!m) return null;
   const id4 = m[1];
   if (!ACCOUNT_ID.test(id4) || !ctx.dir) return json({ error: "not found" }, 404);
@@ -35750,7 +37569,7 @@ var AGENT2 = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 var SKU = /^[a-z][a-z0-9-]{0,39}$/;
 var EMAIL2 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var ACCOUNT_ID4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var FIELDS2 = [
+var FIELDS3 = [
   "subscription_id",
   "email",
   "account_name",
@@ -35758,14 +37577,14 @@ var FIELDS2 = [
   "agent_name",
   "sku"
 ];
-var LIST = "/api/staff/adoptions";
+var LIST3 = "/api/staff/adoptions";
 var ADOPT = "/api/staff/high/adoptions";
 var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
   const path2 = ctx.url.pathname;
-  if (path2 !== LIST && path2 !== ADOPT) return null;
+  if (path2 !== LIST3 && path2 !== ADOPT) return null;
   if (!ctx.dir || !ctx.staffAccount || !ctx.data || !ctx.checkout)
     return json({ error: "not found" }, 404);
-  if (path2 === LIST) {
+  if (path2 === LIST3) {
     await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.read");
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
@@ -35794,8 +37613,8 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
   } catch {
     throw new HttpError(400, "Send JSON");
   }
-  if (!input2 || typeof input2 !== "object" || Object.keys(input2).some((k) => !FIELDS2.includes(k)))
-    throw new HttpError(400, "Only " + FIELDS2.join(", "));
+  if (!input2 || typeof input2 !== "object" || Object.keys(input2).some((k) => !FIELDS3.includes(k)))
+    throw new HttpError(400, "Only " + FIELDS3.join(", "));
   const email = typeof input2.email === "string" ? input2.email.trim().toLowerCase() : "";
   const name = accountName2(input2.account_name);
   const agent2 = typeof input2.agent_name === "string" ? input2.agent_name.trim() : "";
@@ -35901,11 +37720,11 @@ async function claimAdoptedOrders(db, uid2, accounts, dir) {
 __name(claimAdoptedOrders, "claimAdoptedOrders");
 
 // worker/routes/appearance.ts
-var PATH4 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/;
+var PATH5 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/;
 var LABEL_MAX = 60;
 var names = new Set(Object.keys(mascots_default));
 var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH4.exec(ctx.url.pathname);
+  const m = PATH5.exec(ctx.url.pathname);
   if (!m) return null;
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
@@ -36079,8 +37898,8 @@ var CHECK_MS = 5 * 60 * 1e3;
 var GRACE_MS = 15 * 60 * 1e3;
 var FRESH_SECONDS = 2 * 60;
 var ARCHIVE_FRESH_SECONDS = 10 * 60;
-var UID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var BOX2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var UID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var BOX5 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var AMR2 = ["pwd", "otp", "hwk"];
 var BACK = /^\/(?![/\\])[A-Za-z0-9/_.~%?=&-]{0,300}$/;
 function signInOn(env) {
@@ -36098,7 +37917,7 @@ __name(isSignInPath, "isSignInPath");
 var keyOf = /* @__PURE__ */ __name((env, kind) => cookieKey(env.KEYCLOAK_CLIENT_SECRET, `console-signin-${kind}-v1`), "keyOf");
 async function archiveAccessSession(request, uid2) {
   const assertion = request.headers.get("cf-access-jwt-assertion");
-  if (!assertion || !UID2.test(uid2)) return null;
+  if (!assertion || !UID3.test(uid2)) return null;
   const digest2 = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(assertion)
@@ -36166,7 +37985,7 @@ var random = /* @__PURE__ */ __name((n) => b64url(crypto.getRandomValues(new Uin
 function claimsOf(payload) {
   const sub = typeof payload.sub === "string" ? payload.sub : "";
   const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
-  if (!UID2.test(sub) || !email) return null;
+  if (!UID3.test(sub) || !email) return null;
   const name = typeof payload.name === "string" && payload.name.trim() ? payload.name.trim() : email.split("@")[0];
   const raw = payload.organization;
   const list3 = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : raw && typeof raw === "object" ? Object.keys(raw) : [];
@@ -36237,7 +38056,7 @@ async function handleSignIn(request, env, deps = {}, access) {
   const redirectUri = `${origin3}${CALLBACK}`;
   if (url.pathname === SIGN_IN) {
     const box5 = url.searchParams.get("archive");
-    const archive = archiveAccess && box5 && BOX2.test(box5) && access ? { ...access, box: box5 } : void 0;
+    const archive = archiveAccess && box5 && BOX5.test(box5) && access ? { ...access, box: box5 } : void 0;
     if (archiveAccess && !archive) return noStore(404);
     if (!archiveAccess && cookieOf(request, SIGNIN_TRIED_COOKIE) && !await open2(key2, cookieOf(request, SIGNIN_COOKIE), now))
       return failed([setCookie(SIGNIN_TRIED_COOKIE, "", 0)]);
@@ -36369,7 +38188,7 @@ async function sessionOf(request, env, deps = {}) {
   const now = deps.now ?? Date.now();
   const key2 = await keyOf(env, "held");
   const held2 = await open2(key2, cookieOf(request, SIGNIN_COOKIE), now);
-  if (!held2 || typeof held2.rt !== "string" || !UID2.test(held2.uid))
+  if (!held2 || typeof held2.rt !== "string" || !UID3.test(held2.uid))
     return { identity: null };
   if (now - held2.checked < CHECK_MS) return { identity: identityOf(held2) };
   if (held2.retry && now < held2.retry && now - held2.checked < GRACE_MS)
@@ -36416,17 +38235,17 @@ async function sessionOf(request, env, deps = {}) {
 __name(sessionOf, "sessionOf");
 
 // worker/routes/archives.ts
-var BOX3 = "[bc][0-9a-hjkmnp-tv-z]{5}";
+var BOX6 = "[bc][0-9a-hjkmnp-tv-z]{5}";
 var ASK = new RegExp(
-  `^/api/high/claws/(${BOX3})/(archive|unarchive|cancel-archive)$`
+  `^/api/high/claws/(${BOX6})/(archive|unarchive|cancel-archive)$`
 );
-var READY = new RegExp(`^/api/high/claws/(${BOX3})/archive-ready$`);
+var READY = new RegExp(`^/api/high/claws/(${BOX6})/archive-ready$`);
 function archiveBoxOnPath(path2) {
   return (ASK.exec(path2) ?? READY.exec(path2))?.[1];
 }
 __name(archiveBoxOnPath, "archiveBoxOnPath");
 function archiveBoxes(value) {
-  const valid = new RegExp(`^${BOX3}$`);
+  const valid = new RegExp(`^${BOX6}$`);
   return new Set((value ?? "").split(",").filter((box5) => valid.test(box5)));
 }
 __name(archiveBoxes, "archiveBoxes");
@@ -36581,413 +38400,6 @@ var handleArchives = /* @__PURE__ */ __name(async (request, ctx) => {
     202
   );
 }, "handleArchives");
-
-// worker/routes/backups.ts
-var BOX4 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
-var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
-var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
-var LIST2 = /^\/api\/backups$/;
-var SCHEDULE = new RegExp(`^/api/backups/${BOX4}$`);
-var NOW2 = new RegExp(`^/api/backups/${BOX4}/now$`);
-var RESTORE = new RegExp(`^/api/backups/${BOX4}/restore$`);
-var ONE = new RegExp(`^/api/backups/${BOX4}/${POINT}$`);
-var EXPORT = new RegExp(`^/api/claws/${BOX4}/export$`);
-var DOWNLOAD = new RegExp(`^/api/claws/${BOX4}/export/${UUID2}$`);
-var UPDATE = new RegExp(`^/api/claws/${BOX4}/update$`);
-var IMPORT = new RegExp(`^/api/claws/${BOX4}/import$`);
-var IMPORT_PART = new RegExp(
-  `^/api/claws/${BOX4}/import/${UUID2}/(\\d{1,5})$`
-);
-var IMPORT_DONE = new RegExp(`^/api/claws/${BOX4}/import/${UUID2}/done$`);
-var IMPORT_MAX_BYTES = 5 * 1024 ** 3;
-var IMPORT_PART_BYTES = 32 * 1024 * 1024;
-var MAX_PARTS = Math.ceil(IMPORT_MAX_BYTES / IMPORT_PART_BYTES);
-var UPLOAD_LIFE_MS = 24 * 60 * 60 * 1e3;
-var EXPORT_LIFE_MS = 24 * 60 * 60 * 1e3;
-var BadRequest = class extends Error {
-  static {
-    __name(this, "BadRequest");
-  }
-};
-async function body3(request) {
-  let value;
-  try {
-    value = await request.json();
-  } catch {
-    value = null;
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new BadRequest("send a JSON object");
-  return value;
-}
-__name(body3, "body");
-function only(value, keys) {
-  if (Object.keys(value).some((k) => !keys.includes(k)))
-    throw new BadRequest("unknown field");
-}
-__name(only, "only");
-async function managedBox(ctx, boxId) {
-  const record3 = parseClaws(await ctx.claws.get("claws")).find(
-    (r) => r.name === boxId && r.account
-  );
-  if (!record3 || !ctx.dir) throw new HttpError(404, "not found");
-  await authorizeBox(
-    ctx.dir,
-    ctx.identity,
-    record3.account,
-    record3.name,
-    "boxes.backups.manage"
-  );
-  return record3;
-}
-__name(managedBox, "managedBox");
-async function openRequest(db, boxId) {
-  await db.prepare(
-    `UPDATE backup_requests SET state = 'failed', updated_at = ?1
-        WHERE box_id = ?2 AND state = 'uploading' AND updated_at < ?3`
-  ).bind(Date.now(), boxId, Date.now() - UPLOAD_LIFE_MS).run();
-  return db.prepare(
-    `SELECT id, kind, state FROM backup_requests
-        WHERE box_id = ? AND state IN ('uploading', 'queued', 'running') LIMIT 1`
-  ).bind(boxId).first();
-}
-__name(openRequest, "openRequest");
-async function ask(ctx, db, record3, kind, point = null, start2) {
-  const open3 = await openRequest(db, record3.name);
-  if (open3)
-    return json(
-      {
-        error: "Another job (a backup or an update) is still running on this box. Try again when it ends."
-      },
-      409
-    );
-  const id4 = crypto.randomUUID();
-  const now = Date.now();
-  const extra = start2 ? await start2(id4) : {};
-  await db.prepare(
-    `INSERT INTO backup_requests
-         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at, object)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(
-    id4,
-    record3.account,
-    record3.name,
-    kind,
-    point,
-    start2 ? "uploading" : "queued",
-    ctx.identity.uid ?? "",
-    now,
-    now,
-    start2 ? importObject(record3.name, id4) : null
-  ).run();
-  await audit(
-    ctx,
-    record3.account,
-    kind === "update" ? "box.update" : `backup.${kind}`,
-    point ? `${record3.name}/${point}` : record3.name
-  );
-  if (start2) return json({ request: id4, state: "uploading", ...extra }, 201);
-  return json({ request: id4, state: "queued" }, 202);
-}
-__name(ask, "ask");
-var importObject = /* @__PURE__ */ __name((box5, id4) => `imports/${box5}/${id4}.tar.gz`, "importObject");
-function startImport(ctx, db, record3, value) {
-  only(value, ["bytes"]);
-  const { bytes: bytes2 } = value;
-  if (typeof bytes2 !== "number" || !Number.isInteger(bytes2) || bytes2 < 1)
-    throw new BadRequest('send {"bytes": the archive size}');
-  if (bytes2 > IMPORT_MAX_BYTES)
-    return Promise.resolve(
-      json({ error: "The archive is larger than 5 GB." }, 413)
-    );
-  const exports = ctx.exports;
-  if (!exports) throw new HttpError(404, "not found");
-  return ask(ctx, db, record3, "import", null, async (id4) => {
-    const upload = await exports.createMultipartUpload(
-      importObject(record3.name, id4),
-      { httpMetadata: { contentType: "application/gzip" } }
-    );
-    return { upload: upload.uploadId, part_bytes: IMPORT_PART_BYTES };
-  });
-}
-__name(startImport, "startImport");
-async function uploading(db, box5, id4) {
-  const row = await db.prepare(
-    `SELECT state, object FROM backup_requests
-        WHERE id = ? AND box_id = ? AND kind = 'import'`
-  ).bind(id4, box5).first();
-  if (!row) throw new HttpError(404, "not found");
-  if (row.state !== "uploading") throw new BadRequest("this upload is finished");
-  return row.object;
-}
-__name(uploading, "uploading");
-async function putImportPart(ctx, db, record3, id4, n, request) {
-  const exports = ctx.exports;
-  if (!exports) throw new HttpError(404, "not found");
-  const uploadId = ctx.url.searchParams.get("upload") ?? "";
-  const length = Number(request.headers.get("content-length") ?? "NaN");
-  if (n < 1 || n > MAX_PARTS) throw new BadRequest(`part is 1 to ${MAX_PARTS}`);
-  if (!uploadId || uploadId.length > 1024)
-    throw new BadRequest("name the upload");
-  if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
-    throw new BadRequest("a part is 1 byte to 32 MiB");
-  const key2 = await uploading(db, record3.name, id4);
-  const bytes2 = await request.arrayBuffer();
-  if (bytes2.byteLength !== length) throw new BadRequest("send the whole part");
-  const part = await exports.resumeMultipartUpload(key2, uploadId).uploadPart(n, bytes2);
-  return json({ part: part.partNumber, etag: part.etag });
-}
-__name(putImportPart, "putImportPart");
-async function finishImport(ctx, db, record3, id4, value) {
-  const exports = ctx.exports;
-  if (!exports) throw new HttpError(404, "not found");
-  only(value, ["upload", "parts"]);
-  const { upload, parts } = value;
-  if (typeof upload !== "string" || !upload || upload.length > 1024)
-    throw new BadRequest("name the upload");
-  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS)
-    throw new BadRequest("parts is a list of {part, etag}");
-  const list3 = parts.map((p, i) => {
-    const { part, etag } = p ?? {};
-    if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
-      throw new BadRequest("parts is a list of {part, etag}, in order");
-    return { partNumber: part, etag };
-  });
-  const key2 = await uploading(db, record3.name, id4);
-  const done2 = await exports.resumeMultipartUpload(key2, upload).complete(list3);
-  if (done2.size > IMPORT_MAX_BYTES) {
-    await exports.delete(key2);
-    await db.prepare(
-      `UPDATE backup_requests SET state = 'failed', updated_at = ? WHERE id = ?`
-    ).bind(Date.now(), id4).run();
-    return json({ error: "The archive is larger than 5 GB." }, 413);
-  }
-  await db.prepare(
-    `UPDATE backup_requests SET state = 'queued', updated_at = ?
-        WHERE id = ? AND state = 'uploading'`
-  ).bind(Date.now(), id4).run();
-  await audit(ctx, record3.account, "backup.import", `${record3.name}/${id4}`);
-  return json({ request: id4, state: "queued" }, 202);
-}
-__name(finishImport, "finishImport");
-function report(text6) {
-  if (!text6) return null;
-  try {
-    const value = JSON.parse(text6);
-    return typeof value === "object" && value && !Array.isArray(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-__name(report, "report");
-function points(text6) {
-  if (!text6) return [];
-  try {
-    const list3 = JSON.parse(text6);
-    return Array.isArray(list3) ? list3 : [];
-  } catch {
-    return [];
-  }
-}
-__name(points, "points");
-async function list(ctx, data) {
-  if (!ctx.dir || !ctx.identity.uid) return json({ error: "not found" }, 404);
-  const managed = new Set(
-    (await ctx.dir.accountsOf(ctx.identity.uid)).filter((a) => a.role === "owner" || a.role === "admin").map((a) => a.id)
-  );
-  const mine = parseClaws(await ctx.claws.get("claws")).filter(
-    (r) => r.account && managed.has(r.account)
-  );
-  const blocked = await Promise.all(
-    mine.map((r) => blockedFrom(ctx.dir, r.account, r.name, ctx.identity.uid))
-  );
-  const boxes = mine.filter((_, i) => !blocked[i]).sort((a, b2) => (a.label || a.name).localeCompare(b2.label || b2.name));
-  const out = [];
-  for (const r of boxes) {
-    const db = await data.forAccount(r.account);
-    const seen = await db.prepare("SELECT state, points FROM box_backups WHERE box_id = ?").bind(r.name).first();
-    const recent = await db.prepare(
-      `SELECT id, kind, point, state, updated_at, object, report FROM backup_requests
-          WHERE box_id = ? ORDER BY requested_at DESC LIMIT 20`
-    ).bind(r.name).all();
-    const rows2 = recent.results;
-    const open3 = rows2.find(
-      (q) => q.state === "uploading" || q.state === "queued" || q.state === "running"
-    );
-    const imported = rows2.find((q) => q.kind === "import");
-    const restore2 = rows2.find((q) => q.kind === "restore");
-    const exported = rows2.find((q) => q.kind === "export");
-    const updated = rows2.find((q) => q.kind === "update");
-    out.push({
-      claw: r.name,
-      label: r.label || r.name,
-      // No receipt means the installed schedule has not been checked.
-      state: seen?.state ?? "unknown",
-      every: "6 h",
-      keeps: "7 daily, 4 weekly, 12 monthly",
-      points: points(seen?.points),
-      importAvailable: Boolean(ctx.exports),
-      ...open3 ? { job: { kind: open3.kind, state: open3.state } } : {},
-      ...restore2 && restore2.point ? {
-        restore: {
-          state: restore2.state === "done" ? "done" : restore2.state === "failed" ? "failed" : "running",
-          point: restore2.point,
-          at: new Date(restore2.updated_at).toISOString()
-        }
-      } : {},
-      ...exported ? {
-        export: {
-          id: exported.id,
-          state: exported.state === "done" && Date.now() - exported.updated_at > EXPORT_LIFE_MS ? "expired" : exported.state,
-          at: new Date(exported.updated_at).toISOString()
-        }
-      } : {},
-      ...updated ? {
-        update: {
-          state: updated.state,
-          at: new Date(updated.updated_at).toISOString()
-        }
-      } : {},
-      ...imported ? {
-        import: {
-          id: imported.id,
-          state: imported.state,
-          at: new Date(imported.updated_at).toISOString(),
-          ...imported.report ? { report: report(imported.report) } : {}
-        }
-      } : {}
-    });
-  }
-  return json(out);
-}
-__name(list, "list");
-async function download(ctx, db, record3, requestId) {
-  const row = await db.prepare(
-    `SELECT state, updated_at, object FROM backup_requests
-        WHERE id = ? AND box_id = ? AND kind = 'export'`
-  ).bind(requestId, record3.name).first();
-  if (!row || row.state !== "done" || !row.object || Date.now() - row.updated_at > EXPORT_LIFE_MS || !ctx.exports)
-    throw new HttpError(404, "not found");
-  const file = await ctx.exports.get(row.object);
-  if (!file) throw new HttpError(404, "not found");
-  await audit(
-    ctx,
-    record3.account,
-    "backup.download",
-    `${record3.name}/${requestId}`
-  );
-  return new Response(file.body, {
-    headers: {
-      "content-type": "application/gzip",
-      "content-disposition": `attachment; filename="${record3.name}-openclaw-backup.tar.gz"`,
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff"
-    }
-  });
-}
-__name(download, "download");
-var notYet = /* @__PURE__ */ __name(() => json(
-  {
-    error: "Deleting backups is not available yet."
-  },
-  501
-), "notYet");
-var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path2 = ctx.url.pathname;
-  const m = {
-    list: LIST2.exec(path2),
-    schedule: SCHEDULE.exec(path2),
-    now: NOW2.exec(path2),
-    restore: RESTORE.exec(path2),
-    one: ONE.exec(path2),
-    exp: EXPORT.exec(path2),
-    dl: DOWNLOAD.exec(path2),
-    update: UPDATE.exec(path2),
-    imp: IMPORT.exec(path2),
-    part: IMPORT_PART.exec(path2),
-    impDone: IMPORT_DONE.exec(path2)
-  };
-  if (!Object.values(m).some(Boolean)) return null;
-  if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
-  const data = ctx.data;
-  const managed = /* @__PURE__ */ __name(async (boxId) => {
-    const record3 = await managedBox(ctx, boxId);
-    return { record: record3, db: await data.forAccount(record3.account) };
-  }, "managed");
-  const method = request.method;
-  try {
-    if (m.list) {
-      if (method !== "GET") return json({ error: "method not allowed" }, 405);
-      return await list(ctx, data);
-    }
-    if (m.dl) {
-      if (method !== "GET") return json({ error: "method not allowed" }, 405);
-      const { record: record3, db } = await managed(m.dl[1]);
-      return await download(ctx, db, record3, m.dl[2]);
-    }
-    if (m.schedule) {
-      const { record: record3, db } = await managed(m.schedule[1]);
-      if (method === "DELETE") return notYet();
-      if (method !== "POST") return json({ error: "method not allowed" }, 405);
-      const value = await body3(request);
-      only(value, ["on"]);
-      if (typeof value.on !== "boolean")
-        throw new BadRequest('send {"on": true | false}');
-      if (value.on)
-        return json({ error: "New backup schedules are paused." }, 409);
-      return await ask(ctx, db, record3, "off");
-    }
-    if (m.one) {
-      if (method !== "DELETE") return json({ error: "method not allowed" }, 405);
-      await managedBox(ctx, m.one[1]);
-      return notYet();
-    }
-    if (m.part) {
-      if (method !== "PUT") return json({ error: "method not allowed" }, 405);
-      const { record: record3, db } = await managed(m.part[1]);
-      return await putImportPart(
-        ctx,
-        db,
-        record3,
-        m.part[2],
-        Number(m.part[3]),
-        request
-      );
-    }
-    if (method !== "POST") return json({ error: "method not allowed" }, 405);
-    if (m.imp) {
-      const { record: record3, db } = await managed(m.imp[1]);
-      return await startImport(ctx, db, record3, await body3(request));
-    }
-    if (m.impDone) {
-      const { record: record3, db } = await managed(m.impDone[1]);
-      return await finishImport(
-        ctx,
-        db,
-        record3,
-        m.impDone[2],
-        await body3(request)
-      );
-    }
-    const asked = m.now ?? m.exp ?? m.update;
-    if (asked) {
-      const { record: record3, db } = await managed(asked[1]);
-      if (m.now) return json({ error: "New backups are paused." }, 409);
-      return await ask(ctx, db, record3, m.exp ? "export" : "update");
-    }
-    await managedBox(ctx, m.restore[1]);
-    return json(
-      {
-        error: "Restore is not in the console yet. Contact Arc Forge support and name the backup time; we restore it for you."
-      },
-      501
-    );
-  } catch (e) {
-    if (e instanceof BadRequest) return json({ error: e.message }, 400);
-    throw e;
-  }
-}, "handleBackups");
 
 // worker/billing/reconcile.ts
 function pilotFor(accountId, setting) {
@@ -37400,117 +38812,13 @@ var handleBilling = /* @__PURE__ */ __name(async (request, ctx) => await shadow(
   ctx
 ), "handleBilling");
 
-// worker/routes/box-build-requests.ts
-var PATH5 = "/api/staff/box-build-requests";
-var FIELDS3 = "id, account, recipient, agent_name, requested_by, requested_at";
-var REQUESTS = `SELECT ${FIELDS3}, box_id, status FROM staff_box_build_requests
-  LEFT JOIN staff_box_build_results ON request_id = id`;
-function display(row) {
-  return {
-    ...row,
-    status: row.status ?? "awaiting_review",
-    plan: "g6-standard-2"
-  };
-}
-__name(display, "display");
-var ACCOUNT2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var UID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var NAME4 = /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/;
-var handleBoxBuildRequests = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path2 = ctx.url.pathname;
-  if (path2 !== PATH5) return null;
-  if (!ctx.dir || !ctx.staffAccount || !ctx.data)
-    return json({ error: "not found" }, 404);
-  await authorizeStaff(
-    ctx.dir,
-    ctx.staffAccount,
-    ctx.identity,
-    request.method === "GET" ? "staff.boxes.requests.read" : "staff.boxes.requests.create"
-  );
-  if (request.method !== "GET" && request.method !== "POST")
-    return json({ error: "method not allowed" }, 405);
-  const db = ctx.data.system();
-  if (request.method === "GET") {
-    const rows2 = await db.prepare(`${REQUESTS} ORDER BY requested_at DESC, id DESC LIMIT 25`).all();
-    return json({ requests: rows2.results.map(display) });
-  }
-  const input2 = await request.json().catch(() => null);
-  if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).some(
-    (key2) => !["id", "account", "recipient", "agent_name"].includes(key2)
-  ))
-    throw new HttpError(
-      400,
-      "Send only the request ID, account, owner ID and agent name"
-    );
-  const { id: id4, account: account2, recipient, agent_name } = input2;
-  if (typeof id4 !== "string" || !REQUEST_ID.test(id4) || typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID3.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name.trim()))
-    throw new HttpError(
-      400,
-      "Give a request UUID, an account ID, an owner UUID and an agent name (1 to 40 letters, digits, spaces or dashes; start and end with a letter or digit)"
-    );
-  if (!await ctx.dir.account(account2))
-    throw new HttpError(404, "No such account");
-  if (await ctx.dir.roleOf(account2, recipient) !== "owner")
-    return json({ error: "The recipient is not an owner of this account" }, 409);
-  const actor = ctx.identity.uid;
-  const name = agent_name.trim();
-  const inserted = await db.prepare(
-    `INSERT INTO staff_box_build_requests (${FIELDS3}) VALUES (?, ?, ?, ?, ?, ?)
-              ON CONFLICT (id) DO NOTHING`
-  ).bind(id4, account2, recipient, name, actor, Date.now()).run();
-  const row = await db.prepare(`${REQUESTS} WHERE id = ?`).bind(id4).first();
-  if (!row || row.account !== account2 || row.recipient !== recipient || row.agent_name !== name || row.requested_by !== actor)
-    return json({ error: "Request ID is already in use" }, 409);
-  return json(display(row), inserted.meta.changes ? 201 : 200);
-}, "handleBoxBuildRequests");
-var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var BOX5 = /^b[0-9a-hjkmnp-tv-z]{5}$/;
-async function readStaffBoxBuild(db, id4, account2) {
-  if (!REQUEST_ID.test(id4) || !ACCOUNT2.test(account2))
-    return json({ error: "not found" }, 404);
-  const row = await db.prepare(
-    `SELECT id, account, recipient, agent_name, box_id
-       FROM staff_box_build_requests
-       LEFT JOIN staff_box_build_results ON request_id = id
-       WHERE id = ? AND account = ?`
-  ).bind(id4, account2).first();
-  if (!row) return json({ error: "not found" }, 404);
-  return json(row);
-}
-__name(readStaffBoxBuild, "readStaffBoxBuild");
-async function reportStaffBoxBuild(db, id4, input2) {
-  if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).length !== 5)
-    return json({ error: "invalid build report" }, 400);
-  const { account: account2, recipient, agent_name, box_id, status: status2 } = input2;
-  if (typeof account2 !== "string" || !ACCOUNT2.test(account2) || typeof recipient !== "string" || !UID3.test(recipient) || typeof agent_name !== "string" || !NAME4.test(agent_name) || typeof box_id !== "string" || !BOX5.test(box_id) || status2 !== "building" && status2 !== "ready" && status2 !== "needs_attention")
-    return json({ error: "invalid build report" }, 400);
-  if (status2 === "building") {
-    await db.prepare(
-      `INSERT INTO staff_box_build_results (request_id, box_id, status)
-       SELECT id, ?, 'building' FROM staff_box_build_requests
-        WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ?
-       ON CONFLICT DO NOTHING`
-    ).bind(box_id, id4, account2, recipient, agent_name).run();
-  }
-  const row = await db.prepare(
-    `${REQUESTS} WHERE id = ? AND account = ? AND recipient = ? AND agent_name = ? AND box_id = ?`
-  ).bind(id4, account2, recipient, agent_name, box_id).first();
-  if (!row) return json({ error: "request or slot does not match" }, 409);
-  await db.prepare(
-    `UPDATE staff_box_build_results SET status = ?
-      WHERE request_id = ? AND box_id = ? AND status <> 'ready'`
-  ).bind(status2, id4, box_id).run();
-  return json({ recorded: true });
-}
-__name(reportStaffBoxBuild, "reportStaffBoxBuild");
-
 // worker/routes/boxes.ts
-var ACCOUNT3 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX6 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var ACCOUNT4 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX7 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var UID4 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT3}/boxes$`);
+var LIST4 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes$`);
 var USER = new RegExp(
-  `^/api/accounts/${ACCOUNT3}/boxes/${BOX6}/(users|blocked)/${UID4}$`
+  `^/api/accounts/${ACCOUNT4}/boxes/${BOX7}/(users|blocked)/${UID4}$`
 );
 var LEVELS2 = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
@@ -37547,15 +38855,15 @@ async function readLevel(request) {
   try {
     body8 = await request.json();
   } catch {
-    throw new BadRequest2('send {"level": "operate" | "administer"}');
+    throw new BadRequest4('send {"level": "operate" | "administer"}');
   }
   const level3 = body8?.level;
   if (typeof body8 !== "object" || body8 === null || Object.keys(body8).some((k) => k !== "level") || !LEVELS2.includes(level3))
-    throw new BadRequest2('send {"level": "operate" | "administer"}');
+    throw new BadRequest4('send {"level": "operate" | "administer"}');
   return level3;
 }
 __name(readLevel, "readLevel");
-var BadRequest2 = class extends Error {
+var BadRequest4 = class extends Error {
   static {
     __name(this, "BadRequest");
   }
@@ -37573,7 +38881,7 @@ async function queueUsers(ctx, accountId, boxId) {
 __name(queueUsers, "queueUsers");
 var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   const path2 = ctx.url.pathname;
-  const list3 = LIST3.exec(path2);
+  const list3 = LIST4.exec(path2);
   const user = list3 ? null : USER.exec(path2);
   if (!list3 && !user) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
@@ -37662,29 +38970,29 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
     await queueUsers(ctx, accountId, boxId);
     return json({ box: boxId, uid: uid2, level: level3, applied: false });
   } catch (e) {
-    if (e instanceof BadRequest2) return json({ error: e.message }, 400);
+    if (e instanceof BadRequest4) return json({ error: e.message }, 400);
     throw e;
   }
 }, "handleBoxes");
 
 // worker/routes/connector.ts
-var ACCOUNT4 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX7 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH6 = new RegExp(`^/api/accounts/${ACCOUNT4}/boxes/${BOX7}/connector$`);
-var BadRequest3 = class extends Error {
+var ACCOUNT5 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var PATH6 = new RegExp(`^/api/accounts/${ACCOUNT5}/boxes/${BOX8}/connector$`);
+var BadRequest5 = class extends Error {
   static {
     __name(this, "BadRequest");
   }
 };
-async function box(ctx, accountId, boxId) {
+async function box2(ctx, accountId, boxId) {
   const record3 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === boxId && r.account === accountId
   );
   if (!record3) throw new HttpError(404, "not found");
   return record3;
 }
-__name(box, "box");
-async function viewer2(ctx, accountId, boxId) {
+__name(box2, "box");
+async function viewer3(ctx, accountId, boxId) {
   const role = await authorizeBox(
     ctx.dir,
     ctx.identity,
@@ -37698,7 +39006,7 @@ async function viewer2(ctx, accountId, boxId) {
     throw new HttpError(404, "not found");
   return role;
 }
-__name(viewer2, "viewer");
+__name(viewer3, "viewer");
 async function view2(db, boxId, role) {
   const [wanted, reported, health] = await Promise.all([
     readWanted(db, boxId),
@@ -37710,7 +39018,7 @@ async function view2(db, boxId, role) {
     box: boxId,
     can_change: health === "connected" && allowed(role, "boxes.settings.manage"),
     owners: Object.fromEntries(
-      Object.keys(FIELDS).map((n) => [n, ownerOf(n)])
+      Object.keys(FIELDS2).map((n) => [n, ownerOf(n)])
     ),
     wanted: publicWanted(wanted),
     reported: reported ? {
@@ -37731,22 +39039,22 @@ async function change(request) {
   try {
     value = await request.json();
   } catch {
-    throw new BadRequest3('send {"fields": {...}}');
+    throw new BadRequest5('send {"fields": {...}}');
   }
   if (typeof value !== "object" || value === null || Object.keys(value).some((k) => k !== "fields"))
-    throw new BadRequest3('send {"fields": {...}}');
+    throw new BadRequest5('send {"fields": {...}}');
   let fields2;
   try {
     fields2 = parseChange(value.fields);
   } catch (e) {
-    if (e instanceof ContractError) throw new BadRequest3(e.message);
+    if (e instanceof ContractError) throw new BadRequest5(e.message);
     throw e;
   }
   for (const [name, v] of Object.entries(fields2)) {
     if (ownerOf(name) !== "user")
       throw new HttpError(403, `${name} is kept by Arc Forge`);
     if (name === "agent.picture" && v?.source === "custom")
-      throw new BadRequest3("upload a custom picture with the picture upload");
+      throw new BadRequest5("upload a custom picture with the picture upload");
   }
   return fields2;
 }
@@ -37757,11 +39065,11 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
   const [, accountId, boxId] = hit;
   try {
-    const record3 = await box(ctx, accountId, boxId);
+    const record3 = await box2(ctx, accountId, boxId);
     const db = await ctx.data.forAccount(accountId);
     if (request.method === "GET")
       return json(
-        await view2(db, record3.name, await viewer2(ctx, accountId, boxId))
+        await view2(db, record3.name, await viewer3(ctx, accountId, boxId))
       );
     if (request.method === "PUT") {
       const role = await authorizeBox(
@@ -37805,7 +39113,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
     return json({ error: "method not allowed" }, 405);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
-    if (e instanceof BadRequest3) return json({ error: e.message }, 400);
+    if (e instanceof BadRequest5) return json({ error: e.message }, 400);
     throw e;
   }
 }, "handleConnectorSettings");
@@ -38000,316 +39308,6 @@ var handleDesktopDownloads = /* @__PURE__ */ __name(async (request, { url, dir, 
     }
   });
 }, "handleDesktopDownloads");
-
-// worker/routes/devices.ts
-var ACCOUNT5 = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX8 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var REQUEST_ID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var DEVICE_ID = /^[0-9a-f]{32,128}$/;
-var BASE = `^/api/accounts/${ACCOUNT5}/boxes/${BOX8}/devices`;
-var LIST4 = new RegExp(`${BASE}$`);
-var CHECK = new RegExp(`${BASE}/check$`);
-var CONNECT = new RegExp(`${BASE}/connect$`);
-var DECIDE = new RegExp(`${BASE}/requests/([0-9a-f-]{36})$`);
-var REMOVE = new RegExp(`${BASE}/([0-9a-f]{32,128})$`);
-var ALLOW = new RegExp(`${BASE}/refusals/([0-9a-f]{32,128})$`);
-var DEVICE_KINDS = [
-  "devices",
-  "device-auto",
-  "device-approve",
-  "device-refuse",
-  "device-remove"
-];
-var AUTO_WINDOW_MS = 10 * 60 * 1e3;
-var BadRequest4 = class extends Error {
-  static {
-    __name(this, "BadRequest");
-  }
-};
-async function box2(ctx, accountId, boxId) {
-  const record3 = parseClaws(await ctx.claws.get("claws")).find(
-    (r) => r.name === boxId && r.account === accountId
-  );
-  if (!record3) throw new HttpError(404, "not found");
-  return record3;
-}
-__name(box2, "box");
-async function viewer3(ctx, accountId, boxId) {
-  const role = await authorize(ctx.dir, ctx.identity, accountId, "boxes.read");
-  if (role === "owner" || role === "admin") return role;
-  const users = await ctx.dir.boxUsers(accountId, boxId);
-  if (!users.some((u) => u.uid === ctx.identity.uid))
-    throw new HttpError(404, "not found");
-  return role;
-}
-__name(viewer3, "viewer");
-function parse2(text6) {
-  if (!text6) return null;
-  try {
-    const value = JSON.parse(text6);
-    return Array.isArray(value.requests) && Array.isArray(value.devices) ? value : null;
-  } catch {
-    return null;
-  }
-}
-__name(parse2, "parse");
-async function lastRead(db, boxId) {
-  return db.prepare(
-    `SELECT report, updated_at FROM backup_requests
-        WHERE box_id = ? AND kind IN ('devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')
-          AND report IS NOT NULL
-        ORDER BY updated_at DESC LIMIT 1`
-  ).bind(boxId).first();
-}
-__name(lastRead, "lastRead");
-async function openJob(db, boxId) {
-  return db.prepare(
-    `SELECT id, kind, point, state FROM backup_requests
-        WHERE box_id = ? AND state IN ('uploading', 'queued', 'running')
-        ORDER BY requested_at LIMIT 1`
-  ).bind(boxId).first();
-}
-__name(openJob, "openJob");
-async function lastDecision(db, boxId) {
-  return db.prepare(
-    `SELECT kind, point, state, report, updated_at FROM backup_requests
-        WHERE box_id = ? AND kind IN ('devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')
-          AND state IN ('done', 'failed')
-        ORDER BY updated_at DESC LIMIT 1`
-  ).bind(boxId).first();
-}
-__name(lastDecision, "lastDecision");
-async function refusals(db, boxId) {
-  const rows2 = await db.prepare(
-    `SELECT device_id, name, refused_at FROM box_device_refusals
-        WHERE box_id = ? ORDER BY refused_at DESC`
-  ).bind(boxId).all();
-  return rows2.results;
-}
-__name(refusals, "refusals");
-async function list2(db, record3, role) {
-  const [read2, job, decision, refused2] = await Promise.all([
-    lastRead(db, record3.name),
-    openJob(db, record3.name),
-    lastDecision(db, record3.name),
-    refusals(db, record3.name)
-  ]);
-  const report2 = parse2(read2?.report ?? null);
-  const no = new Set(refused2.map((r) => r.device_id));
-  const manage = allowed(role, "boxes.devices.manage");
-  return json({
-    box: record3.name,
-    url: `https://${record3.hostname}/`,
-    can_approve: manage,
-    checked_at: read2 ? read2.updated_at : null,
-    requests: (report2?.requests ?? []).filter((r) => !no.has(r.device_id)),
-    refused: manage ? refused2 : [],
-    devices: report2?.devices ?? [],
-    job: job ? { kind: job.kind, state: job.state } : null,
-    last: decision ? {
-      kind: decision.kind,
-      state: decision.state,
-      at: decision.updated_at,
-      ...decision.kind === "device-auto" ? { approved: parse2(decision.report)?.approved ?? null } : {}
-    } : null
-  });
-}
-__name(list2, "list");
-async function ask2(ctx, db, record3, kind, point) {
-  const open3 = await openJob(db, record3.name);
-  if (open3) {
-    if (kind === "devices" && open3.kind === "devices")
-      return json({ request: open3.id, state: open3.state }, 202);
-    return json(
-      {
-        error: "Another job is still running on this box. Try again when it ends."
-      },
-      409
-    );
-  }
-  const id4 = crypto.randomUUID();
-  const now = Date.now();
-  await db.prepare(
-    `INSERT INTO backup_requests
-         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
-  ).bind(
-    id4,
-    record3.account,
-    record3.name,
-    kind,
-    point,
-    ctx.identity.uid ?? "",
-    now,
-    now
-  ).run();
-  if (kind !== "devices")
-    await audit(
-      ctx,
-      record3.account,
-      `box.${kind}`,
-      kind === "device-auto" ? record3.name : `${record3.name}/${point}`
-    );
-  return json({ request: id4, state: "queued" }, 202);
-}
-__name(ask2, "ask");
-async function action(request) {
-  let value;
-  try {
-    value = await request.json();
-  } catch {
-    value = null;
-  }
-  const a = value?.action;
-  if (typeof value !== "object" || value === null || Object.keys(value).some((k) => k !== "action") || a !== "approve" && a !== "refuse")
-    throw new BadRequest4('send {"action": "approve" | "refuse"}');
-  return a;
-}
-__name(action, "action");
-var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
-  const path2 = ctx.url.pathname;
-  const m = {
-    list: LIST4.exec(path2),
-    check: CHECK.exec(path2),
-    connect: CONNECT.exec(path2),
-    decide: DECIDE.exec(path2),
-    remove: REMOVE.exec(path2),
-    allow: ALLOW.exec(path2)
-  };
-  const hit = m.list ?? m.check ?? m.connect ?? m.decide ?? m.remove ?? m.allow;
-  if (!hit) return null;
-  if (!ctx.data || !ctx.dir) return json({ error: "not connected" }, 404);
-  const [, accountId, boxId] = hit;
-  try {
-    const record3 = await box2(ctx, accountId, boxId);
-    const db = await ctx.data.forAccount(accountId);
-    if (m.list) {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      return await list2(db, record3, await viewer3(ctx, accountId, boxId));
-    }
-    if (m.check) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      await viewer3(ctx, accountId, boxId);
-      return await ask2(ctx, db, record3, "devices", null);
-    }
-    if (m.connect) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
-      return await ask2(ctx, db, record3, "device-auto", String(Date.now()));
-    }
-    if (m.decide) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
-      const id4 = m.decide[3];
-      if (!REQUEST_ID2.test(id4)) throw new BadRequest4("invalid request id");
-      const verb = await action(request);
-      const report3 = parse2((await lastRead(db, record3.name))?.report ?? null);
-      const asked = report3?.requests.find((r) => r.id === id4);
-      if (!asked) throw new HttpError(404, "not found");
-      const answer = await ask2(
-        ctx,
-        db,
-        record3,
-        verb === "approve" ? "device-approve" : "device-refuse",
-        id4
-      );
-      if (verb === "approve" && answer.status === 202)
-        await db.prepare(
-          "DELETE FROM box_device_refusals WHERE box_id = ? AND device_id = ?"
-        ).bind(record3.name, asked.device_id).run();
-      if (verb === "refuse" && answer.status === 202)
-        await db.prepare(
-          `INSERT INTO box_device_refusals (box_id, device_id, name, refused_by, refused_at)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT (box_id, device_id) DO NOTHING`
-        ).bind(
-          record3.name,
-          asked.device_id,
-          asked.name,
-          ctx.identity.uid ?? "",
-          Date.now()
-        ).run();
-      return answer;
-    }
-    if (m.allow) {
-      if (request.method !== "DELETE")
-        return json({ error: "method not allowed" }, 405);
-      await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
-      const device2 = m.allow[3];
-      const done2 = await db.prepare(
-        "DELETE FROM box_device_refusals WHERE box_id = ? AND device_id = ?"
-      ).bind(record3.name, device2).run();
-      if (!done2.meta.changes) throw new HttpError(404, "not found");
-      await audit(
-        ctx,
-        accountId,
-        "box.device-allow",
-        `${record3.name}/${device2}`
-      );
-      return json({ box: record3.name, device: device2, refused: false });
-    }
-    if (request.method !== "DELETE")
-      return json({ error: "method not allowed" }, 405);
-    await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
-    const device = m.remove[3];
-    const report2 = parse2((await lastRead(db, record3.name))?.report ?? null);
-    if (!report2?.devices.some((d) => d.id === device))
-      throw new HttpError(404, "not found");
-    return await ask2(ctx, db, record3, "device-remove", device);
-  } catch (e) {
-    if (e instanceof BadRequest4) return json({ error: e.message }, 400);
-    throw e;
-  }
-}, "handleDevices");
-var MAX_ITEMS = 100;
-var text4 = /* @__PURE__ */ __name((v) => typeof v === "string" ? v.slice(0, 80) : "", "text");
-var roles = /* @__PURE__ */ __name((v) => Array.isArray(v) ? v.filter((r) => typeof r === "string").map((r) => r.slice(0, 32)).slice(0, 8) : [], "roles");
-var time = /* @__PURE__ */ __name((v) => typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null, "time");
-function deviceReport(value) {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return null;
-  const { requests, devices } = value;
-  if (!Array.isArray(requests) || !Array.isArray(devices) || requests.length > MAX_ITEMS || devices.length > MAX_ITEMS)
-    return null;
-  const out = { requests: [], devices: [] };
-  const approved = value.approved;
-  if (approved !== void 0 && approved !== null) {
-    if (typeof approved !== "string" || !DEVICE_ID.test(approved)) return null;
-    out.approved = approved;
-  }
-  for (const r of requests) {
-    const o = r ?? {};
-    if (typeof o.id !== "string" || !REQUEST_ID2.test(o.id)) return null;
-    if (typeof o.device_id !== "string" || !DEVICE_ID.test(o.device_id))
-      return null;
-    out.requests.push({
-      id: o.id,
-      device_id: o.device_id,
-      name: text4(o.name),
-      platform: text4(o.platform),
-      roles: roles(o.roles),
-      requested_at: time(o.requested_at) ?? 0
-    });
-  }
-  for (const d of devices) {
-    const o = d ?? {};
-    if (typeof o.id !== "string" || !DEVICE_ID.test(o.id)) return null;
-    out.devices.push({
-      id: o.id,
-      name: text4(o.name),
-      platform: text4(o.platform),
-      roles: roles(o.roles),
-      connected: o.connected === true,
-      last_seen: time(o.last_seen)
-    });
-  }
-  return out;
-}
-__name(deviceReport, "deviceReport");
 
 // worker/routes/grants.ts
 var ACCOUNT_ID7 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
@@ -38909,7 +39907,7 @@ var enc2 = new TextEncoder();
 var dec2 = new TextDecoder();
 var CLIENT_ID2 = "console-account";
 var DONE_PATH = "/api/me/account/done";
-var PAGE = "/settings/security";
+var PAGE2 = "/settings/security";
 var SIGNED_OUT_PATH = "/auth/signed-out";
 var GENERAL = "/settings/general";
 var TOKEN_COOKIE = "__Host-af-account";
@@ -38988,7 +39986,7 @@ function subOf(token) {
   }
 }
 __name(subOf, "subOf");
-function back(done2, cookies, page = PAGE) {
+function back(done2, cookies, page = PAGE2) {
   const headers2 = new Headers({
     location: done2 ? `${page}?done=${done2}` : page,
     "cache-control": "no-store"
@@ -39006,7 +40004,7 @@ async function done(request, ctx, key2, now) {
   if (!flow || flow.uid !== ctx.identity.uid || p.get("state") !== flow.state)
     return back("error", [clearFlow]);
   if (flow.end) return endKeycloak(ctx, flow, p.get("code"), clearFlow);
-  const page = flow.page ?? PAGE;
+  const page = flow.page ?? PAGE2;
   if (p.get("error") === "login_required" && flow.silent)
     return flow.action ? start(ctx, key2, now, {
       silent: false,
@@ -39233,7 +40231,7 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
         if (link && !linked.some((l) => l.alias === link && !l.connected))
           return json({ error: "not found" }, 404);
       } catch (e) {
-        if (e instanceof NeedSignIn) return back("sign-in", [], PAGE);
+        if (e instanceof NeedSignIn) return back("sign-in", [], PAGE2);
         throw e;
       }
     }
@@ -40256,11 +41254,11 @@ var ACCOUNT6 = new RegExp(
 var STAFF = new RegExp(`^/api/staff/tickets${TAIL}`);
 var FILES = /^(.*)\/files(?:\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))?$/;
 var CLAIM = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/tickets\/claim$/;
-var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var PICK_BOX = "Pick one of the account's agents, or none.";
 async function accountBox(ctx, account2, value) {
   if (value === void 0 || value === null || value === "") return null;
-  if (typeof value !== "string" || !BOX_ID3.test(value))
+  if (typeof value !== "string" || !BOX_ID4.test(value))
     throw new HttpError(400, PICK_BOX);
   const record3 = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === value && r.account === account2
@@ -40368,7 +41366,7 @@ async function uploadFile(request, ctx, ticket, uid2) {
     by: uid2,
     name: ctx.identity.name || "Customer",
     // A form sends each line break as two characters.
-    body: text3(body8.replace(/\r\n/g, "\n"), BODY_MAX, "a reply"),
+    body: text4(body8.replace(/\r\n/g, "\n"), BODY_MAX, "a reply"),
     file: await checkFile(file),
     requestId,
     syncStatusInChatwoot: ctx.syncStatusInChatwoot
@@ -40591,8 +41589,8 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
     );
     const box5 = await accountBox(ctx, account2, v2.box);
     if (await hidden4(box5)) throw new HttpError(400, PICK_BOX);
-    const body8 = text3(v2.body, BODY_MAX, "the details");
-    const supplied = "title" in v2 ? text3(v2.title, TITLE_MAX, "a title") : null;
+    const body8 = text4(v2.body, BODY_MAX, "the details");
+    const supplied = "title" in v2 ? text4(v2.title, TITLE_MAX, "a title") : null;
     let attempt;
     if ("requestId" in v2) {
       if (typeof v2.requestId !== "string" || !/^[a-zA-Z0-9_-]{16,80}$/.test(v2.requestId))
@@ -40690,7 +41688,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       const messageId = await customerReply(db, ticket, {
         by: uid2,
         name: ctx.identity.name || "Customer",
-        body: text3(v2.body, BODY_MAX, "a reply"),
+        body: text4(v2.body, BODY_MAX, "a reply"),
         ...typeof v2.image === "string" ? { image: v2.image } : {},
         requestId: v2.requestId,
         syncStatusInChatwoot: ctx.syncStatusInChatwoot
@@ -40701,7 +41699,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       by: uid2,
       name: ctx.identity.name || "Customer",
       kind: "customer",
-      body: text3(v2.body, BODY_MAX, "a reply"),
+      body: text4(v2.body, BODY_MAX, "a reply"),
       // A customer's reply hands the ticket back to Arc Forge.
       state: "open",
       syncStatusInChatwoot: ctx.syncStatusInChatwoot
@@ -40737,7 +41735,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   if ("title" in v || "expectedTitle" in v) {
     if (Object.keys(v).length !== 2 || typeof v.expectedTitle !== "string" || !("title" in v))
       throw new HttpError(400, "Send the current and new titles.");
-    const title = text3(v.title, TITLE_MAX, "a title");
+    const title = text4(v.title, TITLE_MAX, "a title");
     if (v.expectedTitle !== ticket.title || !await renameTicket(db, ticket, title))
       return json({ error: "The title changed. Refresh and try again." }, 409);
     await audit(ctx, account2, "support.rename", ticket.id);
@@ -40782,7 +41780,7 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId, f
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
     const s = ctx.url.searchParams.get("state");
-    const state2 = STATES.find((x) => x === s);
+    const state2 = STATES2.find((x) => x === s);
     return json({ tickets: await listTickets(db, { state: state2 }) });
   }
   const ticket = await getTicket(db, ticketId);
@@ -40805,7 +41803,7 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId, f
     );
   const pickState = /* @__PURE__ */ __name((value, fallback) => {
     if (value === void 0 && fallback) return fallback;
-    const state2 = STATES.find((x) => x === value);
+    const state2 = STATES2.find((x) => x === value);
     if (!state2) throw new HttpError(400, "state is open, waiting or closed");
     return state2;
   }, "pickState");
@@ -40818,7 +41816,7 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId, f
       by: ctx.identity.uid,
       name: ctx.identity.name || "Arc Forge support",
       kind: "staff",
-      body: text3(v2.body, BODY_MAX, "a reply"),
+      body: text4(v2.body, BODY_MAX, "a reply"),
       state: state2,
       syncStatusInChatwoot: ctx.syncStatusInChatwoot
     });
@@ -41635,7 +42633,7 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
 var SEARCH = "/api/staff/accounts";
 var CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/;
 var ACCOUNT_ID8 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var BOX_ID4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID5 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var EMAIL3 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var UID5 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
@@ -41655,7 +42653,7 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
     const id4 = q.toLowerCase();
     const found = /* @__PURE__ */ new Map();
     let complete2 = true;
-    if (ACCOUNT_ID8.test(id4) || BOX_ID4.test(id4)) {
+    if (ACCOUNT_ID8.test(id4) || BOX_ID5.test(id4)) {
       const box5 = parseClaws(await ctx.claws.get("claws")).find(
         (r) => r.name === id4 && r.account
       );
@@ -41722,7 +42720,7 @@ var PATHS = {
 };
 var EMAIL4 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
-async function body4(request) {
+async function body5(request) {
   try {
     const b2 = await request.json();
     if (b2 && typeof b2 === "object" && !Array.isArray(b2))
@@ -41731,7 +42729,7 @@ async function body4(request) {
   }
   throw new HttpError(400, "body must be a JSON object");
 }
-__name(body4, "body");
+__name(body5, "body");
 var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
   const path2 = ctx.url.pathname;
   const match = Object.entries(PATHS).map(([name2, re]) => [name2, path2.match(re)]).find(([, m2]) => m2);
@@ -41748,7 +42746,7 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
     case "POST invites": {
       await staff("staff.invite");
       const id4 = customer(m[1]);
-      const email = String((await body4(request)).email ?? "").trim().toLowerCase();
+      const email = String((await body5(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL4.test(email)) throw new HttpError(400, "enter a valid email");
       await ctx.dir.invite(id4, email);
       await audit(ctx, id4, "staff.member.invite", email);
@@ -41764,7 +42762,7 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
     case "PUT role": {
       await staff("staff.roles");
       const id4 = customer(m[1]);
-      const role = (await body4(request)).role;
+      const role = (await body5(request)).role;
       if (!ROLES.includes(role))
         throw new HttpError(400, "unknown role");
       await ctx.dir.setRole(id4, m[2], role);
@@ -41940,7 +42938,7 @@ var MAX_MS = {
 var ROLES2 = ["support", "support-deep"];
 var ACCOUNT7 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var BOX11 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
-var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function time2(value) {
   if (typeof value !== "string") return null;
   const t = Date.parse(value);
@@ -41987,7 +42985,7 @@ function checkGrant(g, now = Date.now()) {
   if (reason2.length < 1 || reason2.length > 500) fail("give a reason");
   const at2 = time2(g.at) ?? fail("invalid start time");
   if (at2 > now + 60 * 1e3) fail("the start time is in the future");
-  if (!Array.isArray(g.holders) || g.holders.some((h) => !text5(h, UUID3)))
+  if (!Array.isArray(g.holders) || g.holders.some((h) => !text5(h, UUID4)))
     fail("invalid holders");
   const personal = g.source === "self" || g.source === "breakglass";
   if (personal && g.holders.length !== 1)
@@ -42003,7 +43001,7 @@ function checkGrant(g, now = Date.now()) {
   };
   if (!a || !kinds[g.source].includes(a.kind))
     fail(personal ? "needs a YubiKey-approved gateway job" : "invalid approval");
-  if (a.kind === "yubikey-job" ? !text5(a.job, UUID3) || !text5(a.approver, UUID3) : !text5(a.uid, UUID3))
+  if (a.kind === "yubikey-job" ? !text5(a.job, UUID4) || !text5(a.approver, UUID4) : !text5(a.uid, UUID4))
     fail("invalid approval");
   if (g.source === "standing") {
     if (g.until !== null) fail("standing access has no end");
@@ -42134,7 +43132,7 @@ function view3(g) {
   };
 }
 __name(view3, "view");
-async function body5(request) {
+async function body6(request) {
   let value;
   try {
     value = await request.json();
@@ -42145,7 +43143,7 @@ async function body5(request) {
     throw new HttpError(400, "send an object");
   return value;
 }
-__name(body5, "body");
+__name(body6, "body");
 function level2(value, allowedLevels) {
   if (typeof value !== "string" || !allowedLevels.includes(value))
     throw new HttpError(400, `level must be one of ${allowedLevels.join(", ")}`);
@@ -42205,7 +43203,7 @@ async function scoped(request, ctx, scope4, allowedLevels) {
   const uid2 = ctx.identity.uid;
   if (!uid2) throw new HttpError(404, "not found");
   if (request.method === "PUT") {
-    const v = await body5(request);
+    const v = await body6(request);
     if (Object.keys(v).some((k) => !["level", "until", "reason"].includes(k)))
       throw new HttpError(400, "send {level, until, reason}");
     const lvl = level2(v.level, allowedLevels);
@@ -42238,7 +43236,7 @@ async function bigSwitch(request, ctx, account2) {
     return json({ error: "method not allowed" }, 405);
   const uid2 = ctx.identity.uid;
   if (!uid2) throw new HttpError(404, "not found");
-  const v = await body5(request);
+  const v = await body6(request);
   if (Object.keys(v).some((k) => !["on", "level", "reason"].includes(k)))
     throw new HttpError(400, "send {on, level, reason}");
   if (typeof v.on !== "boolean") throw new HttpError(400, "on is true or false");
@@ -42370,7 +43368,7 @@ var PATHS2 = {
 };
 var EMAIL5 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES3 = ["owner", "admin", "member"];
-async function body6(request) {
+async function body7(request) {
   try {
     const b2 = await request.json();
     if (b2 && typeof b2 === "object" && !Array.isArray(b2))
@@ -42379,7 +43377,7 @@ async function body6(request) {
   }
   throw new HttpError(400, "body must be a JSON object");
 }
-__name(body6, "body");
+__name(body7, "body");
 async function boxesOf(ctx, accountId) {
   const all = parseClaws(await ctx.claws.get("claws"));
   return all.filter((b2) => b2.account === accountId).map((b2) => ({ id: b2.name, label: b2.label }));
@@ -42505,7 +43503,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       const grants = memberGrants(ctx.data, dir, ctx.grantPolicy);
       const uid2 = m[2];
       if (request.method === "GET") return json(await grants.get(me, id4, uid2));
-      const input2 = await body6(request);
+      const input2 = await body7(request);
       if (typeof input2.expectedRevision !== "string" || !input2.assignment || Object.keys(input2).length !== 2)
         throw new HttpError(400, "send an assignment and revision");
       try {
@@ -42529,7 +43527,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     case "POST invites": {
       await authorize(dir, me, id4, "members.invite");
       staffRoster(ctx, id4);
-      const email = String((await body6(request)).email ?? "").trim().toLowerCase();
+      const email = String((await body7(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL5.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id4, email);
       await audit(ctx, id4, "member.invite", email);
@@ -42549,7 +43547,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "PUT role": {
       await authorize(dir, me, id4, "owners.manage");
-      const role = (await body6(request)).role;
+      const role = (await body7(request)).role;
       if (!ROLES3.includes(role))
         throw new HttpError(400, "unknown role");
       let finish;
@@ -42594,7 +43592,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "PUT signin": {
       await authorize(dir, me, id4, "signin.manage");
-      const rule = (await body6(request)).rule;
+      const rule = (await body7(request)).rule;
       if (!SIGNIN_RULES.includes(rule))
         throw new HttpError(400, "unknown rule");
       await dir.setSigninRule(id4, rule);
@@ -42641,1000 +43639,6 @@ var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
   await audit(ctx, account2, "box.ticket-access", box5);
   return json({ access, boxes });
 }, "handleTicketAccess");
-
-// worker/runner.ts
-var UUID4 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
-var BOX_ID5 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
-var SUPPORT_RECEIPT = new RegExp(
-  `^/api/runner/support-receipt-1534(?:/${UUID4})?$`
-);
-var STAFF_PREVIEW = new RegExp(`^/api/runner/staff-preview/${UUID4}$`);
-var STAFF_BOX = new RegExp(`^/api/runner/staff-box-builds/${UUID4}$`);
-var ORDER = new RegExp(`^/api/runner/orders/${UUID4}$`);
-var TRIAL_CLAIM = new RegExp(`^/api/runner/orders/${UUID4}/trial-claim$`);
-var TRIAL_PREFIX = "target2-claimed:";
-var TRIAL_EXPIRY = new RegExp(`^/api/runner/orders/${UUID4}/trial-expiry$`);
-var FUNDING = new RegExp(`^/api/runner/orders/${UUID4}/funding$`);
-var HEALTH = new RegExp(`^/api/runner/orders/${UUID4}/health$`);
-var PROGRESS = new RegExp(`^/api/runner/orders/${UUID4}/progress$`);
-var MAX_PROGRESS = 24 * 1024;
-var HALT_TAGS = ["console", "orders", "manual"];
-var BACKUP = new RegExp(`^/api/runner/backups/${UUID4}$`);
-var REMOVAL = new RegExp(`^/api/runner/removals/${UUID4}$`);
-var REMOVAL_MOVES = {
-  requested: ["removing", "halted"],
-  removing: ["removing", "removed", "halted"],
-  halted: ["removing", "halted"],
-  removed: []
-};
-var ARCHIVE = new RegExp(`^/api/runner/archives/${UUID4}$`);
-var RESIZE = new RegExp(`^/api/runner/resizes/${UUID4}$`);
-var RESIZE_MOVES = {
-  requested: ["resizing", "halted"],
-  resizing: ["resizing", "resized", "halted"],
-  halted: ["resizing", "halted"],
-  resized: []
-};
-var UPLOAD = new RegExp(`^/api/runner/backups/${UUID4}/upload$`);
-var PART3 = new RegExp(`^/api/runner/backups/${UUID4}/upload/(\\d{1,5})$`);
-var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID4}/upload/done$`);
-var IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID4}/import$`);
-var MAX_REPORT3 = 8 * 1024;
-var MAX_DEVICE_REPORT = 48 * 1024;
-var PART_BYTES = 32 * 1024 * 1024;
-var MAX_PARTS2 = 1e4;
-var BOX_REFUSED = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/devices\/refused$/;
-var BOX_BACKUPS = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/;
-var EXPORT_OBJECT = /^exports\/[bc][0-9a-hjkmnp-tv-z]{5}\/[0-9a-f-]{36}\.tar\.gz$/;
-var POINT_KINDS = ["scheduled", "manual", "before-restore"];
-var MAX_POINTS = 200;
-var STATES3 = ["building", "built", "halted"];
-var MAX_BODY2 = 1024;
-var MAX_LIST_BODY = 32 * 1024;
-var PAGE2 = 20;
-var RECEIPT_START = Date.parse("2026-11-19T00:00:00Z");
-var RECEIPT_END = Date.parse("2026-11-19T11:59:08Z");
-async function supportReceipt(db, requestId) {
-  const { results } = await db.prepare(
-    `WITH candidates AS (
-        SELECT id AS request_id, account_id, box_id, kind, state,
-               requested_by, requested_at, updated_at
-        FROM backup_requests
-        WHERE account_id = 'c235hc' AND box_id = 'c235hc' AND kind = 'support'
-          AND requested_at >= ?1 AND requested_at < ?2
-          AND (CAST(?3 AS TEXT) IS NULL OR id = CAST(?3 AS TEXT))
-        LIMIT 2
-      )
-      SELECT c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at,
-             CASE WHEN COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant'
-                  THEN 1 ELSE 0 END AS grant_matches
-      FROM candidates c
-      LEFT JOIN account_audit a
-        ON a.account_id = c.account_id AND a.target = c.box_id
-        AND a.actor_uid = c.requested_by AND a.at = c.requested_at
-        AND a.action IN ('support.grant', 'support.end')
-      GROUP BY c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at`
-  ).bind(RECEIPT_START, RECEIPT_END, requestId).all();
-  if (results.length === 0) return json({ lookup: "not_found" });
-  if (results.length > 1) return json({ lookup: "ambiguous" });
-  const { grant_matches, ...request } = results[0];
-  if (grant_matches !== 1 || !new RegExp(`^${UUID4}$`).test(request.request_id))
-    return json({ lookup: "unconfirmed_grant" });
-  return json({ lookup: requestId === null ? "candidate" : "matched", request });
-}
-__name(supportReceipt, "supportReceipt");
-var BadRequest5 = class extends Error {
-  static {
-    __name(this, "BadRequest");
-  }
-};
-async function body7(request, max = MAX_BODY2) {
-  const type = request.headers.get("content-type") ?? "";
-  const length = Number(request.headers.get("content-length") ?? "NaN");
-  if (!type.startsWith("application/json")) throw new BadRequest5("send JSON");
-  if (!Number.isFinite(length) || length > max)
-    throw new BadRequest5("too large");
-  let value;
-  try {
-    value = JSON.parse(await request.text());
-  } catch {
-    throw new BadRequest5("send JSON");
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new BadRequest5("send a JSON object");
-  return value;
-}
-__name(body7, "body");
-function only2(value, keys) {
-  if (Object.keys(value).some((k) => !keys.includes(k)))
-    throw new BadRequest5("unknown field");
-}
-__name(only2, "only");
-async function handleRunner(request, env, deps = {}) {
-  const db = consoleData(env)?.system();
-  if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !db)
-    return json({ error: "not found" }, 404);
-  const url = new URL(request.url);
-  const path2 = url.pathname;
-  const preview = STAFF_PREVIEW.exec(path2);
-  const audience = preview ? env.STAFF_PREVIEW_ACCESS_AUD : env.RUNNER_ACCESS_AUD;
-  const clientId = preview ? env.STAFF_PREVIEW_CLIENT_ID : env.RUNNER_CLIENT_ID;
-  if (!audience || !clientId || preview && (audience === env.RUNNER_ACCESS_AUD || clientId === env.RUNNER_CLIENT_ID))
-    return json({ error: "not found" }, 404);
-  try {
-    await (deps.verify ?? verifyService)(request, {
-      teamDomain: env.ACCESS_TEAM_DOMAIN,
-      audience,
-      clientId
-    });
-  } catch (e) {
-    if (e instanceof AccessError) return json({ error: "forbidden" }, 403);
-    throw e;
-  }
-  if (preview) {
-    if (request.method !== "GET")
-      return json({ error: "method not allowed" }, 405);
-    const account2 = request.headers.get("X-Staff-Build-Account");
-    if (!account2 || url.search) return json({ error: "not found" }, 404);
-    return await readStaffBoxBuild(db, preview[1], account2);
-  }
-  try {
-    if (path2 === "/api/runner/reef-diagnostics" && deps.reef)
-      return await deps.reef(db);
-    const staffBox = STAFF_BOX.exec(path2);
-    if (staffBox) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await reportStaffBoxBuild(db, staffBox[1], await body7(request));
-    }
-    const receipt2 = SUPPORT_RECEIPT.exec(path2);
-    if (receipt2) {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      if (url.search) return json({ error: "query not allowed" }, 400);
-      return await supportReceipt(db, receipt2[1] ?? null);
-    }
-    if (path2 === "/api/runner/orders") {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      return json({ orders: await openOrders(db), ...await latch(db) });
-    }
-    const claim3 = TRIAL_CLAIM.exec(path2);
-    if (claim3) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      if (url.search || !env.PAYG_TEST_SETTINGS || !trialData(env) || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET)
-        return json({ error: "not found" }, 404);
-      return await claimPartial(
-        db,
-        claim3[1],
-        JSON.parse(env.PAYG_TEST_SETTINGS),
-        await body7(request, 4 * MAX_PROGRESS + MAX_BODY2)
-      );
-    }
-    const expiry = TRIAL_EXPIRY.exec(path2);
-    if (expiry) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      if (url.search || !env.PAYG_TEST_SETTINGS || !trialData(env) || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET)
-        return json({ error: "not found" }, 404);
-      const pin = JSON.parse(env.PAYG_TEST_SETTINGS);
-      const { box: box6, removal: removal2, candidate, expires } = await body7(request);
-      const now = Date.now();
-      const id4 = new RegExp("^" + UUID4 + "$");
-      if (pin.order !== expiry[1] || pin.account !== "cmanat" || typeof pin.uid !== "string" || !id4.test(pin.uid) || pin.uid === pin.order || typeof candidate !== "string" || !/^[a-f0-9]{40}$/.test(candidate) || candidate !== pin.candidate || typeof box6 !== "string" || !BOX_ID5.test(box6) || typeof removal2 !== "string" || !id4.test(removal2) || removal2 === pin.uid || removal2 === pin.order || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || expires !== pin.expires || pin.expires > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5)
-        return json({ error: "not due" }, 409);
-      await db.prepare(
-        `INSERT INTO box_removals
-        (id,account_id,box_id,order_id,requested_by,requested_at,updated_at)
-        SELECT ?1,o.account_id,r.box_id,o.id,'target2-expiry',?2,?2
-        FROM checkout_orders o JOIN runner_orders r ON r.order_id=o.id
-        WHERE o.id=?3 AND o.account_id='cmanat' AND o.created_by=?4
-        AND o.origin='prepaid-sandbox' AND o.request_livemode=0 AND o.sku='personal'
-        AND o.price_id=?5 AND o.paid_at>=?6 AND o.paid_at<?7
-        AND r.state='built' AND r.stage=9 AND r.box_id=?8 AND o.selection=?9
-        AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=o.id)
-        ON CONFLICT(box_id) DO NOTHING`
-      ).bind(
-        removal2,
-        now,
-        pin.order,
-        pin.uid,
-        pin.price,
-        pin.start,
-        pin.expires,
-        box6,
-        JSON.stringify([
-          candidate,
-          pin.price,
-          pin.usageProduct,
-          pin.stripeAccount,
-          pin.hourlyE8,
-          pin.holdE8,
-          pin.expires
-        ])
-      ).run();
-      const row = await db.prepare(
-        "SELECT id,requested_by FROM box_removals WHERE order_id=? AND box_id=? AND account_id='cmanat'"
-      ).bind(pin.order, box6).first();
-      if (row?.requested_by === pin.uid && row?.id !== removal2)
-        return json({ state: "owner-requested" });
-      if (row && (row.id !== removal2 || row.requested_by !== "target2-expiry"))
-        return json({ error: "conflicting removal" }, 409);
-      return json({ state: row ? "recorded" : "not-built" });
-    }
-    const funding = FUNDING.exec(path2);
-    if (funding) {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      if (url.search) return json({ error: "query not allowed" }, 400);
-      const references = await trialFrom(env)?.fundingReferences(funding[1]);
-      if (!references) return json({ error: "not found" }, 404);
-      return Response.json(references, {
-        headers: { "Cache-Control": "private, no-store" }
-      });
-    }
-    const health = HEALTH.exec(path2);
-    if (health) {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      const row = await db.prepare(
-        `SELECT r.box_id FROM runner_orders r JOIN checkout_orders o ON r.order_id = o.id
-         WHERE r.order_id = ? AND o.paid_at IS NOT NULL AND r.state = 'building' AND r.stage = 8`
-      ).bind(health[1]).first();
-      if (!row?.box_id || !BOX_ID5.test(row.box_id))
-        return json({ error: "not found" }, 404);
-      return json({
-        box_id: row.box_id,
-        checked_at: await gatewayCheck(env, row.box_id)
-      });
-    }
-    const order = ORDER.exec(path2);
-    if (order) {
-      if (request.method === "GET") return await oneOrder(db, order[1]);
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await reportOrder(db, order[1], await body7(request));
-    }
-    const progress = PROGRESS.exec(path2);
-    if (progress) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await saveProgress(
-        db,
-        progress[1],
-        await body7(request, MAX_PROGRESS + MAX_BODY2)
-      );
-    }
-    if (path2 === "/api/runner/pg/backups") {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      if (!env.PG_BACKUPS) return json({ error: "not found" }, 404);
-      return json({ backups: await listBackups(env.PG_BACKUPS) });
-    }
-    if (path2 === "/api/runner/pg/restore") {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await restoreRoute(env, await body7(request));
-    }
-    const pgMode = PG_ROUTES[path2];
-    if (pgMode) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await pgRoute(env, pgMode, await body7(request));
-    }
-    if (path2 === "/api/runner/halt" || path2 === "/api/runner/halt/clear") {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await setHalt(db, path2.endsWith("/clear"), await body7(request));
-    }
-    const archive = ARCHIVE.exec(path2);
-    if (path2 === "/api/runner/archives" || archive) {
-      if (archive && request.method === "POST")
-        return await reportArchive(db, archive[1], await body7(request));
-      if (!archive && request.method === "GET")
-        return json({ archives: await queuedArchives(db) });
-      return json({ error: "method not allowed" }, 405);
-    }
-    if (path2 === "/api/runner/removals") {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      const removals = await openRemovals(db);
-      if (url.searchParams.get("reviews") !== "due") return json({ removals });
-      try {
-        return json({ removals, reviews: await dueReviews(db) });
-      } catch {
-        return json({ removals, reviews: null });
-      }
-    }
-    const removal = REMOVAL.exec(path2);
-    if (removal) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await reportRemoval(db, removal[1], await body7(request));
-    }
-    if (path2 === "/api/runner/resizes") {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      return json({ resizes: await openResizes(db) });
-    }
-    const resize = RESIZE.exec(path2);
-    if (resize) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await reportResize(db, resize[1], await body7(request));
-    }
-    if (path2 === "/api/runner/backups") {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      return json({ requests: await openBackups(db) });
-    }
-    const imp = IMPORT_GET.exec(path2);
-    if (imp) {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      return await importArchive(db, env.BOX_EXPORTS, imp[1]);
-    }
-    const backup = BACKUP.exec(path2);
-    if (backup) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await reportBackup(
-        db,
-        env.BOX_EXPORTS,
-        backup[1],
-        // A devices read carries the box's list; other reports stay small.
-        await body7(request, MAX_DEVICE_REPORT + MAX_BODY2)
-      );
-    }
-    const upload = UPLOAD.exec(path2);
-    if (upload) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await startUpload(db, env.BOX_EXPORTS, upload[1]);
-    }
-    const done2 = UPLOAD_DONE.exec(path2);
-    if (done2) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await finishUpload(
-        db,
-        env.BOX_EXPORTS,
-        done2[1],
-        await body7(request, MAX_LIST_BODY * 16)
-      );
-    }
-    const part = PART3.exec(path2);
-    if (part) {
-      if (request.method !== "PUT")
-        return json({ error: "method not allowed" }, 405);
-      return await putPart(
-        db,
-        env.BOX_EXPORTS,
-        part[1],
-        Number(part[2]),
-        request
-      );
-    }
-    const refused2 = BOX_REFUSED.exec(path2);
-    if (refused2) {
-      if (request.method !== "GET")
-        return json({ error: "method not allowed" }, 405);
-      const rows2 = await refusals(db, refused2[1]);
-      return json({ devices: rows2.map((r) => r.device_id) });
-    }
-    const box5 = BOX_BACKUPS.exec(path2);
-    if (box5) {
-      if (request.method !== "POST")
-        return json({ error: "method not allowed" }, 405);
-      return await reportBox(db, box5[1], await body7(request, MAX_LIST_BODY));
-    }
-    return json({ error: "not found" }, 404);
-  } catch (e) {
-    if (e instanceof BadRequest5) return json({ error: e.message }, 400);
-    throw e;
-  }
-}
-__name(handleRunner, "handleRunner");
-async function openOrders(db) {
-  const rows2 = await db.prepare(
-    `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
-              o.sku, o.agent_name, o.paid_at, o.request_livemode, o.origin,
-              (SELECT e.subscription_id FROM stripe_events e
-                 WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
-                AS subscription_id,
-              r.state, r.stage, r.box_id, r.progress
-         FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
-        WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
-          AND (o.created_by IS NOT NULL OR o.origin = 'staff-adoption')
-          AND o.agent_name IS NOT NULL
-          AND (r.state IS NULL OR r.state != 'built')
-        ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
-  ).bind(PAGE2).all();
-  return rows2.results.map((r) => ({
-    order_id: r.order_id,
-    account_id: r.account_id,
-    buyer_uid: r.buyer_uid ?? null,
-    sku: r.sku,
-    agent_name: r.agent_name,
-    paid_at: r.paid_at,
-    ...r.request_livemode === 0 ? { sandbox: true } : {},
-    ...r.origin === "prepaid-sandbox" ? {
-      funding: r.request_livemode === 0 && r.subscription_id == null ? "prepaid" : "invalid"
-    } : { subscription_id: r.subscription_id ?? null },
-    runner: r.state === null || r.state === void 0 ? null : { state: r.state, stage: r.stage, box_id: r.box_id ?? null },
-    progress: r.progress ?? null
-  }));
-}
-__name(openOrders, "openOrders");
-async function queuedArchives(db) {
-  const { results } = await db.prepare(
-    `
-    SELECT a.id, a.account_id, a.box_id, a.order_id, a.state, a.backup_key,
-           a.backup_sha256, a.source_server_id, a.requested_by, a.requested_at, a.restore_requested_by,
-           a.retry_at, a.retry_by, a.cancel_by,
-           EXISTS (SELECT 1 FROM box_removals d WHERE d.box_id = a.box_id) AS removal,
-           EXISTS (SELECT 1 FROM box_resizes z WHERE z.box_id = a.box_id AND z.state <> 'resized') AS resize
-      FROM box_archives a
-     WHERE (a.state IN ('requested', 'verified', 'restoring')
-            OR (a.state = 'archived' AND a.restore_requested_at IS NOT NULL))
-       AND (a.blocked_at IS NULL OR a.retry_at > a.blocked_at)
-     ORDER BY a.requested_at ASC, a.id ASC
-  `
-  ).all();
-  return results;
-}
-__name(queuedArchives, "queuedArchives");
-async function reportArchive(db, id4, value) {
-  const row = await db.prepare(
-    `
-    SELECT box_id, state, backup_key, source_server_id, restore_requested_at, cancel_by FROM box_archives WHERE id = ?
-  `
-  ).bind(id4).first();
-  if (!row) return json({ error: "not found" }, 404);
-  if (value.from !== row.state || row.state === "restored" || row.state === "cancelled")
-    return json({ error: "This archive has already advanced." }, 409);
-  const now = Date.now();
-  let write2;
-  if (value.effect === "blocked") {
-    const revision = value.retry_at ?? null;
-    if (revision !== null && (typeof revision !== "number" || !Number.isSafeInteger(revision)))
-      throw new BadRequest5("The archive request revision is invalid");
-    write2 = db.prepare(
-      `UPDATE box_archives SET blocked_at = ?1 WHERE id = ?2 AND state = ?3
-          AND (retry_at = ?4 OR (retry_at IS NULL AND ?4 IS NULL))`
-    ).bind(now, id4, row.state, revision);
-  } else if (value.effect === "cancelled" && row.cancel_by && (row.state === "requested" || row.state === "verified") && (value.point ?? null) === row.backup_key) {
-    write2 = db.prepare(
-      "UPDATE box_archives SET state = 'cancelled', blocked_at = NULL WHERE id = ?1 AND state = ?2 AND cancel_by IS NOT NULL"
-    ).bind(id4, row.state);
-  } else if (value.effect === "verified" && row.state === "requested" && !row.cancel_by) {
-    if (typeof value.point !== "string" || !POINT_KEY.test(value.point) || typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256) || typeof value.source_server_id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(
-      value.source_server_id
-    ))
-      throw new BadRequest5(
-        "The verified backup and its original server are required"
-      );
-    write2 = db.prepare(
-      `UPDATE box_archives SET state = 'verified', backup_key = ?1, backup_sha256 = ?2,
-                          source_server_id = ?3, blocked_at = NULL WHERE id = ?4 AND state = 'requested'`
-    ).bind(value.point, value.sha256, value.source_server_id, id4);
-  } else {
-    const next = row.state === "verified" ? "archived" : row.state === "archived" && row.restore_requested_at != null ? "restoring" : row.state === "restoring" ? "restored" : null;
-    if (!next || next !== value.effect || !row.backup_key || value.point !== row.backup_key)
-      return json(
-        { error: "The transition requires the original verified backup." },
-        409
-      );
-    write2 = db.prepare(
-      `UPDATE box_archives SET state = ?1, blocked_at = NULL
-                          WHERE id = ?2 AND state = ?3 AND backup_key = ?4`
-    ).bind(next, id4, row.state, row.backup_key);
-  }
-  const result = await write2.run();
-  return result.meta.changes ? json({ ok: true }) : json({ error: "This archive has already advanced." }, 409);
-}
-__name(reportArchive, "reportArchive");
-async function openRemovals(db) {
-  const rows2 = await db.prepare(
-    `SELECT d.id, d.account_id, d.box_id, d.order_id, d.state, d.stage,
-              d.requested_by, d.requested_at, o.sku, o.request_livemode, o.origin,
-              (SELECT e.subscription_id FROM stripe_events e
-                 WHERE e.order_id = d.order_id ORDER BY e.received_at LIMIT 1)
-                AS subscription_id
-         FROM box_removals d JOIN checkout_orders o ON o.id = d.order_id
-        WHERE d.state IN ('requested', 'removing', 'halted')
-        ORDER BY d.state = 'halted', d.requested_at, d.id LIMIT ?`
-  ).bind(PAGE2).all();
-  return rows2.results.map((r) => ({
-    removal_id: r.id,
-    account_id: r.account_id,
-    box_id: r.box_id,
-    order_id: r.order_id,
-    sku: r.sku,
-    ...r.request_livemode === 0 ? { sandbox: true } : {},
-    ...r.origin === "prepaid-sandbox" ? {
-      funding: r.request_livemode === 0 && r.subscription_id == null ? "prepaid" : "invalid"
-    } : { subscription_id: r.subscription_id ?? null },
-    requested_by: r.requested_by,
-    requested_at: r.requested_at,
-    state: r.state,
-    stage: r.stage
-  }));
-}
-__name(openRemovals, "openRemovals");
-var retentionMs = 30 * 86400 * 1e3;
-async function dueReviews(db) {
-  const rows2 = await db.prepare(
-    `SELECT id AS removal_id,order_id,account_id,box_id,updated_at AS removed_at FROM box_removals
- WHERE state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
- AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
- AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))
- ORDER BY updated_at,id`
-  ).bind(Date.now() - retentionMs).all();
-  return rows2.results;
-}
-__name(dueReviews, "dueReviews");
-async function reportRemoval(db, id4, value) {
-  only2(value, ["state", "stage"]);
-  const { state, stage } = value;
-  if (typeof state !== "string" || !["removing", "removed", "halted"].includes(state))
-    throw new BadRequest5("state is removing, removed or halted");
-  if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
-    throw new BadRequest5("stage is a whole number from 0 to 9");
-  const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id4).first();
-  if (!row) return json({ error: "not found" }, 404);
-  if (row.state === "removed" && state === "removed" && stage === 9) {
-    const result = await db.prepare(
-      `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
- AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
- AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))`
-    ).bind(id4, Date.now() - retentionMs).run();
-    return result.meta.changes === 1 ? json({ ok: true }) : json({ error: "No due review" }, 409);
-  }
-  if (!REMOVAL_MOVES[row.state]?.includes(state))
-    return json({ error: `a ${row.state} removal cannot be ${state}` }, 409);
-  await db.prepare(
-    "UPDATE box_removals SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
-  ).bind(state, stage, Date.now(), id4, row.state).run();
-  return json({ ok: true });
-}
-__name(reportRemoval, "reportRemoval");
-async function openResizes(db) {
-  const rows2 = await db.prepare(
-    `SELECT z.id, z.account_id, z.box_id, z.order_id, z.from_sku, z.to_sku,
-              z.state, z.stage, z.requested_by, z.requested_at,
-              (SELECT e.subscription_id FROM stripe_events e
-                 WHERE e.order_id = z.order_id ORDER BY e.received_at LIMIT 1)
-                AS subscription_id
-         FROM box_resizes z
-        WHERE z.state IN ('requested', 'resizing', 'halted')
-        ORDER BY z.state = 'halted', z.requested_at, z.id LIMIT ?`
-  ).bind(PAGE2).all();
-  return rows2.results.map((r) => ({
-    resize_id: r.id,
-    account_id: r.account_id,
-    box_id: r.box_id,
-    order_id: r.order_id,
-    from_sku: r.from_sku,
-    to_sku: r.to_sku,
-    subscription_id: r.subscription_id ?? null,
-    requested_by: r.requested_by,
-    requested_at: r.requested_at,
-    state: r.state,
-    stage: r.stage
-  }));
-}
-__name(openResizes, "openResizes");
-async function reportResize(db, id4, value) {
-  only2(value, ["state", "stage"]);
-  const { state, stage } = value;
-  if (typeof state !== "string" || !["resizing", "resized", "halted"].includes(state))
-    throw new BadRequest5("state is resizing, resized or halted");
-  if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
-    throw new BadRequest5("stage is a whole number from 0 to 9");
-  const row = await db.prepare("SELECT state FROM box_resizes WHERE id = ?").bind(id4).first();
-  if (!row) return json({ error: "not found" }, 404);
-  if (!RESIZE_MOVES[row.state]?.includes(state))
-    return json({ error: `a ${row.state} resize cannot be ${state}` }, 409);
-  await db.prepare(
-    "UPDATE box_resizes SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
-  ).bind(state, stage, Date.now(), id4, row.state).run();
-  return json({ ok: true });
-}
-__name(reportResize, "reportResize");
-async function latch(db) {
-  const [halt, halted] = await db.batch([
-    db.prepare("SELECT tag FROM runner_halt WHERE id = 1"),
-    db.prepare(
-      `SELECT COUNT(*) AS n FROM runner_orders WHERE state = 'halted'`
-    )
-  ]);
-  return {
-    halt: halt.results[0]?.tag ?? null,
-    halted: halted.results[0]?.n ?? 0
-  };
-}
-__name(latch, "latch");
-async function oneOrder(db, orderId) {
-  const row = await db.prepare(
-    `SELECT o.id AS order_id, r.state, r.stage, r.box_id, r.progress
-         FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
-        WHERE o.id = ? AND o.paid_at IS NOT NULL`
-  ).bind(orderId).first();
-  if (!row) return json({ error: "not found" }, 404);
-  return json({
-    order: {
-      order_id: row.order_id,
-      runner: row.state === null ? null : { state: row.state, stage: row.stage, box_id: row.box_id },
-      progress: row.progress
-    }
-  });
-}
-__name(oneOrder, "oneOrder");
-async function claimPartial(db, id4, pin, value) {
-  only2(value, ["previous", "next"]);
-  const { previous: previous2, next } = value;
-  if (typeof previous2 !== "string" || typeof next !== "string" || previous2.length > MAX_PROGRESS || next.length + TRIAL_PREFIX.length > MAX_PROGRESS)
-    throw new BadRequest5("invalid claim");
-  const parse3 = /* @__PURE__ */ __name((text6) => {
-    try {
-      return JSON.parse(text6);
-    } catch {
-      throw new BadRequest5("invalid progress");
-    }
-  }, "parse");
-  const before = parse3(previous2), after = parse3(next);
-  const data = before?.data, dispatch = after?.data?.trial_dispatch;
-  const now = Date.now();
-  const uuid3 = new RegExp("^" + UUID4 + "$");
-  const sha = /^[a-f0-9]{40}$/;
-  if (pin.account !== "cmanat" || pin.order !== id4 || typeof pin.uid !== "string" || !uuid3.test(pin.uid) || typeof pin.candidate !== "string" || !sha.test(pin.candidate) || typeof pin.start !== "number" || typeof pin.expires !== "number" || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || pin.start > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5 || data?.order?.order_id !== id4 || data.order.buyer_uid !== pin.uid || data.order.account_id !== pin.account || data.order.livemode !== false || data.order.sku !== "personal" || data.box !== "cmanat" || data.build !== "standard" || data.cut !== pin.candidate || data.test_candidate !== pin.candidate || typeof data.trial_hold !== "string" || !uuid3.test(data.trial_hold) || [id4, pin.uid].includes(data.trial_hold) || "test_subscription" in data || "trial_dispatch" in data || !Number.isInteger(data.stage) || data.stage < 4 || data.stage >= 9 || (data.done === void 0 ? data.stage !== 4 : !Array.isArray(data.done) || data.done.includes(9)) || now < pin.expires && data.halted !== true || !dispatch || typeof dispatch.provider_id !== "string" || !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) || typeof dispatch.retired_commit !== "string" || !sha.test(dispatch.retired_commit) || dispatch.removal_id !== data.trial_hold || !/^[a-f0-9]{64}$/.test(after.mac) || after.v !== before.v || JSON.stringify({ ...after.data, trial_dispatch: void 0 }) !== JSON.stringify(data))
-    return json({ error: "claim mismatch" }, 409);
-  const result = await db.prepare(
-    `UPDATE runner_orders SET state='halted',progress=?1,updated_at=?2
-    WHERE order_id=?3 AND box_id='cmanat' AND progress=?4 AND stage BETWEEN 3 AND 8
-    AND (state='halted' OR (state='building' AND CAST(?2 AS BIGINT)>=CAST(?7 AS BIGINT)))
-    AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
-    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE box_id='cmanat' OR order_id=?3)
-    AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=?3)
-    AND EXISTS(SELECT 1 FROM checkout_orders WHERE id=?3 AND account_id='cmanat'
-      AND created_by=?5 AND sku='personal' AND origin='prepaid-sandbox'
-      AND request_livemode=0 AND paid_at>=?6 AND paid_at<?7 AND selection=?8 AND price_id=?9)`
-  ).bind(
-    TRIAL_PREFIX + next,
-    now,
-    id4,
-    previous2,
-    pin.uid,
-    pin.start,
-    pin.expires,
-    JSON.stringify([
-      pin.candidate,
-      pin.price,
-      pin.usageProduct,
-      pin.stripeAccount,
-      pin.hourlyE8,
-      pin.holdE8,
-      pin.expires
-    ]),
-    pin.price
-  ).run();
-  return result.meta.changes === 1 ? json({ state: "claimed" }) : json({ error: "claim unavailable" }, 409);
-}
-__name(claimPartial, "claimPartial");
-async function saveProgress(db, orderId, value) {
-  only2(value, ["progress"]);
-  const { progress } = value;
-  if (typeof progress !== "string" || progress.length === 0 || progress.startsWith(TRIAL_PREFIX) || progress.length > MAX_PROGRESS)
-    throw new BadRequest5("progress is one signed value");
-  const done2 = await db.prepare(
-    `UPDATE runner_orders SET progress = ?2, updated_at = ?3
-        WHERE order_id = ?1 AND state != 'built' AND substr(coalesce(progress,''),1,16) <> 'target2-claimed:'`
-  ).bind(orderId, progress, Date.now()).run();
-  if (!done2.meta.changes)
-    return json({ error: "no started order that is not built" }, 404);
-  return json({ order_id: orderId });
-}
-__name(saveProgress, "saveProgress");
-async function setHalt(db, clear, value) {
-  only2(value, ["tag"]);
-  const { tag: tag2 } = value;
-  if (!HALT_TAGS.includes(tag2))
-    throw new BadRequest5("tag is console, orders or manual");
-  if (clear)
-    await db.prepare("DELETE FROM runner_halt WHERE id = 1 AND tag = ?").bind(tag2).run();
-  else
-    await db.prepare(
-      "INSERT INTO runner_halt (id, tag, at) VALUES (1, ?, ?) ON CONFLICT DO NOTHING"
-    ).bind(tag2, Date.now()).run();
-  return json(await latch(db));
-}
-__name(setHalt, "setHalt");
-async function reportOrder(db, orderId, value) {
-  only2(value, ["state", "stage", "box_id"]);
-  const { state, stage } = value;
-  const boxId = value.box_id ?? null;
-  if (!STATES3.includes(state))
-    throw new BadRequest5("state is building, built or halted");
-  if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
-    throw new BadRequest5("stage is a whole number from 0 to 9");
-  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID5.test(boxId)))
-    throw new BadRequest5("invalid box id");
-  if (state === "built" && (boxId === null || stage !== 9))
-    throw new BadRequest5("a built order names its box at stage 9");
-  const paid = await db.prepare(
-    `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
-         AND account_id IS NOT NULL
-         AND (created_by IS NOT NULL OR origin = 'staff-adoption')
-         AND agent_name IS NOT NULL`
-  ).bind(orderId).first();
-  if (!paid) return json({ error: "not found" }, 404);
-  const now = Date.now();
-  const done2 = await db.prepare(
-    `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5)
-       ON CONFLICT(order_id) DO UPDATE SET
-         state = ?2, stage = ?3, box_id = COALESCE(?4, runner_orders.box_id), updated_at = ?5
-       WHERE substr(coalesce(runner_orders.progress,''),1,16) <> 'target2-claimed:'
-         AND (runner_orders.state != 'built'
-              OR (?2 = 'built' AND runner_orders.box_id = ?4))
-         AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
-  ).bind(orderId, state, stage, boxId, now).run();
-  if (!done2.meta.changes)
-    return json({ error: "the order is built, or names another box" }, 409);
-  return json({ order_id: orderId, state, stage, box_id: boxId });
-}
-__name(reportOrder, "reportOrder");
-async function openBackups(db) {
-  const rows2 = await db.prepare(
-    `SELECT id, account_id, box_id, kind, point, state, requested_at
-         FROM backup_requests WHERE state IN ('queued', 'running')
-        ORDER BY requested_at, id LIMIT ?`
-  ).bind(PAGE2).all();
-  return rows2.results.map((r) => ({
-    id: r.id,
-    account_id: r.account_id,
-    box_id: r.box_id,
-    kind: r.kind,
-    point: r.point ?? null,
-    state: r.state,
-    requested_at: r.requested_at
-  }));
-}
-__name(openBackups, "openBackups");
-async function reportBackup(db, exports, id4, value) {
-  only2(value, ["state", "object", "report"]);
-  const { state } = value;
-  const object3 = value.object ?? null;
-  const report2 = value.report ?? null;
-  if (state !== "running" && state !== "done" && state !== "failed")
-    throw new BadRequest5("state is running, done or failed");
-  const row = await db.prepare(
-    "SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?"
-  ).bind(id4).first();
-  if (!row) return json({ error: "not found" }, 404);
-  let reportText = null;
-  const listing = DEVICE_KINDS.includes(row.kind);
-  if (listing && report2 !== null) {
-    const list3 = state !== "running" ? deviceReport(report2) : null;
-    if (!list3) throw new BadRequest5("report is the finished devices job's list");
-    reportText = JSON.stringify(list3);
-    if (reportText.length > MAX_DEVICE_REPORT)
-      throw new BadRequest5("the devices list is too long");
-  } else if (report2 !== null) {
-    reportText = JSON.stringify(report2);
-    if (row.kind !== "import" || state === "running" || typeof report2 !== "object" || Array.isArray(report2) || reportText.length > MAX_REPORT3)
-      throw new BadRequest5("report is the finished import job's report");
-  }
-  if (listing) {
-    if (object3 !== null) throw new BadRequest5("a devices read names no object");
-    if (row.kind === "devices" && state === "done" && reportText === null)
-      throw new BadRequest5("a done devices read gives its list");
-    const finished2 = row.state === "done" || row.state === "failed";
-    if (finished2) {
-      if (row.state === state) return json({ id: id4, state });
-      return json({ error: "the ask is finished" }, 409);
-    }
-    await db.prepare(
-      "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
-    ).bind(state, reportText, Date.now(), id4).run();
-    return json({ id: id4, state });
-  }
-  if (row.kind === "import") {
-    if (object3 !== null) throw new BadRequest5("an import names no object");
-    const finished2 = row.state === "done" || row.state === "failed";
-    if (finished2) {
-      if (row.state === state) return json({ id: id4, state });
-      return json({ error: "the ask is finished" }, 409);
-    }
-    if (row.state !== "queued" && row.state !== "running")
-      return json({ error: "the upload is not finished" }, 409);
-    await db.prepare(
-      "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
-    ).bind(state, reportText, Date.now(), id4).run();
-    if (state !== "running" && row.object) await exports?.delete(row.object);
-    return json({ id: id4, state });
-  }
-  if (object3 !== null) {
-    if (row.kind !== "export" || state !== "done" || typeof object3 !== "string" || !EXPORT_OBJECT.test(object3) || !object3.startsWith(`exports/${row.box_id}/${id4}`))
-      throw new BadRequest5(
-        "object is the export archive of this ask, when done"
-      );
-  } else if (row.kind === "export" && state === "done")
-    throw new BadRequest5("a done export names its archive");
-  const finished = row.state === "done" || row.state === "failed";
-  if (!finished && typeof object3 === "string" && !await exports?.head(object3))
-    throw new BadRequest5("the archive is not in the export bucket");
-  if (finished) {
-    if (row.state === state && row.object === object3) return json({ id: id4, state });
-    return json({ error: "the ask is finished" }, 409);
-  }
-  await db.prepare(
-    "UPDATE backup_requests SET state = ?, object = ?, updated_at = ? WHERE id = ?"
-  ).bind(state, object3, Date.now(), id4).run();
-  return json({ id: id4, state });
-}
-__name(reportBackup, "reportBackup");
-async function importArchive(db, exports, id4) {
-  if (!exports) return json({ error: "not found" }, 404);
-  const row = await db.prepare(
-    "SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?"
-  ).bind(id4).first();
-  if (!row || row.kind !== "import") return json({ error: "not found" }, 404);
-  if (row.state !== "running")
-    return json({ error: "report the import running first" }, 409);
-  if (row.object !== `imports/${row.box_id}/${id4}.tar.gz`)
-    return json({ error: "not found" }, 404);
-  const file = await exports.get(row.object);
-  if (!file) return json({ error: "not found" }, 404);
-  return new Response(file.body, {
-    headers: {
-      "content-type": "application/gzip",
-      "content-length": String(file.size),
-      "cache-control": "no-store"
-    }
-  });
-}
-__name(importArchive, "importArchive");
-async function reportBox(db, boxId, value) {
-  only2(value, ["state", "points"]);
-  if (value.state !== "on" && value.state !== "off")
-    throw new BadRequest5("state is on or off");
-  const list3 = value.points;
-  if (!Array.isArray(list3) || list3.length > MAX_POINTS)
-    throw new BadRequest5(`points is a list of at most ${MAX_POINTS}`);
-  const points2 = list3.map((p) => {
-    if (typeof p !== "object" || p === null || Array.isArray(p))
-      throw new BadRequest5("a point is {id, at, kind}");
-    const { id: id4, at: at2, kind } = p;
-    if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id4 !== "string" || !POINT_KEY.test(id4) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
-      throw new BadRequest5("a point is {id, at, kind}");
-    return { id: id4, at: at2, kind };
-  });
-  await db.prepare(
-    `INSERT INTO box_backups (box_id, state, points, reported_at) VALUES (?1, ?2, ?3, ?4)
-       ON CONFLICT(box_id) DO UPDATE SET state = ?2, points = ?3, reported_at = ?4`
-  ).bind(boxId, value.state, JSON.stringify(points2), Date.now()).run();
-  return json({ box_id: boxId, state: value.state, points: points2.length });
-}
-__name(reportBox, "reportBox");
-async function exportAsk(db, id4) {
-  const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id4).first();
-  if (!row || row.kind !== "export") throw new BadRequest5("not an export ask");
-  if (row.state !== "running")
-    throw new BadRequest5("report the export running first");
-  return `exports/${row.box_id}/${id4}.tar.gz`;
-}
-__name(exportAsk, "exportAsk");
-async function startUpload(db, exports, id4) {
-  if (!exports) return json({ error: "not found" }, 404);
-  const key2 = await exportAsk(db, id4);
-  const upload = await exports.createMultipartUpload(key2, {
-    httpMetadata: { contentType: "application/gzip" }
-  });
-  return json({ upload: upload.uploadId, part_bytes: PART_BYTES });
-}
-__name(startUpload, "startUpload");
-async function putPart(db, exports, id4, n, request) {
-  if (!exports) return json({ error: "not found" }, 404);
-  const uploadId = new URL(request.url).searchParams.get("upload") ?? "";
-  const length = Number(request.headers.get("content-length") ?? "NaN");
-  if (n < 1 || n > MAX_PARTS2) throw new BadRequest5("part is 1 to 10000");
-  if (!uploadId || uploadId.length > 1024)
-    throw new BadRequest5("name the upload");
-  if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
-    throw new BadRequest5("a part is 1 byte to 32 MiB");
-  const key2 = await exportAsk(db, id4);
-  const bytes2 = await request.arrayBuffer();
-  if (bytes2.byteLength !== length) throw new BadRequest5("send the whole part");
-  const part = await exports.resumeMultipartUpload(key2, uploadId).uploadPart(n, bytes2);
-  return json({ part: part.partNumber, etag: part.etag });
-}
-__name(putPart, "putPart");
-async function finishUpload(db, exports, id4, value) {
-  if (!exports) return json({ error: "not found" }, 404);
-  only2(value, ["upload", "parts"]);
-  const { upload, parts } = value;
-  if (typeof upload !== "string" || !upload || upload.length > 1024)
-    throw new BadRequest5("name the upload");
-  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS2)
-    throw new BadRequest5("parts is a list of {part, etag}");
-  const list3 = parts.map((p, i) => {
-    const { part, etag } = p ?? {};
-    if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
-      throw new BadRequest5("parts is a list of {part, etag}, in order");
-    return { partNumber: part, etag };
-  });
-  const key2 = await exportAsk(db, id4);
-  await exports.resumeMultipartUpload(key2, upload).complete(list3);
-  return json({ object: key2 });
-}
-__name(finishUpload, "finishUpload");
-var PG_ROUTES = {
-  "/api/runner/pg/setup": "setup",
-  "/api/runner/pg/copy": "copy",
-  "/api/runner/pg/copy-back": "copy-back"
-};
-async function pgRoute(env, mode, value) {
-  const pg = pgSetupData(env);
-  if (!pg) return json({ error: "not found" }, 404);
-  only2(value, mode === "setup" ? [] : ["write"]);
-  if (mode === "setup") return json(await setup(pg.admin, pg.passwords));
-  if (value.write !== void 0 && typeof value.write !== "boolean")
-    throw new BadRequest5("write is true or false");
-  if (!pg.d1) return json({ error: "no D1 database to copy" }, 409);
-  try {
-    return json(
-      await (mode === "copy" ? copy : copyBack)(pg.admin, pg.d1, {
-        write: value.write === true,
-        onPostgres: pg.onPostgres,
-        frozen: pg.frozen
-      })
-    );
-  } catch (e) {
-    if (e instanceof CopyRefused) return json({ error: e.message }, 409);
-    throw e;
-  }
-}
-__name(pgRoute, "pgRoute");
-var BACKUP_NAME = /^console\/[0-9/]{10}\/[0-9]{8}T[0-9]{6}Z\.acpg$/;
-async function restoreRoute(env, value) {
-  only2(value, ["write", "object"]);
-  if (value.write !== void 0 && typeof value.write !== "boolean")
-    throw new BadRequest5("write is true or false");
-  if (value.object !== void 0 && (typeof value.object !== "string" || !BACKUP_NAME.test(value.object)))
-    throw new BadRequest5("object is a backup name from pg/backups");
-  const write2 = value.write === true;
-  const backup = pgBackupData(env);
-  const pg = write2 ? pgSetupData(env) : void 0;
-  if (!env.PG_BACKUPS || !env.PG_BACKUP_KEY || (write2 ? !pg : !backup))
-    return json({ error: "not found" }, 404);
-  try {
-    if (write2 && !pg.frozen)
-      throw new CopyRefused(
-        "restore writes only during the write freeze (tofu/console console_write_freeze)"
-      );
-    const { object: object3, dumped } = await fetchBackup(
-      env.PG_BACKUPS,
-      env.PG_BACKUP_KEY,
-      value.object
-    );
-    return json(
-      await restore(
-        write2 ? { admin: pg.admin } : { system: backup.system },
-        object3,
-        dumped,
-        { write: write2 }
-      )
-    );
-  } catch (e) {
-    if (e instanceof CopyRefused || e instanceof BackupRefused)
-      return json({ error: e.message }, 409);
-    throw e;
-  }
-}
-__name(restoreRoute, "restoreRoute");
 
 // worker/session.ts
 var SESSION_COOKIE = "__Host-af-session";

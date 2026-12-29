@@ -1,7 +1,6 @@
 import { verifyService } from '../access'
-import { consoleData, trialData } from '../data'
 import type { Env } from '../index'
-import { bindTrial } from './payg-bindings'
+import { target2Built } from '../runner'
 
 type Side = 'box' | 'gateway'
 type Lease = { order: string; hold: string; candidate: string; expires: number }
@@ -55,36 +54,7 @@ function lease(env: Env): Lease | undefined {
 async function active(env: Env, pin: Lease) {
   const current = lease(env)
   if (!current || JSON.stringify(current) !== JSON.stringify(pin)) return false
-  const db = consoleData(env)?.system()
-  if (!db || !bindTrial(env, db, trialData(env)?.system())) return false
-  const p = JSON.parse(env.PAYG_TEST_SETTINGS!)
-  return !!(await db
-    .prepare(
-      `SELECT 1 AS ok FROM checkout_orders o JOIN runner_orders r ON o.id=r.order_id
-    WHERE o.id=? AND o.account_id='cmanat' AND o.created_by=? AND o.origin='prepaid-sandbox'
-    AND o.request_livemode=0 AND o.sku='personal' AND o.price_id=? AND o.paid_at>=? AND o.paid_at<?
-    AND o.selection=? AND r.box_id='cmanat' AND r.state='built' AND r.stage=9
-    AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
-    AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=o.id)
-    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE order_id=o.id OR box_id='cmanat')`
-    )
-    .bind(
-      p.order,
-      p.uid,
-      p.price,
-      p.start,
-      p.expires,
-      JSON.stringify([
-        p.candidate,
-        p.price,
-        p.usageProduct,
-        p.stripeAccount,
-        p.hourlyE8,
-        p.holdE8,
-        p.expires,
-      ])
-    )
-    .first())
+  return target2Built(env)
 }
 
 // Both clients connect out. No cookies, Access tokens, request URLs or
