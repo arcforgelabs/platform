@@ -1,7 +1,7 @@
 // Prepaid credits, build step 3 of the credits design (12 Nov 2026):
 //   POST /api/accounts/:id/topups {sku} -> 201 {topup_id, url} (Owner)
 // A top-up is paid once in Stripe Checkout (payment mode, no saved card,
-// GST included in the price). The signed checkout event then adds one
+// v0 adds the service fee and Stripe Tax separately). The signed checkout event then adds one
 // prepaid commit in Metronome that lasts 2 years. Metronome holds the
 // balance and counts use; the ClawRouter budget and the claw day check stop
 // use at zero (Metronome never blocks). The owner approved the Metronome live
@@ -121,6 +121,22 @@ export function packs(env: CreditsEnv): Pack[] {
   )
     reject(503, 'Credit packs unavailable')
   return rows as Pack[]
+}
+
+// The deployed catalogue uses a fixed inclusive price for the credit product.
+// In live mode use it only to identify that product. Never sell the legacy
+// prices alongside v0, including through a stale client posting an old SKU.
+export function salePacks(env: CreditsEnv): Pack[] {
+  const catalogue = packs(env)
+  if (env.CREDITS_MODE !== 'live') return catalogue
+  if (!catalogue.length) return []
+  configured(env)
+  const reference = catalogue.find((p) => p.sku === 'credits-50')
+  if (!stripeTax(env) || !reference || reference.price_cents !== 5000)
+    return reject(503, 'Credit price unavailable')
+  return [
+    { ...reference, sku: purchasePrefix + '5000', label: 'Pay as you go' },
+  ]
 }
 
 function configured(env: CreditsEnv) {
@@ -707,12 +723,9 @@ export async function createTopUp(
 ): Promise<{ topup_id: string; url: string }> {
   const { db, stripe, live } = configured(env)
   const quote = purchaseFromSku(input.sku)
-  if (
-    input.sku.startsWith(purchasePrefix) &&
-    (!quote || live || !stripeTax(env))
-  )
-    reject(400, 'Invalid sandbox purchase')
-  const pack = packs(env).find(
+  if (input.sku.startsWith(purchasePrefix) && (!quote || !stripeTax(env)))
+    reject(400, 'Invalid credit purchase')
+  const pack = salePacks(env).find(
     (p) => p.sku === (quote ? purchasePrefix + '5000' : input.sku)
   )
   if (!pack) reject(400, 'Select an available credit pack')
@@ -722,10 +735,10 @@ export async function createTopUp(
   const face = pack!.sku === faceValueSku || !!quote
   if (
     face &&
-    (live !== false ||
+    ((live && !quote) ||
       !stripeTax(env) ||
       pack!.price_cents !== 5000 ||
-      pack!.commit_cents !== 5000)
+      (!live && pack!.commit_cents !== 5000))
   )
     reject(503, 'Credit price unavailable')
   const price = await stripe.prices.retrieve(pack!.price_id)
@@ -736,7 +749,8 @@ export async function createTopUp(
     price.currency !== 'aud' ||
     price.unit_amount !== pack!.price_cents ||
     (face &&
-      (price.id !== pack!.price_id || price.tax_behavior !== 'exclusive'))
+      (price.id !== pack!.price_id ||
+        price.tax_behavior !== (live ? 'inclusive' : 'exclusive')))
   )
     reject(503, 'Credit price unavailable')
   if (
@@ -890,7 +904,7 @@ export async function creditEvent(
         line.amount_total === live.amount_total
     const tax = live.total_details?.amount_tax
     if (
-      mode !== false ||
+      (mode && !quote) ||
       !stripeTax(env) ||
       row!.commit_cents !== (quote?.amount ?? 5000) ||
       row!.price_cents !== (quote?.subtotal ?? 5000) ||

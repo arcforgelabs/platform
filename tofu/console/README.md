@@ -357,8 +357,7 @@ checkout bindings. Every document already runs through the Worker first
 (#1285). The catalogue labels and price states come from
 `catalogue/boxes.json`; `TF_VAR_checkout_coupons` (tofu/stripe output
 `promotion_coupons`) gives the coupon of each promotion a grant can name
-(tofu/stripe README, Grants and coupons). Credits stay sandbox only: with a
-live Stripe key the credit routes answer 503, so keep `credits = false`. No
+(tofu/stripe README, Grants and coupons). Credit top-ups require the separate configuration below. No
 provisioning queue is bound: the order runner reads paid orders from D1.
 
 ## Prepaid credits
@@ -374,6 +373,18 @@ credits = true -> Worker bindings CREDITS_MODE = credits_mode, CREDIT_PACKS,
 sandbox) or `live` (a restricted live key, `GST_TAX_RATES` and the Metronome
 live key, row `metronome-live-console-key`). The Worker answers 503 when the
 mode, the key and the tax rates do not agree.
+
+For new live purchases, enable Stripe Tax and verify the Australian
+registration. The Worker uses the active, inclusive AUD `credits-50` price
+only to identify the credit product. It accepts versioned amounts from A$5
+and calculates one fee on the whole purchase. The rate starts at 30% and
+drops to 25%, 20%, 15% and 10% at A$50, A$100, A$500 and A$2,000 respectively.
+Checkout creates separate tax-exclusive credit and service fee lines.
+Verify the restricted key can create these lines and read expanded products.
+The signed webhook validates both lines before granting only the principal
+in Metronome. Retain the original catalogue and tax configuration for older
+sessions. Verify the live bindings, webhook delivery and account ledger
+before marking the rollout complete.
 
 Off by default. `credits = true` (credits.tf) needs `checkout_open`, at least
 one `credit_packs` entry and `metronome_config`; else the plan stops. The

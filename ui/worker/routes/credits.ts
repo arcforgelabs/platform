@@ -5,7 +5,7 @@
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
 import { Rejection } from '../checkout'
-import { createTopUp, packs, type CreditsEnv } from '../credits'
+import { createTopUp, salePacks, type CreditsEnv } from '../credits'
 import { json, type Route, type RouteContext } from './context'
 
 const ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/
@@ -22,7 +22,7 @@ export interface TopUpsPort {
 export function topUpsFrom(env: CreditsEnv): TopUpsPort {
   return {
     packs: async () =>
-      packs(env).map(({ sku, label, price_cents }) => ({
+      salePacks(env).map(({ sku, label, price_cents }) => ({
         sku,
         label,
         price_cents,

@@ -10,8 +10,15 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import Stripe from 'stripe'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { creditsMode, ensureContract, linkExistingContract } from './credits'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  createTopUp,
+  salePacks,
+  type CreditsEnv,
+  creditsMode,
+  ensureContract,
+  linkExistingContract,
+} from './credits'
 
 // The real Worker, a real D1, and the Stripe and Metronome wire boundary.
 const origin = 'https://console.example'
@@ -62,18 +69,23 @@ const edits: Edit[] = []
 const commits = new Map<string, { id: string; name: string }>()
 const calls: string[] = []
 
-async function event(id: string, type = 'checkout.session.completed') {
+let purchaseSession: object | undefined
+async function event(
+  id: string,
+  type = 'checkout.session.completed',
+  live = false
+) {
   const payload = JSON.stringify({
     id,
     object: 'event',
     type,
-    livemode: false,
+    livemode: live,
     data: {
       object: {
         id: 'cs_topup',
         object: 'checkout.session',
         mode: 'payment',
-        livemode: false,
+        livemode: live,
         metadata: { topup_id: TOPUP, account_id: 'c7k2mq' },
       },
     },
@@ -156,6 +168,11 @@ beforeAll(async () => {
           const url = new URL(request.url)
           calls.push(url.hostname + url.pathname)
           if (url.hostname === 'api.stripe.com') {
+            if (
+              url.pathname === '/v1/checkout/sessions/cs_topup' &&
+              purchaseSession
+            )
+              return RuntimeResponse.json(purchaseSession)
             if (url.pathname === '/v1/checkout/sessions/cs_topup')
               return RuntimeResponse.json({
                 id: 'cs_topup',
@@ -394,6 +411,80 @@ describe.sequential(
       expect((await topup())!.commit_id).toBe('commit-1')
       await mf.setOptions(convertV4MiniflareOptions(options))
       db = await mf.getD1Database('CHECKOUT_DB', 'credits')
+    })
+
+    it('verifies a signed live-mode custom purchase and grants only principal once', async () => {
+      await mf.setOptions(
+        convertV4MiniflareOptions({
+          ...options,
+          workers: [
+            {
+              ...options.workers[0],
+              bindings: {
+                ...options.workers[0].bindings,
+                STRIPE_SECRET_KEY: 'rk_live_synthetic',
+                CREDITS_MODE: 'live',
+                STRIPE_TAX: 'automatic',
+              },
+            },
+          ],
+        })
+      )
+      db = await mf.getD1Database('CHECKOUT_DB', 'credits')
+      try {
+        await freshTopUp()
+        await db
+          .prepare(
+            "UPDATE credit_topups SET sku='credit-v0-2500',price_id='prod_credit',price_cents=3250,commit_cents=2500 WHERE id=?"
+          )
+          .bind(TOPUP)
+          .run()
+        const line = (amount: number, product: object) => ({
+          currency: 'aud',
+          quantity: 1,
+          amount_discount: 0,
+          amount_tax: amount / 10,
+          amount_total: amount + amount / 10,
+          amount_subtotal: amount,
+          price: { product, tax_behavior: 'exclusive', unit_amount: amount },
+        })
+        const fee = { id: 'prod_fee', metadata: { credit_fee: 'wrong' } }
+        purchaseSession = {
+          id: 'cs_topup',
+          livemode: true,
+          mode: 'payment',
+          status: 'complete',
+          payment_status: 'paid',
+          currency: 'aud',
+          client_reference_id: TOPUP,
+          metadata: { topup_id: TOPUP, account_id: 'c7k2mq' },
+          automatic_tax: { enabled: true, status: 'complete' },
+          amount_subtotal: 3250,
+          amount_total: 3575,
+          total_details: {
+            amount_shipping: 0,
+            amount_discount: 0,
+            amount_tax: 325,
+          },
+          line_items: {
+            has_more: false,
+            data: [line(2500, { id: 'prod_credit' }), line(750, fee)],
+          },
+        }
+        expect((await event('evt_wrong', undefined, true)).status).toBe(502)
+        expect(edits).toHaveLength(0)
+        fee.metadata.credit_fee = TOPUP
+        expect((await event('evt_custom', undefined, true)).status).toBe(200)
+        expect((await event('evt_custom', undefined, true)).status).toBe(200)
+        expect(edits).toHaveLength(1)
+        expect(
+          edits[0].add_commits[0].access_schedule.schedule_items[0].amount
+        ).toBe(25)
+      } finally {
+        purchaseSession = undefined
+        await mf.setOptions(convertV4MiniflareOptions(options))
+        db = await mf.getD1Database('CHECKOUT_DB', 'credits')
+      }
     })
 
     it('fails closed when credits are not configured', async () => {
@@ -975,4 +1066,70 @@ describe('shared prepaid contracts', () => {
       .first('metronome_contract_id')
     expect(saved).toBeNull()
   })
+})
+
+it('quotes live purchases from the configured AUD product and rejects obsolete pack prices', async () => {
+  const env = {
+    ...options.workers[0].bindings,
+    CHECKOUT_DB: db,
+    STRIPE_SECRET_KEY: 'rk_live_synthetic',
+    CREDITS_MODE: 'live',
+    STRIPE_TAX: 'automatic',
+  } as unknown as CreditsEnv
+  const input = { accountId: 'c7k2mq', uid: 'u-1', sku: 'credit-v0-2000' }
+  const sessions: URLSearchParams[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname
+    if (path === '/v1/tax/registrations')
+      return Response.json({ data: [{ country: 'AU' }] })
+    if (path === '/v1/prices/price_pack50')
+      return Response.json({
+        id: 'price_pack50',
+        active: true,
+        type: 'one_time',
+        currency: 'aud',
+        livemode: true,
+        unit_amount: 5000,
+        tax_behavior: 'inclusive',
+        product: 'prod_credit',
+      })
+    if (path === '/v1/checkout/sessions') {
+      sessions.push(new URLSearchParams(String(init.body)))
+      return Response.json({
+        id: 'cs_live_mock',
+        url: 'https://checkout.stripe.com/test',
+        livemode: true,
+      })
+    }
+    throw Error('Unexpected provider request')
+  })
+  try {
+    expect(salePacks(env).map((p) => p.sku)).toEqual(['credit-v0-5000'])
+    for (const sku of ['credits-50', 'credit-v0-499'])
+      await expect(createTopUp(env, { ...input, sku })).rejects.toMatchObject({
+        status: 400,
+      })
+    await expect(
+      createTopUp({ ...env, STRIPE_TAX: undefined }, input)
+    ).rejects.toMatchObject({ status: 503 })
+    const result = await createTopUp(env, input)
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0].get('line_items[0][price_data][unit_amount]')).toBe(
+      '2000'
+    )
+    expect(sessions[0].get('line_items[1][price_data][unit_amount]')).toBe(
+      '600'
+    )
+    expect(sessions[0].get('automatic_tax[enabled]')).toBe('true')
+    expect(
+      await db
+        .prepare(
+          'SELECT price_cents,commit_cents FROM credit_topups WHERE id=?'
+        )
+        .bind(result.topup_id)
+        .first()
+    ).toEqual({ price_cents: 2600, commit_cents: 2000 })
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
