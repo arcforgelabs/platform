@@ -284,8 +284,11 @@ saved. Applying changes needs a separate reviewed operation.
 ### Reef Home sandbox requirement #2779
 
 The one-use Staff command
-`platform-role-direct reef-home <installed-sha> reef-2779-home` requires the
-successful runtime receipt and retained hold. Accept only the exact original or
+`platform-role-direct reef-home <installed-sha> reef-2779-home-sdk` requires the
+successful runtime receipt, retained hold and the original Home start-only
+record from 16:11:15 UTC. That invocation stopped at SDK validation before
+the patch. Use the unit's Node launch entry to find the installed package.
+Check the live Node executable, package identity, version and pinned SDK files. Accept only the exact original or
 promoted inventory record. Neither selects the destination. Always use the
 fixed 02 build address and verify the hostname and recorded 02 instance ID
 before running the repair. Ordinary maintenance still requires promoted outputs.

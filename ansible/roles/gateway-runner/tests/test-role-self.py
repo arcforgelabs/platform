@@ -1659,7 +1659,9 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_home_needs_completed_runtime_and_distinct_approval(self):
         direct = rs.load("reef_home", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home"])[0], SHA)
+        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home-sdk"])[0], SHA)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-home", SHA, "reef-2779-home"])
         for mode, name in (("reef-engine", "reef-2779-home"), ("reef-home", "reef-2779-runtime")):
             with self.assertRaises(ValueError):
                 direct.parse_request([mode, SHA, name])
@@ -1667,8 +1669,13 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                      journal="reef-2779-runtime", source="214f9d7869dbfb377bd1e19cee169f3852c92934")
                 for event in ("start", "end")]
         rows[-1].update(result="done", exit=0)
-        direct.reef_rental_rows = mock.Mock(return_value=rows)
+        previous = [dict(event="start", at="2026-12-29T16:11:15Z", target=direct.TARGET, journal="reef-2779-home",
+                         operation="reef-home", source="6ddfa77fe1d56207a3053db8b4b7a0842da29b58")]
+        direct.reef_rental_rows = mock.Mock(side_effect=lambda a: previous if a == direct.REEF_HOME_PRIOR else rows)
         direct.reef_engine_binding = mock.Mock(return_value="pair")
+        for drift in (dict(event="end"), dict(source=SHA), dict(journal="reef-2779-home-sdk")):
+            with mock.patch.dict(previous[0], drift), self.assertRaises(ValueError):
+                direct.reef_home_binding()
         for drift in (dict(exit=1), dict(source=SHA), dict(journal="reef-2779-home")):
             with mock.patch.dict(rows[-1], drift), self.assertRaises(ValueError):
                 direct.reef_home_binding()

@@ -2816,9 +2816,36 @@ def home_profile(config):
         check(reef["sandbox"]["docker"].get(key, defaults.get(key)) == defaults.get(key), "profile")
 
 
+def home_package(unit):
+    # Use the service manager's actual launch arguments. A service PATH can
+    # omit the npm bin directory or contain an unrelated CLI wrapper.
+    import re
+    check(unit.count("argv[]=") == 1, "unit")
+    match = re.search(r"argv\[\]=(/[A-Za-z0-9._+@/-]+/node) (/[A-Za-z0-9._+@/-]+) gateway(?: |;)", unit)
+    check(match and os.path.samefile(match[1], "/usr/bin/node"), "unit")
+    entry = Path(match[2]).resolve(strict=True)
+    if entry.name in ("index.js", "entry.js") and entry.parent.name == "dist":
+        return entry.parent.parent
+    if entry.name == "openclaw-launcher.mjs":
+        # Match .23 servingGitReleaseSlot for an unambiguous owned release.
+        prefix = entry.parent
+        slots = [prefix/p for p in ("openclaw", "lib/node_modules/openclaw") if (prefix/p).is_symlink()]
+        check(len(slots) == 1, "package")
+        slot, = slots
+        live = slot.resolve(strict=True)
+        releases = prefix/"releases"
+        check(live.is_relative_to(releases), "package")
+        name = live.relative_to(releases).parts[0]
+        check(not name.startswith(".") and live == releases/name/slot.relative_to(prefix)
+              and all(p.lstat().st_uid == os.getuid() for p in (prefix, entry, releases, releases/name, slot, live)),
+              "package")
+        return live
+    check(entry.name == "openclaw.mjs", "package")
+    return entry.parent
+
+
 def main(expected):
-    import shutil
-    home, env, proc, fields, _, pid, original = ready(expected)
+    home, env, proc, _, _, pid, original = ready(expected)
     check(engine(env) == "rootless", "engine")
     state = home/".openclaw"
     db = state/"agents/reef/agent/openclaw-agent.sqlite"
@@ -2832,13 +2859,16 @@ def main(expected):
     check(all(v in (b"", {b"OPENCLAW_STATE_DIR": bytes(state), b"OPENCLAW_HOME": bytes(home),
                          b"OPENCLAW_CONFIG_PATH": bytes(state/"openclaw.json")}.get(k))
               for k, v in overrides.items()), "profile")
-    cli = shutil.which("openclaw", path=os.fsdecode(fields[b"PATH"]))
-    check(cli and os.path.samefile(proc/"exe", "/usr/bin/node"), "sdk")
-    package = Path(cli).resolve(strict=True).parent
+    check(os.path.samefile(proc/"exe", "/usr/bin/node"), "node")
+    unit = run(env, "/usr/bin/systemctl", "--user", "show", "openclaw-gateway.service", "-p", "ExecStart", "--value")
+    check(unit.returncode == 0, "unit")
+    package = home_package(os.fsdecode(unit.stdout))
+    manifest = package/"package.json"
+    check(manifest.is_file() and manifest.resolve() == manifest, "package")
+    meta = json.loads(manifest.read_bytes())
+    check(meta.get("name") == "openclaw" and meta.get("version") == "2026.12.23", "version")
     sdk = package/"dist/plugin-sdk/session-store-runtime.js"
-    check(package.name == "openclaw" and sdk.resolve(strict=True) == sdk
-          and json.loads((package/"package.json").read_bytes())["version"] == "2026.12.23"
-          and hashlib.sha256(sdk.read_bytes()).hexdigest() ==
+    check(sdk.is_file() and sdk.resolve() == sdk and hashlib.sha256(sdk.read_bytes()).hexdigest() ==
           "fac56422987757db6cc46354fdf78f0f6045e523e25f957e366e17bf42b1ef2a", "sdk")
     # The .23 merge and replacement paths differ. Never assume a newer build
     # carries the same generation-preservation and creation-stamp semantics.
@@ -2850,8 +2880,8 @@ def main(expected):
     }
     for name, digest in modules.items():
         path = package/"dist"/name
-        check(path.resolve(strict=True) == path and hashlib.sha256(path.read_bytes()).hexdigest() == digest, "sdk")
-    check(pid() == original, "changed")
+        check(path.is_file() and path.resolve() == path and hashlib.sha256(path.read_bytes()).hexdigest() == digest, "module")
+    check(pid() == original and home_package(os.fsdecode(unit.stdout)) == package, "changed")
     result = subprocess.run(["/usr/bin/node", "--input-type=module", "-e", HOME_JS, str(sdk), str(original)],
                             cwd=home, env=env, capture_output=True, timeout=65)
     check(pid() == original, "reconcile")
@@ -2889,7 +2919,7 @@ def reef_home_02(built, pair, env):
     args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no", "-T", "-i",
             DEPLOY_KEY, "-l", "arcforge", dest, remote]
     code, output = bounded_exchange(args, env, 150, 64, input_data=REEF_HOME_PROBE.encode())
-    if not re.fullmatch(rb"(required|already-required|identity|profile|service|policy|engine|sdk|store|"
+    if not re.fullmatch(rb"(required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
                         rb"missing|history|conflict|projection|changed|reconcile|uncertain)\n", output):
         raise ValueError("unrecognized Reef Home result")
     print("Reef 02 Home", output.strip().decode("ascii"), flush=True)
@@ -3608,7 +3638,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
                 if engine or home_repair:
-                    operation, record = ("reef-home", "reef-2779-home") if home_repair else ("reef-engine", "reef-2779-runtime")
+                    operation, record = ("reef-home", "reef-2779-home-sdk") if home_repair else ("reef-engine", "reef-2779-runtime")
                 if inspect_reef:
                     operation, record = "reef-inspect", "reef-2779-state"
                 if preserve:

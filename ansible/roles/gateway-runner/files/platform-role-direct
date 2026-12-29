@@ -184,8 +184,9 @@ REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
 REEF_HOME = "reef-home"
-REEF_HOME_JOB = "reef-2779-home"
-REEF_HOME_ACCOUNT = "samuel-direct-reef-home"
+REEF_HOME_JOB = "reef-2779-home-sdk"
+REEF_HOME_ACCOUNT = "samuel-direct-reef-home-sdk"
+REEF_HOME_PRIOR = "samuel-direct-reef-home"
 REEF_ENGINE = "reef-engine"
 REEF_ENGINE_JOB = "reef-2779-runtime"
 REEF_ENGINE_ACCOUNT = "samuel-direct-reef-runtime"
@@ -881,6 +882,8 @@ class Approval(JournalOwner):
             self.account = REEF_RETIRE_ACCOUNT
         if argv == ["status", "reef-2779-engine"]:
             self.account = REEF_ENGINE_PRIOR
+        if argv == ["status", "reef-2779-home"]:
+            self.account = REEF_HOME_PRIOR
         if self.mode == REEF_HOME or argv == ["status", REEF_HOME_JOB]:
             self.account = REEF_HOME_ACCOUNT
         if self.mode == REEF_ENGINE or argv == ["status", REEF_ENGINE_JOB]:
@@ -2805,6 +2808,11 @@ def reef_forward_history(rows, journal, sha):
 
 
 def reef_home_binding():
+    previous = reef_rental_rows(REEF_HOME_PRIOR)
+    start = dict(event="start", at="2026-12-29T16:11:15Z", target=TARGET, journal="reef-2779-home",
+                 operation=REEF_HOME, source="6ddfa77fe1d56207a3053db8b4b7a0842da29b58")
+    if len(previous) != 1 or any(previous[0].get(k) != v for k, v in start.items()):
+        raise ValueError("unexpected prior Reef Home receipt")
     reef_completed(reef_rental_rows(REEF_ENGINE_ACCOUNT), REEF_ENGINE, REEF_ENGINE_JOB,
                    "214f9d7869dbfb377bd1e19cee169f3852c92934")
     return reef_engine_binding()
@@ -3148,7 +3156,7 @@ def prepare_reef(approval, launcher):
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     env={"PATH": role.PATH, "LANG": "C.UTF-8", "HOME": "/root"}, check=False)
             labels = [line for line in result.stdout.splitlines() if re.fullmatch(
-                rb"Reef 02 Home (required|already-required|identity|profile|service|policy|engine|sdk|store|"
+                rb"Reef 02 Home (required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
                 rb"missing|history|conflict|projection|changed|reconcile|uncertain)", line)]
             if len(labels) == 1:
                 print(labels[0].decode("ascii"), flush=True)
