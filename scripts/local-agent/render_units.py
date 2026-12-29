@@ -17,7 +17,11 @@ def units(container, account, enrollment, home, connector="cloudflared", *,
         raise ValueError("Use the canonical pairing UUID")
     if not re.fullmatch(r"[a-z][a-z0-9.-]*", connector):
         raise ValueError("Use a connector binary name")
-    if not re.fullmatch(r"(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+", home):
+    # WSL Host stores each engine and gateway under the user's XDG data root.
+    # Permit that literal prefix without accepting arbitrary hidden segments.
+    xdg = r"/home/[a-z_][a-z0-9_-]*/[.]local/share"
+    segment = r"/[A-Za-z0-9_][A-Za-z0-9_.-]*"
+    if not re.fullmatch(rf"(?:{xdg})?(?:{segment})+", home):
         raise ValueError("Use the absolute service home inside the container")
 
     name = f"arcforge-local-{enrollment}"
@@ -30,8 +34,8 @@ def units(container, account, enrollment, home, connector="cloudflared", *,
         # An operator-supplied socket, never an order field or a default context.
         # Each already provisioned engine has its own root and service account.
         if not re.fullmatch(
-            r"/(?:home/[a-z_][a-z0-9_-]*|run/user/[1-9][0-9]*)"
-            r"(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*/docker[.]sock", docker_socket
+            rf"(?:{xdg}|/home/[a-z_][a-z0-9_-]*|/run/user/[1-9][0-9]*)"
+            rf"(?:{segment})*/docker[.]sock", docker_socket
         ):
             raise ValueError("Expected an absolute path to the private Docker socket")
         engine = f"/usr/bin/docker --host unix://{docker_socket}"

@@ -65,6 +65,17 @@ class LocalAgent(unittest.TestCase):
             self.assertIn(f"{engine} exec {cid} /runtime/cloudflared", output)
             self.assertIn(f"arcforge-local-ready.mjs {ARGS[1]} {pairing} ", output)
 
+    def test_wsl_private_data_directory(self):
+        root = "/home/agent-trial/.local/share/arc-host-test"
+        files = units(*ARGS[:3], root + "/gateway", docker_socket=root + "/docker.sock")
+        self.assertIn("unix://" + root + "/docker.sock", files[NAME + "-gateway.service"])
+        self.assertIn(root + "/gateway/.arcforge-local/delivery/token", files[NAME + "-tunnel.service"])
+        for bad in (root + "/..", root + "/.other", "/home/agent/.local/elsewhere"):
+            with self.assertRaises(ValueError):
+                units(*ARGS[:3], bad)
+            with self.assertRaises(ValueError):
+                units(*ARGS, docker_socket=bad + "/docker.sock")
+
     def test_standard_per_user_socket(self):
         files = units(*ARGS, docker_socket="/run/user/1000/docker.sock")
         self.assertIn("--host unix:///run/user/1000/docker.sock",
