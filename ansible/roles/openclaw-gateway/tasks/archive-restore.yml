@@ -25,7 +25,7 @@
       failed_when: reef_trial_after.rc != 0 or reef_trial_after.stdout != 'inactive'
   when:
     - reef_build | default(false) | bool
-    - openclaw_gateway_archive_namespace == 'archive-4ef9c042-3608-4e9f-a460-752646cf75ce'
+    - openclaw_gateway_archive_namespace in ['archive-4ef9c042-3608-4e9f-a460-752646cf75ce', 'archive-0ca4333b-a0a5-4a0c-949c-12f4dd7b7691']
 
 - name: Place the replacement's storage credentials
   ansible.builtin.import_tasks: secrets.yml

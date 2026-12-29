@@ -477,6 +477,13 @@ class ArchiveCaptureAndStageTests(Fixture):
         self.assertEqual(rt.fingerprint(restored, [restored]), rt.fingerprint(self.source, [self.source]))
         self.assertEqual((restored / ".notes/alias").read_text(), "newer than private boot")
 
+    def test_reef_handover_catches_external_links_before_stop(self):
+        (self.source / "outside").symlink_to(self.source.parent / "other")
+        with self.assertRaisesRegex(rt.Failed, "nonportable stopped link"):
+            rt.prepare_archive(rt.REEF_HANDOVER)
+        self.assertNotIn(("disable", "--now"), self.service_calls)
+        self.assertFalse((self.source / (rt.REEF_HANDOVER + ".state.tar")).exists())
+
     def test_reef_move_refuses_escape_and_never_overwrites(self):
         path = self.source / rt.MOVE_FILE
         path.write_text("existing")
@@ -543,7 +550,8 @@ class ArchiveCaptureAndStageTests(Fixture):
             self.capture()
 
     def test_reef_move_round_trip_with_latest_files_on_both_disks(self):
-        self.NAMESPACE = rt.REEF_MOVE
+        self.NAMESPACE = rt.REEF_HANDOVER
+        (self.source / "pointer").symlink_to(self.source / ".latest")
         (self.source / ".latest").write_bytes(b"updated")
         with closing(sqlite3.connect(self.source / "extra.sqlite")) as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -558,6 +566,8 @@ class ArchiveCaptureAndStageTests(Fixture):
         folder.rename(self.source.with_name("old-work"))
         self.assertTrue(self.stage(archive["sha256"], os.path.join(self.home, "storage.json"))["staged"])
         self.assertEqual((self.source / ".latest").read_bytes(), b"updated")
+        self.assertEqual((self.source / "pointer").read_bytes(), b"updated")
+        self.assertEqual(os.readlink(self.source / "pointer"), ".latest")
         with closing(sqlite3.connect(self.source / "extra.sqlite")) as db:
             self.assertEqual(db.execute("SELECT value FROM records").fetchone(), ("recent",))
         self.assertEqual((folder / ".git").read_bytes(), b"work")
