@@ -2546,7 +2546,7 @@ def reef_preserve_online(pair, run_env, dest, *, check=False, compare=False, mov
     return 0
 
 
-REEF_ENGINE_PROBE = r"""
+REEF_RUNTIME_CHECKS = r"""
 import hashlib, json, os, pwd, stat, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -2566,6 +2566,84 @@ def engine(env):
         return "failed"
     return "rootless" if "name=rootless" in json.loads(result.stdout) else "other"
 
+def inventory(env, home):
+    files = {
+        "/etc/systemd/user/arc-sandbox.service": "00754c7e338a307377d1c301733ed03acd58d58fbd82878e0def3a4a86fad49d",
+        "/usr/local/bin/arc-filtered-engine": "703bcbb3d0eeb1ff2f9b2a1f55a193189bf65a78e8f3cfafd92bb81282962da2",
+        "/etc/arc-sandbox-web.nft": "b4c4780fec822b5aeff01db67d28e4cfcd7a439cfa61925ff1ba9d91576c005c",
+    }
+    for name, digest in files.items():
+        path = Path(name)
+        check(path.is_file() and not path.is_symlink() and path.stat().st_uid == 0
+              and hashlib.sha256(path.read_bytes()).hexdigest() == digest, "policy")
+    config = home/".openclaw/openclaw.json"
+    check(config.is_file() and not config.is_symlink() and config.stat().st_size <= 4194304, "profile")
+    sandbox = json.loads(config.read_bytes())["agents"]["defaults"]["sandbox"]
+    check(sandbox.get("mode") == "all" and sandbox.get("backend", "docker") == "docker"
+          and sandbox.get("scope") == "session", "profile")
+    docker = sandbox["docker"]
+    tag = docker.get("image", "openclaw-sandbox:bookworm-slim")
+    check(tag in ("arc-sandbox:bookworm-tools-v1", "openclaw-sandbox:bookworm-slim"), "image")
+    image = run(env, "/usr/bin/docker", "image", "inspect", "--format", "{{.Id}}", tag)
+    check(image.returncode == 0 and image.stdout.startswith(b"sha256:"), "image")
+    if docker.get("network", "none") == "none":
+        return
+    check(docker["network"] == "arc-sandbox-web", "bridge")
+    network = run(env, "/usr/bin/docker", "network", "inspect", "arc-sandbox-web")
+    check(network.returncode == 0, "bridge")
+    net, = json.loads(network.stdout)
+    check(net["Driver"] == "bridge" and net["EnableIPv6"] is False
+          and net["Options"].get("com.docker.network.bridge.name") == "arc-sbx-web"
+          and net["Options"].get("com.docker.network.bridge.enable_icc") == "false", "bridge")
+
+
+def service_binding(fields, home, endpoint):
+    import shutil
+    check(fields.get(b"HOME") == bytes(home), "home")
+    check(fields.get(b"DOCKER_CONTEXT", b"") == b"", "context")
+    check(fields.get(b"DOCKER_CONFIG", b"") in (b"", bytes(home/".docker")), "config")
+    client = shutil.which("docker", path=os.fsdecode(fields.get(b"PATH", b"")))
+    check(client and os.path.samefile(client, "/usr/bin/docker"), "client")
+    host = fields.get(b"DOCKER_HOST", b"")
+    check(host in (b"", endpoint.encode()), "host-mismatch")
+    return "bound" if host else "missing"
+
+
+def ready(expected):
+    os.umask(0o077)
+    uid = os.getuid()
+    user = pwd.getpwuid(uid)
+    home = Path("/home/openclaw")
+    runtime = Path("/run/user") / str(uid)
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": str(runtime)}
+    check(uid > 0 and user.pw_name == "openclaw" and user.pw_dir == str(home)
+          and os.uname().nodename == "prod-gw-cw42km-02" and expected, "identity")
+    marker = Path("/etc/arcforge-isolated-v1")
+    check(marker.is_file() and not marker.is_symlink() and marker.stat().st_uid == 0
+          and stat.S_IMODE(marker.stat().st_mode) == 0o644 and marker.read_bytes() == b"v1", "legacy")
+    check(set(os.getgroups()) <= {user.pw_gid} and os.getgid() == user.pw_gid, "groups")
+    def pid():
+        result = run(env, "/usr/bin/systemctl", "--user", "show", "openclaw-gateway.service", "-p", "MainPID", "--value")
+        return int(result.stdout) if result.returncode == 0 else 0
+    original = pid()
+    check(original > 1 and run(env, "/usr/bin/systemctl", "--user", "is-active", "--quiet", "arc-sandbox.service").returncode == 0, "service")
+    sock = runtime/"docker.sock"
+    check(sock.is_socket() and not sock.is_symlink() and sock.stat().st_uid == uid, "socket")
+    endpoint = "unix://" + str(sock)
+    proc = Path("/proc") / str(original)
+    check(proc.stat().st_uid == uid, "identity")
+    fields = {k: v for line in (proc/"environ").read_bytes().split(b"\0") for k, _, v in [line.partition(b"=")]
+              if k in (b"HOME", b"PATH", b"DOCKER_HOST", b"DOCKER_CONFIG", b"DOCKER_CONTEXT")}
+    result = service_binding(fields, home, endpoint)
+    private = dict(env, DOCKER_HOST=endpoint)
+    check(engine(private) == "rootless", "daemon")
+    inventory(private, home)
+    return home, env, proc, fields, result, pid, original
+
+"""
+
+
+REEF_ENGINE_PROBE = REEF_RUNTIME_CHECKS + r"""
 def fresh_settings(home):
     # Only install new files. No existing CLI settings, context or credentials are replaced.
     name = "reef-2779-rootless"
@@ -2607,84 +2685,15 @@ def activate(home, env, endpoint, current):
         check(engine(env) == "denied", "uncertain")
         check(False, "rolled-back")
 
-def inventory(env, home):
-    files = {
-        "/etc/systemd/user/arc-sandbox.service": "00754c7e338a307377d1c301733ed03acd58d58fbd82878e0def3a4a86fad49d",
-        "/usr/local/bin/arc-filtered-engine": "703bcbb3d0eeb1ff2f9b2a1f55a193189bf65a78e8f3cfafd92bb81282962da2",
-        "/etc/arc-sandbox-web.nft": "b4c4780fec822b5aeff01db67d28e4cfcd7a439cfa61925ff1ba9d91576c005c",
-    }
-    for name, digest in files.items():
-        path = Path(name)
-        check(path.is_file() and not path.is_symlink() and path.stat().st_uid == 0
-              and hashlib.sha256(path.read_bytes()).hexdigest() == digest, "policy")
-    config = home/".openclaw/openclaw.json"
-    check(config.is_file() and not config.is_symlink() and config.stat().st_size <= 4194304, "profile")
-    sandbox = json.loads(config.read_bytes())["agents"]["defaults"]["sandbox"]
-    check(sandbox.get("mode") == "all" and sandbox.get("backend", "docker") == "docker"
-          and sandbox.get("scope") == "session", "profile")
-    docker = sandbox["docker"]
-    tag = docker.get("image", "openclaw-sandbox:bookworm-slim")
-    check(tag in ("arc-sandbox:bookworm-tools-v1", "openclaw-sandbox:bookworm-slim"), "image")
-    image = run(env, "/usr/bin/docker", "image", "inspect", "--format", "{{.Id}}", tag)
-    check(image.returncode == 0 and image.stdout.startswith(b"sha256:"), "image")
-    if docker.get("network", "none") == "none":
-        return
-    check(docker["network"] == "arc-sandbox-web", "bridge")
-    network = run(env, "/usr/bin/docker", "network", "inspect", "arc-sandbox-web")
-    check(network.returncode == 0, "bridge")
-    net, = json.loads(network.stdout)
-    check(net["Driver"] == "bridge" and net["EnableIPv6"] is False
-          and net["Options"].get("com.docker.network.bridge.name") == "arc-sbx-web"
-          and net["Options"].get("com.docker.network.bridge.enable_icc") == "false", "bridge")
-
-
 def main(expected):
-    os.umask(0o077)
-    uid = os.getuid()
-    user = pwd.getpwuid(uid)
-    home = Path("/home/openclaw")
-    runtime = Path("/run/user") / str(uid)
-    env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": str(runtime)}
-    check(uid > 0 and user.pw_name == "openclaw" and user.pw_dir == str(home)
-          and os.uname().nodename == "prod-gw-cw42km-02" and expected, "identity")
-    marker = Path("/etc/arcforge-isolated-v1")
-    check(marker.is_file() and not marker.is_symlink() and marker.stat().st_uid == 0
-          and stat.S_IMODE(marker.stat().st_mode) == 0o644 and marker.read_bytes() == b"v1", "legacy")
-    check(set(os.getgroups()) <= {user.pw_gid} and os.getgid() == user.pw_gid, "groups")
-    def pid():
-        result = run(env, "/usr/bin/systemctl", "--user", "show", "openclaw-gateway.service", "-p", "MainPID", "--value")
-        return int(result.stdout) if result.returncode == 0 else 0
-    original = pid()
-    check(original > 1 and run(env, "/usr/bin/systemctl", "--user", "is-active", "--quiet", "arc-sandbox.service").returncode == 0, "service")
-    sock = runtime/"docker.sock"
-    check(sock.is_socket() and not sock.is_symlink() and sock.stat().st_uid == uid, "socket")
-    endpoint = "unix://" + str(sock)
-    proc = Path("/proc") / str(original)
-    check(proc.stat().st_uid == uid, "identity")
-    fields = {k: v for line in (proc/"environ").read_bytes().split(b"\0") for k, _, v in [line.partition(b"=")]
-              if k in (b"HOME", b"PATH", b"DOCKER_HOST", b"DOCKER_CONFIG", b"DOCKER_CONTEXT")}
-    result = service_binding(fields, home, endpoint)
+    home, env, proc, fields, result, pid, original = ready(expected)
     fresh_settings(home)
-    private = dict(env, DOCKER_HOST=endpoint)
-    check(engine(private) == "rootless", "daemon")
-    inventory(private, home)
+    endpoint = "unix://" + env["XDG_RUNTIME_DIR"] + "/docker.sock"
     plain = engine(env)
     if plain == "rootless":
         return "healthy"
     check(plain == "denied", "reproduce")
     return result + "-" + activate(home, env, endpoint, lambda: pid() == original)
-
-
-def service_binding(fields, home, endpoint):
-    import shutil
-    check(fields.get(b"HOME") == bytes(home), "home")
-    check(fields.get(b"DOCKER_CONTEXT", b"") == b"", "context")
-    check(fields.get(b"DOCKER_CONFIG", b"") in (b"", bytes(home/".docker")), "config")
-    client = shutil.which("docker", path=os.fsdecode(fields.get(b"PATH", b"")))
-    check(client and os.path.samefile(client, "/usr/bin/docker"), "client")
-    host = fields.get(b"DOCKER_HOST", b"")
-    check(host in (b"", endpoint.encode()), "host-mismatch")
-    return "bound" if host else "missing"
 
 
 if __name__ == "__main__":
@@ -2693,6 +2702,198 @@ if __name__ == "__main__":
     except Exception:
         check(False, "uncertain")
 """
+
+
+REEF_HOME_JS = r"""
+import { DatabaseSync } from 'node:sqlite';
+import { isDeepStrictEqual as same } from 'node:util';
+import { resolve } from 'node:path';
+
+const agentId = 'reef';
+const sessionKey = 'agent:reef:main';
+
+function requireState(ok, category) {
+  if (!ok) throw new Error(category);
+}
+
+// Called by the reviewed 02 transport only after verifying the host, service,
+// installed SDK, runtime policy, user, store and idle state. No CLI arguments.
+export async function requireHomeSandbox(sdk, stateDir, stillEligible) {
+  const storePath = sdk.resolveStorePath(undefined, {agentId});
+  const args = {agentId, sessionKey, storePath};
+  const root = resolve(stateDir, 'agents', agentId);
+  requireState(storePath === resolve(root, 'sessions', 'sessions.json'), 'store');
+  const db = new DatabaseSync(resolve(root, 'agent', 'openclaw-agent.sqlite'), {readOnly:true});
+  try {
+    const read = db.prepare('SELECT current_session_id, entry_json FROM session_nodes WHERE session_key = ?');
+    const stats = db.prepare('SELECT COUNT(*) AS n, MIN(seq) AS first, MAX(seq) AS last FROM transcript_events WHERE session_id = ?');
+    const row = read.get(sessionKey);
+    requireState(row && row.current_session_id, 'missing');
+    const before = JSON.parse(row.entry_json);
+    const id = row.current_session_id;
+    requireState(before.sessionId === id && !before.archivedAt && !before.incognito, 'identity');
+    requireState(!before.sandboxMode && !before.nativeRuntimeConsent && before.permissionMode !== 'full'
+      && (!before.execHost || ['auto','sandbox'].includes(before.execHost))
+      && !before.execNode && !before.deviceFolder && !before.activeWriterRunId
+      && !before.pendingShellCalls && !before.pendingWorktree && !before.initializationPending, 'conflict');
+    const history = stats.get(id);
+    requireState(history.n > 0, 'history');
+    const current = await sdk.getSessionEntryAsync(args);
+    // A replacement may otherwise silently omit fields private to the host.
+    requireState(same(before, current), 'projection');
+    requireState(stillEligible(), 'changed');
+    if (current.sandbox === 'required') return 'already-required';
+    requireState(!Object.hasOwn(current, 'sandbox'), 'policy');
+    const expected = {...before, sandbox:'required'};
+    await sdk.prepareSessionEntryPatch({
+      ...args, replaceEntry:true, preserveActivity:true, skipMaintenance:true, requireWriteSuccess:true,
+      prepare(entry, context) {
+        requireState(same(context.existingEntry, current) && same(entry, current)
+          && same(read.get(sessionKey), row) && same(stats.get(id), history)
+          && stillEligible(), 'changed');
+        return {...entry, sandbox:'required'};
+      }
+    });
+    const after = await sdk.getSessionEntryAsync(args);
+    const stored = read.get(sessionKey);
+    requireState(stored?.current_session_id === id && same(after, expected)
+      && same(JSON.parse(stored.entry_json), expected) && same(stats.get(id), history)
+      && stillEligible(), 'reconcile');
+    return 'required';
+  } finally {
+    db.close();
+  }
+}
+
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const categories = new Set(['identity','profile','store','missing','history','conflict','policy',
+                            'projection','changed','reconcile']);
+try {
+  const sdk = await import(pathToFileURL(process.argv[1]).href);
+  const pid = process.argv[2];
+  const initial = readFileSync('/proc/' + pid + '/stat','utf8').split(') ').at(-1).split(' ')[19];
+  const current = () => readFileSync('/proc/' + pid + '/stat','utf8').split(') ').at(-1).split(' ')[19] === initial;
+  const result = await requireHomeSandbox(sdk, '/home/openclaw/.openclaw', current);
+  console.log(result);
+} catch (err) {
+  console.log(categories.has(err.message) ? err.message : 'uncertain');
+  process.exitCode = 1;
+}
+"""
+
+
+REEF_HOME_PROBE = REEF_RUNTIME_CHECKS + "HOME_JS = " + repr(REEF_HOME_JS) + r"""
+
+def home_profile(config):
+    # Mirror box_isolation on the effective Reef entry as well as the defaults.
+    agents = config["agents"]
+    entries = agents.get("entries")
+    check(not agents.get("list") and isinstance(entries, dict) and "reef" in entries, "profile")
+    reef = entries["reef"]
+    check(config.get("session", {}).get("mainKey", "main") == "main"
+          and reef.get("agentDir", "/home/openclaw/.openclaw/agents/reef/agent")
+          in ("/home/openclaw/.openclaw/agents/reef/agent", "~/.openclaw/agents/reef/agent"), "profile")
+    roles = config["gateway"]["roles"]["definitions"]
+    check(roles and all(r.get("sandbox") == "required" for r in roles.values()), "profile")
+    for scope in (config, reef):
+        tools = scope["tools"]
+        check(tools["exec"].get("host") == "sandbox" and tools["elevated"].get("enabled") is False
+              and "local_browser" in tools["deny"], "profile")
+    for scope in (agents["defaults"], reef):
+        box = scope["sandbox"]
+        docker = box["docker"]
+        browser = box["browser"]
+        check(box.get("mode") == "all" and box.get("backend") == "docker" and box.get("scope") == "session"
+              and box.get("sessionToolsVisibility") == "spawned" and box.get("workspaceAccess") == "none"
+              and docker.get("user") == "1000:1000" and docker.get("binds") == []
+              and docker.get("readOnlyRoot") is True and docker.get("capDrop") == ["ALL"]
+              and docker.get("network") in (None, "none", "arc-sandbox-web")
+              and browser.get("allowHostControl") is False and browser.get("binds") == []
+              and browser.get("network") in (None, "openclaw-sandbox-browser"), "profile")
+    defaults = agents["defaults"]["sandbox"]["docker"]
+    for key in ("image", "network"):
+        check(reef["sandbox"]["docker"].get(key, defaults.get(key)) == defaults.get(key), "profile")
+
+
+def main(expected):
+    import shutil
+    home, env, proc, fields, _, pid, original = ready(expected)
+    check(engine(env) == "rootless", "engine")
+    state = home/".openclaw"
+    db = state/"agents/reef/agent/openclaw-agent.sqlite"
+    check(db.resolve(strict=True) == db and db.is_file() and db.stat().st_uid == os.getuid(), "store")
+    config = json.loads((state/"openclaw.json").read_bytes())
+    check(not config.get("session", {}).get("store") and config.get("session", {}).get("scope") != "global", "profile")
+    home_profile(config)
+    overrides = {k: v for line in (proc/"environ").read_bytes().split(b"\0")
+                 for k, _, v in [line.partition(b"=")]
+                 if k in (b"OPENCLAW_STATE_DIR", b"OPENCLAW_CONFIG_PATH", b"OPENCLAW_HOME", b"OPENCLAW_PROFILE")}
+    check(all(v in (b"", {b"OPENCLAW_STATE_DIR": bytes(state), b"OPENCLAW_HOME": bytes(home),
+                         b"OPENCLAW_CONFIG_PATH": bytes(state/"openclaw.json")}.get(k))
+              for k, v in overrides.items()), "profile")
+    cli = shutil.which("openclaw", path=os.fsdecode(fields[b"PATH"]))
+    check(cli and os.path.samefile(proc/"exe", "/usr/bin/node"), "sdk")
+    package = Path(cli).resolve(strict=True).parent
+    sdk = package/"dist/plugin-sdk/session-store-runtime.js"
+    check(package.name == "openclaw" and sdk.resolve(strict=True) == sdk
+          and json.loads((package/"package.json").read_bytes())["version"] == "2026.12.23"
+          and hashlib.sha256(sdk.read_bytes()).hexdigest() ==
+          "fac56422987757db6cc46354fdf78f0f6045e523e25f957e366e17bf42b1ef2a", "sdk")
+    # The .23 merge and replacement paths differ. Never assume a newer build
+    # carries the same generation-preservation and creation-stamp semantics.
+    modules = {
+        "session-accessor.sqlite-entry-store-D8yPfil-.mjs": "b3707fa7fa249cc7b74a76f50ae840ad59cb5c8682fb000e272ed62b68410291",
+        "session-entry-patch-operation-C0b5HnNU.mjs": "547d8f0793bb14e512052eb519c5a866872649236830ea520349e92ae1e41caf",
+        "session-entry-provenance-C7DtRfP-.mjs": "13c6d2cb9226e529b695d7664f08d739f883e72aa25965b9d468a53858361757",
+        "session-store-runtime-D6s3d6Wo.mjs": "e47c88cdbcf707327b435669cf8018ce002987a575a7dae9f6a7b4dcf5e8c00c",
+    }
+    for name, digest in modules.items():
+        path = package/"dist"/name
+        check(path.resolve(strict=True) == path and hashlib.sha256(path.read_bytes()).hexdigest() == digest, "sdk")
+    check(pid() == original, "changed")
+    result = subprocess.run(["/usr/bin/node", "--input-type=module", "-e", HOME_JS, str(sdk), str(original)],
+                            cwd=home, env=env, capture_output=True, timeout=65)
+    check(pid() == original, "reconcile")
+    label = result.stdout.strip().decode("ascii")
+    if result.returncode or label not in ("required", "already-required"):
+        check(False, label if label in ("identity", "profile", "store", "missing", "history", "conflict",
+                                        "policy", "projection", "changed", "reconcile") else "uncertain")
+    return label
+
+
+if __name__ == "__main__":
+    try:
+        print(main(sys.argv[1]))
+    except Exception:
+        check(False, "uncertain")
+"""
+
+
+def reef_home_02(built, pair, env):
+    import shlex
+    server = pair["new"]["server_id"]
+    # The normal output may still be the exact pre-retirement record.
+    # It is corroboration only. Never derive an SSH destination from it.
+    dest = "cw42km-02-build.arcforge.space"
+    old = pair["old"]
+    if (server == old["server_id"] or built.get("account") != "cw42km"
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", server)
+            or (built["server_id"], built["public_ips"], built["host"], built["ssh_hostname"]) not in (
+                (server, pair["new"]["public_ips"], "prod-gw-cw42km-02", dest),
+                (old["server_id"], old["public_ips"], "prod-gw-cw42km-01", "cw42km-ssh.arcforge.space"))):
+        raise ValueError("unexpected Reef Home binding")
+    remote = shlex.join(["/usr/bin/sudo", "-n", "-u", "openclaw", "/usr/bin/python3", "-I", "-B", "-", server])
+    remote = ('test "$(/usr/bin/hostnamectl --static)" = prod-gw-cw42km-02 && '
+              'test "$(/usr/bin/cloud-init query instance_id)" = ' + server + ' && ' + remote)
+    args = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no", "-T", "-i",
+            DEPLOY_KEY, "-l", "arcforge", dest, remote]
+    code, output = bounded_exchange(args, env, 150, 64, input_data=REEF_HOME_PROBE.encode())
+    if not re.fullmatch(rb"(required|already-required|identity|profile|service|policy|engine|sdk|store|"
+                        rb"missing|history|conflict|projection|changed|reconcile|uncertain)\n", output):
+        raise ValueError("unrecognized Reef Home result")
+    print("Reef 02 Home", output.strip().decode("ascii"), flush=True)
+    return int(code != 0 or output not in (b"required\n", b"already-required\n"))
 
 
 def reef_engine_02(built, pair, env):
@@ -2862,7 +3063,7 @@ def reef_prepare_inputs(built, binding, run_env, rs, *, mint=True):
 
 
 def main(argv: list[str]) -> int:
-    if (len(argv) == 3 and argv[:2] in (["reef-engine", "cw42km"], ["reef-start", "cw42km"], ["reef-compare", "cw42km"], ["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"], ["reef-preserve", "cw42km"])
+    if (len(argv) == 3 and argv[:2] in (["reef-home", "cw42km"], ["reef-engine", "cw42km"], ["reef-start", "cw42km"], ["reef-compare", "cw42km"], ["reef-prepare", "cw42km"], ["reef-inspect", "cw42km"], ["reef-preserve", "cw42km"])
             and re.fullmatch("[0-9a-f]{40}", argv[2]) and os.geteuid() == 0
             and "SUDO_USER" not in os.environ and "SUDO_UID" not in os.environ):
         return run_gateway(*argv)
@@ -3048,7 +3249,9 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
     engine = (mode == "reef-engine" and client == "cw42km" and not (maintenance or team or point or data)
               and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
-    if prepare or inspect_reef or preserve or compare or standby or engine:
+    home_repair = (mode == "reef-home" and client == "cw42km" and not (maintenance or team or point or data)
+                   and re.fullmatch(r"[0-9a-f]{40}", sha) and diagnostics is None)
+    if prepare or inspect_reef or preserve or compare or standby or engine or home_repair:
         modes = (*modes, mode)
     archive_job = mode in ARCHIVE_MODES
     final = archive_job and point.partition(":")[0] == "archive-8a77aea5-2ca1-4ac2-9279-3e07a1d647ac"
@@ -3129,7 +3332,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         target_work = os.path.join(WORK, client)
         os.makedirs(target_work, mode=0o700, exist_ok=True)
         archive_hold = os.path.join(target_work, "archive-hold")
-        if (replacement or engine) and not os.path.lexists(archive_hold):
+        if (replacement or engine or home_repair) and not os.path.lexists(archive_hold):
             raise ValueError("missing Reef transfer hold")
         if os.path.lexists(archive_hold):
             if diagnostics is not None:
@@ -3138,14 +3341,14 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError("the archive hold is unsafe")
             with open(archive_hold) as stream:
                 held_namespace = stream.read(64).strip()
-            if engine:
+            if engine or home_repair:
                 if held_namespace != "archive-33b05f20-8e73-4d46-a0b6-20178775c1dd":
                     raise ValueError("wrong Reef hold")
             elif (not re.fullmatch(ARCHIVE_NAMESPACE, held_namespace)
                     or mode not in READ_MODES and
                     (not archive_job or held_namespace != point.partition(":")[0])):
                 raise ValueError("the box is held for its confirmed archive operation")
-        if mode in READ_MODES or diagnostics is not None or inspect_reef or preserve or compare or engine:
+        if mode in READ_MODES or diagnostics is not None or inspect_reef or preserve or compare or engine or home_repair:
             # Read-only runs share the box lock, so each gets its own checkout, removed at the end.
             dest = tempfile.mkdtemp(prefix=f"{sha}.read-", dir=target_work)
             made.append((dest, False))
@@ -3386,12 +3589,13 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             if built.get("account", account) != account:
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
             if client == "cw42km":
-                reef_active_target(built)
+                if not home_repair:
+                    reef_active_target(built)
                 if prepare or transferring or inspect_reef or preserve or compare or standby or engine:
                     raise ValueError("Reef transfer jobs are closed")
             if job is not None and mode in ("check", "apply", "restore-test", "sandbox-test"):
                 monitoring_input = box_monitoring_input(dest, env, client, account, text, built)
-            if prepare or transferring or inspect_reef or preserve or compare or standby or engine:
+            if prepare or transferring or inspect_reef or preserve or compare or standby or engine or home_repair:
                 if (repo != "arcforgelabs/platform" or approved.selected() != sha or args[2] != sha
                         or account != client or login != "arcforge" or job is None):
                     raise ValueError("unverified Reef source")
@@ -3403,8 +3607,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 launcher = f"{TOOLS}/sbin/platform-role-direct"
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
-                if engine:
-                    operation, record = "reef-engine", "reef-2779-runtime"
+                if engine or home_repair:
+                    operation, record = ("reef-home", "reef-2779-home") if home_repair else ("reef-engine", "reef-2779-runtime")
                 if inspect_reef:
                     operation, record = "reef-inspect", "reef-2779-state"
                 if preserve:
@@ -3433,17 +3637,19 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                     ledger = direct.REEF_START_ACCOUNT
                 if compare:
                     ledger = direct.REEF_COMPARE_ACCOUNT
-                if engine:
-                    ledger = direct.REEF_ENGINE_ACCOUNT
+                if engine or home_repair:
+                    ledger = direct.REEF_HOME_ACCOUNT if home_repair else direct.REEF_ENGINE_ACCOUNT
                 owner = direct.JournalOwner(rs, direct.trusted_file, ledger)
                 entries = owner.journal_owner().journal_entries(owner.account, strict=True)
                 active = entries.pop()
                 if (active["event"] != "start" or active["operation"] != operation or active["source"] != sha
                         or active["journal"] != record or active["target"] != direct.TARGET):
                     raise ValueError("missing Reef approval receipt")
-                if engine:
+                if engine or home_repair:
                     if entries:
                         raise ValueError("Reef engine already attempted")
+                    if home_repair:
+                        return reef_home_02(built, direct.reef_home_binding(), ssh_env(outputs, env))
                     return reef_engine_02(built, direct.reef_engine_binding(), ssh_env(outputs, env))
                 if compare:
                     from pathlib import Path

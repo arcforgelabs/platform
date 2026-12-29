@@ -2726,6 +2726,59 @@ class ReefBuild(unittest.TestCase):
         with self.assertRaises(ValueError):
             pcg.reef_build_options("archive-capture", hosts)
 
+    def test_reef_home_matches_managed_sandbox(self):
+        ns = {"__name__": "test"}
+        exec(pcg.REEF_HOME_PROBE, ns)
+        settings = load("reef_home_settings", os.path.join(FILES, "../../openclaw-gateway/filter_plugins/box_settings.py"))
+        cfg = settings.box_isolation({"agents": {"entries": {"reef": {}}},
+                                      "gateway": {"roles": {"definitions": {"operator": {}}}}})
+        ns["home_profile"](cfg)
+        reef = cfg["agents"]["entries"]["reef"]
+        for obj, change in ((cfg["agents"], {"list": [{"id": "reef"}]}),
+                            (cfg["agents"], {"entries": {}}),
+                            (reef, {"agentDir": "/different"}),
+                            (cfg, {"session": {"mainKey": "different"}}),
+                            (reef["sandbox"], {"workspaceAccess": "rw"}),
+                            (reef["sandbox"]["docker"], {"binds": ["/tmp:/tmp"]}),
+                            (reef["tools"]["elevated"], {"enabled": True}),
+                            (cfg["gateway"]["roles"]["definitions"]["operator"], {"sandbox": "inherit"})):
+            with mock.patch.dict(obj, change), self.assertRaises(SystemExit):
+                ns["home_profile"](cfg)
+
+    def test_reef_home_only_known_outputs_and_fixed_result(self):
+        ns = {"__name__": "test"}
+        exec(pcg.REEF_HOME_PROBE, ns)
+        self.assertNotIn("activate", ns)
+        self.assertEqual(ns["HOME_JS"], pcg.REEF_HOME_JS)
+        pair = {"old": {"server_id": "11111111-1111-1111-1111-111111111111"},
+                "new": {"server_id": "22222222-2222-2222-2222-222222222222", "public_ips": ["192.0.2.1"]}}
+        pair["old"]["public_ips"] = ["192.0.2.2"]
+        stale = dict(pair["old"], account="cw42km", host="prod-gw-cw42km-01", ssh_hostname="cw42km-ssh.arcforge.space")
+        target = dict(pair["new"], account="cw42km", host="prod-gw-cw42km-02", ssh_hostname="cw42km-02-build.arcforge.space")
+        with mock.patch.object(pcg, "bounded_exchange", return_value=(0, b"required\n")) as tx:
+            for wrong in (pair["old"], {"public_ips": []}, {"host": "prod-gw-cw42km-01"},
+                          {"ssh_hostname": "cw42km-ssh.arcforge.space"}):
+                with self.assertRaises(ValueError):
+                    pcg.reef_home_02({**target, **wrong}, pair, {})
+            for field in (*pair["new"], "host", "ssh_hostname", "account"):
+                with self.assertRaises(ValueError):
+                    pcg.reef_home_02(dict(stale, **{field: "different"}), pair, {})
+            tx.assert_not_called()
+            self.assertEqual(pcg.reef_home_02(stale, pair, {}), 0)
+            stale_args = tx.call_args.args[0]
+            self.assertEqual(pcg.reef_home_02(target, pair, {}), 0)
+            args = tx.call_args.args[0]
+            self.assertEqual(stale_args, args)
+            self.assertEqual(args[-4:-1], ["-l", "arcforge", "cw42km-02-build.arcforge.space"])
+            self.assertIn(pair["new"]["server_id"], args[-1])
+            self.assertNotIn(pair["old"]["server_id"], args[-1])
+            self.assertEqual(tx.call_args.kwargs["input_data"], pcg.REEF_HOME_PROBE.encode())
+            tx.return_value = (0, b"changed\n")
+            self.assertEqual(pcg.reef_home_02(target, pair, {}), 1)
+            tx.return_value = (0, b"required\nunexpected\n")
+            with self.assertRaises(ValueError):
+                pcg.reef_home_02(target, pair, {})
+
     def test_reef_engine_missing_host_or_bound_but_never_redirected(self):
         ns = {"__name__": "test"}
         exec(pcg.REEF_ENGINE_PROBE, ns)
