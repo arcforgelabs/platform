@@ -474,5 +474,14 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(self.actions.count("DELETE"), 1)
 
 
+def load_tests(loader, tests, pattern):
+    # Include the separate Target 2 plan checks in the existing Console CI lane.
+    switch = importlib.util.spec_from_file_location("test_switch", Path(__file__).with_name("test-payg-switch.py"))
+    suite = importlib.util.module_from_spec(switch)
+    switch.loader.exec_module(suite)
+    tests.addTests(loader.loadTestsFromModule(suite))
+    return tests
+
+
 if __name__ == "__main__":
     unittest.main()
