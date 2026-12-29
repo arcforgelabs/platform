@@ -2317,6 +2317,17 @@ The workstation touch and Staff approval are separate. The gateway checks
 the pinned instance and earlier locked account. It refuses any unexpected
 staging contents. It never requests access to object storage.
 
+The offline file job holds the destination lock through the final journal
+write. It uses the tools and shared role locks only for setup. Before the
+sender starts streaming, the job verifies the pinned receiver and session,
+then releases both setup locks. The existing SSH child and in-memory code
+finish the transfer on the original revision even if the gateway is updated.
+Do not launch gateway tools or reopen the active release during the relay.
+A gateway update can proceed during the upload. A job for the same box waits.
+The workstation allows two hours for setup. At receiver readiness it starts
+a separate four-hour deadline for the three-hour relay and final checks.
+These limits do not extend Staff approval or permit a retry.
+
 Only the destination creates the temporary receiving identity. The sender
 seals the archive to its public recipient and streams printable frames
 through the attended session. No password or private key crosses the link.

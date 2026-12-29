@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """One attended offline restore. No customer service start or routing changes."""
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -330,7 +331,7 @@ def transfer(peer, recipient):
         previous = signal.signal(signal.SIGALRM, timeout)
         try:
             tty.setraw(fd)
-            signal.alarm(3600)
+            signal.alarm(3 * 60 * 60)
             print("Ready for sealed file", recipient, flush=True)
             relay(terminal.read, peer.stdin, SEALED_SIZE)
             peer.stdin.close()
@@ -348,13 +349,22 @@ def transfer(peer, recipient):
 
 
 def execute(approval, launcher):
-    role, shelf, sha = approval.role, approval.shelf, approval.sha
+    role, sha = approval.role, approval.sha
     if (approval.argv != ["stage-restore", sha, ORDER] or approval.account != "samuel-direct-stage-2835"
             or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
-    role.host_lock("customers@box-brtnrg")
-    role.host_lock(role.TOOLS_LOCK)
-    role.host_lock(role.ROLE_LOCK, shared=True)
+    # The source is a sealed workstation file. Only the destination is live.
+    with ExitStack() as target, ExitStack() as setup:
+        # Match customer-gateway's outer host lock before the tofu state lock.
+        target.callback(os.close, role.host_lock("customer-brtnrg"))
+        target.callback(os.close, role.host_lock("customers@box-brtnrg"))
+        setup.callback(os.close, role.host_lock(role.TOOLS_LOCK))
+        setup.callback(os.close, role.host_lock(role.ROLE_LOCK, shared=True))
+        return run_pinned(approval, launcher, setup)
+
+
+def run_pinned(approval, launcher, setup):
+    role, shelf, sha = approval.role, approval.shelf, approval.sha
     source = role.installed_source()
     if (shelf.parent.parent / "current").resolve(strict=True) != shelf or source.selected() != sha:
         raise ValueError("restore needs the active source")
@@ -397,6 +407,10 @@ def execute(approval, launcher):
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 if approval.admitted_session(native) != approval.session:
                     raise ValueError("lost admission")
+                # SSH already runs the pinned receiver. The relay and durable
+                # journal writer are loaded in this process. Never resolve the
+                # current shelf or start another gateway tool after this point.
+                setup.close()
                 transfer(peer,recipient)
             finally:
                 if peer.poll() is None:
