@@ -284,10 +284,13 @@ saved. Applying changes needs a separate reviewed operation.
 ### Reef Home sandbox requirement #2779
 
 The one-use Staff command
-`platform-role-direct reef-home <installed-sha> reef-2779-home-sdk` requires the
+`platform-role-direct reef-home <installed-sha> reef-2779-home-verify` requires the
 successful runtime receipt, retained hold and the original Home start-only
-record from 16:11:15 UTC. That invocation stopped at SDK validation before
-the patch. Use the unit's Node launch entry to find the installed package.
+record from 16:11:15 UTC and the SDK start at 22:49:38 UTC on 29 December
+2026. Keep both attempts closed to replay. Hold shared tools and role locks
+before approval through completion. First verify the original chat and
+history. If sandboxing is already required, return without writing.
+Otherwise only the existing guarded patch may set it. Use the unit's Node launch entry to find the installed package.
 Check the live Node executable, package identity, version and pinned SDK files. Accept only the exact original or
 promoted inventory record. Neither selects the destination. Always use the
 fixed 02 build address and verify the hostname and recorded 02 instance ID

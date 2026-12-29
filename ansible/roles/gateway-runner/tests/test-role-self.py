@@ -1657,9 +1657,32 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-move", SHA, "reef-2779-copy"])
 
+    def test_reef_home_holds_both_locks_through_child_and_closes_on_error(self):
+        direct = rs.load("reef_locks", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        approval = mock.Mock(mode=direct.REEF_HOME)
+        role = approval.role
+        role.host_lock.side_effect = [101, 102]
+        calls = [mock.call(key, shared=True, wait=0) for key in (role.TOOLS_LOCK, role.ROLE_LOCK)]
+        with mock.patch.object(direct.os, "close") as close:
+            def inside(*args):
+                self.assertEqual(role.host_lock.call_args_list, calls)
+                close.assert_not_called()
+                raise ValueError("approval stopped")
+            with mock.patch.object(direct, "_prepare_reef", side_effect=inside), self.assertRaises(ValueError):
+                direct.prepare_reef(approval, None)
+            self.assertEqual(close.call_args_list, [mock.call(102), mock.call(101)])
+            close.reset_mock()
+            role.host_lock.side_effect = [104, BlockingIOError()]
+            with mock.patch.object(direct, "_prepare_reef") as launch, self.assertRaises(BlockingIOError):
+                direct.prepare_reef(approval, None)
+            launch.assert_not_called()
+            close.assert_called_once_with(104)
+
     def test_reef_home_needs_completed_runtime_and_distinct_approval(self):
         direct = rs.load("reef_home", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home-sdk"])[0], SHA)
+        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home-verify"])[0], SHA)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-home", SHA, "reef-2779-home-sdk"])
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-home", SHA, "reef-2779-home"])
         for mode, name in (("reef-engine", "reef-2779-home"), ("reef-home", "reef-2779-runtime")):
@@ -1671,7 +1694,13 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         rows[-1].update(result="done", exit=0)
         previous = [dict(event="start", at="2026-12-29T16:11:15Z", target=direct.TARGET, journal="reef-2779-home",
                          operation="reef-home", source="6ddfa77fe1d56207a3053db8b4b7a0842da29b58")]
-        direct.reef_rental_rows = mock.Mock(side_effect=lambda a: previous if a == direct.REEF_HOME_PRIOR else rows)
+        attempt = [dict(event="start", at="2026-12-29T22:49:38Z", target=direct.TARGET, journal="reef-2779-home-sdk",
+                        operation="reef-home", source="5edd03b2ed3f91b9c89620b71c7cc920852ca813")]
+        receipts = {direct.REEF_HOME_PRIOR: previous, direct.REEF_HOME_SDK: attempt, direct.REEF_ENGINE_ACCOUNT: rows}
+        direct.reef_rental_rows = mock.Mock(side_effect=receipts.__getitem__)
+        for drift in (dict(event="end"), dict(source=SHA), dict(at=""), dict(journal="reef-2779-home-verify")):
+            with mock.patch.dict(attempt[0], drift), self.assertRaises(ValueError):
+                direct.reef_home_binding()
         direct.reef_engine_binding = mock.Mock(return_value="pair")
         for drift in (dict(event="end"), dict(source=SHA), dict(journal="reef-2779-home-sdk")):
             with mock.patch.dict(previous[0], drift), self.assertRaises(ValueError):
