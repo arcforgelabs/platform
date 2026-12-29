@@ -15,7 +15,7 @@ Use the existing gateway and its configured agent ID. Keep the guidance separate
 
 ## Change a note
 
-Run `node picker.mjs <agent-id>` from the loaded plugin directory using Node 24 or later. For a wrapped CLI, set `OPENCLAW_CLI_ENTRYPOINT` to the installed absolute path of `openclaw.mjs`. On Cato the existing Model Notes launcher also opens this picker.
+Run `node picker.mjs <agent-id>` from the loaded plugin directory using Node 24 or later. For a wrapped CLI, set `OPENCLAW_CLI_ENTRYPOINT` to the installed absolute path of `openclaw.mjs`.
 
 Choose the exact model row for a model-specific request. Choose a provider row only for guidance that applies to every eligible model there. The provider note comes first, then the model note. Keep each note to one line of at most 2,000 characters. An empty instruction removes the selected note.
 
