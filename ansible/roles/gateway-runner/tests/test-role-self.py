@@ -1976,6 +1976,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         db.execute("INSERT INTO daily_fx VALUES(0, '3/2', 600000)")
         p = dict(approval_source="f"*40, order_id=ids[0], buyer_uid=ids[1], hold=ids[2], account_id="cmanat",
                  ai_project="proj_1b1wJsNyXWbtiw1oTSPvnDE8", ai_key_id="key_fixture", start=600, expires=4200)
+        runner.target2_placements.return_value = {"inference": [10, 20, 30]}
         runner.trial_database.return_value = (db, p)
         runtime = runner.InstalledTrial.return_value
         runtime.pin, runtime.digest = p, "b"*64
@@ -1995,6 +1996,8 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         runner.trial_database.assert_called_with(readonly=True)
         job.authorize.assert_called_once_with(d.TARGET, SHA)
         job.finish.assert_called_once_with(0)
+        self.assertEqual(job.placements, runner.target2_placements.return_value)
+        self.assertEqual(runner.target2_placements.call_count, 2)
         self.assertIn(p["ai_key_id"], job.evidence_scope)
         self.assertNotIn("supplier_reader", sys.modules)
 

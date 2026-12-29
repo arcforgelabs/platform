@@ -901,6 +901,7 @@ class Approval(JournalOwner):
             who["operation"] = self.mode
         if self.mode == PAYG_OWNER:
             who["key_expiry"] = int(self.argv[7])
+            who["placements"] = self.placements
         _, wire = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
         command = f"{wire} {sha}"
         if self.mode in PAYG_STORE or self.mode in (*PAYG_EVIDENCE, PAYG_CLEANUP):
@@ -982,6 +983,8 @@ class Approval(JournalOwner):
             if result != 0 and self.mode in (ROBOFORGE_RECOVERY, ARC_RECOVERY, LOCAL_HANDOFF):
                 state = "no-handoff"
             entry = {"event": "end", "exit": result, "result": state, **who}
+            if self.mode == PAYG_DAY and result == 0:
+                entry["day_sha256"] = self.day_sha256
             if recovery_receipt is not None:
                 sealed, expires = recovery_receipt
                 entry.update(sealed_config=sealed, expires_at=expires)
@@ -2771,6 +2774,7 @@ def target2_evidence(job, snapshot, native, compare):
                         or expiry < p["expires"] or (grant, box, stop, settled) != (None, None, None, None)):
                     raise ValueError("Target 2 owner check requires an unused current trial")
                 sys.modules["daily_fx"].lookup(db, now)
+                job.placements = runner.target2_placements()
             else:
                 expiry = runtime.owner_eligibility(historical=True)
                 if (not day + billing.DAY <= now < day + 34 * billing.DAY or not grant or not stop
@@ -2782,9 +2786,16 @@ def target2_evidence(job, snapshot, native, compare):
                 f"Samuel Responses Write only / {p['ai_project']} / key ID {p['ai_key_id']} / expiry {expiry}\n"
                 "Verify the installed reader separately matches this org, api.usage.read only and unexpired. "
                 "Confirm project eligibility in the owner dashboard. No debit or removal.")
+            if owner:
+                job.evidence_scope += (" Verify these exact installed trial slots against placement records: "
+                                       "Stripe test, Metronome sandbox reader and sender, dedicated inference key.")
             job.authorize(TARGET, job.sha)
             try:
                 setup.attended_trial_evidence(job, native, runtime, billing)
+                if not owner:
+                    job.day_sha256, _ = runtime.matched_day()
+                if owner and job.placements != runner.target2_placements():
+                    raise ValueError("Target 2 key placement changed")
             except Exception:
                 job.finish(1)
                 raise ValueError("Target 2 evidence unconfirmed") from None
