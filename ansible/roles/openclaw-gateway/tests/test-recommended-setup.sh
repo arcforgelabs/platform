@@ -294,6 +294,8 @@ else
   grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
   fail=1
 fi
+# Render the exact stdin handed to the OpenClaw user with a synthetic lease.
+ansible-playbook -i localhost, -c local "$role/tests/target2-stdin.yml"
 home="$work/home-target2"
 mkdir -p "$home/.openclaw"
 ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
