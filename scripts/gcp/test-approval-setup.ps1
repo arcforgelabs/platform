@@ -11,7 +11,7 @@ $global:LASTEXITCODE = 0
 $command = $args -join ' '
 $project = 'arcforge-runner-2059'
 $result = switch -Wildcard ($command) {
-    'config list *' { @{core=@{account='identity@arcforge.au'}}; break }
+    'config list *' { @{core=@{account=$owner}}; break }
     'projects describe *' { @{projectId=$project;projectNumber='123456789';parent=@{type='organization';id='162490701549'};lifecycleState='ACTIVE'}; break }
     'billing projects describe *' { @{billingEnabled=$true}; break }
     '* describe gcp.resourceLocations *' { @{listPolicy=@{allowedValues=@('in:australia-southeast1-locations')}}; break }

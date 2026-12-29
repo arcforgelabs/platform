@@ -10,7 +10,10 @@ $project = 'arcforge-runner-2059'
 $region = 'australia-southeast1'
 $name = 'deploy-review-reader'
 $email = "$name@$project.iam.gserviceaccount.com"
-$owner = 'identity@arcforge.au'
+$owners = @(Get-Content -LiteralPath "$PSScriptRoot/staff-keycloak-project" | Where-Object { $_ -cmatch '^OWNER=' })
+if ($owners.Count -ne 1 -or $owners[0] -cnotmatch '^OWNER="(identity@[^"\s@]+)"$') { throw 'Check Staff owner' }
+$owner = $Matches[1]
+if ($owner.Split('@')[1] -cne 'arcforge.au') { throw 'Check Staff domain' }
 $title = 'Platform 3000 Workspace membership reader'
 if ($env:CLOUDSDK_CONFIG -cnotmatch ('^' + [regex]::Escape("$HOME/.config/gcloud-identity/approval-") + '[a-f0-9]{32}$') -or
     ![IO.Path]::IsPathFullyQualified($GoogleCli) -or
