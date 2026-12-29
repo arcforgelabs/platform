@@ -149,12 +149,25 @@ def classify(raw):
     return b"startup"
 
 
+def service_primary():
+    require({name for _,name in socket.if_nameindex()} == {"lo"})
+    config=json.loads((STATE/"openclaw.json").read_text())
+    gateway=config["gateway"]
+    require(gateway["bind"]=="loopback" and gateway["auth"]["mode"]=="token"
+            and int(gateway["port"])==int(PORT) and config["cron"]["enabled"] is False
+            and config.get("channels",{}) == {})
+    # OpenClaw moves the agent list into its machine database on first run.
+    candidates=[p for p in (STATE/"agents").iterdir()
+                if (p/"agent/codex-home/thread_history_1.sqlite").is_file()]
+    primary,=candidates
+    require(primary.resolve(strict=True)==primary and re.fullmatch("[a-z][a-z0-9-]{0,62}",primary.name))
+    return primary.name
+
+
 def serve():
     require({name for _, name in socket.if_nameindex()} == {"lo"})
     notify = os.environ.pop("NOTIFY_SOCKET")
-    config = json.loads((STATE/"openclaw.json").read_text())
-    primary, = [item["id"] for item in config["agents"]["list"] if item["default"]]
-    require(config["channels"] == {} and config["cron"]["enabled"] is False)
+    primary = service_primary()
     env = {"HOME": str(HOME), "PATH": str(NODE)+":/usr/bin:/bin", "LANG": "C.UTF-8",
            "OPENCLAW_STATE_DIR": str(STATE), "OPENCLAW_CONFIG_PATH": str(STATE/"openclaw.json"),
            "OPENCLAW_SKIP_CHANNELS": "1", "OPENCLAW_SKIP_CRON": "1",
@@ -300,6 +313,8 @@ def main():
         install()
     elif sys.argv[1:] == ["stage"]:
         stage_copy()
+    elif sys.argv[1:] == ["verify"]:
+        verify_history(STATE,service_primary())
     elif sys.argv[1:] == ["serve"]:
         serve()
     else:

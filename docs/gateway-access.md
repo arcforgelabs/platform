@@ -2462,7 +2462,31 @@ destination and reconcile with the owner. Never repeat a started job.
 Rollback removes the new command in a reviewed role release. Do not restore
 the previous spent permission or discard the evidence.
 
-### Checked private recovery after the interrupted start (#2835)
+### Automatic private startup after launch (#2835)
+
+The active private writer has a completed `stage-2835-launch` receipt at
+`6ddfa77f`. The earlier launch command is retired. On an admitted descendant,
+check that receipt and an empty `stage-2835-service` journal. The named
+operator uses the workstation launcher, then the one-use direct command
+`sudo -n /usr/local/sbin/platform-role-direct stage-service FULL_SHA stage-2835-service`
+with a separate Staff approval. Never replay a started journal.
+
+The installer verifies the same instance, active isolated writer and earlier
+inactive units. It installs a root-owned helper and enables
+`stage-2835-persistent.service` without interrupting the current process.
+The current boot marker blocks a second writer. At the next boot the marker
+is gone and systemd starts the service as the same unprivileged account.
+It uses the same working copy, enforces network isolation, checks private
+RPC and reads the history tables before signalling ready. Check the zero
+exit receipt. On the next planned reboot the host owner must check service
+readiness. Do not reboot just to exercise the install.
+
+Before reboot the host owner can disable the new unit while the original
+process stays live. After reboot stop the new service before any replacement.
+Keep every data copy. No DNS, Access, provider login, public traffic or
+scheduled work is authorized by this job.
+
+### Historical private recovery after the interrupted start (#2835)
 
 Both `stage-boot` and `stage-resume` are retired. Preserve the Linode, verified
 transfer, all staged pieces and both earlier working copies. Require an isolated

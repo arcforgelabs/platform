@@ -410,7 +410,7 @@ def transfer(peer, recipient):
     print("Offline only. Counts for comparison, not permission to switch:", *numbers, flush=True)
 
 
-BOOT = "stage-2835-launch"
+BOOT = "stage-2835-service"
 READY = "Private gateway active. Inventory verified, six links resolved, RPC ready, network isolated."
 
 
@@ -427,7 +427,8 @@ def private_start(customer, meta, env, files):
     base, setup = pinned_peer(customer, meta, env)
     script = boot_script(files)
     # The only program sent is from the verified, immutable release.
-    entry = (script.removesuffix("main()\n") + "start(" + repr(script) + ")\n").encode()
+    installer = (files/"stage-service.py").read_text()
+    entry = (script.removesuffix("main()\n") + installer + "\npersist(" + repr(script) + ")\n").encode()
     loader = ("import sys,hashlib; data=sys.stdin.buffer.read(" + str(len(entry)) + "); "
               "digest=hashlib.sha256(data).hexdigest(); "
               "digest==" + repr(hashlib.sha256(entry).hexdigest()) + " or sys.exit(1); exec(data)")
@@ -437,27 +438,16 @@ def private_start(customer, meta, env, files):
         try:
             peer.stdin.write(entry)
             peer.stdin.flush()
-            if receive(peer,180,120) != b"Both prior services stopped with PID zero.":
+            if receive(peer,180,120) != b"Verified active private service.":
                 raise ValueError("previous state unconfirmed")
-            print("Both prior services stopped with PID zero.",flush=True)
-            for expected in ("Preparing pinned runtime and project dependencies.",
-                             "Copying the preserved offline state.",
-                             "Validating copied inventory and SQLite databases.",
-                             "Inventory checked, six links resolved, private config created.", READY):
-                line = receive(peer, 180, 3100)
-                if line != expected.encode():
-                    if re.fullmatch(rb"Stopped in phase (inventory|links|config|staged)|"
-                                    rb"Private start stopped and verified inactive: "
-                                    rb"(starting|rpc|verify|database|permissions|lock|config|memory|module|auth|startup|unknown)",line):
-                        print(line.decode(),flush=True)
-                    raise ValueError("unexpected startup progress")
-                if expected != READY:
-                    print(expected,flush=True)
+            print("Verified active private service.",flush=True)
+            if receive(peer,180,400) != b"Automatic private startup enabled. Existing writer unchanged.":
+                raise ValueError("service installation needs reconciliation")
             peer.stdin.write(b"confirmed\n")
             peer.stdin.close()
             if peer.wait(timeout=60) or peer.stdout.read(1):
                 raise ValueError("no private startup receipt")
-            print(READY,flush=True)
+            print("Automatic private startup enabled. Existing writer unchanged.",flush=True)
         finally:
             if peer.poll() is None:
                 peer.kill()
@@ -466,7 +456,7 @@ def private_start(customer, meta, env, files):
 
 def execute(approval, launcher):
     role, sha = approval.role, approval.sha
-    allowed = [["stage-restore", sha, order] for order in ORDERS] + [["stage-launch", sha, BOOT]]
+    allowed = [["stage-restore", sha, order] for order in ORDERS] + [["stage-service", sha, BOOT]]
     if (approval.argv not in allowed or approval.account != "samuel-direct-stage-2835"
             or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
@@ -502,9 +492,9 @@ def run_pinned(approval, launcher, setup):
         if approval.trusted(live).read_bytes() != approval.trusted(snapshot/relative).read_bytes():
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
-    boot = approval.argv == ["stage-launch", sha, BOOT]
+    boot = approval.argv == ["stage-service", sha, BOOT]
     if boot:
-        print("Check stopped service, repair six links on fresh copy and start privately on",HOST,flush=True)
+        print("Enable automatic private startup without replacing the live writer on",HOST,flush=True)
     else:
         print("Receive one encrypted file on",HOST,"offline only. No switch.",flush=True)
     with tempfile.TemporaryDirectory(prefix="stage-2835-", dir="/run") as dest:
