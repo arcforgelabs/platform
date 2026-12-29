@@ -1126,7 +1126,7 @@ class PlaceKeyTests(unittest.TestCase):
                 pk.place_env(self.dir, target, field, "target@example.test", True)
             with self.assertRaises(SystemExit):
                 pk.check_openbao_name(target, field)
-            for bad in ("", "a@b", "a@b.net\nX=1", '{"account":"cother"}'):
+            for bad in ("", "a@b", "target@example.test\nX=1", '{"account":"cother"}'):
                 with self.assertRaises(SystemExit):
                     pk.check_value(target, field, bad)
         with self.assertRaises(SystemExit):
