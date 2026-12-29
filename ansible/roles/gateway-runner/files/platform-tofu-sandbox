@@ -20,7 +20,7 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-support-plan|reef-support-save|reef-support-state|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
+case "$mode" in plan|outputs|retire-state|warp-profile-plan|reef-routing-plan|reef-support-plan|reef-support-save|reef-support-state|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
@@ -44,6 +44,10 @@ if [[ "$mode" = reef-support-* ]] && { [ "$stack" != tofu/customers ] || [ "$#" 
 fi
 if [ "$mode" = retire-state ] && { [ "$stack" != tofu/retire ] || [ -n "$workspace" ] || [ "$#" -ne 2 ]; }; then
   echo 'retirement state read: invalid arguments' >&2
+  exit 2
+fi
+if [ "$mode" = reef-routing-plan ] && { [ "$stack" != tofu/customers ] || [ "$workspace" != box-cw42km ] || [ "$#" -ne 3 ]; }; then
+  echo 'Reef routing requires the original box workspace' >&2
   exit 2
 fi
 unset TF_WORKSPACE
@@ -218,6 +222,70 @@ else
   tofu init -input=false -lockfile=readonly -no-color
 fi
 if [ -n "$workspace" ]; then export TF_WORKSPACE="$workspace"; fi
+
+if [ "$mode" = reef-routing-plan ]; then
+  [ "${PLAN_REFRESH:-}" != false ] || { echo 'Reef routing requires live refresh' >&2; exit 1; }
+  # Same existing-box roster and DNS dependencies as the attended switch.
+  printf '%s\n' '{"boxes":[]}' >"$top/reef-existing.json"
+  if ! tofu plan -input=false -lock=false -no-color -refresh=true \
+      "-var=support_ssh_roster_file=$top/reef-existing.json" \
+      '-target=module.team_cloud["cw42km"].vultr_block_storage.worktrees' \
+      '-target=vultr_block_storage.reef_move["cw42km"]' \
+      '-target=module.team_cloud["cw42km"].module.edge.cloudflare_dns_record.gateway' \
+      -out="$top/routes" >"$top/route.log" 2>&1; then
+    echo 'Reef route refresh failed. Keep 01 stopped.' >&2
+    exit 1
+  fi
+  tofu show -json -plan="$top/routes" 2>"$top/show.log" | python3 -I -c '
+import json, sys
+try:
+    plan = json.load(sys.stdin)
+    if plan.get("errored") or plan.get("deferred_changes"):
+        raise ValueError
+    rows = [r for r in plan["resource_changes"] if r["mode"] == "managed"]
+    changes = {r["address"]: r["change"] for r in rows}
+    if len(changes) != len(rows):
+        raise ValueError
+    edge = "module.team_cloud[\"cw42km\"].module.edge."
+    tunnel = "cloudflare_zero_trust_tunnel_cloudflared"
+    replacement = ".reef_move[\"cw42km\"]"
+    old = changes[edge+tunnel+".gateway"]["before"]["id"]
+    new = changes[tunnel+replacement]["before"]["id"]
+    if not old or not new or old == new:
+        raise ValueError
+    targets = {old+".cfargotunnel.com":"01", new+".cfargotunnel.com":"02"}
+    report = []
+    scoped = set()
+    for label, suffix in (("main",""), ("widgets","-widgets"), ("hooks","-hooks")):
+        host = "cw42km"+suffix+".arcforge.space"
+        addr = edge+"cloudflare_dns_record.gateway["+json.dumps(host)+"]"
+        scoped.add(addr)
+        change = changes[addr]
+        record = change["before"] or {}
+        dest = targets.get(record.get("content"), "other")
+        if (record.get("name") != host or record.get("type") != "CNAME"
+                or record.get("proxied") is not True or record.get("ttl") != 1):
+            dest = "unexpected"
+        report.append((label, dest, change["actions"] == ["no-op"]))
+    for label, addr, ident in (("01 ingress", edge+tunnel+"_config.gateway", old),
+                               ("02 ingress", tunnel+"_config"+replacement, new)):
+        scoped.add(addr)
+        change = changes[addr]
+        before = change["before"] or {}
+        if before.get("tunnel_id") != ident:
+            raise ValueError
+        report.append((label, "matched tunnel", change["actions"] == ["no-op"]))
+    outside = any(c["actions"] != ["no-op"] for a,c in changes.items() if a not in scoped)
+except Exception:
+    sys.exit("Reef route evidence incomplete. Keep 01 stopped.")
+for label, dest, match in report:
+    print(label, dest, "unchanged" if match else "difference")
+print("Other selected changes", "yes" if outside else "no")
+if outside or not all(match and (i >= 3 or dest == "02") for i, (_, dest, match) in enumerate(report)):
+    sys.exit("Reconcile the reported routes. No apply.")
+'
+  exit
+fi
 
 # list-outputs: plain `tofu output` prints a sensitive value as <sensitive>.
 if [ "$mode" = outputs ]; then
