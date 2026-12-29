@@ -90,7 +90,7 @@ def verify_grant(mapping, inventory, binding, at, readers, *, service="ai", reso
         need(payer is not None and readers.resource_active(dict(binding), target, at) is True)
     need((payer.customer, payer.contract, payer.grant_id) ==
          (binding["customer"], binding["contract"], binding["grantId"]))
-    payment, grant, expires, reflected = _purchase_balance(binding, payer, at, readers, service)
+    payment, grant, expires, reflected, _ = _purchase_balance(binding, payer, at, readers, service)
     # The wallet checks remaining minus all other holds and unacknowledged
     # deductions at commit. No free balance is inferred from this proof.
     if service != "ai":
@@ -126,10 +126,12 @@ def _purchase_balance(binding, payer, at, readers, service):
              and 0 < row["observedAt"] <= at < row["expires"] <= 2**53 - 1)
     need(type(payment["creditCents"]) is int and payment["creditCents"] > 0)
     expires = min(payment["expires"], grant["expires"])
+    award_end = None
     if binding["purchase"].startswith("award_"):
         need(payment.get("source") == "credit" and "session" not in payment and "paid" not in payment)
         need(grant["type"] == "CREDIT")
         award = approved_credit.verified_award(readers.awards, payment, payment["creditCents"])
+        award_end = award.expires
         if award.expires is not None:
             expires = min(expires, award.expires)
             need(at < expires)
@@ -155,4 +157,4 @@ def _purchase_balance(binding, payer, at, readers, service):
     need(type(reflected) in (tuple, list) and all(identifier(item) for item in reflected))
     need(len(set(reflected)) == len(reflected))
     need(readers.snapshot_verified(deepcopy(grant), dict(binding), at) is True)
-    return payment, grant, expires, reflected
+    return payment, grant, expires, reflected, award_end

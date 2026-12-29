@@ -15,13 +15,16 @@ AT = wallets.AT
 
 class Pilot(unittest.TestCase):
     def setUp(self):
+        self.setup_offer(None)
+
+    def setup_offer(self, expires):
         w = wallets.Admission("test_exact_replay_after_restart_and_shared_pool")
         a = credits.Approval("test_approval_binds_terms_and_collection_policy")
         for case in (w, a):
             self.addCleanup(case.doCleanups)
             case.setUp()
         self.w, self.a = w, a
-        a.award = replace(a.award, account=ACCOUNT)
+        a.award = replace(a.award, account=ACCOUNT, expires=expires)
         a.auth.now_ms.return_value = AT
         a.store.send(a.award, a.approval)
         w.r.awards = a.store
@@ -127,6 +130,14 @@ class Pilot(unittest.TestCase):
         self.assertRaises(Held, self.runner.claim)
         self.request(requested_ms=end-1)
         self.assertEqual(self.runner.claim()["deadline"], end + 1800000)
+
+    def test_award_must_cover_full_run_at_claim(self):
+        self.setup_offer(AT + 1800000)
+        self.request()
+        self.w.r.now_ms.return_value = AT + 1
+        self.assertRaises(Held, self.runner.claim)
+        self.assertEqual(self.holds(), [])
+        self.auth.arm.assert_not_called()
 
     def test_no_expiry_no_handoff(self):
         self.request()

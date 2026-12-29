@@ -61,6 +61,10 @@ class OrderProof:
     balance_evidence: str
     reflected_ids: tuple
     expires: int
+    award_end: int | None
+
+    def covers(self, deadline):
+        return self.award_end is None or deadline <= self.award_end
 
 
 class DevCredit:
@@ -89,10 +93,10 @@ class DevCredit:
                     and x.grant_id != p.grant_id) for x in inv.payers))
         binding = dict(account=ACCOUNT, customer=p.customer, contract=p.contract, grantId=p.grant_id,
                        purchase=p.purchase, revision=p.revision)
-        payment, grant, expires, reflected = _purchase_balance(binding, payer, at, r, "compute")
+        payment, grant, expires, reflected, award_end = _purchase_balance(binding, payer, at, r, "compute")
         proof = OrderProof(ACCOUNT, p.customer, p.contract, p.grant_id, p.purchase,
                            (payer.evidence, payment["evidence"], grant["evidence"]), grant["remaining"],
-                           grant["observedAt"], grant["evidence"], tuple(sorted(reflected)), expires)
+                           grant["observedAt"], grant["evidence"], tuple(sorted(reflected)), expires, award_end)
         return proof, amount(self.wallet._checkpoint(proof))
 
     def _signed(self, at, free):
@@ -128,6 +132,7 @@ class DevCredit:
         with self.wallet.runtime._write():
             at = self._now()
             proof, free = self._funding(at)
+            require(proof.covers(at + self.pin.duration_minutes * 60000))
             row = self._row()
             if row:
                 require(row["intent"] is None)
@@ -166,6 +171,7 @@ class DevCredit:
             proof, free = self._funding(at)
             require(free >= self.maximum)
             deadline = amount(at + p.duration_minutes * 60000)
+            require(proof.covers(deadline))
             month = datetime.fromtimestamp(at // 1000, timezone.utc).strftime("%Y-%m")
             self.db.execute("""INSERT INTO holds(request,reservation,grant_id,service,policy,month,
                 proof,quote,outstanding,micros) VALUES(?,?,?,?,?,?,?,?,?,0)""",
@@ -181,6 +187,7 @@ class DevCredit:
             now = self._now()
             require(at <= now < deadline)
             current, _ = self._funding(now)
+            require(current.covers(deadline))
             require(self.db.execute("""SELECT 1 FROM holds WHERE reservation=? AND request=? AND grant_id=?
                 AND outstanding=? AND receipt IS NULL AND reflected=0""",
                 (reservation, p.order_id, p.grant_id, self.maximum)).fetchone())
