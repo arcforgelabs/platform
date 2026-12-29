@@ -74,6 +74,37 @@ class PrivateResumeAdmission(unittest.TestCase):
         self.entries.extend([dict(identity, event="start", command="stage-launch "+sha),
                              dict(identity, event="end", exit=0, result="done")])
 
+    def test_browser_requires_exact_service_receipt(self):
+        self.argv = ["stage-browser-check", "a"*40, "stage-2835-browser-check"]
+        sha = self.direct["STAGE_SERVICE_SOURCE"]
+        identity = dict(journal="stage-2835-service", job="service", operation="stage-service",
+                        source=sha, target="prod-forge-gateway", staff_subject="fixture", proof_sha256="f"*64)
+        rows = self.entries + [dict(identity, event="start", command="stage-service "+sha),
+                               dict(identity, event="end", result="done", exit=0)]
+        self.qualify(rows)
+        for bad in (self.entries, rows[:-1], rows+rows[-2:], rows[:-1]+[dict(rows[-1],exit=1)],
+                    rows[:-1]+[dict(rows[-1],staff_subject="other")]):
+            with self.assertRaises(ValueError):
+                self.qualify(bad)
+        for wrong in (self.argv+["extra"], self.argv[:2]+["stage-2835-service"]):
+            with self.assertRaises(ValueError):
+                self.direct["parse_request"](wrong)
+
+    def test_browser_membership_silent(self):
+        import re
+        customer = Mock(EMAIL=re.compile(r"[a-z]+@example[.]invalid"))
+        customer.keycloak_box_users.return_value = dict(users=[], administrators=["admin@example.invalid"])
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            stage["check_browser_membership"](customer)
+        self.assertNotIn("@",stream.getvalue())
+        customer.keycloak_box_users.assert_called_once_with("c6xrrm","brtnrg")
+        for bad in ({}, dict(users=[],administrators=[]), dict(users=[],administrators=["invalid"]),
+                    dict(users=["admin@example.invalid"],administrators=["admin@example.invalid"])):
+            customer.keycloak_box_users.return_value = bad
+            with self.assertRaises(ValueError):
+                stage["check_browser_membership"](customer)
+
     def qualify(self, rows):
         approval = self.direct["Approval"](None, None, None, self.argv)
         ledger = Mock()
