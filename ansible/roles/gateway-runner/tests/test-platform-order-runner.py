@@ -2699,7 +2699,7 @@ class PromotedCut(unittest.TestCase):
     from its merge commit, and stage 5 at the live console code."""
     BOX = "bx4k9t"
 
-    def run_build(self, d, tofu, state=None, cut=CUT, live=LIVE, live_after=None, main=NEWEST, candidate=None):
+    def run_build(self, d, tofu, state=None, cut=CUT, live=LIVE, live_after=None, main=NEWEST, candidate=None, prepaid=None):
         gh, api = FakeGitHub(), FakeAPI()
         state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
                           "rendered": valid_customer()}
@@ -2729,6 +2729,10 @@ class PromotedCut(unittest.TestCase):
             deps.update(Tick().deps(d, api, stripe=lambda path: subscription(livemode=False, latest_invoice=invoice), gh=gh))
             deps["candidate"] = candidate
             api.rows = [row(sandbox=True)]
+            if prepaid:
+                api.rows[0].pop("subscription_id")
+                api.rows[0]["funding"] = "prepaid"
+                deps["prepaid_trial"] = prepaid
             deps["stripe"] = lambda path: self.fail("sandbox read reached live Stripe")
             deps["sandbox_reader"] = lambda path: subscription(id=SUB, livemode=False, latest_invoice=invoice)
             self.assertEqual(r.tick(deps, d, MAIN), 0)
@@ -2758,6 +2762,55 @@ class PromotedCut(unittest.TestCase):
         with self.assertRaises(r.Refused):
             r.order_provider(ask, deps)
         deps["stripe"].assert_not_called()
+
+    def test_prepaid_uses_one_hold_through_restore_and_never_reads_a_subscription(self):
+        with tempfile.TemporaryDirectory() as d:
+            checkout(d, files={"c7k2mq.yaml": r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_B}})})
+            Path(d, r.TEST_ACCOUNTS).write_text(json.dumps(["c7k2mq"]))
+            trial = mock.Mock()
+            trial.catalogue_root.return_value = d
+            trial.reserve_or_read.side_effect = lambda binding, box: {
+                "binding": binding, "box": box, "paid": True, "livemode": False, "hold": ORDER_B,
+                "reserved": True, "cleanup_armed": True, "max_usd_cents": 500, "expires": int(time.time()) + 120}
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            result, _ = self.run_build(d, tofu, candidate=lambda o: LATER_CUT, prepaid=trial)
+            self.assertEqual(result["trial_hold"], ORDER_B)
+            self.assertNotIn("test_subscription", result)
+            self.assertEqual(result["cut"], LATER_CUT)
+            self.assertEqual([c.args[1] for c in trial.reserve_or_read.call_args_list], [None, self.BOX, self.BOX])
+            self.assertEqual(self.ran, [("restore-test", LATER_CUT, MERGE)])
+
+    def test_prepaid_rejects_nonstandard_saved_machine_before_apply(self):
+        state = {"order": order(livemode=False), "box": self.BOX, "build": "team-cloud",
+                 "merge": MERGE, "record": 901, "trial_hold": ORDER_B, "cut": LATER_CUT,
+                 "test_candidate": LATER_CUT}
+        with tempfile.TemporaryDirectory() as d:
+            deps = {"api": FakeAPI(), "gh": FakeGitHub(), "state": d, "prepaid_trial": mock.Mock(),
+                    "candidate": lambda o: LATER_CUT, "cut": lambda: LATER_CUT}
+            self.assertRaises(Refused, r.build_box, state, deps)
+            deps["prepaid_trial"].reserve_or_read.assert_not_called()
+
+    def test_prepaid_refuses_unbound_unfunded_or_uncapped_orders(self):
+        pending = row(funding="prepaid", sandbox=True)
+        del pending["subscription_id"]
+        trial = mock.Mock()
+        deps = {"candidate": lambda o: LATER_CUT, "owner": OWNER}
+        def verify(ask):
+            return r.prepaid_order(ask, deps, CATALOGUE, {"c7k2mq"})
+        self.assertRaises(Refused, verify, pending)
+        deps["prepaid_trial"] = trial
+        for bad in ({"sandbox": False}, {"subscription_id": SUB}, {"buyer_uid": OWNER_UID}):
+            self.assertRaises(Refused, verify, {**pending, **bad})
+        self.assertRaises(Refused, verify, {**pending, "agent_name": ""})
+        self.assertRaises(Refused, r.prepaid_order, pending, deps, CATALOGUE, set())
+        self.assertRaises(Refused, r.prepaid_order, pending, deps, {"personal": {"build": "team-cloud"}}, {"c7k2mq"})
+        trial.reserve_or_read.assert_not_called()
+        for bad in ({"binding": {}}, {"box": "c7k2mq"}, {"reserved": False}, {"expires": 1}, {"paid": 1},
+                    {"livemode": True}, {"cleanup_armed": False}, {"max_usd_cents": 501}, {"hold": None}):
+            trial.reserve_or_read.side_effect = lambda binding, box: {
+                "binding": binding, "box": box, "paid": True, "livemode": False, "hold": ORDER_B,
+                "reserved": True, "cleanup_armed": True, "max_usd_cents": 500, "expires": int(time.time()) + 120, **bad}
+            self.assertRaises(Refused, verify, pending)
 
     def test_one_non_live_order_uses_verified_candidate_through_restore(self):
         with tempfile.TemporaryDirectory() as d:
@@ -3634,6 +3687,42 @@ class RemoveBox(unittest.TestCase):
                 "cancel": cancel,
                 "gateway": lambda mode, box, sha: self.ran.append((mode, box, sha)),
                 "checkout": checkout}
+
+    def test_prepaid_removal_rechecks_scope_and_never_cancels_a_subscription(self):
+        gh = FakeGitHub()
+        box = "c7k2mq"
+        gh.files[(MAIN, "customers/c7k2mq.yaml")] = r.emit(box, {box: {"agent_name": "Acme", "order": ORDER_A}})
+        console = {"resource_changes": [change(r.CLAWS_KV, ["update"], "cloudflare_workers_kv",
+                    {"value": json.dumps([{"name": box, "account": box}])}, {"value": "[]"})]}
+        host = {**change('module.gateway["c7k2mq"].module.host.linode_instance.gateway', ["delete"],
+                         "linode_instance", {"id": "12345", "label": "prod-gw-c7k2mq-01"}), "mode": "managed"}
+        tofu = FakeTofu({"tofu/customers@box-c7k2mq": [{"resource_changes": [host]}], "tofu/console": [console]})
+        deps = self.deps(gh, tofu, RemovalAPI())
+        trial = mock.Mock()
+        trial.verify_stop.return_value = trial.settle_stop.return_value = True
+        original = deps["checkout"]
+        deps.update(prepaid_trial=trial, candidate=lambda o: LATER_CUT, progress=mock.Mock(), gateway=mock.Mock(),
+                    main=lambda: MERGE if gh.merged else MAIN, removal_server=lambda *args: "12345",
+                    stripe=mock.Mock(side_effect=AssertionError), sandbox_cancel=mock.Mock(side_effect=AssertionError),
+                    checkout=mock.Mock(side_effect=lambda code, data=None: original(code)))
+        state = {"order": order(livemode=False, buyer_uid=OWNER_UID), "test_candidate": LATER_CUT, "cut": LATER_CUT,
+                 "trial_hold": ORDER_B, "box": box, "build": "standard", "done": [9]}
+        pending = removal_row(sandbox=True, sku="personal", funding="prepaid")
+        del pending["subscription_id"]
+        for bad in ({"box": "b4x9tz"}, {"done": [4]}, {"cut": CUT}, {"test_subscription": SUB}):
+            deps["progress"].load.return_value = {**state, **bad}
+            self.assertRaises(Refused, r.remove_box, dict(pending), deps, MAIN)
+        deps["progress"].load.return_value = state
+        trial.verify_stop.return_value = False
+        self.assertRaises(Refused, r.remove_box, dict(pending), deps, MAIN)
+        deps["gateway"].assert_not_called()
+        trial.verify_stop.return_value = True
+        r.remove_box(pending, deps, MAIN)
+        deps["gateway"].assert_called_once_with("backup-now", box, LATER_CUT, MAIN)
+        trial.settle_stop.assert_called_once_with(ORDER_A, box, REMOVAL)
+        deps["sandbox_cancel"].assert_not_called()
+        deps["stripe"].assert_not_called()
+        self.assertEqual(self.cancelled, [])
 
     def test_sandbox_delete_retries_use_the_build_cut_and_never_live_billing(self):
         for status in ("active", "canceled"):
