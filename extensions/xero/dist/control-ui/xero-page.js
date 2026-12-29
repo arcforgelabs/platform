@@ -34,7 +34,7 @@ function mount(container, { host }) {
   }
   const callback = location.origin + "/xero/oauth/callback";
   const head = add(root, "header", "");
-  const mark = add(head, "span", "xero", "af-mark");
+  const mark = add(head, "span", "", "af-mark");
   mark.setAttribute("aria-hidden", "true");
   const title = add(head, "div", "");
   add(title, "h1", "Xero");
@@ -55,7 +55,7 @@ function mount(container, { host }) {
   const actions = add(card, "div", "", "af-actions");
   const pending = add(actions, "div", "");
   const refresh = add(actions, "button", "Check connection");
-  add(root, "p", "Agents with Xero tools on this Gateway share one organisation. Xero roles and OpenClaw tool permissions still apply.", "af-muted");
+  const shared = add(root, "p", "Agents with Xero tools share this connection.", "af-muted");
   const setup = add(root, "div", "");
   setup.hidden = true;
   const guide = add(setup, "details", "");
@@ -76,7 +76,7 @@ function mount(container, { host }) {
   };
   add(guide, "p", "Using a reverse proxy? Forward GET /xero/oauth/callback at the site root to the Gateway, including the query string, even if OpenClaw uses a path prefix.");
   add(guide, "p", "Review Xero’s terms. If you agree, create the app and copy its Client ID from Configuration. You don’t need a client secret.");
-  add(setup, "h2", "2. Sign in to Xero");
+  const heading = add(setup, "h2", "2. Sign in to Xero");
   const form = add(setup, "form", "");
   const identity = add(form, "div", "");
   function field(label, type, placeholder) {
@@ -93,13 +93,15 @@ function mount(container, { host }) {
   client.title = "32 hexadecimal characters";
   const email = field("Xero sign-in email", "email", "Email used to sign in to Xero");
   add(identity, "p", "Use the email that can connect apps for your organisation. It can differ from the app owner’s email. On first setup this becomes the approved login.");
+  const notice = add(form, "p", "", "af-muted");
+  notice.hidden = true;
   const permissions = add(form, "fieldset", "");
-  add(permissions, "legend", "Choose access for this Gateway");
+  add(permissions, "legend", "Choose access");
   const choices = {};
   for (const [key, text] of [
-    ["basic", "Read settings, invoices, contacts, payments and bank transactions."],
-    ["read", "Basic plus reports, budgets, manual journals and attachments, including original bills."],
-    ["full", "Full read plus changes to invoices, payments, bank transactions, manual journals, contacts, attachments and settings."],
+    ["basic", "View invoices, payments, bank transactions, contacts and settings."],
+    ["read", "View everything in Basic plus reports, budgets, manual journals and attachments."],
+    ["full", "Full read plus edits to Basic records, manual journals and attachments. You preview and approve each change. Payroll is separate."],
   ]) {
     const label = add(permissions, "label", "", "af-option");
     const input = add(label, "input", "");
@@ -109,15 +111,16 @@ function mount(container, { host }) {
     input.value = key;
     input.checked = key === "basic";
     const caption = add(label, "span", "");
-    add(caption, "strong", levels[key] + " · ");
-    caption.append(text);
+    add(caption, "strong", levels[key]);
+    add(caption, "span", text, "af-description");
     choices[key] = input;
   }
-  add(form, "p", "Approve one organisation in Xero to connect it automatically. Offline access keeps you connected. Review a matching preview and confirm each change before posting. Payroll is separate.");
-  const notice = add(form, "p", "Sign in with the same Xero account and select only your current organisation. Xero adds permissions. To reduce them, disconnect the app in Xero and ask your operator to reset the connection. Signing in again may invalidate the old login even if setup fails.");
-  notice.hidden = true;
   let upgrading = false;
-  const go = add(form, "button", "Connect to Xero", "af-primary");
+  const footer = add(form, "div", "", "af-footer");
+  const cancelEdit = add(footer, "button", "Cancel");
+  cancelEdit.type = "button";
+  cancelEdit.hidden = true;
+  const go = add(footer, "button", "Connect to Xero", "af-primary");
 
   refresh.disabled = true;
   let closed = false;
@@ -127,6 +130,8 @@ function mount(container, { host }) {
     const turn = ++revision;
     clearTimeout(timer);
     go.disabled = refresh.disabled = true;
+    card.hidden = shared.hidden = false;
+    setup.hidden = true;
     refresh.hidden = true;
     if (action !== "status") {
       status.className = "af-status";
@@ -163,19 +168,21 @@ function mount(container, { host }) {
           manage.onclick = () => {
             upgrading = true;
             pending.replaceChildren();
-            setup.hidden = notice.hidden = false;
+            card.hidden = shared.hidden = heading.hidden = true;
+            setup.hidden = notice.hidden = cancelEdit.hidden = false;
+            notice.textContent = "Use the same Xero login and select only " + (data.organisation || "your current organisation") + ". Agents with Xero tools share this connection.";
+            cancelEdit.onclick = () => request("check");
             identity.hidden = guide.hidden = client.disabled = email.disabled = true;
             for (const [key, radio] of Object.entries(choices)) {
               radio.disabled = (key === "basic" && !(retry && data.level === "basic")) ||
                 (key === "read" && (data.level === "full" || (!retry && data.level === "read")));
               radio.checked = retry ? key === data.level : key === "read" && !radio.disabled;
             }
-            go.textContent = "Continue to Xero sign-in";
+            go.textContent = "Next";
           };
-        } else if (data.level === "full") {
-          const help = add(pending, "details", "");
-          add(help, "summary", "Manage access");
-          add(help, "p", "Reports require permission in Xero. To reduce access, disconnect this app in Xero Connected Apps and ask your operator to reset the connection.");
+        }
+        if (data.level && data.level !== "basic") {
+          add(pending, "p", "To reduce access, disconnect in Xero and ask your operator to reset the connection.", "af-muted");
         }
         client.value = email.value = "";
       } else if (data.state === "confirm") {
@@ -198,13 +205,17 @@ function mount(container, { host }) {
         status.textContent = data.state === "busy" ? "Checking connection…" : "Approve one organisation in Xero within 10 minutes. This page updates automatically.";
         if (data.url?.startsWith("https://login.xero.com/identity/connect/authorize?")) {
           pending.replaceChildren();
+          add(pending, "p", upgrading
+            ? "Signing in again can replace your current login. Xero roles and agent tool permissions still apply."
+            : "Offline access keeps you connected. Xero roles and agent tool permissions still apply.", "af-muted");
           link(pending, "Continue to Xero ↗", data.url).className = "af-primary";
         }
         timer = setTimeout(() => request("status"), 2500);
       } else {
         if (data.state === "empty") {
           upgrading = identity.hidden = guide.hidden = client.disabled = email.disabled = false;
-          notice.hidden = true;
+          heading.hidden = false;
+          notice.hidden = cancelEdit.hidden = true;
           for (const [key, radio] of Object.entries(choices)) {
             radio.disabled = false;
             radio.checked = key === "basic";
@@ -228,6 +239,8 @@ function mount(container, { host }) {
     event.preventDefault();
     const level = Object.keys(choices).find(key => choices[key].checked && !choices[key].disabled);
     if (!level) {
+      card.hidden = false;
+      status.className = "af-status";
       status.textContent = "Select an access level before continuing.";
       return;
     }
