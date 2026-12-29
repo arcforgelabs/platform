@@ -35,8 +35,15 @@ class Pin:
     grant_id: str
     purchase: str
     revision: int
+    backup_hourly_e8: int | None = None
+    build: str | None = None
 
     def validate(self):
+        if self.build is not None:
+            require(re.fullmatch("[a-f0-9]{40}", self.build))
+        if self.backup_hourly_e8 is not None:
+            require(self.build and amount(self.backup_hourly_e8) > 0)
+            amount(self.hourly_e8 + self.backup_hourly_e8)
         require(self.account_id == ACCOUNT and UUID.fullmatch(self.buyer_uid)
                 and UUID.fullmatch(self.order_id) and self.buyer_uid != self.order_id)
         require(re.fullmatch("b[0-9a-hjkmnp-tv-z]{5}", self.box_id))
@@ -102,7 +109,7 @@ class DevCredit:
     def _signed(self, at, free):
         p = self.pin
         q = dict(account_id=ACCOUNT, buyer_uid=p.buyer_uid, box_id=p.box_id, order_id=p.order_id,
-                 currency="AUD", hourly_e8=p.hourly_e8, backup_hourly_e8=None, available_e8=free,
+                 currency="AUD", hourly_e8=p.hourly_e8, backup_hourly_e8=p.backup_hourly_e8, available_e8=free,
                  issued_ms=at, expires_ms=amount(at + 900000), duration_minutes=p.duration_minutes,
                  server_label=p.server_label)
         signature = self.authority.sign(canonical(["dev-credit-v1", asdict(p), q]).encode())
@@ -124,15 +131,26 @@ class DevCredit:
         require(any(reply == dict(ids, state=s) for s in states))
         return reply["state"]
 
-    @property
-    def maximum(self):
-        return (self.pin.hourly_e8 * self.pin.duration_minutes + 59) // 60
+    def maximum(self, backups):
+        require(type(backups) is bool)
+        rate = self.pin.hourly_e8
+        if backups:
+            rate += amount(self.pin.backup_hourly_e8)
+        return (rate * self.pin.duration_minutes + 59) // 60
+
+    def _backup(self, deadline):
+        rate = self.pin.backup_hourly_e8
+        require(rate is not None and self.authority.backup_ready(self.pin, rate, deadline) is True)
+
 
     def offer(self):
         with self.wallet.runtime._write():
             at = self._now()
             proof, free = self._funding(at)
-            require(proof.covers(at + self.pin.duration_minutes * 60000))
+            end = amount(at + self.pin.duration_minutes * 60000)
+            require(proof.covers(end))
+            if self.pin.backup_hourly_e8 is not None:
+                self._backup(end)
             row = self._row()
             if row:
                 require(row["intent"] is None)
@@ -141,7 +159,7 @@ class DevCredit:
                 q = self._signed(at, free)
                 self.db.execute("INSERT INTO dev_credit_orders(id,box,quote) VALUES(?,?,?)",
                                 (self.pin.order_id, self.pin.box_id, canonical(q)))
-            require(free == q["available_e8"] and free >= self.maximum and q["issued_ms"] <= at)
+            require(free == q["available_e8"] and free >= self.maximum(False) and q["issued_ms"] <= at)
             require(at <= self._now() < min(proof.expires, q["expires_ms"]))
         return self._post("quote", q, ("offered", "requested", "claimed"))
 
@@ -163,21 +181,24 @@ class DevCredit:
             require(row and row["intent"] is None)
             q = self._quote(row)
             at, requested = self._now(), amount(intent["requested_ms"])
-            name = intent["agent_name"]
+            name, backups = intent["agent_name"], intent["backups"]
+            maximum = self.maximum(backups)
             require(name == name.strip() and re.fullmatch("[A-Za-z0-9][A-Za-z0-9 -]{0,39}", name))
             require(q["issued_ms"] <= requested < q["expires_ms"] and requested <= at)
-            require(canonical(intent) == canonical(dict(q, agent_name=name, backups=False,
+            require(canonical(intent) == canonical(dict(q, agent_name=name, backups=backups,
                                                        requested_ms=requested, state="requested")))
             proof, free = self._funding(at)
-            require(free >= self.maximum)
+            require(free >= maximum)
             deadline = amount(at + p.duration_minutes * 60000)
             require(proof.covers(deadline))
+            if backups:
+                self._backup(deadline)
             month = datetime.fromtimestamp(at // 1000, timezone.utc).strftime("%Y-%m")
             self.db.execute("""INSERT INTO holds(request,reservation,grant_id,service,policy,month,
                 proof,quote,outstanding,micros) VALUES(?,?,?,?,?,?,?,?,?,0)""",
                 (p.order_id, reservation, p.grant_id, "compute", "dev_credit", month,
                  canonical(asdict(proof)), canonical(dict(intent, deadline=deadline, revision=p.revision)),
-                 self.maximum))
+                 maximum))
             self.db.execute("UPDATE dev_credit_orders SET intent=?, deadline=? WHERE id=?",
                             (canonical(intent), deadline, p.order_id))
             require(at <= self._now() < min(proof.expires, deadline))
@@ -190,7 +211,9 @@ class DevCredit:
             require(current.covers(deadline))
             require(self.db.execute("""SELECT 1 FROM holds WHERE reservation=? AND request=? AND grant_id=?
                 AND outstanding=? AND receipt IS NULL AND reflected=0""",
-                (reservation, p.order_id, p.grant_id, self.maximum)).fetchone())
+                (reservation, p.order_id, p.grant_id, maximum)).fetchone())
+            if backups:
+                self._backup(deadline)
             require(self.authority.armed(p, reservation, deadline) is True)
             require(self.db.execute("""UPDATE dev_credit_orders SET dispatched=1
                 WHERE id=? AND dispatched=0 AND intent=? AND deadline=?""",
