@@ -19,7 +19,7 @@ export function AgentNoticeContent({ agent }: { agent: Claw }) {
             'The gateway is offline. Check that it is running and connected to the network.'}
           {reason === 'Connection lost' &&
             'The agent has stopped sending updates.'}
-          {reason === 'Awaiting report' &&
+          {reason === 'Status unknown' &&
             'The agent has not reported its status yet.'}
           {agent.connection &&
             agent.connection !== 'connected' &&

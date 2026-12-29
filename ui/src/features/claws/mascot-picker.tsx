@@ -59,6 +59,7 @@ export function MascotPicker({
 }) {
   const illustration = useIllustration(claw)
   const shared = claw.appearance?.syncAvatar
+  const hasImage = illustration.image
   const client = useQueryClient()
   const [preview, setPreview] = useState<string>()
   const save = useMutation({
@@ -125,61 +126,64 @@ export function MascotPicker({
                 : 'Saved in this browser.'}
             </DialogDescription>
           </DialogHeader>
-          {shared && (
-            <div className='flex items-center gap-3 text-sm'>
-              <label className='relative flex items-center gap-2 rounded-xl border px-3 py-2 focus-within:ring-2 hover:bg-muted'>
-                <Upload className='size-4' />
-                Upload image
-                <input
-                  type='file'
-                  className='absolute inset-0 w-full cursor-pointer opacity-0'
-                  accept='image/png,image/jpeg,image/webp'
-                  disabled={save.isPending}
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0]
-                    e.target.value = ''
-                    if (!file) return
-                    try {
-                      setPreview(await avatarImage(file))
-                    } catch (error) {
-                      toast.error((error as Error).message)
-                    }
-                  }}
+          <div className='flex flex-wrap items-center gap-3 text-sm'>
+            <label className='relative flex items-center gap-2 rounded-xl border px-3 py-2 focus-within:ring-2 hover:bg-muted'>
+              <Upload className='size-4' />
+              Upload image
+              <input
+                type='file'
+                className='absolute inset-0 w-full cursor-pointer opacity-0'
+                accept='image/png,image/jpeg,image/webp'
+                disabled={save.isPending}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (!file) return
+                  try {
+                    setPreview(await avatarImage(file))
+                  } catch (error) {
+                    toast.error((error as Error).message)
+                  }
+                }}
+              />
+            </label>
+            {save.isPending ? (
+              <span role='status'>Updating OpenClaw…</span>
+            ) : preview ? (
+              <>
+                <img
+                  alt='Preview'
+                  src={preview}
+                  className='size-10 rounded-full object-cover'
                 />
-              </label>
-              {save.isPending ? (
-                <span role='status'>Updating OpenClaw…</span>
-              ) : preview ? (
-                <>
-                  <img
-                    alt='Preview'
-                    src={preview}
-                    className='size-10 object-contain'
-                  />
-                  <button
-                    type='button'
-                    className='rounded-xl bg-primary px-3 py-2 text-primary-foreground'
-                    onClick={() => save.mutate({ image: preview })}
-                  >
-                    Use image
-                  </button>
-                </>
-              ) : (
-                <span className='text-xs text-muted-foreground'>
-                  PNG, JPEG or WebP up to 2 MB
-                </span>
-              )}
-            </div>
-          )}
+                <button
+                  type='button'
+                  className='rounded-xl bg-primary px-3 py-2 text-primary-foreground'
+                  onClick={() => {
+                    if (shared) return save.mutate({ image: preview })
+                    if (illustration.choose(preview)) {
+                      setPreview(undefined)
+                      onOpenChange(false)
+                    } else
+                      toast.error('This browser could not save the avatar.')
+                  }}
+                >
+                  Use image
+                </button>
+              </>
+            ) : (
+              <span className='text-xs text-muted-foreground'>
+                PNG, JPEG or WebP up to 2 MB
+              </span>
+            )}
+          </div>
           <div className='grid min-h-0 grid-cols-3 gap-2 overflow-y-auto overscroll-contain p-1 sm:grid-cols-5'>
             {illustrations.map((id) => (
               <button
                 type='button'
                 key={id}
                 disabled={save.isPending}
-                aria-pressed={
-                  !claw.appearance?.avatar && id === illustration.id
-                }
+                aria-pressed={!hasImage && id === illustration.id}
                 className='relative flex min-w-0 flex-col items-center gap-2 rounded-xl border bg-muted/40 px-1 py-3 text-xs hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-primary/10'
                 onClick={() => {
                   if (shared) return save.mutate({ palette: id })
@@ -193,7 +197,7 @@ export function MascotPicker({
                   src={'/lobsterdex/' + id + '.svg'}
                 />
                 <span className='max-w-full truncate capitalize'>{id}</span>
-                {!claw.appearance?.avatar && illustration.id === id && (
+                {!hasImage && illustration.id === id && (
                   <Check className='absolute end-1 top-1 size-4 text-primary' />
                 )}
               </button>

@@ -141,6 +141,18 @@ function catalogue(env: CheckoutEnv): Product[] {
     reject(503, 'Catalogue unavailable')
   return rows as Product[]
 }
+// A retired or repriced plan keeps its original order code.
+export function orderPlan(env: CheckoutEnv, sku: string, priceId: string) {
+  try {
+    return (
+      catalogue(env).find((p) => p.sku === sku && p.price_id === priceId)
+        ?.label || sku
+    )
+  } catch {
+    return sku
+  }
+}
+
 // The plan's monthly AI allowance in A$ at our cost, or null (no plan, no
 // allowance, or no readable catalogue). credits.ts adds it to Metronome for
 // each paid month.

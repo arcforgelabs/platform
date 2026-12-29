@@ -8,6 +8,7 @@
 import Stripe from 'stripe'
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
+import { computerBillingRoute } from '../billing/computers'
 import { devCredit, devAccount } from '../billing/dev-credit'
 import { profileReader } from '../billing/profile'
 import { pilotFor, reconcile, type LegacyReader } from '../billing/reconcile'
@@ -248,9 +249,14 @@ export function shadowRoute(
   }
 }
 const shadow = shadowRoute()
+const computers = computerBillingRoute(
+  undefined,
+  (env) => keyMode(env.STRIPE_SECRET_KEY) === true && !!portalFrom(env)
+)
 
 export const handleBilling: Route = async (request, ctx) =>
   (await shadow(request, ctx)) ??
+  (await computers(request, ctx)) ??
   billingRoute((c) => portalFrom((c.checkout ?? {}) as CheckoutEnv))(
     request,
     ctx

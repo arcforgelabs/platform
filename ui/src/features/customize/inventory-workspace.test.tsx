@@ -40,7 +40,12 @@ const calls: { path: string; method: string }[] = []
 
 function serve(
   lists: (agentId: string) => Lists | null,
-  { stale = false, customize = true, expiresIn = 600000 } = {}
+  {
+    stale = false,
+    customize = true,
+    expiresIn = 600000,
+    inventoryOnly = false,
+  } = {}
 ) {
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const url = new URL(input, 'https://console.example')
@@ -51,8 +56,22 @@ function serve(
       grantRevision: 'r1',
       expiresAt: Date.now() + expiresIn,
     }
-    if (url.pathname === `/api/accounts/${accountId}/agents`)
-      return Response.json({ ...base, agents, machines: [], customize })
+    if (url.pathname === `/api/accounts/${accountId}/agents`) {
+      if (inventoryOnly && url.searchParams.get('view') !== 'customize')
+        return Response.json({}, { status: 404 })
+      return Response.json({
+        ...base,
+        agents: inventoryOnly
+          ? agents.map((a) => ({
+              ...a,
+              canOpen: false,
+              canInspect: a.agentId === 'puddle',
+            }))
+          : agents,
+        machines: [],
+        customize,
+      })
+    }
     if (url.pathname !== `/api/accounts/${accountId}/customize`)
       return Response.json({}, { status: 404 })
     const q = url.searchParams
@@ -86,13 +105,15 @@ function serve(
     })
   })
 }
-const open = (path: string) =>
+const open = (path: string, inventoryOnly = false) =>
   renderRoute(path, {
     claws: [],
     me: {
       uid: 'user',
       email: 'member@example.test',
-      pilotAccount: accountId,
+      ...(inventoryOnly
+        ? { inventoryAccount: accountId }
+        : { pilotAccount: accountId }),
       accounts: [{ id: accountId, role: 'member', name: 'Acme' }],
     },
   })
@@ -111,14 +132,8 @@ it('names the agents that share a plugin and offers no changes', async () => {
   await expect
     .element(main.getByText('Added to this computer · Running'))
     .toBeVisible()
-  await expect
-    .element(
-      main.getByText(
-        /Shared by every agent on harbour-01, including barnacle and puddle\./
-      )
-    )
-    .toBeVisible()
-  await expect.element(main.getByText(/Last reported/)).toBeVisible()
+  await expect.element(main.getByText(/Shared with puddle/)).toBeVisible()
+  await expect.element(main.getByText(/Last reported/)).not.toBeInTheDocument()
   expect(main.element().textContent).not.toContain('summit-02')
   expect(main.element().textContent).not.toContain('Out of date')
   expect(
@@ -155,7 +170,9 @@ it('names the computer when two agents have the same name', async () => {
   await expect.element(main.getByText('zephyr-notes')).toBeVisible()
   await expect.element(main.getByText('puddle-notes')).not.toBeInTheDocument()
   await expect
-    .element(main.getByRole('link', { name: 'summit-02' }))
+    .element(
+      main.getByRole('button', { name: 'Agent menu, puddle · summit-02' })
+    )
     .toBeVisible()
 })
 
@@ -218,4 +235,38 @@ it('stays off when the account has no Customize service', async () => {
     )
     .toBeVisible()
   expect(calls.some((c) => c.path.endsWith('/customize'))).toBe(false)
+})
+
+it('lets an inventory-only member inspect a permitted agent without a gateway link', async () => {
+  serve(() => ({ plugins: [plugin], skills: [] }), { inventoryOnly: true })
+  const s = await open('/customize', true)
+  await expect
+    .element(s.getByRole('main').getByText('calendar-sync'))
+    .toBeVisible()
+  expect(
+    calls
+      .filter((c) => c.path.endsWith('/agents'))
+      .every((c) => c.method === 'GET')
+  ).toBe(true)
+  expect(calls.some((c) => c.path.endsWith('/resolve'))).toBe(false)
+})
+
+it('opens reported plugin and skill details without granting any write access', async () => {
+  serve(() => ({ plugins: [plugin], skills: [skill('notes')] }), {
+    inventoryOnly: true,
+  })
+  const s = await open('/customize', true)
+  const main = s.getByRole('main')
+  await main.getByText('calendar-sync').click()
+  const dialog = s.getByRole('dialog')
+  await expect.element(dialog.getByText('Restart required')).toBeVisible()
+  await expect.element(dialog.getByText('Unknown')).toBeVisible()
+  await s.router.navigate({
+    to: '/customize',
+    search: { agent: 'puddle', section: 'skills' },
+  })
+  await main.getByText('notes').click()
+  await expect.element(dialog.getByText('Available to puddle')).toBeVisible()
+  await expect.element(dialog.getByText('Missing requirements')).toBeVisible()
+  expect(calls.every((c) => c.method === 'GET')).toBe(true)
 })

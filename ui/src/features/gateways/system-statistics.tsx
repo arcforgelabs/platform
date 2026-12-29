@@ -1,21 +1,29 @@
 import { useState, useId } from 'react'
 import { Cpu, MemoryStick, HardDrive } from 'lucide-react'
-import type { sampleHost } from './system-samples'
 
-export function SystemStatistics({
-  spec,
-}: {
-  spec: ReturnType<typeof sampleHost>
-}) {
+export type SystemSpec = {
+  os: string
+  cpu: string
+  ram: number
+  location?: string
+  cpuHistory: number[]
+  memoryHistory: number[]
+  timestamps: number[]
+  volumes: { name: string; total: number; used: number }[]
+}
+
+export function SystemStatistics({ spec }: { spec: SystemSpec }) {
   return (
     <div className='grid grid-cols-2 gap-3 @2xl:grid-cols-3'>
       <ResourceHistory
         label='CPU'
+        timestamps={spec.timestamps}
         samples={spec.cpuHistory}
         capacity={spec.cpu}
       />
       <ResourceHistory
         label='Memory'
+        timestamps={spec.timestamps}
         samples={spec.memoryHistory}
         capacity={spec.ram}
       />
@@ -46,18 +54,20 @@ export function SystemStatistics({
 }
 function ResourceHistory({
   label,
+  timestamps,
   samples,
   capacity,
 }: {
   label: 'CPU' | 'Memory'
+  timestamps: number[]
   samples: number[]
   capacity: string | number
 }) {
   const [cursor, inspect] = useState<number | null>(null)
   const gradient = useId()
   const last = samples.length - 1
-  const index = cursor ?? last
-  const x = (i: number) => (i / last) * 300
+  const index = Math.min(cursor ?? last, last)
+  const x = (i: number) => (i / Math.max(last, 1)) * 300
   const y = (pct: number) => 55 - pct * 0.52
   const points = samples.map((v, i) => x(i) + ',' + y(v)).join(' ')
   const Icon = label === 'CPU' ? Cpu : MemoryStick
@@ -72,10 +82,10 @@ function ResourceHistory({
         {label}
         <span>
           {cursor === null
-            ? 'Last 30 min'
+            ? 'Latest'
             : index === last
               ? 'Now'
-              : last - index + ' min ago'}
+              : new Date(timestamps[index]).toLocaleTimeString()}
         </span>
       </small>
       <strong className='mr-1 text-lg font-medium text-foreground tabular-nums'>
@@ -92,7 +102,7 @@ function ResourceHistory({
         viewBox='0 0 300 58'
         preserveAspectRatio='none'
         role='img'
-        aria-label={label + ' over the last 30 minutes, ' + value}
+        aria-label={label + ' recent samples, ' + value}
         onPointerMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
           inspect(

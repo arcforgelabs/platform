@@ -1,5 +1,5 @@
 import { useContext, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   Cpu,
@@ -33,13 +33,14 @@ import { useOrganisation } from '@/components/layout/use-organisation'
 import { QueryView } from '@/components/page'
 import { GatewayContext, type Picker } from './context'
 import { DesktopAccess } from './desktop-access'
+import { ManagedHealth } from './managed-health'
 import { type Agent, systemName, useSystemAgents } from './system-access'
 import { AgentGroup } from './system-agents'
-import { sampleNodes, sampleHost } from './system-samples'
-import { SystemStatistics } from './system-statistics'
+import { SystemStatistics, type SystemSpec } from './system-statistics'
 
 type Machine = NonNullable<Picker['machines']>[number]
 type Computer = {
+  spec?: SystemSpec
   computerId: string
   label: string
   backupClawId: string | null
@@ -52,7 +53,7 @@ type Device = {
   name: string
   group: string
   agents?: Agent[]
-  spec?: ReturnType<typeof sampleHost>
+  spec?: SystemSpec
   host?: string
 } & ({ machine: Machine } | { record: Computer })
 
@@ -119,11 +120,6 @@ function ManagedInventory() {
                 key={JSON.stringify([viewer.uid ?? viewer.email, active.id])}
                 viewer={viewer.uid ?? viewer.email}
                 account={active.id}
-                sample={
-                  consolePreview &&
-                  active.id === 'c7k2mq' &&
-                  active.role === 'owner'
-                }
               />
             )}
           </div>
@@ -134,13 +130,12 @@ function ManagedInventory() {
 }
 function AccountInventory({
   viewer,
-  sample,
   account,
 }: {
   viewer: string
-  sample: boolean
   account: string
 }) {
+  const client = useQueryClient()
   const agents = useSystemAgents(account, viewer)
   const query = useQuery({
     queryKey: ['systems', viewer, account],
@@ -177,41 +172,29 @@ function AccountInventory({
     <QueryView query={query} what='Computers'>
       {(rows) => (
         <Inventory
-          refresh={() => void query.refetch()}
+          refresh={() => {
+            void query.refetch()
+            void client.refetchQueries({
+              queryKey: ['claws'],
+              exact: true,
+              type: 'active',
+            })
+            void client.refetchQueries({
+              queryKey: ['backups'],
+              exact: true,
+              type: 'active',
+            })
+          }}
           fetching={query.isFetching}
           devices={[
             ...rows.map((record) => ({
               agents: agents?.filter((a) => a.computerId === record.computerId),
-              spec:
-                sample && ['bbc123', 'bef456'].includes(record.computerId)
-                  ? sampleHost(record.computerId)
-                  : undefined,
+              spec: record.spec ?? undefined,
               id: record.computerId,
               name: systemName(record.computerId, record.label, agents),
               group: 'Gateways',
               record,
             })),
-            ...(sample
-              ? sampleNodes
-                  .filter((node) =>
-                    rows.some((r) => r.computerId === node.host)
-                  )
-                  .map((node) => ({
-                    id: node.id,
-                    name: node.name,
-                    group: 'Paired nodes',
-                    host: node.host,
-                    spec: node,
-                    record: {
-                      computerId: node.id,
-                      label: node.name,
-                      backupClawId: null,
-                      capabilities: { desktop: false, resourceHistory: false },
-                      history: null,
-                      desktop: null,
-                    } satisfies Computer,
-                  }))
-              : []),
           ]}
         />
       )}
@@ -416,7 +399,7 @@ function Inventory({
           ))}
         </div>
       </aside>
-      <section className='@container mx-auto min-w-0 flex-1 space-y-5 wrap-anywhere md:max-w-6xl'>
+      <section className='@container mx-auto w-full min-w-0 space-y-5 wrap-anywhere md:max-w-6xl md:flex-1'>
         {!current ? (
           <p role='status'>
             {devices.length
@@ -443,9 +426,6 @@ function Inventory({
               <div className='flex items-center gap-1'>
                 {current.spec && (
                   <>
-                    <small className='me-2 text-xs text-muted-foreground'>
-                      Sample data
-                    </small>
                     <button
                       aria-pressed={stats}
                       aria-label={stats ? 'Hide statistics' : 'Show statistics'}
@@ -472,6 +452,16 @@ function Inventory({
               <MachineDetails machine={current.machine} />
             ) : (
               <>
+                {
+                  <ManagedHealth
+                    claw={
+                      current.agents?.find(
+                        (agent) => agent.art?.name === current.id
+                      )?.art
+                    }
+                    backupId={current.record.backupClawId}
+                  />
+                }
                 {current.spec && stats && (
                   <SystemStatistics key={current.id} spec={current.spec} />
                 )}

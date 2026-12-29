@@ -147,6 +147,27 @@ function History({ id, embedded }: { id: string; embedded?: boolean }) {
       getJson<{ activity: Event[] }>('/api/accounts/' + id + '/activity'),
     refetchInterval: 60000,
   })
+  if (query.isError)
+    return (
+      <section
+        role='alert'
+        className='flex flex-col items-center gap-3 rounded-2xl border bg-card px-6 py-10 text-center'
+      >
+        <Pulse className='size-6 text-muted-foreground' aria-hidden />
+        <h2 className='font-semibold'>Couldn’t load activity</h2>
+        <p className='text-sm text-muted-foreground'>
+          Organisation changes are unavailable right now.
+        </p>
+        <button
+          type='button'
+          disabled={query.isFetching}
+          className='rounded-full bg-secondary px-4 py-2 text-sm font-medium hover:bg-muted'
+          onClick={() => void query.refetch()}
+        >
+          {query.isFetching ? 'Retrying…' : 'Try again'}
+        </button>
+      </section>
+    )
   return (
     <QueryView query={query} what='Activity'>
       {({ activity }) => {

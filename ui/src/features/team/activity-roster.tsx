@@ -42,7 +42,7 @@ export function ActivityRoster({
           until
       )
     },
-    select: (page) => page.online?.map((m) => m.uid) ?? [],
+    select: (page) => page.online?.map((m) => m.uid) ?? page.present,
     refetchInterval: 60000,
     retry: false,
     gcTime: 0,
@@ -84,7 +84,7 @@ export function ActivityRoster({
               checked={onlyOnline}
               onChange={(e) => setOnlyOnline(e.target.checked)}
             />
-            Online only
+            Active only
           </label>
         </div>
       )}
@@ -98,7 +98,7 @@ export function ActivityRoster({
           people.some((m) => m.online === online) && (
             <div key={String(online)} className='mb-3'>
               <h3 className='px-2 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase'>
-                {online ? 'Online' : current.data?.length ? 'Other' : 'Members'}
+                {online ? 'Active' : current.data?.length ? 'Other' : 'Members'}
               </h3>
               {people
                 .filter((m) => m.online === online)
@@ -120,7 +120,7 @@ export function ActivityRoster({
                       )}
                     </span>
                     <span className='truncate'>{m.name}</span>
-                    {m.online && <span className='sr-only'>Online</span>}
+                    {m.online && <span className='sr-only'>Active</span>}
                   </Link>
                 ))}
             </div>

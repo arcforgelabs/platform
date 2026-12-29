@@ -20,7 +20,14 @@ export async function signedLab({ load, system, client, accountId }) {
   )
   const org = { version: 1, accountId }
 
-  return async function connect({ id, host, actorId, authorize, signal }) {
+  return async function connect({
+    id,
+    host,
+    actorId,
+    authorize,
+    signal,
+    inspectOnly = false,
+  }) {
     const role = await authorize()
     const computer = { computerId: host, gatewayId: host, generation: 1 }
     const target = {
@@ -35,7 +42,9 @@ export async function signedLab({ load, system, client, accountId }) {
       ...binding,
       version: 1,
       organisationRole: role,
-      capabilities: ['discover', 'agent.open', 'agent.edit'],
+      capabilities: inspectOnly
+        ? ['discover', 'agent.open']
+        : ['discover', 'agent.open', 'agent.edit'],
       expiresAt: Date.now() + 90000,
     }
     const current = () => !signal.aborted && Date.now() < access.expiresAt
@@ -98,7 +107,7 @@ export async function signedLab({ load, system, client, accountId }) {
       keys: enrollment.keys,
       channel: async () => channel,
       enabled: current,
-      writesEnabled: current,
+      writesEnabled: () => !inspectOnly && current(),
     })
     const source = {
       now: Date.now,
@@ -107,6 +116,25 @@ export async function signedLab({ load, system, client, accountId }) {
         return latest?.revision === pin.revision ? latest.publicKey : null
       },
       read: (query) => transport.read(access, query, signal),
+    }
+    if (inspectOnly) {
+      const { loadCustomize } = await load('customize/connector')
+      const view = await loadCustomize(
+        async () => {
+          await recheck()
+          return {
+            ...org,
+            enabled: true,
+            actorId,
+            access,
+            now: Date.now(),
+            inventory: { ...org, computer, agents: [target] },
+          }
+        },
+        target,
+        signedReader(source)
+      )
+      return { view, expiresAt: access.expiresAt }
     }
     const profile = await signedReader(source).profile({ ...org, target })
     if (!profile) throw Error('unverified profile')

@@ -20,6 +20,8 @@ person -> Cloudflare Access app "Platform console"
 
 ## The Worker contract (v1)
 
+See [local agent services](agent-services.md) for the optional private bindings for Customize, Activity and Permissions.
+
 | Name | Kind | Value |
 |---|---|---|
 | `arcforge-console` | Worker script | Built from `ui/` (`bundle/`), static assets from `./dist`. |

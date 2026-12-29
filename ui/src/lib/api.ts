@@ -11,6 +11,9 @@ export type Me = {
   uid?: string
   pilotAccount?: string
   arcForgeHost?: boolean
+  inventoryAccount?: string
+  inventoryAccounts?: string[]
+  localStaging?: boolean
   accountsUrl: string | null
   // This sign-in used a second step. Null or absent: not known.
   secondStep?: boolean | null
@@ -52,6 +55,7 @@ export type Claw = {
     mascot?: string | null
   }
   name: string
+  computerId?: string
   label: string
   url: string
   connection?: 'connected' | 'unknown' | 'stale'

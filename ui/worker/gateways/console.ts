@@ -95,7 +95,12 @@ export function gatewayConsole({ enabled, access, load }: Services) {
     return { read, valid }
   }
   return {
-    async list(identity: Identity, accountId: string, search = '') {
+    async list(
+      identity: Identity,
+      accountId: string,
+      search = '',
+      inspect = false
+    ) {
       const { read: scope, valid } = await read(identity, accountId)
       const machines = valid.flatMap(({ grant, evidence }) =>
         systems(
@@ -116,6 +121,14 @@ export function gatewayConsole({ enabled, access, load }: Services) {
         row.agents.map((agent) => ({
           ...agent,
           label: agent.upstreamAgentId,
+          // Inspecting an enrolled agent needs its grant, not a browser origin.
+          ...(inspect && {
+            canInspect: valid.some(
+              (e) =>
+                e.grant.computerId === agent.computerId &&
+                permits(e.grant, e.grant, 'agent.open')
+            ),
+          }),
           canOpen: valid.some(
             (e) => e.grant.computerId === agent.computerId && e.canOpen
           ),

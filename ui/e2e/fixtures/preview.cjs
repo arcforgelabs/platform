@@ -3,8 +3,10 @@ const fs = require('fs'),
   http = require('http')
 const base = p.resolve(__dirname, '../..')
 const full = process.argv.includes('--full-lab')
-const sandbox = full && process.env.LOCAL_BILLING_SANDBOX === '1'
+const vmAgents = process.argv.includes('--vm-agents')
+const sandbox = (full || process.argv.includes('--vm-agents')) && process.env.LOCAL_BILLING_SANDBOX === '1'
 const agents = full || process.argv.includes('--agent-lab')
+if (process.argv.includes('--vm-agents') && (!agents || full)) throw Error('VM agents require the separate Agents lab')
 const root = full && process.env.FULL_STATIC || p.resolve(base, 'dist-local')
 const real = full || process.argv.includes('--real-lab')
 const billing = process.argv.includes('--billing-lab')
@@ -26,7 +28,7 @@ async function start() {
   const credits = sandbox ? (await import('./sandbox-credits.mjs')).sandboxCredits() : undefined
   const app = await openConsole(
     process.argv.includes('--persist')
-      ? p.join(base, '.preview-pg-' + port)
+      ? p.join(base, (vmAgents ? '.vm-pg-' : '.preview-pg-') + port)
       : undefined,hub,lab,real, billing ? () => balances.get('reflected') : undefined,agents,credits
   )
   const snapshot = p.join(__dirname, 'catalog.json')
@@ -81,7 +83,7 @@ async function start() {
       let init
       if (req.method !== 'GET') {
         if (
-          req.method==='PUT' && !(agents && /^\/api\/claws\/[bc][a-z0-9]{5}\/(?:label|avatar)$/.test(s)) && !/^\/api\/accounts\/c[a-z0-9]{5}\/primary-agent$/.test(s) && !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
+          req.method==='PUT' && !(vmAgents && /^\/api\/(?:accounts\/c[a-z0-9]{5}\/(?:name|preferences)|me\/account\/name)$/.test(s)) && !(agents && /^\/api\/claws\/[bc][a-z0-9]{5}\/(?:label|avatar)$/.test(s)) && !/^\/api\/accounts\/c[a-z0-9]{5}\/primary-agent$/.test(s) && !/^\/api\/accounts\/c[a-z0-9]{5}\/tickets\/s[a-z0-9]{9}(?:\/read)?$/.test(
             s
           ) ||
           req.headers.origin !== 'http://' + req.headers.host ||
@@ -107,6 +109,7 @@ async function start() {
 
       if(lab && s==='/api/preview/support-lab' && req.method==='GET')
         return res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({desk:real?'chatwoot-ce':'local-only',agent:'support-lab'}))
+      if (vmAgents && s === '/review-mode') return res.writeHead(404).end()
       if (s === '/review-mode') {
         res.setHeader(
           'Set-Cookie',

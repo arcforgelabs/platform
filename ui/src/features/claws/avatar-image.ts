@@ -17,14 +17,25 @@ export async function avatarImage(source: string | File) {
     const canvas = document.createElement('canvas')
     const ctx = canvas.getContext('2d')
     if (!ctx) throw Error('Image processing is unavailable.')
+    // Crop uploads before resizing so wide photos keep the full portrait resolution.
+    const side = Math.min(image.naturalWidth, image.naturalHeight)
+    const width = typeof source === 'string' ? image.naturalWidth : side
+    const height = typeof source === 'string' ? image.naturalHeight : side
     for (const size of [96, 64, 48]) {
-      const scale = Math.min(
-        1,
-        size / Math.max(image.naturalWidth, image.naturalHeight)
+      const scale = Math.min(1, size / Math.max(width, height))
+      canvas.width = Math.max(1, Math.round(width * scale))
+      canvas.height = Math.max(1, Math.round(height * scale))
+      ctx.drawImage(
+        image,
+        (image.naturalWidth - width) / 2,
+        (image.naturalHeight - height) / 2,
+        width,
+        height,
+        0,
+        0,
+        canvas.width,
+        canvas.height
       )
-      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
-      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
-      ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
       if (size === 96) {
         const webp = canvas.toDataURL('image/webp', 0.8)
         if (webp.startsWith('data:image/webp') && webp.length <= 16000)

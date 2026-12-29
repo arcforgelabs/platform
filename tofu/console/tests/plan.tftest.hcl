@@ -1716,3 +1716,23 @@ run "dev_credit_binds_matching_store" {
     error_message = "Only bind the order's managed database."
   }
 }
+
+run "private_agent_services" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    agent_services = {
+      inventory = "test-inventory"
+      grants    = "test-grants"
+      activity  = "test-activity"
+    }
+  }
+  assert {
+    condition = { for b in cloudflare_workers_script.console["console"].bindings : b.name => b.service if b.type == "service" } == {
+      ARC_FORGE_INVENTORY = "test-inventory"
+      ARC_FORGE_GRANTS    = "test-grants"
+      ARC_FORGE_ACTIVITY  = "test-activity"
+    }
+    error_message = "The three private services must use the names expected by the console Worker."
+  }
+}
