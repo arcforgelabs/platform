@@ -267,6 +267,8 @@ def confirm_start(launch, python):
         state = b"unknown"
         try:
             state = checked("systemctl","show",UNIT,"-p","StatusText","--value",timeout=15).strip()
+        except (OSError, subprocess.SubprocessError):
+            state = b"unknown"
         finally:
             checked("systemctl","stop",UNIT)
         require(checked("systemctl","show",UNIT,"-p","ActiveState","--value").strip() in (b"inactive",b"failed"))

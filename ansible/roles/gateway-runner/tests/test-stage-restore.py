@@ -204,7 +204,7 @@ class BootRuntime(unittest.TestCase):
     def test_confirm_or_stop(self):
         props = b"ActiveState=active\nPrivateNetwork=yes\nSubState=running\n"
         for response in (b"confirmed\n", b"", b"bad\n"):
-            check = Mock(side_effect=[b"",props,b"rpc",b"",b"inactive"])
+            check = Mock(side_effect=[b"",props,OSError() if not response else b"rpc",b"",b"inactive"])
             self.scope["checked"] = check
             with patch("sys.stdin", Mock(buffer=io.BytesIO(response))), patch("signal.signal"), \
                     patch("select.select", return_value=([1],[],[])), redirect_stdout(io.StringIO()) as out:
