@@ -216,6 +216,8 @@ resource "cloudflare_workers_script" "console" {
     precondition {
       condition = var.dev_credit == null ? true : try(
         var.hostname == "platform.arcforge.au" && var.console_signin && var.order_db_bound && var.order_runner_api &&
+        var.dev_credit.order_id == var.dev_credit_store_order &&
+        var.dev_credit.database == cloudflare_d1_database.dev_credit[0].id &&
         var.dev_credit.database != cloudflare_d1_database.orders[0].id &&
       var.payg_test == null && var.sandbox_order == null, false)
       error_message = "Dev credit requires an isolated store, authenticated Console and runner, and no sandbox order."

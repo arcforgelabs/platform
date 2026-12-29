@@ -1649,3 +1649,70 @@ run "target_two_refuse_relabel" {
   }
   expect_failures = [terraform_data.target2_identity]
 }
+
+run "dev_store_before_activation" {
+  command = plan
+  variables {
+    order_db               = true
+    order_db_bound         = true
+    dev_credit_store_order = "33333333-3333-4333-8333-333333333333"
+    console_bundle_dir     = "tests/fixtures/bundle"
+  }
+  assert {
+    condition     = cloudflare_d1_database.dev_credit[0].name == "dev-credit-33333333-3333-4333-8333-333333333333" && length(local.dev_credit_bindings) == 0
+    error_message = "Creating an order store must not turn on credit orders."
+  }
+}
+run "dev_credit_refuses_unmanaged_store" {
+  command = plan
+  variables {
+    console_signin                = true
+    order_db                      = true
+    order_db_bound                = true
+    order_runner_api              = true
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+    dev_credit = {
+      database   = "66666666-6666-4666-8666-666666666666"
+      account_id = "chqdyg"
+      buyer_uid  = "11111111-1111-4111-8111-111111111111"
+      order_id   = "33333333-3333-4333-8333-333333333333"
+      box_id     = "b7k2mq"
+    }
+  }
+  expect_failures = [cloudflare_workers_script.console]
+}
+
+run "dev_credit_binds_matching_store" {
+  command = plan
+  override_resource {
+    target = cloudflare_d1_database.dev_credit
+    values = { id = "66666666-6666-4666-8666-666666666666" }
+  }
+  variables {
+    dev_credit_store_order        = "33333333-3333-4333-8333-333333333333"
+    console_signin                = true
+    order_db                      = true
+    order_db_bound                = true
+    order_runner_api              = true
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+    dev_credit = {
+      database   = "66666666-6666-4666-8666-666666666666"
+      account_id = "chqdyg"
+      buyer_uid  = "11111111-1111-4111-8111-111111111111"
+      order_id   = "33333333-3333-4333-8333-333333333333"
+      box_id     = "b7k2mq"
+    }
+  }
+  assert {
+    condition     = length(local.dev_credit_bindings) == 2 && local.dev_credit_bindings[0].id == output.dev_credit_store_id
+    error_message = "Only bind the order's managed database."
+  }
+}

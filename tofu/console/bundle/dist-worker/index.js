@@ -4321,6 +4321,17 @@ function json(body8, status2 = 200) {
 __name(json, "json");
 
 // worker/billing/dev-credit.ts
+var devOrderSchema = `CREATE TABLE IF NOT EXISTS dev_credit_order (
+  slot INTEGER PRIMARY KEY CHECK(slot = 1),
+  quote TEXT NOT NULL,
+  agent_name TEXT,
+  backups INTEGER CHECK(backups IN (0,1)),
+  requested_ms INTEGER,
+  claimed_ms INTEGER,
+  CHECK ((agent_name IS NULL) = (requested_ms IS NULL)),
+  CHECK ((backups IS NULL) = (requested_ms IS NULL)),
+  CHECK (claimed_ms IS NULL OR requested_ms IS NOT NULL)
+)`;
 var uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 var fields = [
   "account_id",
@@ -4420,9 +4431,12 @@ function ledger(db, p) {
         const encoded = JSON.stringify(
           Object.fromEntries(fields.map((k) => [k, q2[k]]))
         );
-        await db.prepare(
-          "INSERT INTO dev_credit_order(slot,quote) VALUES (1,?) ON CONFLICT(slot) DO NOTHING"
-        ).bind(encoded).run();
+        await db.batch([
+          db.prepare(devOrderSchema),
+          db.prepare(
+            "INSERT INTO dev_credit_order(slot,quote) VALUES (1,?) ON CONFLICT(slot) DO NOTHING"
+          ).bind(encoded)
+        ]);
         const current6 = await read2();
         return current6?.row.quote === encoded ? receipt(q2, current6.row) : bad();
       }

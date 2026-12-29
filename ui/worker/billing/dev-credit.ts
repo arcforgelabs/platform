@@ -2,6 +2,20 @@ import { devCreditData, type DataEnv } from '../data'
 import type { ConsoleDb } from '../db'
 import { json } from '../routes/context'
 
+// Only the authenticated runner's first valid quote can initialize the dedicated
+// database. Keep the schema in lockstep with dev-credit.sql (verified in tests).
+export const devOrderSchema = `CREATE TABLE IF NOT EXISTS dev_credit_order (
+  slot INTEGER PRIMARY KEY CHECK(slot = 1),
+  quote TEXT NOT NULL,
+  agent_name TEXT,
+  backups INTEGER CHECK(backups IN (0,1)),
+  requested_ms INTEGER,
+  claimed_ms INTEGER,
+  CHECK ((agent_name IS NULL) = (requested_ms IS NULL)),
+  CHECK ((backups IS NULL) = (requested_ms IS NULL)),
+  CHECK (claimed_ms IS NULL OR requested_ms IS NOT NULL)
+)`
+
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const fields = [
   'account_id',
@@ -186,12 +200,14 @@ function ledger(db: ConsoleDb, p: Pin) {
         const encoded = JSON.stringify(
           Object.fromEntries(fields.map((k) => [k, q[k]]))
         )
-        await db
-          .prepare(
-            'INSERT INTO dev_credit_order(slot,quote) VALUES (1,?) ON CONFLICT(slot) DO NOTHING'
-          )
-          .bind(encoded)
-          .run()
+        await db.batch([
+          db.prepare(devOrderSchema),
+          db
+            .prepare(
+              'INSERT INTO dev_credit_order(slot,quote) VALUES (1,?) ON CONFLICT(slot) DO NOTHING'
+            )
+            .bind(encoded),
+        ])
         const current = await read()
         return current?.row.quote === encoded ? receipt(q, current.row) : bad()
       }
