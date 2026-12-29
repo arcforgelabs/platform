@@ -77,3 +77,22 @@ stopped before applying. Keep the fence, reconcile independently and never
 repeat the apply. Observation records do not release the shared writer.
 The existing independent supervisor must still verify retirement. No
 installed adapter, enrollment, recovery permission or release is added here.
+
+## Sealed trial plan
+
+On the reviewed Linux host, bind TrialPlan.saved_plan to the same
+SwitchJournal instance used by execute. Supply only the verified baseline
+bundle, private custody and approved scope. Load payg_plan, payg_switch
+and console_executor from the pinned installation. Keep release code
+outside the candidate. The plan reuses only the low-level sealed Plan and
+manifest checks. It never calls the ordinary Console delivery route.
+
+Require custody to omit both trial input overrides. During connect it must
+supply the three confirmed private placements. For later phases it must
+omit them. Keep the verified baseline and backend fixed. The executor
+checks the same journal receipt again after credential delivery, immediately
+before invoking apply. No live entry point or permission is added.
+
+Run python3 -I -B scripts/console/test-payg-plan.py on Linux with the
+Console executor test dependencies. These checks use a temporary authority,
+real kernel file seals and a simulated provider.
