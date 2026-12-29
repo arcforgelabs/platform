@@ -23,29 +23,22 @@ run "staging_only" {
       one(cloudflare_zero_trust_access_application.console.allowed_idps) == var.clawrouter_staff_idp &&
       cloudflare_zero_trust_access_policy.gateway.decision == "non_identity" &&
       cloudflare_zero_trust_access_policy.samuel[0].session_duration == "15m" &&
-      cloudflare_zero_trust_access_policy.workspace_console[0].decision == "allow" &&
-      cloudflare_zero_trust_access_policy.workspace_console[0].session_duration == "15m" &&
-      one(cloudflare_zero_trust_access_policy.workspace_console[0].include).email.email == var.samuel_email &&
-      length(cloudflare_zero_trust_access_policy.workspace_console[0].require) == 3 &&
-      one([for r in cloudflare_zero_trust_access_policy.workspace_console[0].require : r.device_posture.integration_uid if r.device_posture != null]) == "fd8aec6a-85c7-4729-9e64-507807710709" &&
-      one([for r in cloudflare_zero_trust_access_policy.workspace_console[0].require : r.login_method.id if r.login_method != null]) == local.workspace_console_idp &&
-      one([for r in cloudflare_zero_trust_access_policy.workspace_console[0].require : r.saml.attribute_name == "staff_username" && r.saml.attribute_value == "samuel" && r.saml.identity_provider_id == local.workspace_console_idp if r.saml != null]) &&
-      one(cloudflare_zero_trust_access_policy.workspace_console[0].mfa_config.allowed_authenticators) == "security_key" &&
-      !cloudflare_zero_trust_access_policy.workspace_console[0].mfa_config.mfa_disabled &&
-      cloudflare_zero_trust_access_policy.workspace_console[0].mfa_config.session_duration == "0m"
+      length(cloudflare_zero_trust_access_policy.workspace_console) == 2 &&
+      alltrue([for k, role in { admin = "clawrouter-admins", status = "clawrouter-viewers" } :
+        cloudflare_zero_trust_access_policy.workspace_console[k].decision == "allow" &&
+        cloudflare_zero_trust_access_policy.workspace_console[k].session_duration == "15m" &&
+        one(cloudflare_zero_trust_access_policy.workspace_console[k].include).email_domain.domain == "arcforge.au" &&
+        length(cloudflare_zero_trust_access_policy.workspace_console[k].require) == 3 &&
+        one([for r in cloudflare_zero_trust_access_policy.workspace_console[k].require : r.device_posture.integration_uid if r.device_posture != null]) == "fd8aec6a-85c7-4729-9e64-507807710709" &&
+        one([for r in cloudflare_zero_trust_access_policy.workspace_console[k].require : r.login_method.id if r.login_method != null]) == local.workspace_console_idp &&
+        one([for r in cloudflare_zero_trust_access_policy.workspace_console[k].require : r.saml.attribute_name == "clawrouter_roles" && r.saml.attribute_value == role && r.saml.identity_provider_id == local.workspace_console_idp if r.saml != null]) &&
+        one(cloudflare_zero_trust_access_policy.workspace_console[k].mfa_config.allowed_authenticators) == "security_key" &&
+        !cloudflare_zero_trust_access_policy.workspace_console[k].mfa_config.mfa_disabled &&
+        cloudflare_zero_trust_access_policy.workspace_console[k].mfa_config.session_duration == "0m"
+      ])
     )
-    error_message = "Preserve Staff, gateway, owner, provider, attribute and key restrictions."
+    error_message = "Require separate groups, Workspace, the organisation network and a security key."
   }
-}
-
-run "reject_other_account" {
-  command = plan
-  variables {
-    prepare_workspace_console = true
-    samuel_email              = "other@example.invalid"
-  }
-  plan_options { target = [cloudflare_zero_trust_access_policy.workspace_console] }
-  expect_failures = [cloudflare_zero_trust_access_policy.workspace_console]
 }
 
 run "refuse_without_staff" {

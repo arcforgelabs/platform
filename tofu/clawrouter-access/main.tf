@@ -80,7 +80,7 @@ resource "cloudflare_zero_trust_access_application" "console" {
   policies = concat([
     { id = cloudflare_zero_trust_access_policy.gateway.id, precedence = 1 },
     ], local.staff_console ? [{ id = cloudflare_zero_trust_access_policy.samuel[0].id, precedence = 2 }] : [],
-  var.attach_workspace_console && var.prepare_workspace_console ? [{ id = cloudflare_zero_trust_access_policy.workspace_console[0].id, precedence = 3 }] : [])
+  var.attach_workspace_console && var.prepare_workspace_console ? [{ id = cloudflare_zero_trust_access_policy.workspace_console["admin"].id, precedence = 3 }] : [])
 }
 
 # Read only: every Access app on the router's host, so that the plan itself
