@@ -18,6 +18,8 @@ import { hyperdriveAdmin, hyperdrivePool } from './pg/hyperdrive'
 import type { AdminPool, Passwords } from './pg/setup'
 
 export type DataEnv = {
+  DEV_CREDIT_DB?: D1Database
+  DEV_CREDIT_SETTINGS?: string
   PAYG_TEST_DB?: D1Database
   CHECKOUT_DB?: D1Database
   CONSOLE_PG?: Hyperdrive
@@ -38,6 +40,17 @@ export type DataEnv = {
 }
 
 // One per request: the box list is read once for it.
+export function devCreditData(env: DataEnv) {
+  if (
+    !env.DEV_CREDIT_DB ||
+    env.DEV_CREDIT_DB === env.CHECKOUT_DB ||
+    env.PAYG_TEST_DB ||
+    env.CONSOLE_WRITE_FREEZE === 'true'
+  )
+    return
+  return d1Data(env.DEV_CREDIT_DB).system()
+}
+
 export function trialData(env: DataEnv) {
   if (
     !env.PAYG_TEST_DB ||

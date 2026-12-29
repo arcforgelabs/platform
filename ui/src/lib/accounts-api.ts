@@ -55,6 +55,36 @@ const ordersPath = (account?: string) =>
     ? `/api/accounts/${encodeURIComponent(account)}/orders`
     : '/api/orders'
 
+export type CreditOffer = {
+  account: string
+  order: string
+  quote: string
+  server: string
+  hourlyE8: number
+  backupHourlyE8: number | null
+  availableE8: number
+  minutes: number
+  expires: number
+  state: 'offered' | 'expired' | 'requested' | 'claimed'
+  name: string | null
+  backups: boolean
+}
+export const requestCreditAgent = (
+  offer: CreditOffer,
+  name: string,
+  backups: boolean
+) =>
+  postJson<{ order_id: string; state: 'requested' }>(
+    ordersPath(offer.account),
+    {
+      sku: 'dev-credit',
+      agent_name: name,
+      request_id: offer.order,
+      quote_id: offer.quote,
+      backups,
+    }
+  )
+
 export type PrepaidOffer = {
   account: string
   order: string
@@ -84,10 +114,13 @@ export function useProducts(account?: string) {
   return useQuery({
     queryKey: ['order-offers', account ?? null],
     queryFn: () =>
-      getJson<{ products: Product[]; prepaid?: PrepaidOffer }>(
-        ordersPath(account)
-      ),
+      getJson<{
+        products: Product[]
+        credit?: CreditOffer
+        prepaid?: PrepaidOffer
+      }>(ordersPath(account)),
     refetchInterval: (q) =>
+      q.state.data?.credit?.state === 'requested' ||
       ['pending', 'building', 'resume', 'recover'].includes(
         q.state.data?.prepaid?.state ?? ''
       )

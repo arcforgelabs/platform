@@ -16,6 +16,7 @@
 // ConflictError and KeycloakError. With no directory every route is 404.
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
+import { devCredit, devAccount } from '../billing/dev-credit'
 import { trialOnly } from '../billing/payg-bindings'
 import type { prepaidOrder } from '../billing/prepaid-order'
 import {
@@ -59,6 +60,10 @@ export function accountName(raw: unknown): string | null {
 // Each throws a Rejection (status and message) that the route passes on.
 export interface OrdersPort {
   prepaid?: ReturnType<typeof prepaidOrder>
+  creditPilot?: (
+    uid: string,
+    input?: Record<string, unknown>
+  ) => Promise<Response>
   prepaidOnly?: string
   products(accountId: string | null): Promise<Offer[]>
   create(input: {
@@ -84,6 +89,15 @@ export interface OrdersPort {
 
 export function ordersFrom(env: CheckoutEnv, email = ''): OrdersPort {
   return {
+    creditPilot:
+      env.DEV_CREDIT_DB !== undefined || env.DEV_CREDIT_SETTINGS !== undefined
+        ? async (uid, input) => {
+            const pilot = devCredit(env)
+            return pilot
+              ? pilot.owner(uid, input)
+              : json({ error: 'Credit order unavailable' }, 409)
+          }
+        : undefined,
     prepaid: trialFrom(env),
     prepaidOnly: trialOnly(env),
     products: async (accountId) => {
@@ -349,6 +363,17 @@ async function orderRoute(
     return json({ error: 'method not allowed' }, 405)
   // Buying is the Owner's alone (the role table, authz.ts).
   await authorize(dir, ctx.identity, accountId, 'boxes.buy')
+  if (accountId === devAccount && orders.creditPilot) {
+    const result = await orders.creditPilot(
+      ctx.identity.uid,
+      request.method === 'GET' ? undefined : await body(request)
+    )
+    if (result.status === 201) {
+      const { order_id } = await result.clone().json<{ order_id: string }>()
+      await audit(ctx, accountId, 'order.create', order_id)
+    }
+    return result
+  }
   const actor = { account: accountId, uid: ctx.identity.uid }
   const prepaid = orders.prepaid?.belongs(actor) ? orders.prepaid : undefined
   if (orders.prepaidOnly === accountId && !prepaid)

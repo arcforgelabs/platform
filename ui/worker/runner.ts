@@ -54,6 +54,7 @@
 // show it. Box user changes need no route: platform-box-users-sync on the
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
+import { devCredit } from './billing/dev-credit'
 import { gatewayCheck, type BoxStatusEnv } from './box-status'
 import { trialFrom, type CheckoutEnv } from './checkout'
 import { consoleData, pgBackupData, pgSetupData, trialData } from './data'
@@ -291,6 +292,26 @@ export async function handleRunner(
     return await readStaffBoxBuild(db, preview[1], account)
   }
   try {
+    const dev = /^\/api\/runner\/dev-credit\/(quote|intent|claim)$/.exec(path)
+    if (dev) {
+      const ledger = devCredit(env)
+      if (!ledger) return json({ error: 'not found' }, 404)
+      const action = dev[1]
+      if (action === 'intent') {
+        if (
+          request.method !== 'GET' ||
+          url.searchParams.size !== 1 ||
+          !url.searchParams.has('order_id')
+        )
+          return json({ error: 'invalid intent request' }, 400)
+        return await ledger.runner(action, {
+          order_id: url.searchParams.get('order_id'),
+        })
+      }
+      if (request.method !== 'POST' || url.search)
+        return json({ error: 'invalid credit request' }, 400)
+      return await ledger.runner(action, await body(request))
+    }
     if (path === '/api/runner/reef-diagnostics' && deps.reef)
       return await deps.reef(db)
     const staffBox = STAFF_BOX.exec(path)

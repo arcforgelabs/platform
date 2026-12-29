@@ -203,7 +203,7 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ], local.account_bindings, local.runner_bindings, local.preview_bindings, local.order_db_bindings, local.checkout_bindings, local.payg_test_bindings, local.target2_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.resize_bindings, local.support_desk_bindings, local.chatwoot_bridge_bindings, local.chatwoot_bridge_destination_bindings, local.support_runtime_bindings, local.box_status_bindings, local.pg_bindings, local.backup_bindings, local.signin_bindings, local.self_hosted_bindings)
+  ], local.account_bindings, local.runner_bindings, local.preview_bindings, local.order_db_bindings, local.checkout_bindings, local.payg_test_bindings, local.dev_credit_bindings, local.target2_bindings, local.credit_bindings, local.error_bindings, local.export_bindings, local.step_up_bindings, local.resize_bindings, local.support_desk_bindings, local.chatwoot_bridge_bindings, local.chatwoot_bridge_destination_bindings, local.support_runtime_bindings, local.box_status_bindings, local.pg_bindings, local.backup_bindings, local.signin_bindings, local.self_hosted_bindings)
 
   lifecycle {
     precondition {
@@ -212,6 +212,13 @@ resource "cloudflare_workers_script" "console" {
         var.payg_test.order == var.target2_pair.order && var.payg_test.candidate == var.target2_pair.candidate &&
       var.payg_test.uid != var.target2_pair.hold && var.hostname == "platform.arcforge.au", false) : var.payg_test == null
       error_message = "Only the exact prepaid Target 2 order can connect. Disconnect with PAYG disabled before retirement."
+    }
+    precondition {
+      condition = var.dev_credit == null ? true : try(
+        var.hostname == "platform.arcforge.au" && var.console_signin && var.order_db_bound && var.order_runner_api &&
+        var.dev_credit.database != cloudflare_d1_database.orders[0].id &&
+      var.payg_test == null && var.sandbox_order == null, false)
+      error_message = "Dev credit requires an isolated store, authenticated Console and runner, and no sandbox order."
     }
     precondition {
       condition = var.payg_test == null ? true : try(

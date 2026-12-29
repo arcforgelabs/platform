@@ -48,6 +48,12 @@ function statements(text: string): { sql: string | null; at: number }[] {
 let pools: TestPools
 beforeAll(async () => {
   pools = await testPools()
+  // Include the dedicated dev order store in SQL preparation, test schema only.
+  await pools.pg.exec(
+    readFileSync(path.join(root, 'billing/dev-credit.sql'), 'utf8')
+      .replace('TABLE dev_credit_order', 'TABLE console.dev_credit_order')
+      .replaceAll('_ms INTEGER', '_ms BIGINT')
+  )
 }, 60000)
 
 it('prepares every console statement on Postgres', async () => {

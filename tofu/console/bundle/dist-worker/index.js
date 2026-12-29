@@ -1310,14 +1310,14 @@ function agentNames(rows2) {
   return new Map(
     rows2.map((row) => {
       const read2 = /* @__PURE__ */ __name((text6) => text6 ? JSON.parse(text6)["agent.name"] : void 0, "read");
-      const active4 = read2(row.reported);
+      const active5 = read2(row.reported);
       const wanted = read2(row.wanted);
-      const state = !wanted || active4 === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active4 !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
+      const state2 = !wanted || active5 === wanted && row.updated_by === "box" ? void 0 : (row.version ?? 0) > (row.applied_version ?? 0) ? "pending" : active5 !== wanted && read2(row.results) === "failed" ? "failed" : void 0;
       return [
         row.box_id,
         {
-          label: active4 || row.label || void 0,
-          ...wanted && state ? { nameUpdate: { target: wanted, state } } : {}
+          label: active5 || row.label || void 0,
+          ...wanted && state2 ? { nameUpdate: { target: wanted, state: state2 } } : {}
         }
       ];
     })
@@ -1496,6 +1496,2962 @@ function mayBlock(caller, target, self) {
   return caller === "owner" || caller === "admin" && target === "member";
 }
 __name(mayBlock, "mayBlock");
+
+// worker/claws.ts
+var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+function parseClaws(raw, strictAccount) {
+  if (!raw) return [];
+  const value = JSON.parse(raw);
+  if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
+  return value.filter((c) => {
+    const valid2 = typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname);
+    if (!valid2 && strictAccount && c?.account === strictAccount)
+      throw new Error("invalid account inventory");
+    return valid2;
+  });
+}
+__name(parseClaws, "parseClaws");
+function clawsFor(email, records, on = []) {
+  const address = email.trim().toLowerCase();
+  const at2 = address.lastIndexOf("@");
+  if (at2 < 1) return [];
+  const domain = address.slice(at2 + 1);
+  return records.filter(
+    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
+  ).concat(on).map((c) => ({
+    name: c.name,
+    label: c.label || c.name,
+    url: `https://${c.hostname}/`,
+    ...c.account ? { account: c.account } : {},
+    status: c.status,
+    version: c.version
+  })).sort((a, b2) => a.label.localeCompare(b2.label));
+}
+__name(clawsFor, "clawsFor");
+
+// worker/db.ts
+var ACCOUNT = /^[a-z0-9]{6}$/;
+var BOX = /^[a-z0-9]{6}$/;
+function toPostgres(sql) {
+  let out = "";
+  let next = 0;
+  let numbered = null;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if (c === "'" || c === '"') {
+      const end = sql.indexOf(c, i + 1);
+      if (end < 0) throw new Error("unclosed quote in SQL");
+      out += sql.slice(i, end + 1);
+      i = end;
+    } else if (c === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      if (end < 0) throw new Error("unclosed comment in SQL");
+      out += sql.slice(i, end + 2);
+      i = end + 1;
+    } else if (c === "-" && sql[i + 1] === "-") {
+      const end = sql.indexOf("\n", i);
+      const stop = end < 0 ? sql.length : end;
+      out += sql.slice(i, stop);
+      i = stop - 1;
+    } else if (c === "?") {
+      const digits = /^\d+/.exec(sql.slice(i + 1))?.[0];
+      const isNumbered = digits !== void 0;
+      if (numbered !== null && numbered !== isNumbered)
+        throw new Error('SQL mixes "?" and "?N" placeholders');
+      numbered = isNumbered;
+      out += `$${isNumbered ? digits : ++next}`;
+      if (digits) i += digits.length;
+    } else out += c;
+  }
+  return out;
+}
+__name(toPostgres, "toPostgres");
+var ROLE = { app: "console_app", system: "console_system" };
+async function enter(query2, scope4) {
+  await query2(
+    `SELECT set_config('role', $1, true), set_config('search_path', 'console, pg_temp', true),
+            set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
+    scope4.role === "app" ? [ROLE.app, scope4.account, scope4.boxes.join(",")] : [ROLE.system, "", ""]
+  );
+}
+__name(enter, "enter");
+var PgStatement = class _PgStatement {
+  constructor(db, sql, params = []) {
+    this.db = db;
+    this.sql = sql;
+    this.params = params;
+  }
+  db;
+  sql;
+  params;
+  static {
+    __name(this, "PgStatement");
+  }
+  bind(...values2) {
+    return new _PgStatement(this.db, this.sql, values2);
+  }
+  async first(column) {
+    const [row] = (await this.all()).results;
+    if (!row) return null;
+    return column === void 0 ? row : row[column] ?? null;
+  }
+  async all() {
+    const [result] = await this.db.batch([this]);
+    return result;
+  }
+  async run() {
+    const { success, meta } = await this.all();
+    return { success, meta };
+  }
+};
+var PgDatabase = class {
+  constructor(pool, scope4) {
+    this.pool = pool;
+    this.scope = scope4;
+  }
+  pool;
+  scope;
+  static {
+    __name(this, "PgDatabase");
+  }
+  prepare(sql) {
+    return new PgStatement(this, toPostgres(sql));
+  }
+  batch(statements) {
+    for (const s of statements)
+      if (!(s instanceof PgStatement) || s.db !== this)
+        throw new Error("batch takes statements from this database only");
+    return this.pool.transaction(async (query2) => {
+      await enter(query2, this.scope);
+      const results = [];
+      for (const s of statements) {
+        const { rows: rows2, count } = await query2(s.sql, s.params.map(param));
+        results.push({ success: true, meta: { changes: count }, results: rows2 });
+      }
+      return results;
+    });
+  }
+};
+function param(value) {
+  if (value === void 0) throw new Error("SQL parameter is undefined");
+  return value;
+}
+__name(param, "param");
+function pgDatabase(pool, scope4) {
+  if (scope4.role === "app") {
+    if (!ACCOUNT.test(scope4.account)) throw new Error("bad account id");
+    for (const box5 of scope4.boxes)
+      if (!BOX.test(box5)) throw new Error("bad box id");
+  }
+  return new PgDatabase(pool, scope4);
+}
+__name(pgDatabase, "pgDatabase");
+var WritesPaused = class extends Error {
+  static {
+    __name(this, "WritesPaused");
+  }
+  constructor() {
+    super("Saving is paused for a few minutes.");
+  }
+};
+function readsOnly(sql) {
+  const text6 = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ").trim();
+  if (/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(text6)) return true;
+  return /^WITH\b/i.test(text6) && !/\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT|MERGE)\b/i.test(text6);
+}
+__name(readsOnly, "readsOnly");
+function frozenDb(db) {
+  return {
+    prepare(sql) {
+      if (!readsOnly(sql)) throw new WritesPaused();
+      return db.prepare(sql);
+    },
+    batch: /* @__PURE__ */ __name((statements) => db.batch(statements), "batch")
+  };
+}
+__name(frozenDb, "frozenDb");
+function frozenData(data) {
+  return {
+    system: /* @__PURE__ */ __name(() => frozenDb(data.system()), "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => frozenDb(await data.forAccount(account2)), "forAccount")
+  };
+}
+__name(frozenData, "frozenData");
+function d1Data(db) {
+  const shaped = db;
+  return {
+    system: /* @__PURE__ */ __name(() => shaped, "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => {
+      if (!ACCOUNT.test(account2)) throw new Error("bad account id");
+      return shaped;
+    }, "forAccount")
+  };
+}
+__name(d1Data, "d1Data");
+function pgData(pools, boxesOf2) {
+  const system = pgDatabase(pools.system, { role: "system" });
+  return {
+    system: /* @__PURE__ */ __name(() => system, "system"),
+    forAccount: /* @__PURE__ */ __name(async (account2) => pgDatabase(pools.app, {
+      role: "app",
+      account: account2,
+      boxes: (await boxesOf2(account2)).filter((b2) => BOX.test(b2))
+    }), "forAccount")
+  };
+}
+__name(pgData, "pgData");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/polyfills.js
+import { EventEmitter } from "node:events";
+import { Buffer as Buffer2 } from "node:buffer";
+var Crypto = globalThis.crypto;
+var ids = 1;
+var tasks = /* @__PURE__ */ new Set();
+var v4Seg = "(?:[0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])";
+var v4Str = `(${v4Seg}[.]){3}${v4Seg}`;
+var IPv4Reg = new RegExp(`^${v4Str}$`);
+var v6Seg = "(?:[0-9a-fA-F]{1,4})";
+var IPv6Reg = new RegExp(
+  `^((?:${v6Seg}:){7}(?:${v6Seg}|:)|(?:${v6Seg}:){6}(?:${v4Str}|:${v6Seg}|:)|(?:${v6Seg}:){5}(?::${v4Str}|(:${v6Seg}){1,2}|:)|(?:${v6Seg}:){4}(?:(:${v6Seg}){0,1}:${v4Str}|(:${v6Seg}){1,3}|:)|(?:${v6Seg}:){3}(?:(:${v6Seg}){0,2}:${v4Str}|(:${v6Seg}){1,4}|:)|(?:${v6Seg}:){2}(?:(:${v6Seg}){0,3}:${v4Str}|(:${v6Seg}){1,5}|:)|(?:${v6Seg}:){1}(?:(:${v6Seg}){0,4}:${v4Str}|(:${v6Seg}){1,6}|:)|(?::((?::${v6Seg}){0,5}:${v4Str}|(?::${v6Seg}){1,7}|:)))(%[0-9a-zA-Z-.:]{1,})?$`
+);
+var textEncoder = new TextEncoder();
+var crypto2 = {
+  randomBytes: /* @__PURE__ */ __name((l) => Crypto.getRandomValues(Buffer2.alloc(l)), "randomBytes"),
+  pbkdf2Sync: /* @__PURE__ */ __name(async (password, salt, iterations, keylen) => Crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt,
+      iterations
+    },
+    await Crypto.subtle.importKey(
+      "raw",
+      textEncoder.encode(password),
+      "PBKDF2",
+      false,
+      ["deriveBits"]
+    ),
+    keylen * 8,
+    ["deriveBits"]
+  ), "pbkdf2Sync"),
+  createHash: /* @__PURE__ */ __name((type) => ({
+    update: /* @__PURE__ */ __name((x) => ({
+      digest: /* @__PURE__ */ __name((encoding) => {
+        if (!(x instanceof Uint8Array)) {
+          x = textEncoder.encode(x);
+        }
+        let prom;
+        if (type === "sha256") {
+          prom = Crypto.subtle.digest("SHA-256", x);
+        } else if (type === "md5") {
+          prom = Crypto.subtle.digest("md5", x);
+        } else {
+          throw Error("createHash only supports sha256 or md5 in this environment, not ${type}.");
+        }
+        if (encoding === "hex") {
+          return prom.then((arrayBuf) => Buffer2.from(arrayBuf).toString("hex"));
+        } else if (encoding) {
+          throw Error(`createHash only supports hex encoding or unencoded in this environment, not ${encoding}`);
+        } else {
+          return prom;
+        }
+      }, "digest")
+    }), "update")
+  }), "createHash"),
+  createHmac: /* @__PURE__ */ __name((type, key2) => ({
+    update: /* @__PURE__ */ __name((x) => ({
+      digest: /* @__PURE__ */ __name(async () => Buffer2.from(
+        await Crypto.subtle.sign(
+          "HMAC",
+          await Crypto.subtle.importKey("raw", key2, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+          textEncoder.encode(x)
+        )
+      ), "digest")
+    }), "update")
+  }), "createHmac")
+};
+var performance = globalThis.performance;
+var process = {
+  env: {}
+};
+var os = {
+  userInfo() {
+    return { username: "postgres" };
+  }
+};
+var fs = {
+  readFile() {
+    throw new Error("Reading files not supported on CloudFlare");
+  }
+};
+var net = {
+  isIP: /* @__PURE__ */ __name((x) => IPv4Reg.test(x) ? 4 : IPv6Reg.test(x) ? 6 : 0, "isIP"),
+  Socket
+};
+var tls = {
+  connect({ socket: tcp, servername }) {
+    tcp.writer.releaseLock();
+    tcp.reader.releaseLock();
+    tcp.readyState = "upgrading";
+    tcp.raw = tcp.raw.startTls({ servername });
+    tcp.raw.closed.then(
+      () => tcp.emit("close"),
+      (e) => tcp.emit("error", e)
+    );
+    tcp.writer = tcp.raw.writable.getWriter();
+    tcp.reader = tcp.raw.readable.getReader();
+    tcp.writer.ready.then(() => {
+      tcp.read();
+      tcp.readyState = "upgrade";
+    });
+    return tcp;
+  }
+};
+function Socket() {
+  const tcp = Object.assign(new EventEmitter(), {
+    readyState: "open",
+    raw: null,
+    writer: null,
+    reader: null,
+    connect,
+    write: write2,
+    end,
+    destroy,
+    read: read2
+  });
+  return tcp;
+  async function connect(port, host) {
+    try {
+      tcp.readyState = "opening";
+      const { connect: connect2 } = await import("cloudflare:sockets");
+      tcp.raw = connect2(host + ":" + port, tcp.ssl ? { secureTransport: "starttls" } : {});
+      tcp.raw.closed.then(
+        () => {
+          tcp.readyState !== "upgrade" ? close() : (tcp.readyState = "open", tcp.emit("secureConnect"));
+        },
+        (e) => tcp.emit("error", e)
+      );
+      tcp.writer = tcp.raw.writable.getWriter();
+      tcp.reader = tcp.raw.readable.getReader();
+      tcp.ssl ? readFirst() : read2();
+      tcp.writer.ready.then(() => {
+        tcp.readyState = "open";
+        tcp.emit("connect");
+      });
+    } catch (err) {
+      error(err);
+    }
+  }
+  __name(connect, "connect");
+  function close() {
+    if (tcp.readyState === "closed")
+      return;
+    tcp.readyState = "closed";
+    tcp.emit("close");
+  }
+  __name(close, "close");
+  function write2(data, cb) {
+    tcp.writer.write(data).then(cb, error);
+    return true;
+  }
+  __name(write2, "write");
+  function end(data) {
+    return data ? tcp.write(data, () => tcp.raw.close()) : tcp.raw.close();
+  }
+  __name(end, "end");
+  function destroy() {
+    tcp.destroyed = true;
+    tcp.end();
+  }
+  __name(destroy, "destroy");
+  async function read2() {
+    try {
+      let done2, value;
+      while ({ done: done2, value } = await tcp.reader.read(), !done2)
+        tcp.emit("data", Buffer2.from(value));
+    } catch (err) {
+      error(err);
+    }
+  }
+  __name(read2, "read");
+  async function readFirst() {
+    const { value } = await tcp.reader.read();
+    tcp.emit("data", Buffer2.from(value));
+  }
+  __name(readFirst, "readFirst");
+  function error(err) {
+    tcp.emit("error", err);
+    tcp.emit("close");
+  }
+  __name(error, "error");
+}
+__name(Socket, "Socket");
+function setImmediate(fn) {
+  const id4 = ids++;
+  tasks.add(id4);
+  queueMicrotask(() => {
+    if (tasks.has(id4)) {
+      fn();
+      tasks.delete(id4);
+    }
+  });
+  return id4;
+}
+__name(setImmediate, "setImmediate");
+function clearImmediate(id4) {
+  tasks.delete(id4);
+}
+__name(clearImmediate, "clearImmediate");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
+import { Buffer as Buffer3 } from "node:buffer";
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/query.js
+var originCache = /* @__PURE__ */ new Map();
+var originStackCache = /* @__PURE__ */ new Map();
+var originError = /* @__PURE__ */ Symbol("OriginError");
+var CLOSE = {};
+var Query = class extends Promise {
+  static {
+    __name(this, "Query");
+  }
+  constructor(strings, args, handler, canceller, options = {}) {
+    let resolve2, reject3;
+    super((a, b2) => {
+      resolve2 = a;
+      reject3 = b2;
+    });
+    this.tagged = Array.isArray(strings.raw);
+    this.strings = strings;
+    this.args = args;
+    this.handler = handler;
+    this.canceller = canceller;
+    this.options = options;
+    this.state = null;
+    this.statement = null;
+    this.resolve = (x) => (this.active = false, resolve2(x));
+    this.reject = (x) => (this.active = false, reject3(x));
+    this.active = false;
+    this.cancelled = null;
+    this.executed = false;
+    this.signature = "";
+    this[originError] = this.handler.debug ? new Error() : this.tagged && cachedError(this.strings);
+  }
+  get origin() {
+    return (this.handler.debug ? this[originError].stack : this.tagged && originStackCache.has(this.strings) ? originStackCache.get(this.strings) : originStackCache.set(this.strings, this[originError].stack).get(this.strings)) || "";
+  }
+  static get [Symbol.species]() {
+    return Promise;
+  }
+  cancel() {
+    return this.canceller && (this.canceller(this), this.canceller = null);
+  }
+  simple() {
+    this.options.simple = true;
+    this.options.prepare = false;
+    return this;
+  }
+  async readable() {
+    this.simple();
+    this.streaming = true;
+    return this;
+  }
+  async writable() {
+    this.simple();
+    this.streaming = true;
+    return this;
+  }
+  cursor(rows2 = 1, fn) {
+    this.options.simple = false;
+    if (typeof rows2 === "function") {
+      fn = rows2;
+      rows2 = 1;
+    }
+    this.cursorRows = rows2;
+    if (typeof fn === "function")
+      return this.cursorFn = fn, this;
+    let prev;
+    return {
+      [Symbol.asyncIterator]: () => ({
+        next: /* @__PURE__ */ __name(() => {
+          if (this.executed && !this.active)
+            return { done: true };
+          prev && prev();
+          const promise = new Promise((resolve2, reject3) => {
+            this.cursorFn = (value) => {
+              resolve2({ value, done: false });
+              return new Promise((r) => prev = r);
+            };
+            this.resolve = () => (this.active = false, resolve2({ done: true }));
+            this.reject = (x) => (this.active = false, reject3(x));
+          });
+          this.execute();
+          return promise;
+        }, "next"),
+        return() {
+          prev && prev(CLOSE);
+          return { done: true };
+        }
+      })
+    };
+  }
+  describe() {
+    this.options.simple = false;
+    this.onlyDescribe = this.options.prepare = true;
+    return this;
+  }
+  stream() {
+    throw new Error(".stream has been renamed to .forEach");
+  }
+  forEach(fn) {
+    this.forEachFn = fn;
+    this.handle();
+    return this;
+  }
+  raw() {
+    this.isRaw = true;
+    return this;
+  }
+  values() {
+    this.isRaw = "values";
+    return this;
+  }
+  async handle() {
+    !this.executed && (this.executed = true) && await 1 && this.handler(this);
+  }
+  execute() {
+    this.handle();
+    return this;
+  }
+  then() {
+    this.handle();
+    return super.then.apply(this, arguments);
+  }
+  catch() {
+    this.handle();
+    return super.catch.apply(this, arguments);
+  }
+  finally() {
+    this.handle();
+    return super.finally.apply(this, arguments);
+  }
+};
+function cachedError(xs) {
+  if (originCache.has(xs))
+    return originCache.get(xs);
+  const x = Error.stackTraceLimit;
+  Error.stackTraceLimit = 4;
+  originCache.set(xs, new Error());
+  Error.stackTraceLimit = x;
+  return originCache.get(xs);
+}
+__name(cachedError, "cachedError");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/errors.js
+var PostgresError = class extends Error {
+  static {
+    __name(this, "PostgresError");
+  }
+  constructor(x) {
+    super(x.message);
+    this.name = this.constructor.name;
+    Object.assign(this, x);
+  }
+};
+var Errors = {
+  connection: connection2,
+  postgres,
+  generic,
+  notSupported
+};
+function connection2(x, options, socket) {
+  const { host, port } = socket || options;
+  const error = Object.assign(
+    new Error("write " + x + " " + (options.path || host + ":" + port)),
+    {
+      code: x,
+      errno: x,
+      address: options.path || host
+    },
+    options.path ? {} : { port }
+  );
+  Error.captureStackTrace(error, connection2);
+  return error;
+}
+__name(connection2, "connection");
+function postgres(x) {
+  const error = new PostgresError(x);
+  Error.captureStackTrace(error, postgres);
+  return error;
+}
+__name(postgres, "postgres");
+function generic(code, message2) {
+  const error = Object.assign(new Error(code + ": " + message2), { code });
+  Error.captureStackTrace(error, generic);
+  return error;
+}
+__name(generic, "generic");
+function notSupported(x) {
+  const error = Object.assign(
+    new Error(x + " (B) is not supported"),
+    {
+      code: "MESSAGE_NOT_SUPPORTED",
+      name: x
+    }
+  );
+  Error.captureStackTrace(error, notSupported);
+  return error;
+}
+__name(notSupported, "notSupported");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
+var types = {
+  string: {
+    to: 25,
+    from: null,
+    // defaults to string
+    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize")
+  },
+  number: {
+    to: 0,
+    from: [21, 23, 26, 700, 701],
+    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize"),
+    parse: /* @__PURE__ */ __name((x) => +x, "parse")
+  },
+  json: {
+    to: 114,
+    from: [114, 3802],
+    serialize: /* @__PURE__ */ __name((x) => JSON.stringify(x), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => JSON.parse(x), "parse")
+  },
+  boolean: {
+    to: 16,
+    from: 16,
+    serialize: /* @__PURE__ */ __name((x) => x === true ? "t" : "f", "serialize"),
+    parse: /* @__PURE__ */ __name((x) => x === "t", "parse")
+  },
+  date: {
+    to: 1184,
+    from: [1082, 1114, 1184],
+    serialize: /* @__PURE__ */ __name((x) => (x instanceof Date ? x : new Date(x)).toISOString(), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => new Date(x), "parse")
+  },
+  bytea: {
+    to: 17,
+    from: 17,
+    serialize: /* @__PURE__ */ __name((x) => "\\x" + Buffer3.from(x).toString("hex"), "serialize"),
+    parse: /* @__PURE__ */ __name((x) => Buffer3.from(x.slice(2), "hex"), "parse")
+  }
+};
+var NotTagged = class {
+  static {
+    __name(this, "NotTagged");
+  }
+  then() {
+    notTagged();
+  }
+  catch() {
+    notTagged();
+  }
+  finally() {
+    notTagged();
+  }
+};
+var Identifier = class extends NotTagged {
+  static {
+    __name(this, "Identifier");
+  }
+  constructor(value) {
+    super();
+    this.value = escapeIdentifier(value);
+  }
+};
+var Parameter = class extends NotTagged {
+  static {
+    __name(this, "Parameter");
+  }
+  constructor(value, type, array) {
+    super();
+    this.value = value;
+    this.type = type;
+    this.array = array;
+  }
+};
+var Builder = class extends NotTagged {
+  static {
+    __name(this, "Builder");
+  }
+  constructor(first, rest) {
+    super();
+    this.first = first;
+    this.rest = rest;
+  }
+  build(before, parameters, types2, options) {
+    const keyword = builders.map(([x, fn]) => ({ fn, i: before.search(x) })).sort((a, b2) => a.i - b2.i).pop();
+    return keyword.i === -1 ? escapeIdentifiers(this.first, options) : keyword.fn(this.first, this.rest, parameters, types2, options);
+  }
+};
+function handleValue(x, parameters, types2, options) {
+  let value = x instanceof Parameter ? x.value : x;
+  if (value === void 0) {
+    x instanceof Parameter ? x.value = options.transform.undefined : value = x = options.transform.undefined;
+    if (value === void 0)
+      throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
+  }
+  return "$" + types2.push(
+    x instanceof Parameter ? (parameters.push(x.value), x.array ? x.array[x.type || inferType(x.value)] || x.type || firstIsString(x.value) : x.type) : (parameters.push(x), inferType(x))
+  );
+}
+__name(handleValue, "handleValue");
+var defaultHandlers = typeHandlers(types);
+function stringify(q, string, value, parameters, types2, options) {
+  for (let i = 1; i < q.strings.length; i++) {
+    string += stringifyValue(string, value, parameters, types2, options) + q.strings[i];
+    value = q.args[i];
+  }
+  return string;
+}
+__name(stringify, "stringify");
+function stringifyValue(string, value, parameters, types2, o) {
+  return value instanceof Builder ? value.build(string, parameters, types2, o) : value instanceof Query ? fragment(value, parameters, types2, o) : value instanceof Identifier ? value.value : value && value[0] instanceof Query ? value.reduce((acc, x) => acc + " " + fragment(x, parameters, types2, o), "") : handleValue(value, parameters, types2, o);
+}
+__name(stringifyValue, "stringifyValue");
+function fragment(q, parameters, types2, options) {
+  q.fragment = true;
+  return stringify(q, q.strings[0], q.args[0], parameters, types2, options);
+}
+__name(fragment, "fragment");
+function valuesBuilder(first, parameters, types2, columns, options) {
+  return first.map(
+    (row) => "(" + columns.map(
+      (column) => stringifyValue("values", row[column], parameters, types2, options)
+    ).join(",") + ")"
+  ).join(",");
+}
+__name(valuesBuilder, "valuesBuilder");
+function values(first, rest, parameters, types2, options) {
+  const multi = Array.isArray(first[0]);
+  const columns = rest.length ? rest.flat() : Object.keys(multi ? first[0] : first);
+  return valuesBuilder(multi ? first : [first], parameters, types2, columns, options);
+}
+__name(values, "values");
+function select(first, rest, parameters, types2, options) {
+  typeof first === "string" && (first = [first].concat(rest));
+  if (Array.isArray(first))
+    return escapeIdentifiers(first, options);
+  let value;
+  const columns = rest.length ? rest.flat() : Object.keys(first);
+  return columns.map((x) => {
+    value = first[x];
+    return (value instanceof Query ? fragment(value, parameters, types2, options) : value instanceof Identifier ? value.value : handleValue(value, parameters, types2, options)) + " as " + escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x);
+  }).join(",");
+}
+__name(select, "select");
+var builders = Object.entries({
+  values,
+  in: /* @__PURE__ */ __name((...xs) => {
+    const x = values(...xs);
+    return x === "()" ? "(null)" : x;
+  }, "in"),
+  select,
+  as: select,
+  returning: select,
+  "\\(": select,
+  update(first, rest, parameters, types2, options) {
+    return (rest.length ? rest.flat() : Object.keys(first)).map(
+      (x) => escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x) + "=" + stringifyValue("values", first[x], parameters, types2, options)
+    );
+  },
+  insert(first, rest, parameters, types2, options) {
+    const columns = rest.length ? rest.flat() : Object.keys(Array.isArray(first) ? first[0] : first);
+    return "(" + escapeIdentifiers(columns, options) + ")values" + valuesBuilder(Array.isArray(first) ? first : [first], parameters, types2, columns, options);
+  }
+}).map(([x, fn]) => [new RegExp("((?:^|[\\s(])" + x + "(?:$|[\\s(]))(?![\\s\\S]*\\1)", "i"), fn]);
+function notTagged() {
+  throw Errors.generic("NOT_TAGGED_CALL", "Query not called as a tagged template literal");
+}
+__name(notTagged, "notTagged");
+var serializers = defaultHandlers.serializers;
+var parsers = defaultHandlers.parsers;
+function firstIsString(x) {
+  if (Array.isArray(x))
+    return firstIsString(x[0]);
+  return typeof x === "string" ? 1009 : 0;
+}
+__name(firstIsString, "firstIsString");
+var mergeUserTypes = /* @__PURE__ */ __name(function(types2) {
+  const user = typeHandlers(types2 || {});
+  return {
+    serializers: Object.assign({}, serializers, user.serializers),
+    parsers: Object.assign({}, parsers, user.parsers)
+  };
+}, "mergeUserTypes");
+function typeHandlers(types2) {
+  return Object.keys(types2).reduce((acc, k) => {
+    types2[k].from && [].concat(types2[k].from).forEach((x) => acc.parsers[x] = types2[k].parse);
+    if (types2[k].serialize) {
+      acc.serializers[types2[k].to] = types2[k].serialize;
+      types2[k].from && [].concat(types2[k].from).forEach((x) => acc.serializers[x] = types2[k].serialize);
+    }
+    return acc;
+  }, { parsers: {}, serializers: {} });
+}
+__name(typeHandlers, "typeHandlers");
+function escapeIdentifiers(xs, { transform: { column } }) {
+  return xs.map((x) => escapeIdentifier(column.to ? column.to(x) : x)).join(",");
+}
+__name(escapeIdentifiers, "escapeIdentifiers");
+var escapeIdentifier = /* @__PURE__ */ __name(function escape(str) {
+  return '"' + str.replace(/"/g, '""').replace(/\./g, '"."') + '"';
+}, "escape");
+var inferType = /* @__PURE__ */ __name(function inferType2(x) {
+  return x instanceof Parameter ? x.type : x instanceof Date ? 1184 : x instanceof Uint8Array ? 17 : x === true || x === false ? 16 : typeof x === "bigint" ? 20 : Array.isArray(x) ? inferType2(x[0]) : 0;
+}, "inferType");
+var escapeBackslash = /\\/g;
+var escapeQuote = /"/g;
+function arrayEscape(x) {
+  return x.replace(escapeBackslash, "\\\\").replace(escapeQuote, '\\"');
+}
+__name(arrayEscape, "arrayEscape");
+var arraySerializer = /* @__PURE__ */ __name(function arraySerializer2(xs, serializer, options, typarray) {
+  if (Array.isArray(xs) === false)
+    return xs;
+  if (!xs.length)
+    return "{}";
+  const first = xs[0];
+  const delimiter = typarray === 1020 ? ";" : ",";
+  if (Array.isArray(first) && !first.type)
+    return "{" + xs.map((x) => arraySerializer2(x, serializer, options, typarray)).join(delimiter) + "}";
+  return "{" + xs.map((x) => {
+    if (x === void 0) {
+      x = options.transform.undefined;
+      if (x === void 0)
+        throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
+    }
+    return x === null ? "null" : '"' + arrayEscape(serializer ? serializer(x.type ? x.value : x) : "" + x) + '"';
+  }).join(delimiter) + "}";
+}, "arraySerializer");
+var arrayParserState = {
+  i: 0,
+  char: null,
+  str: "",
+  quoted: false,
+  last: 0
+};
+var arrayParser = /* @__PURE__ */ __name(function arrayParser2(x, parser, typarray) {
+  arrayParserState.i = arrayParserState.last = 0;
+  return arrayParserLoop(arrayParserState, x, parser, typarray);
+}, "arrayParser");
+function arrayParserLoop(s, x, parser, typarray) {
+  const xs = [];
+  const delimiter = typarray === 1020 ? ";" : ",";
+  for (; s.i < x.length; s.i++) {
+    s.char = x[s.i];
+    if (s.quoted) {
+      if (s.char === "\\") {
+        s.str += x[++s.i];
+      } else if (s.char === '"') {
+        xs.push(parser ? parser(s.str) : s.str);
+        s.str = "";
+        s.quoted = x[s.i + 1] === '"';
+        s.last = s.i + 2;
+      } else {
+        s.str += s.char;
+      }
+    } else if (s.char === '"') {
+      s.quoted = true;
+    } else if (s.char === "{") {
+      s.last = ++s.i;
+      xs.push(arrayParserLoop(s, x, parser, typarray));
+    } else if (s.char === "}") {
+      s.quoted = false;
+      s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
+      s.last = s.i + 1;
+      break;
+    } else if (s.char === delimiter && s.p !== "}" && s.p !== '"') {
+      xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
+      s.last = s.i + 1;
+    }
+    s.p = s.char;
+  }
+  s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i + 1)) : x.slice(s.last, s.i + 1));
+  return xs;
+}
+__name(arrayParserLoop, "arrayParserLoop");
+var toCamel = /* @__PURE__ */ __name((x) => {
+  let str = x[0];
+  for (let i = 1; i < x.length; i++)
+    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
+  return str;
+}, "toCamel");
+var toPascal = /* @__PURE__ */ __name((x) => {
+  let str = x[0].toUpperCase();
+  for (let i = 1; i < x.length; i++)
+    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
+  return str;
+}, "toPascal");
+var toKebab = /* @__PURE__ */ __name((x) => x.replace(/_/g, "-"), "toKebab");
+var fromCamel = /* @__PURE__ */ __name((x) => x.replace(/([A-Z])/g, "_$1").toLowerCase(), "fromCamel");
+var fromPascal = /* @__PURE__ */ __name((x) => (x.slice(0, 1) + x.slice(1).replace(/([A-Z])/g, "_$1")).toLowerCase(), "fromPascal");
+var fromKebab = /* @__PURE__ */ __name((x) => x.replace(/-/g, "_"), "fromKebab");
+function createJsonTransform(fn) {
+  return /* @__PURE__ */ __name(function jsonTransform(x, column) {
+    return typeof x === "object" && x !== null && (column.type === 114 || column.type === 3802) ? Array.isArray(x) ? x.map((x2) => jsonTransform(x2, column)) : Object.entries(x).reduce((acc, [k, v]) => Object.assign(acc, { [fn(k)]: jsonTransform(v, column) }), {}) : x;
+  }, "jsonTransform");
+}
+__name(createJsonTransform, "createJsonTransform");
+toCamel.column = { from: toCamel };
+toCamel.value = { from: createJsonTransform(toCamel) };
+fromCamel.column = { to: fromCamel };
+var camel = { ...toCamel };
+camel.column.to = fromCamel;
+toPascal.column = { from: toPascal };
+toPascal.value = { from: createJsonTransform(toPascal) };
+fromPascal.column = { to: fromPascal };
+var pascal = { ...toPascal };
+pascal.column.to = fromPascal;
+toKebab.column = { from: toKebab };
+toKebab.value = { from: createJsonTransform(toKebab) };
+fromKebab.column = { to: fromKebab };
+var kebab = { ...toKebab };
+kebab.column.to = fromKebab;
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
+import { Buffer as Buffer5 } from "node:buffer";
+import Stream from "node:stream";
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/result.js
+var Result = class extends Array {
+  static {
+    __name(this, "Result");
+  }
+  constructor() {
+    super();
+    Object.defineProperties(this, {
+      count: { value: null, writable: true },
+      state: { value: null, writable: true },
+      command: { value: null, writable: true },
+      columns: { value: null, writable: true },
+      statement: { value: null, writable: true }
+    });
+  }
+  static get [Symbol.species]() {
+    return Array;
+  }
+};
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/queue.js
+var queue_default = Queue;
+function Queue(initial = []) {
+  let xs = initial.slice();
+  let index = 0;
+  return {
+    get length() {
+      return xs.length - index;
+    },
+    remove: /* @__PURE__ */ __name((x) => {
+      const index2 = xs.indexOf(x);
+      return index2 === -1 ? null : (xs.splice(index2, 1), x);
+    }, "remove"),
+    push: /* @__PURE__ */ __name((x) => (xs.push(x), x), "push"),
+    shift: /* @__PURE__ */ __name(() => {
+      const out = xs[index++];
+      if (index === xs.length) {
+        index = 0;
+        xs = [];
+      } else {
+        xs[index - 1] = void 0;
+      }
+      return out;
+    }, "shift")
+  };
+}
+__name(Queue, "Queue");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/bytes.js
+import { Buffer as Buffer4 } from "node:buffer";
+var size = 256;
+var buffer = Buffer4.allocUnsafe(size);
+var messages = "BCcDdEFfHPpQSX".split("").reduce((acc, x) => {
+  const v = x.charCodeAt(0);
+  acc[x] = () => {
+    buffer[0] = v;
+    b.i = 5;
+    return b;
+  };
+  return acc;
+}, {});
+var b = Object.assign(reset, messages, {
+  N: String.fromCharCode(0),
+  i: 0,
+  inc(x) {
+    b.i += x;
+    return b;
+  },
+  str(x) {
+    const length = Buffer4.byteLength(x);
+    fit(length);
+    b.i += buffer.write(x, b.i, length, "utf8");
+    return b;
+  },
+  i16(x) {
+    fit(2);
+    buffer.writeUInt16BE(x, b.i);
+    b.i += 2;
+    return b;
+  },
+  i32(x, i) {
+    if (i || i === 0) {
+      buffer.writeUInt32BE(x, i);
+      return b;
+    }
+    fit(4);
+    buffer.writeUInt32BE(x, b.i);
+    b.i += 4;
+    return b;
+  },
+  z(x) {
+    fit(x);
+    buffer.fill(0, b.i, b.i + x);
+    b.i += x;
+    return b;
+  },
+  raw(x) {
+    buffer = Buffer4.concat([buffer.subarray(0, b.i), x]);
+    b.i = buffer.length;
+    return b;
+  },
+  end(at2 = 1) {
+    buffer.writeUInt32BE(b.i - at2, at2);
+    const out = buffer.subarray(0, b.i);
+    b.i = 0;
+    buffer = Buffer4.allocUnsafe(size);
+    return out;
+  }
+});
+var bytes_default = b;
+function fit(x) {
+  if (buffer.length - b.i < x) {
+    const prev = buffer, length = prev.length;
+    buffer = Buffer4.allocUnsafe(length + (length >> 1) + x);
+    prev.copy(buffer);
+  }
+}
+__name(fit, "fit");
+function reset() {
+  b.i = 0;
+  return b;
+}
+__name(reset, "reset");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
+var connection_default = Connection;
+var uid = 1;
+var Sync = bytes_default().S().end();
+var Flush = bytes_default().H().end();
+var SSLRequest = bytes_default().i32(8).i32(80877103).end(8);
+var ExecuteUnnamed = Buffer5.concat([bytes_default().E().str(bytes_default.N).i32(0).end(), Sync]);
+var DescribeUnnamed = bytes_default().D().str("S").str(bytes_default.N).end();
+var noop = /* @__PURE__ */ __name(() => {
+}, "noop");
+var retryRoutines = /* @__PURE__ */ new Set([
+  "FetchPreparedStatement",
+  "RevalidateCachedQuery",
+  "transformAssignedExpr"
+]);
+var errorFields = {
+  83: "severity_local",
+  // S
+  86: "severity",
+  // V
+  67: "code",
+  // C
+  77: "message",
+  // M
+  68: "detail",
+  // D
+  72: "hint",
+  // H
+  80: "position",
+  // P
+  112: "internal_position",
+  // p
+  113: "internal_query",
+  // q
+  87: "where",
+  // W
+  115: "schema_name",
+  // s
+  116: "table_name",
+  // t
+  99: "column_name",
+  // c
+  100: "data type_name",
+  // d
+  110: "constraint_name",
+  // n
+  70: "file",
+  // F
+  76: "line",
+  // L
+  82: "routine"
+  // R
+};
+function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = noop } = {}) {
+  const {
+    ssl,
+    max,
+    user,
+    host,
+    port,
+    database,
+    parsers: parsers2,
+    transform,
+    onnotice,
+    onnotify,
+    onparameter,
+    max_pipeline,
+    keep_alive,
+    backoff: backoff2,
+    target_session_attrs
+  } = options;
+  const sent = queue_default(), id4 = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
+  let socket = null, cancelMessage, result = new Result(), incoming = Buffer5.alloc(0), needsTypes = options.fetch_types, backendParameters = {}, statements = {}, statementId = Math.random().toString(36).slice(2), statementCount = 1, closedDate = 0, remaining = 0, hostIndex = 0, retries = 0, length = 0, delay = 0, rows2 = 0, serverSignature = null, nextWriteTimer = null, terminated = false, incomings = null, results = null, initial = null, ending = null, stream = null, chunk = null, ended = null, nonce = null, query2 = null, final = null;
+  const connection3 = {
+    queue: queues.closed,
+    idleTimer,
+    connect(query3) {
+      initial = query3;
+      reconnect();
+    },
+    terminate,
+    execute,
+    cancel,
+    end,
+    count: 0,
+    id: id4
+  };
+  queues.closed && queues.closed.push(connection3);
+  return connection3;
+  async function createSocket() {
+    let x;
+    try {
+      x = options.socket ? await Promise.resolve(options.socket(options)) : new net.Socket();
+    } catch (e) {
+      error(e);
+      return;
+    }
+    x.on("error", error);
+    x.on("close", closed);
+    x.on("drain", drain);
+    return x;
+  }
+  __name(createSocket, "createSocket");
+  async function cancel({ pid, secret }, resolve2, reject3) {
+    try {
+      cancelMessage = bytes_default().i32(16).i32(80877102).i32(pid).i32(secret).end(16);
+      await connect();
+      socket.once("error", reject3);
+      socket.once("close", resolve2);
+    } catch (error2) {
+      reject3(error2);
+    }
+  }
+  __name(cancel, "cancel");
+  function execute(q) {
+    if (terminated)
+      return queryError(q, Errors.connection("CONNECTION_DESTROYED", options));
+    if (q.cancelled)
+      return;
+    try {
+      q.state = backend;
+      query2 ? sent.push(q) : (query2 = q, query2.active = true);
+      build2(q);
+      return write2(toBuffer(q)) && !q.describeFirst && !q.cursorFn && sent.length < max_pipeline && (!q.options.onexecute || q.options.onexecute(connection3));
+    } catch (error2) {
+      sent.length === 0 && write2(Sync);
+      errored(error2);
+      return true;
+    }
+  }
+  __name(execute, "execute");
+  function toBuffer(q) {
+    if (q.parameters.length >= 65534)
+      throw Errors.generic("MAX_PARAMETERS_EXCEEDED", "Max number of parameters (65534) exceeded");
+    return q.options.simple ? bytes_default().Q().str(q.statement.string + bytes_default.N).end() : q.describeFirst ? Buffer5.concat([describe(q), Flush]) : q.prepare ? q.prepared ? prepared(q) : Buffer5.concat([describe(q), prepared(q)]) : unnamed2(q);
+  }
+  __name(toBuffer, "toBuffer");
+  function describe(q) {
+    return Buffer5.concat([
+      Parse(q.statement.string, q.parameters, q.statement.types, q.statement.name),
+      Describe("S", q.statement.name)
+    ]);
+  }
+  __name(describe, "describe");
+  function prepared(q) {
+    return Buffer5.concat([
+      Bind(q.parameters, q.statement.types, q.statement.name, q.cursorName),
+      q.cursorFn ? Execute("", q.cursorRows) : ExecuteUnnamed
+    ]);
+  }
+  __name(prepared, "prepared");
+  function unnamed2(q) {
+    return Buffer5.concat([
+      Parse(q.statement.string, q.parameters, q.statement.types),
+      DescribeUnnamed,
+      prepared(q)
+    ]);
+  }
+  __name(unnamed2, "unnamed");
+  function build2(q) {
+    const parameters = [], types2 = [];
+    const string = stringify(q, q.strings[0], q.args[0], parameters, types2, options);
+    !q.tagged && q.args.forEach((x) => handleValue(x, parameters, types2, options));
+    q.prepare = options.prepare && ("prepare" in q.options ? q.options.prepare : true);
+    q.string = string;
+    q.signature = q.prepare && types2 + string;
+    q.onlyDescribe && delete statements[q.signature];
+    q.parameters = q.parameters || parameters;
+    q.prepared = q.prepare && q.signature in statements;
+    q.describeFirst = q.onlyDescribe || parameters.length && !q.prepared;
+    q.statement = q.prepared ? statements[q.signature] : { string, types: types2, name: q.prepare ? statementId + statementCount++ : "" };
+    typeof options.debug === "function" && options.debug(id4, string, parameters, types2);
+  }
+  __name(build2, "build");
+  function write2(x, fn) {
+    chunk = chunk ? Buffer5.concat([chunk, x]) : Buffer5.from(x);
+    if (fn || chunk.length >= 1024)
+      return nextWrite(fn);
+    nextWriteTimer === null && (nextWriteTimer = setImmediate(nextWrite));
+    return true;
+  }
+  __name(write2, "write");
+  function nextWrite(fn) {
+    const x = socket.write(chunk, fn);
+    nextWriteTimer !== null && clearImmediate(nextWriteTimer);
+    chunk = nextWriteTimer = null;
+    return x;
+  }
+  __name(nextWrite, "nextWrite");
+  function connectTimedOut() {
+    errored(Errors.connection("CONNECT_TIMEOUT", options, socket));
+    socket.destroy();
+  }
+  __name(connectTimedOut, "connectTimedOut");
+  async function secure() {
+    write2(SSLRequest);
+    const canSSL = await new Promise((r) => socket.once("data", (x) => r(x[0] === 83)));
+    if (!canSSL && ssl === "prefer")
+      return connected();
+    socket.removeAllListeners();
+    socket = tls.connect({
+      socket,
+      servername: net.isIP(socket.host) ? void 0 : socket.host,
+      ...ssl === "require" || ssl === "allow" || ssl === "prefer" ? { rejectUnauthorized: false } : ssl === "verify-full" ? {} : typeof ssl === "object" ? ssl : {}
+    });
+    socket.on("secureConnect", connected);
+    socket.on("error", error);
+    socket.on("close", closed);
+    socket.on("drain", drain);
+  }
+  __name(secure, "secure");
+  function drain() {
+    !query2 && onopen(connection3);
+  }
+  __name(drain, "drain");
+  function data(x) {
+    if (incomings) {
+      incomings.push(x);
+      remaining -= x.length;
+      if (remaining > 0)
+        return;
+    }
+    incoming = incomings ? Buffer5.concat(incomings, length - remaining) : incoming.length === 0 ? x : Buffer5.concat([incoming, x], incoming.length + x.length);
+    while (incoming.length > 4) {
+      length = incoming.readUInt32BE(1);
+      if (length >= incoming.length) {
+        remaining = length - incoming.length;
+        incomings = [incoming];
+        break;
+      }
+      try {
+        handle(incoming.subarray(0, length + 1));
+      } catch (e) {
+        query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
+        errored(e);
+      }
+      incoming = incoming.subarray(length + 1);
+      remaining = 0;
+      incomings = null;
+    }
+  }
+  __name(data, "data");
+  async function connect() {
+    terminated = false;
+    backendParameters = {};
+    socket || (socket = await createSocket());
+    if (!socket)
+      return;
+    connectTimer.start();
+    if (options.socket)
+      return ssl ? secure() : connected();
+    socket.on("connect", ssl ? secure : connected);
+    if (options.path)
+      return socket.connect(options.path);
+    socket.ssl = ssl;
+    socket.connect(port[hostIndex], host[hostIndex]);
+    socket.host = host[hostIndex];
+    socket.port = port[hostIndex];
+    hostIndex = (hostIndex + 1) % port.length;
+  }
+  __name(connect, "connect");
+  function reconnect() {
+    setTimeout(connect, closedDate ? closedDate + delay - performance.now() : 0);
+  }
+  __name(reconnect, "reconnect");
+  function connected() {
+    try {
+      statements = {};
+      needsTypes = options.fetch_types;
+      statementId = Math.random().toString(36).slice(2);
+      statementCount = 1;
+      lifeTimer.start();
+      socket.on("data", data);
+      keep_alive && socket.setKeepAlive && socket.setKeepAlive(true, 1e3 * keep_alive);
+      const s = StartupMessage();
+      write2(s);
+    } catch (err) {
+      error(err);
+    }
+  }
+  __name(connected, "connected");
+  function error(err) {
+    if (connection3.queue === queues.connecting && options.host[retries + 1])
+      return;
+    errored(err);
+    while (sent.length)
+      queryError(sent.shift(), err);
+  }
+  __name(error, "error");
+  function errored(err) {
+    stream && (stream.destroy(err), stream = null);
+    query2 && queryError(query2, err);
+    initial && (queryError(initial, err), initial = null);
+  }
+  __name(errored, "errored");
+  function queryError(query3, err) {
+    if (query3.reserve)
+      return query3.reject(err);
+    if (!err || typeof err !== "object")
+      err = new Error(err);
+    "query" in err || "parameters" in err || Object.defineProperties(err, {
+      stack: { value: err.stack + query3.origin.replace(/.*\n/, "\n"), enumerable: options.debug },
+      query: { value: query3.string, enumerable: options.debug },
+      parameters: { value: query3.parameters, enumerable: options.debug },
+      args: { value: query3.args, enumerable: options.debug },
+      types: { value: query3.statement && query3.statement.types, enumerable: options.debug }
+    });
+    query3.reject(err);
+  }
+  __name(queryError, "queryError");
+  function end() {
+    return ending || (!connection3.reserved && onend(connection3), !connection3.reserved && !initial && !query2 && sent.length === 0 ? (terminate(), new Promise((r) => socket && socket.readyState !== "closed" ? socket.once("close", r) : r())) : ending = new Promise((r) => ended = r));
+  }
+  __name(end, "end");
+  function terminate() {
+    terminated = true;
+    if (stream || query2 || initial || sent.length)
+      error(Errors.connection("CONNECTION_DESTROYED", options));
+    clearImmediate(nextWriteTimer);
+    if (socket) {
+      socket.removeListener("data", data);
+      socket.removeListener("connect", connected);
+      socket.readyState === "open" && socket.end(bytes_default().X().end());
+    }
+    ended && (ended(), ending = ended = null);
+  }
+  __name(terminate, "terminate");
+  async function closed(hadError) {
+    incoming = Buffer5.alloc(0);
+    remaining = 0;
+    incomings = null;
+    clearImmediate(nextWriteTimer);
+    socket.removeListener("data", data);
+    socket.removeListener("connect", connected);
+    idleTimer.cancel();
+    lifeTimer.cancel();
+    connectTimer.cancel();
+    socket.removeAllListeners();
+    socket = null;
+    if (initial)
+      return reconnect();
+    !hadError && (query2 || sent.length) && error(Errors.connection("CONNECTION_CLOSED", options, socket));
+    closedDate = performance.now();
+    hadError && options.shared.retries++;
+    delay = (typeof backoff2 === "function" ? backoff2(options.shared.retries) : backoff2) * 1e3;
+    onclose(connection3, Errors.connection("CONNECTION_CLOSED", options, socket));
+  }
+  __name(closed, "closed");
+  function handle(xs, x = xs[0]) {
+    (x === 68 ? DataRow : (
+      // D
+      x === 100 ? CopyData : (
+        // d
+        x === 65 ? NotificationResponse : (
+          // A
+          x === 83 ? ParameterStatus : (
+            // S
+            x === 90 ? ReadyForQuery : (
+              // Z
+              x === 67 ? CommandComplete : (
+                // C
+                x === 50 ? BindComplete : (
+                  // 2
+                  x === 49 ? ParseComplete : (
+                    // 1
+                    x === 116 ? ParameterDescription : (
+                      // t
+                      x === 84 ? RowDescription : (
+                        // T
+                        x === 82 ? Authentication : (
+                          // R
+                          x === 110 ? NoData : (
+                            // n
+                            x === 75 ? BackendKeyData : (
+                              // K
+                              x === 69 ? ErrorResponse : (
+                                // E
+                                x === 115 ? PortalSuspended : (
+                                  // s
+                                  x === 51 ? CloseComplete : (
+                                    // 3
+                                    x === 71 ? CopyInResponse : (
+                                      // G
+                                      x === 78 ? NoticeResponse : (
+                                        // N
+                                        x === 72 ? CopyOutResponse : (
+                                          // H
+                                          x === 99 ? CopyDone : (
+                                            // c
+                                            x === 73 ? EmptyQueryResponse : (
+                                              // I
+                                              x === 86 ? FunctionCallResponse : (
+                                                // V
+                                                x === 118 ? NegotiateProtocolVersion : (
+                                                  // v
+                                                  x === 87 ? CopyBothResponse : (
+                                                    // W
+                                                    /* c8 ignore next */
+                                                    UnknownMessage
+                                                  )
+                                                )
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    ))(xs);
+  }
+  __name(handle, "handle");
+  function DataRow(x) {
+    let index = 7;
+    let length2;
+    let column;
+    let value;
+    const row = query2.isRaw ? new Array(query2.statement.columns.length) : {};
+    for (let i = 0; i < query2.statement.columns.length; i++) {
+      column = query2.statement.columns[i];
+      length2 = x.readInt32BE(index);
+      index += 4;
+      value = length2 === -1 ? null : query2.isRaw === true ? x.subarray(index, index += length2) : column.parser === void 0 ? x.toString("utf8", index, index += length2) : column.parser.array === true ? column.parser(x.toString("utf8", index + 1, index += length2)) : column.parser(x.toString("utf8", index, index += length2));
+      query2.isRaw ? row[i] = query2.isRaw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
+    }
+    query2.forEachFn ? query2.forEachFn(transform.row.from ? transform.row.from(row) : row, result) : result[rows2++] = transform.row.from ? transform.row.from(row) : row;
+  }
+  __name(DataRow, "DataRow");
+  function ParameterStatus(x) {
+    const [k, v] = x.toString("utf8", 5, x.length - 1).split(bytes_default.N);
+    backendParameters[k] = v;
+    if (options.parameters[k] !== v) {
+      options.parameters[k] = v;
+      onparameter && onparameter(k, v);
+    }
+  }
+  __name(ParameterStatus, "ParameterStatus");
+  function ReadyForQuery(x) {
+    query2 && query2.options.simple && query2.resolve(results || result);
+    query2 = results = null;
+    result = new Result();
+    connectTimer.cancel();
+    if (initial) {
+      if (target_session_attrs) {
+        if (!backendParameters.in_hot_standby || !backendParameters.default_transaction_read_only)
+          return fetchState();
+        else if (tryNext(target_session_attrs, backendParameters))
+          return terminate();
+      }
+      if (needsTypes) {
+        initial.reserve && (initial = null);
+        return fetchArrayTypes();
+      }
+      initial && !initial.reserve && execute(initial);
+      options.shared.retries = retries = 0;
+      initial = null;
+      return;
+    }
+    while (sent.length && (query2 = sent.shift()) && (query2.active = true, query2.cancelled))
+      Connection(options).cancel(query2.state, query2.cancelled.resolve, query2.cancelled.reject);
+    if (query2)
+      return;
+    connection3.reserved ? !connection3.reserved.release && x[5] === 73 ? ending ? terminate() : (connection3.reserved = null, onopen(connection3)) : connection3.reserved() : ending ? terminate() : onopen(connection3);
+  }
+  __name(ReadyForQuery, "ReadyForQuery");
+  function CommandComplete(x) {
+    rows2 = 0;
+    for (let i = x.length - 1; i > 0; i--) {
+      if (x[i] === 32 && x[i + 1] < 58 && result.count === null)
+        result.count = +x.toString("utf8", i + 1, x.length - 1);
+      if (x[i - 1] >= 65) {
+        result.command = x.toString("utf8", 5, i);
+        result.state = backend;
+        break;
+      }
+    }
+    final && (final(), final = null);
+    if (result.command === "BEGIN" && max !== 1 && !connection3.reserved)
+      return errored(Errors.generic("UNSAFE_TRANSACTION", "Only use sql.begin, sql.reserved or max: 1"));
+    if (query2.options.simple)
+      return BindComplete();
+    if (query2.cursorFn) {
+      result.count && query2.cursorFn(result);
+      write2(Sync);
+    }
+    query2.resolve(result);
+  }
+  __name(CommandComplete, "CommandComplete");
+  function ParseComplete() {
+    query2.parsing = false;
+  }
+  __name(ParseComplete, "ParseComplete");
+  function BindComplete() {
+    !result.statement && (result.statement = query2.statement);
+    result.columns = query2.statement.columns;
+  }
+  __name(BindComplete, "BindComplete");
+  function ParameterDescription(x) {
+    const length2 = x.readUInt16BE(5);
+    for (let i = 0; i < length2; ++i)
+      !query2.statement.types[i] && (query2.statement.types[i] = x.readUInt32BE(7 + i * 4));
+    query2.prepare && (statements[query2.signature] = query2.statement);
+    query2.describeFirst && !query2.onlyDescribe && (write2(prepared(query2)), query2.describeFirst = false);
+  }
+  __name(ParameterDescription, "ParameterDescription");
+  function RowDescription(x) {
+    if (result.command) {
+      results = results || [result];
+      results.push(result = new Result());
+      result.count = null;
+      query2.statement.columns = null;
+    }
+    const length2 = x.readUInt16BE(5);
+    let index = 7;
+    let start2;
+    query2.statement.columns = Array(length2);
+    for (let i = 0; i < length2; ++i) {
+      start2 = index;
+      while (x[index++] !== 0) ;
+      const table2 = x.readUInt32BE(index);
+      const number = x.readUInt16BE(index + 4);
+      const type = x.readUInt32BE(index + 6);
+      query2.statement.columns[i] = {
+        name: transform.column.from ? transform.column.from(x.toString("utf8", start2, index - 1)) : x.toString("utf8", start2, index - 1),
+        parser: parsers2[type],
+        table: table2,
+        number,
+        type
+      };
+      index += 18;
+    }
+    result.statement = query2.statement;
+    if (query2.onlyDescribe)
+      return query2.resolve(query2.statement), write2(Sync);
+  }
+  __name(RowDescription, "RowDescription");
+  async function Authentication(x, type = x.readUInt32BE(5)) {
+    (type === 3 ? AuthenticationCleartextPassword : type === 5 ? AuthenticationMD5Password : type === 10 ? SASL : type === 11 ? SASLContinue : type === 12 ? SASLFinal : type !== 0 ? UnknownAuth : noop)(x, type);
+  }
+  __name(Authentication, "Authentication");
+  async function AuthenticationCleartextPassword() {
+    const payload = await Pass();
+    write2(
+      bytes_default().p().str(payload).z(1).end()
+    );
+  }
+  __name(AuthenticationCleartextPassword, "AuthenticationCleartextPassword");
+  async function AuthenticationMD5Password(x) {
+    const payload = "md5" + await md5(
+      Buffer5.concat([
+        Buffer5.from(await md5(await Pass() + user)),
+        x.subarray(9)
+      ])
+    );
+    write2(
+      bytes_default().p().str(payload).z(1).end()
+    );
+  }
+  __name(AuthenticationMD5Password, "AuthenticationMD5Password");
+  async function SASL() {
+    nonce = (await crypto2.randomBytes(18)).toString("base64");
+    bytes_default().p().str("SCRAM-SHA-256" + bytes_default.N);
+    const i = bytes_default.i;
+    write2(bytes_default.inc(4).str("n,,n=*,r=" + nonce).i32(bytes_default.i - i - 4, i).end());
+  }
+  __name(SASL, "SASL");
+  async function SASLContinue(x) {
+    const res = x.toString("utf8", 9).split(",").reduce((acc, x2) => (acc[x2[0]] = x2.slice(2), acc), {});
+    const saltedPassword = await crypto2.pbkdf2Sync(
+      await Pass(),
+      Buffer5.from(res.s, "base64"),
+      parseInt(res.i),
+      32,
+      "sha256"
+    );
+    const clientKey = await hmac2(saltedPassword, "Client Key");
+    const auth = "n=*,r=" + nonce + ",r=" + res.r + ",s=" + res.s + ",i=" + res.i + ",c=biws,r=" + res.r;
+    serverSignature = (await hmac2(await hmac2(saltedPassword, "Server Key"), auth)).toString("base64");
+    const payload = "c=biws,r=" + res.r + ",p=" + xor(
+      clientKey,
+      Buffer5.from(await hmac2(await sha256(clientKey), auth))
+    ).toString("base64");
+    write2(
+      bytes_default().p().str(payload).end()
+    );
+  }
+  __name(SASLContinue, "SASLContinue");
+  function SASLFinal(x) {
+    if (x.toString("utf8", 9).split(bytes_default.N, 1)[0].slice(2) === serverSignature)
+      return;
+    errored(Errors.generic("SASL_SIGNATURE_MISMATCH", "The server did not return the correct signature"));
+    socket.destroy();
+  }
+  __name(SASLFinal, "SASLFinal");
+  function Pass() {
+    return Promise.resolve(
+      typeof options.pass === "function" ? options.pass() : options.pass
+    );
+  }
+  __name(Pass, "Pass");
+  function NoData() {
+    result.statement = query2.statement;
+    result.statement.columns = [];
+    if (query2.onlyDescribe)
+      return query2.resolve(query2.statement), write2(Sync);
+  }
+  __name(NoData, "NoData");
+  function BackendKeyData(x) {
+    backend.pid = x.readUInt32BE(5);
+    backend.secret = x.readUInt32BE(9);
+  }
+  __name(BackendKeyData, "BackendKeyData");
+  async function fetchArrayTypes() {
+    needsTypes = false;
+    const types2 = await new Query([`
+      select b.oid, b.typarray
+      from pg_catalog.pg_type a
+      left join pg_catalog.pg_type b on b.oid = a.typelem
+      where a.typcategory = 'A'
+      group by b.oid, b.typarray
+      order by b.oid
+    `], [], execute);
+    types2.forEach(({ oid, typarray }) => addArrayType(oid, typarray));
+  }
+  __name(fetchArrayTypes, "fetchArrayTypes");
+  function addArrayType(oid, typarray) {
+    if (!!options.parsers[typarray] && !!options.serializers[typarray]) return;
+    const parser = options.parsers[oid];
+    options.shared.typeArrayMap[oid] = typarray;
+    options.parsers[typarray] = (xs) => arrayParser(xs, parser, typarray);
+    options.parsers[typarray].array = true;
+    options.serializers[typarray] = (xs) => arraySerializer(xs, options.serializers[oid], options, typarray);
+  }
+  __name(addArrayType, "addArrayType");
+  function tryNext(x, xs) {
+    return x === "read-write" && xs.default_transaction_read_only === "on" || x === "read-only" && xs.default_transaction_read_only === "off" || x === "primary" && xs.in_hot_standby === "on" || x === "standby" && xs.in_hot_standby === "off" || x === "prefer-standby" && xs.in_hot_standby === "off" && options.host[retries];
+  }
+  __name(tryNext, "tryNext");
+  function fetchState() {
+    const query3 = new Query([`
+      show transaction_read_only;
+      select pg_catalog.pg_is_in_recovery()
+    `], [], execute, null, { simple: true });
+    query3.resolve = ([[a], [b2]]) => {
+      backendParameters.default_transaction_read_only = a.transaction_read_only;
+      backendParameters.in_hot_standby = b2.pg_is_in_recovery ? "on" : "off";
+    };
+    query3.execute();
+  }
+  __name(fetchState, "fetchState");
+  function ErrorResponse(x) {
+    query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
+    const error2 = Errors.postgres(parseError(x));
+    query2 && query2.retried ? errored(query2.retried) : query2 && query2.prepared && retryRoutines.has(error2.routine) ? retry(query2, error2) : errored(error2);
+  }
+  __name(ErrorResponse, "ErrorResponse");
+  function retry(q, error2) {
+    delete statements[q.signature];
+    q.retried = error2;
+    execute(q);
+  }
+  __name(retry, "retry");
+  function NotificationResponse(x) {
+    if (!onnotify)
+      return;
+    let index = 9;
+    while (x[index++] !== 0) ;
+    onnotify(
+      x.toString("utf8", 9, index - 1),
+      x.toString("utf8", index, x.length - 1)
+    );
+  }
+  __name(NotificationResponse, "NotificationResponse");
+  async function PortalSuspended() {
+    try {
+      const x = await Promise.resolve(query2.cursorFn(result));
+      rows2 = 0;
+      x === CLOSE ? write2(Close(query2.portal)) : (result = new Result(), write2(Execute("", query2.cursorRows)));
+    } catch (err) {
+      write2(Sync);
+      query2.reject(err);
+    }
+  }
+  __name(PortalSuspended, "PortalSuspended");
+  function CloseComplete() {
+    result.count && query2.cursorFn(result);
+    query2.resolve(result);
+  }
+  __name(CloseComplete, "CloseComplete");
+  function CopyInResponse() {
+    stream = new Stream.Writable({
+      autoDestroy: true,
+      write(chunk2, encoding, callback) {
+        socket.write(bytes_default().d().raw(chunk2).end(), callback);
+      },
+      destroy(error2, callback) {
+        callback(error2);
+        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
+        stream = null;
+      },
+      final(callback) {
+        socket.write(bytes_default().c().end());
+        final = callback;
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyInResponse, "CopyInResponse");
+  function CopyOutResponse() {
+    stream = new Stream.Readable({
+      read() {
+        socket.resume();
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyOutResponse, "CopyOutResponse");
+  function CopyBothResponse() {
+    stream = new Stream.Duplex({
+      autoDestroy: true,
+      read() {
+        socket.resume();
+      },
+      /* c8 ignore next 11 */
+      write(chunk2, encoding, callback) {
+        socket.write(bytes_default().d().raw(chunk2).end(), callback);
+      },
+      destroy(error2, callback) {
+        callback(error2);
+        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
+        stream = null;
+      },
+      final(callback) {
+        socket.write(bytes_default().c().end());
+        final = callback;
+      }
+    });
+    query2.resolve(stream);
+  }
+  __name(CopyBothResponse, "CopyBothResponse");
+  function CopyData(x) {
+    stream && (stream.push(x.subarray(5)) || socket.pause());
+  }
+  __name(CopyData, "CopyData");
+  function CopyDone() {
+    stream && stream.push(null);
+    stream = null;
+  }
+  __name(CopyDone, "CopyDone");
+  function NoticeResponse(x) {
+    onnotice ? onnotice(parseError(x)) : console.log(parseError(x));
+  }
+  __name(NoticeResponse, "NoticeResponse");
+  function EmptyQueryResponse() {
+  }
+  __name(EmptyQueryResponse, "EmptyQueryResponse");
+  function FunctionCallResponse() {
+    errored(Errors.notSupported("FunctionCallResponse"));
+  }
+  __name(FunctionCallResponse, "FunctionCallResponse");
+  function NegotiateProtocolVersion() {
+    errored(Errors.notSupported("NegotiateProtocolVersion"));
+  }
+  __name(NegotiateProtocolVersion, "NegotiateProtocolVersion");
+  function UnknownMessage(x) {
+    console.error("Postgres.js : Unknown Message:", x[0]);
+  }
+  __name(UnknownMessage, "UnknownMessage");
+  function UnknownAuth(x, type) {
+    console.error("Postgres.js : Unknown Auth:", type);
+  }
+  __name(UnknownAuth, "UnknownAuth");
+  function Bind(parameters, types2, statement2 = "", portal = "") {
+    let prev, type;
+    bytes_default().B().str(portal + bytes_default.N).str(statement2 + bytes_default.N).i16(0).i16(parameters.length);
+    parameters.forEach((x, i) => {
+      if (x === null)
+        return bytes_default.i32(4294967295);
+      type = types2[i];
+      parameters[i] = x = type in options.serializers ? options.serializers[type](x) : "" + x;
+      prev = bytes_default.i;
+      bytes_default.inc(4).str(x).i32(bytes_default.i - prev - 4, prev);
+    });
+    bytes_default.i16(0);
+    return bytes_default.end();
+  }
+  __name(Bind, "Bind");
+  function Parse(str, parameters, types2, name = "") {
+    bytes_default().P().str(name + bytes_default.N).str(str + bytes_default.N).i16(parameters.length);
+    parameters.forEach((x, i) => bytes_default.i32(types2[i] || 0));
+    return bytes_default.end();
+  }
+  __name(Parse, "Parse");
+  function Describe(x, name = "") {
+    return bytes_default().D().str(x).str(name + bytes_default.N).end();
+  }
+  __name(Describe, "Describe");
+  function Execute(portal = "", rows3 = 0) {
+    return Buffer5.concat([
+      bytes_default().E().str(portal + bytes_default.N).i32(rows3).end(),
+      Flush
+    ]);
+  }
+  __name(Execute, "Execute");
+  function Close(portal = "") {
+    return Buffer5.concat([
+      bytes_default().C().str("P").str(portal + bytes_default.N).end(),
+      bytes_default().S().end()
+    ]);
+  }
+  __name(Close, "Close");
+  function StartupMessage() {
+    return cancelMessage || bytes_default().inc(4).i16(3).z(2).str(
+      Object.entries(Object.assign(
+        {
+          user,
+          database,
+          client_encoding: "UTF8"
+        },
+        options.connection
+      )).filter(([, v]) => v).map(([k, v]) => k + bytes_default.N + v).join(bytes_default.N)
+    ).z(2).end(0);
+  }
+  __name(StartupMessage, "StartupMessage");
+}
+__name(Connection, "Connection");
+function parseError(x) {
+  const error = {};
+  let start2 = 5;
+  for (let i = 5; i < x.length - 1; i++) {
+    if (x[i] === 0) {
+      error[errorFields[x[start2]]] = x.toString("utf8", start2 + 1, i);
+      start2 = i + 1;
+    }
+  }
+  return error;
+}
+__name(parseError, "parseError");
+function md5(x) {
+  return crypto2.createHash("md5").update(x).digest("hex");
+}
+__name(md5, "md5");
+function hmac2(key2, x) {
+  return crypto2.createHmac("sha256", key2).update(x).digest();
+}
+__name(hmac2, "hmac");
+function sha256(x) {
+  return crypto2.createHash("sha256").update(x).digest();
+}
+__name(sha256, "sha256");
+function xor(a, b2) {
+  const length = Math.max(a.length, b2.length);
+  const buffer2 = Buffer5.allocUnsafe(length);
+  for (let i = 0; i < length; i++)
+    buffer2[i] = a[i] ^ b2[i];
+  return buffer2;
+}
+__name(xor, "xor");
+function timer(fn, seconds) {
+  seconds = typeof seconds === "function" ? seconds() : seconds;
+  if (!seconds)
+    return { cancel: noop, start: noop };
+  let timer2;
+  return {
+    cancel() {
+      timer2 && (clearTimeout(timer2), timer2 = null);
+    },
+    start() {
+      timer2 && clearTimeout(timer2);
+      timer2 = setTimeout(done2, seconds * 1e3, arguments);
+    }
+  };
+  function done2(args) {
+    fn.apply(null, args);
+    timer2 = null;
+  }
+  __name(done2, "done");
+}
+__name(timer, "timer");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/subscribe.js
+import { Buffer as Buffer6 } from "node:buffer";
+var noop2 = /* @__PURE__ */ __name(() => {
+}, "noop");
+function Subscribe(postgres2, options) {
+  const subscribers = /* @__PURE__ */ new Map(), slot = "postgresjs_" + Math.random().toString(36).slice(2), state2 = {};
+  let connection3, stream, ended = false;
+  const sql = subscribe.sql = postgres2({
+    ...options,
+    transform: { column: {}, value: {}, row: {} },
+    max: 1,
+    fetch_types: false,
+    idle_timeout: null,
+    max_lifetime: null,
+    connection: {
+      ...options.connection,
+      replication: "database"
+    },
+    onclose: /* @__PURE__ */ __name(async function() {
+      if (ended)
+        return;
+      stream = null;
+      state2.pid = state2.secret = void 0;
+      connected(await init(sql, slot, options.publications));
+      subscribers.forEach((event2) => event2.forEach(({ onsubscribe }) => onsubscribe()));
+    }, "onclose"),
+    no_subscribe: true
+  });
+  const end = sql.end, close = sql.close;
+  sql.end = async () => {
+    ended = true;
+    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
+    return end();
+  };
+  sql.close = async () => {
+    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
+    return close();
+  };
+  return subscribe;
+  async function subscribe(event2, fn, onsubscribe = noop2, onerror = noop2) {
+    event2 = parseEvent(event2);
+    if (!connection3)
+      connection3 = init(sql, slot, options.publications);
+    const subscriber = { fn, onsubscribe };
+    const fns = subscribers.has(event2) ? subscribers.get(event2).add(subscriber) : subscribers.set(event2, /* @__PURE__ */ new Set([subscriber])).get(event2);
+    const unsubscribe = /* @__PURE__ */ __name(() => {
+      fns.delete(subscriber);
+      fns.size === 0 && subscribers.delete(event2);
+    }, "unsubscribe");
+    return connection3.then((x) => {
+      connected(x);
+      onsubscribe();
+      stream && stream.on("error", onerror);
+      return { unsubscribe, state: state2, sql };
+    });
+  }
+  __name(subscribe, "subscribe");
+  function connected(x) {
+    stream = x.stream;
+    state2.pid = x.state.pid;
+    state2.secret = x.state.secret;
+  }
+  __name(connected, "connected");
+  async function init(sql2, slot2, publications) {
+    if (!publications)
+      throw new Error("Missing publication names");
+    const xs = await sql2.unsafe(
+      `CREATE_REPLICATION_SLOT ${slot2} TEMPORARY LOGICAL pgoutput NOEXPORT_SNAPSHOT`
+    );
+    const [x] = xs;
+    const stream2 = await sql2.unsafe(
+      `START_REPLICATION SLOT ${slot2} LOGICAL ${x.consistent_point} (proto_version '1', publication_names '${publications}')`
+    ).writable();
+    const state3 = {
+      lsn: Buffer6.concat(x.consistent_point.split("/").map((x2) => Buffer6.from(("00000000" + x2).slice(-8), "hex")))
+    };
+    stream2.on("data", data);
+    stream2.on("error", error);
+    stream2.on("close", sql2.close);
+    return { stream: stream2, state: xs.state };
+    function error(e) {
+      console.error("Unexpected error during logical streaming - reconnecting", e);
+    }
+    __name(error, "error");
+    function data(x2) {
+      if (x2[0] === 119) {
+        parse(x2.subarray(25), state3, sql2.options.parsers, handle, options.transform);
+      } else if (x2[0] === 107 && x2[17]) {
+        state3.lsn = x2.subarray(1, 9);
+        pong();
+      }
+    }
+    __name(data, "data");
+    function handle(a, b2) {
+      const path2 = b2.relation.schema + "." + b2.relation.table;
+      call("*", a, b2);
+      call("*:" + path2, a, b2);
+      b2.relation.keys.length && call("*:" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
+      call(b2.command, a, b2);
+      call(b2.command + ":" + path2, a, b2);
+      b2.relation.keys.length && call(b2.command + ":" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
+    }
+    __name(handle, "handle");
+    function pong() {
+      const x2 = Buffer6.alloc(34);
+      x2[0] = "r".charCodeAt(0);
+      x2.fill(state3.lsn, 1);
+      x2.writeBigInt64BE(BigInt(Date.now() - Date.UTC(2e3, 0, 1)) * BigInt(1e3), 25);
+      stream2.write(x2);
+    }
+    __name(pong, "pong");
+  }
+  __name(init, "init");
+  function call(x, a, b2) {
+    subscribers.has(x) && subscribers.get(x).forEach(({ fn }) => fn(a, b2, x));
+  }
+  __name(call, "call");
+}
+__name(Subscribe, "Subscribe");
+function Time(x) {
+  return new Date(Date.UTC(2e3, 0, 1) + Number(x / BigInt(1e3)));
+}
+__name(Time, "Time");
+function parse(x, state2, parsers2, handle, transform) {
+  const char = /* @__PURE__ */ __name((acc, [k, v]) => (acc[k.charCodeAt(0)] = v, acc), "char");
+  Object.entries({
+    R: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const r = state2[x2.readUInt32BE(i)] = {
+        schema: x2.toString("utf8", i += 4, i = x2.indexOf(0, i)) || "pg_catalog",
+        table: x2.toString("utf8", i + 1, i = x2.indexOf(0, i + 1)),
+        columns: Array(x2.readUInt16BE(i += 2)),
+        keys: []
+      };
+      i += 2;
+      let columnIndex = 0, column;
+      while (i < x2.length) {
+        column = r.columns[columnIndex++] = {
+          key: x2[i++],
+          name: transform.column.from ? transform.column.from(x2.toString("utf8", i, i = x2.indexOf(0, i))) : x2.toString("utf8", i, i = x2.indexOf(0, i)),
+          type: x2.readUInt32BE(i += 1),
+          parser: parsers2[x2.readUInt32BE(i)],
+          atttypmod: x2.readUInt32BE(i += 4)
+        };
+        column.key && r.keys.push(column);
+        i += 4;
+      }
+    }, "R"),
+    Y: /* @__PURE__ */ __name(() => {
+    }, "Y"),
+    // Type
+    O: /* @__PURE__ */ __name(() => {
+    }, "O"),
+    // Origin
+    B: /* @__PURE__ */ __name((x2) => {
+      state2.date = Time(x2.readBigInt64BE(9));
+      state2.lsn = x2.subarray(1, 9);
+    }, "B"),
+    I: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state2[x2.readUInt32BE(i)];
+      const { row } = tuples(x2, relation.columns, i += 7, transform);
+      handle(row, {
+        command: "insert",
+        relation
+      });
+    }, "I"),
+    D: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state2[x2.readUInt32BE(i)];
+      i += 4;
+      const key2 = x2[i] === 75;
+      handle(
+        key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
+        {
+          command: "delete",
+          relation,
+          key: key2
+        }
+      );
+    }, "D"),
+    U: /* @__PURE__ */ __name((x2) => {
+      let i = 1;
+      const relation = state2[x2.readUInt32BE(i)];
+      i += 4;
+      const key2 = x2[i] === 75;
+      const xs = key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
+      xs && (i = xs.i);
+      const { row } = tuples(x2, relation.columns, i + 3, transform);
+      handle(row, {
+        command: "update",
+        relation,
+        key: key2,
+        old: xs && xs.row
+      });
+    }, "U"),
+    T: /* @__PURE__ */ __name(() => {
+    }, "T"),
+    // Truncate,
+    C: /* @__PURE__ */ __name(() => {
+    }, "C")
+    // Commit
+  }).reduce(char, {})[x[0]](x);
+}
+__name(parse, "parse");
+function tuples(x, columns, xi, transform) {
+  let type, column, value;
+  const row = transform.raw ? new Array(columns.length) : {};
+  for (let i = 0; i < columns.length; i++) {
+    type = x[xi++];
+    column = columns[i];
+    value = type === 110 ? null : type === 117 ? void 0 : column.parser === void 0 ? x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)) : column.parser.array === true ? column.parser(x.toString("utf8", xi + 5, xi += 4 + x.readUInt32BE(xi))) : column.parser(x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)));
+    transform.raw ? row[i] = transform.raw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
+  }
+  return { i: xi, row: transform.row.from ? transform.row.from(row) : row };
+}
+__name(tuples, "tuples");
+function parseEvent(x) {
+  const xs = x.match(/^(\*|insert|update|delete)?:?([^.]+?\.?[^=]+)?=?(.+)?/i) || [];
+  if (!xs)
+    throw new Error("Malformed subscribe pattern: " + x);
+  const [, command, path2, key2] = xs;
+  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key2 ? "=" + key2 : "");
+}
+__name(parseEvent, "parseEvent");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/large.js
+import Stream2 from "node:stream";
+function largeObject(sql, oid, mode = 131072 | 262144) {
+  return new Promise(async (resolve2, reject3) => {
+    await sql.begin(async (sql2) => {
+      let finish;
+      !oid && ([{ oid }] = await sql2`select lo_creat(-1) as oid`);
+      const [{ fd }] = await sql2`select lo_open(${oid}, ${mode}) as fd`;
+      const lo = {
+        writable,
+        readable,
+        close: /* @__PURE__ */ __name(() => sql2`select lo_close(${fd})`.then(finish), "close"),
+        tell: /* @__PURE__ */ __name(() => sql2`select lo_tell64(${fd})`, "tell"),
+        read: /* @__PURE__ */ __name((x) => sql2`select loread(${fd}, ${x}) as data`, "read"),
+        write: /* @__PURE__ */ __name((x) => sql2`select lowrite(${fd}, ${x})`, "write"),
+        truncate: /* @__PURE__ */ __name((x) => sql2`select lo_truncate64(${fd}, ${x})`, "truncate"),
+        seek: /* @__PURE__ */ __name((x, whence = 0) => sql2`select lo_lseek64(${fd}, ${x}, ${whence})`, "seek"),
+        size: /* @__PURE__ */ __name(() => sql2`
+          select
+            lo_lseek64(${fd}, location, 0) as position,
+            seek.size
+          from (
+            select
+              lo_lseek64($1, 0, 2) as size,
+              tell.location
+            from (select lo_tell64($1) as location) tell
+          ) seek
+        `, "size")
+      };
+      resolve2(lo);
+      return new Promise(async (r) => finish = r);
+      async function readable({
+        highWaterMark = 2048 * 8,
+        start: start2 = 0,
+        end = Infinity
+      } = {}) {
+        let max = end - start2;
+        start2 && await lo.seek(start2);
+        return new Stream2.Readable({
+          highWaterMark,
+          async read(size2) {
+            const l = size2 > max ? size2 - max : size2;
+            max -= size2;
+            const [{ data }] = await lo.read(l);
+            this.push(data);
+            if (data.length < size2)
+              this.push(null);
+          }
+        });
+      }
+      __name(readable, "readable");
+      async function writable({
+        highWaterMark = 2048 * 8,
+        start: start2 = 0
+      } = {}) {
+        start2 && await lo.seek(start2);
+        return new Stream2.Writable({
+          highWaterMark,
+          write(chunk, encoding, callback) {
+            lo.write(chunk).then(() => callback(), callback);
+          }
+        });
+      }
+      __name(writable, "writable");
+    }).catch(reject3);
+  });
+}
+__name(largeObject, "largeObject");
+
+// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/index.js
+Object.assign(Postgres, {
+  PostgresError,
+  toPascal,
+  pascal,
+  toCamel,
+  camel,
+  toKebab,
+  kebab,
+  fromPascal,
+  fromCamel,
+  fromKebab,
+  BigInt: {
+    to: 20,
+    from: [20],
+    parse: /* @__PURE__ */ __name((x) => BigInt(x), "parse"),
+    // eslint-disable-line
+    serialize: /* @__PURE__ */ __name((x) => x.toString(), "serialize")
+  }
+});
+var src_default = Postgres;
+function Postgres(a, b2) {
+  const options = parseOptions(a, b2), subscribe = options.no_subscribe || Subscribe(Postgres, { ...options });
+  let ending = false;
+  const queries = queue_default(), connecting = queue_default(), reserved = queue_default(), closed = queue_default(), ended = queue_default(), open3 = queue_default(), busy = queue_default(), full = queue_default(), queues = { connecting, reserved, closed, ended, open: open3, busy, full };
+  const connections = [...Array(options.max)].map(() => connection_default(options, queues, { onopen, onend, onclose }));
+  const sql = Sql(handler);
+  Object.assign(sql, {
+    get parameters() {
+      return options.parameters;
+    },
+    largeObject: largeObject.bind(null, sql),
+    subscribe,
+    CLOSE,
+    END: CLOSE,
+    PostgresError,
+    options,
+    reserve,
+    listen,
+    begin,
+    close,
+    end
+  });
+  return sql;
+  function Sql(handler2) {
+    handler2.debug = options.debug;
+    Object.entries(options.types).reduce((acc, [name, type]) => {
+      acc[name] = (x) => new Parameter(x, type.to);
+      return acc;
+    }, typed);
+    Object.assign(sql2, {
+      types: typed,
+      typed,
+      unsafe,
+      notify,
+      array,
+      json: json3,
+      file
+    });
+    return sql2;
+    function typed(value, type) {
+      return new Parameter(value, type);
+    }
+    __name(typed, "typed");
+    function sql2(strings, ...args) {
+      const query2 = strings && Array.isArray(strings.raw) ? new Query(strings, args, handler2, cancel) : typeof strings === "string" && !args.length ? new Identifier(options.transform.column.to ? options.transform.column.to(strings) : strings) : new Builder(strings, args);
+      return query2;
+    }
+    __name(sql2, "sql");
+    function unsafe(string, args = [], options2 = {}) {
+      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
+      const query2 = new Query([string], args, handler2, cancel, {
+        prepare: false,
+        ...options2,
+        simple: "simple" in options2 ? options2.simple : args.length === 0
+      });
+      return query2;
+    }
+    __name(unsafe, "unsafe");
+    function file(path2, args = [], options2 = {}) {
+      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
+      const query2 = new Query([], args, (query3) => {
+        fs.readFile(path2, "utf8", (err, string) => {
+          if (err)
+            return query3.reject(err);
+          query3.strings = [string];
+          handler2(query3);
+        });
+      }, cancel, {
+        ...options2,
+        simple: "simple" in options2 ? options2.simple : args.length === 0
+      });
+      return query2;
+    }
+    __name(file, "file");
+  }
+  __name(Sql, "Sql");
+  async function listen(name, fn, onlisten) {
+    const listener = { fn, onlisten };
+    const sql2 = listen.sql || (listen.sql = Postgres({
+      ...options,
+      max: 1,
+      idle_timeout: null,
+      max_lifetime: null,
+      fetch_types: false,
+      onclose() {
+        Object.entries(listen.channels).forEach(([name2, { listeners }]) => {
+          delete listen.channels[name2];
+          Promise.all(listeners.map((l) => listen(name2, l.fn, l.onlisten).catch(() => {
+          })));
+        });
+      },
+      onnotify(c, x) {
+        c in listen.channels && listen.channels[c].listeners.forEach((l) => l.fn(x));
+      }
+    }));
+    const channels2 = listen.channels || (listen.channels = {}), exists = name in channels2;
+    if (exists) {
+      channels2[name].listeners.push(listener);
+      const result2 = await channels2[name].result;
+      listener.onlisten && listener.onlisten();
+      return { state: result2.state, unlisten };
+    }
+    channels2[name] = { result: sql2`listen ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`, listeners: [listener] };
+    const result = await channels2[name].result;
+    listener.onlisten && listener.onlisten();
+    return { state: result.state, unlisten };
+    async function unlisten() {
+      if (name in channels2 === false)
+        return;
+      channels2[name].listeners = channels2[name].listeners.filter((x) => x !== listener);
+      if (channels2[name].listeners.length)
+        return;
+      delete channels2[name];
+      return sql2`unlisten ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`;
+    }
+    __name(unlisten, "unlisten");
+  }
+  __name(listen, "listen");
+  async function notify(channel, payload) {
+    return await sql`select pg_notify(${channel}, ${"" + payload})`;
+  }
+  __name(notify, "notify");
+  async function reserve() {
+    const queue = queue_default();
+    const c = open3.length ? open3.shift() : await new Promise((resolve2, reject3) => {
+      const query2 = { reserve: resolve2, reject: reject3 };
+      queries.push(query2);
+      closed.length && connect(closed.shift(), query2);
+    });
+    move(c, reserved);
+    c.reserved = () => queue.length ? c.execute(queue.shift()) : move(c, reserved);
+    c.reserved.release = true;
+    const sql2 = Sql(handler2);
+    sql2.release = () => {
+      c.reserved = null;
+      onopen(c);
+    };
+    return sql2;
+    function handler2(q) {
+      c.queue === full ? queue.push(q) : c.execute(q) || move(c, full);
+    }
+    __name(handler2, "handler");
+  }
+  __name(reserve, "reserve");
+  async function begin(options2, fn) {
+    !fn && (fn = options2, options2 = "");
+    const queries2 = queue_default();
+    let savepoints = 0, connection3, prepare = null;
+    try {
+      await sql.unsafe("begin " + options2.replace(/[^a-z ]/ig, ""), [], { onexecute }).execute();
+      return await Promise.race([
+        scope4(connection3, fn),
+        new Promise((_, reject3) => connection3.onclose = reject3)
+      ]);
+    } catch (error) {
+      throw error;
+    }
+    async function scope4(c, fn2, name) {
+      const sql2 = Sql(handler2);
+      sql2.savepoint = savepoint;
+      sql2.prepare = (x) => prepare = x.replace(/[^a-z0-9$-_. ]/gi);
+      let uncaughtError, result;
+      name && await sql2`savepoint ${sql2(name)}`;
+      try {
+        result = await new Promise((resolve2, reject3) => {
+          const x = fn2(sql2);
+          Promise.resolve(Array.isArray(x) ? Promise.all(x) : x).then(resolve2, reject3);
+        });
+        if (uncaughtError)
+          throw uncaughtError;
+      } catch (e) {
+        await (name ? sql2`rollback to ${sql2(name)}` : sql2`rollback`);
+        throw e instanceof PostgresError && e.code === "25P02" && uncaughtError || e;
+      }
+      if (!name) {
+        prepare ? await sql2`prepare transaction '${sql2.unsafe(prepare)}'` : await sql2`commit`;
+      }
+      return result;
+      function savepoint(name2, fn3) {
+        if (name2 && Array.isArray(name2.raw))
+          return savepoint((sql3) => sql3.apply(sql3, arguments));
+        arguments.length === 1 && (fn3 = name2, name2 = null);
+        return scope4(c, fn3, "s" + savepoints++ + (name2 ? "_" + name2 : ""));
+      }
+      __name(savepoint, "savepoint");
+      function handler2(q) {
+        q.catch((e) => uncaughtError || (uncaughtError = e));
+        c.queue === full ? queries2.push(q) : c.execute(q) || move(c, full);
+      }
+      __name(handler2, "handler");
+    }
+    __name(scope4, "scope");
+    function onexecute(c) {
+      connection3 = c;
+      move(c, reserved);
+      c.reserved = () => queries2.length ? c.execute(queries2.shift()) : move(c, reserved);
+    }
+    __name(onexecute, "onexecute");
+  }
+  __name(begin, "begin");
+  function move(c, queue) {
+    c.queue.remove(c);
+    queue.push(c);
+    c.queue = queue;
+    queue === open3 ? c.idleTimer.start() : c.idleTimer.cancel();
+    return c;
+  }
+  __name(move, "move");
+  function json3(x) {
+    return new Parameter(x, 3802);
+  }
+  __name(json3, "json");
+  function array(x, type) {
+    if (!Array.isArray(x))
+      return array(Array.from(arguments));
+    return new Parameter(x, type || (x.length ? inferType(x) || 25 : 0), options.shared.typeArrayMap);
+  }
+  __name(array, "array");
+  function handler(query2) {
+    if (ending)
+      return query2.reject(Errors.connection("CONNECTION_ENDED", options, options));
+    if (open3.length)
+      return go(open3.shift(), query2);
+    if (closed.length)
+      return connect(closed.shift(), query2);
+    busy.length ? go(busy.shift(), query2) : queries.push(query2);
+  }
+  __name(handler, "handler");
+  function go(c, query2) {
+    return c.execute(query2) ? move(c, busy) : move(c, full);
+  }
+  __name(go, "go");
+  function cancel(query2) {
+    return new Promise((resolve2, reject3) => {
+      query2.state ? query2.active ? connection_default(options).cancel(query2.state, resolve2, reject3) : query2.cancelled = { resolve: resolve2, reject: reject3 } : (queries.remove(query2), query2.cancelled = true, query2.reject(Errors.generic("57014", "canceling statement due to user request")), resolve2());
+    });
+  }
+  __name(cancel, "cancel");
+  async function end({ timeout = null } = {}) {
+    if (ending)
+      return ending;
+    await 1;
+    let timer2;
+    return ending = Promise.race([
+      new Promise((r) => timeout !== null && (timer2 = setTimeout(destroy, timeout * 1e3, r))),
+      Promise.all(connections.map((c) => c.end()).concat(
+        listen.sql ? listen.sql.end({ timeout: 0 }) : [],
+        subscribe.sql ? subscribe.sql.end({ timeout: 0 }) : []
+      ))
+    ]).then(() => clearTimeout(timer2));
+  }
+  __name(end, "end");
+  async function close() {
+    await Promise.all(connections.map((c) => c.end()));
+  }
+  __name(close, "close");
+  async function destroy(resolve2) {
+    await Promise.all(connections.map((c) => c.terminate()));
+    while (queries.length)
+      queries.shift().reject(Errors.connection("CONNECTION_DESTROYED", options));
+    resolve2();
+  }
+  __name(destroy, "destroy");
+  function connect(c, query2) {
+    move(c, connecting);
+    c.connect(query2);
+    return c;
+  }
+  __name(connect, "connect");
+  function onend(c) {
+    move(c, ended);
+  }
+  __name(onend, "onend");
+  function onopen(c) {
+    if (queries.length === 0)
+      return move(c, open3);
+    let max = Math.ceil(queries.length / (connecting.length + 1)), ready2 = true;
+    while (ready2 && queries.length && max-- > 0) {
+      const query2 = queries.shift();
+      if (query2.reserve)
+        return query2.reserve(c);
+      ready2 = c.execute(query2);
+    }
+    ready2 ? move(c, busy) : move(c, full);
+  }
+  __name(onopen, "onopen");
+  function onclose(c, e) {
+    move(c, closed);
+    c.reserved = null;
+    c.onclose && (c.onclose(e), c.onclose = null);
+    options.onclose && options.onclose(c.id);
+    queries.length && connect(c, queries.shift());
+  }
+  __name(onclose, "onclose");
+}
+__name(Postgres, "Postgres");
+function parseOptions(a, b2) {
+  if (a && a.shared)
+    return a;
+  const env = process.env, o = (!a || typeof a === "string" ? b2 : a) || {}, { url, multihost } = parseUrl(a), query2 = [...url.searchParams].reduce((a2, [b3, c]) => (a2[b3] = c, a2), {}), host = o.hostname || o.host || multihost || url.hostname || env.PGHOST || "localhost", port = o.port || url.port || env.PGPORT || 5432, user = o.user || o.username || url.username || env.PGUSERNAME || env.PGUSER || osUsername();
+  o.no_prepare && (o.prepare = false);
+  query2.sslmode && (query2.ssl = query2.sslmode, delete query2.sslmode);
+  "timeout" in o && (console.log("The timeout option is deprecated, use idle_timeout instead"), o.idle_timeout = o.timeout);
+  query2.sslrootcert === "system" && (query2.ssl = "verify-full");
+  const ints = ["idle_timeout", "connect_timeout", "max_lifetime", "max_pipeline", "backoff", "keep_alive"];
+  const defaults = {
+    max: 10,
+    ssl: false,
+    idle_timeout: null,
+    connect_timeout: 30,
+    max_lifetime,
+    max_pipeline: 100,
+    backoff,
+    keep_alive: 60,
+    prepare: true,
+    debug: false,
+    fetch_types: true,
+    publications: "alltables",
+    target_session_attrs: null
+  };
+  return {
+    host: Array.isArray(host) ? host : host.split(",").map((x) => x.split(":")[0]),
+    port: Array.isArray(port) ? port : host.split(",").map((x) => parseInt(x.split(":")[1] || port)),
+    path: o.path || host.indexOf("/") > -1 && host + "/.s.PGSQL." + port,
+    database: o.database || o.db || (url.pathname || "").slice(1) || env.PGDATABASE || user,
+    user,
+    pass: o.pass || o.password || url.password || env.PGPASSWORD || "",
+    ...Object.entries(defaults).reduce(
+      (acc, [k, d]) => {
+        const value = k in o ? o[k] : k in query2 ? query2[k] === "disable" || query2[k] === "false" ? false : query2[k] : env["PG" + k.toUpperCase()] || d;
+        acc[k] = typeof value === "string" && ints.includes(k) ? +value : value;
+        return acc;
+      },
+      {}
+    ),
+    connection: {
+      application_name: env.PGAPPNAME || "postgres.js",
+      ...o.connection,
+      ...Object.entries(query2).reduce((acc, [k, v]) => (k in defaults || (acc[k] = v), acc), {})
+    },
+    types: o.types || {},
+    target_session_attrs: tsa(o, url, env),
+    onnotice: o.onnotice,
+    onnotify: o.onnotify,
+    onclose: o.onclose,
+    onparameter: o.onparameter,
+    socket: o.socket,
+    transform: parseTransform(o.transform || { undefined: void 0 }),
+    parameters: {},
+    shared: { retries: 0, typeArrayMap: {} },
+    ...mergeUserTypes(o.types)
+  };
+}
+__name(parseOptions, "parseOptions");
+function tsa(o, url, env) {
+  const x = o.target_session_attrs || url.searchParams.get("target_session_attrs") || env.PGTARGETSESSIONATTRS;
+  if (!x || ["read-write", "read-only", "primary", "standby", "prefer-standby"].includes(x))
+    return x;
+  throw new Error("target_session_attrs " + x + " is not supported");
+}
+__name(tsa, "tsa");
+function backoff(retries) {
+  return (0.5 + Math.random() / 2) * Math.min(3 ** retries / 100, 20);
+}
+__name(backoff, "backoff");
+function max_lifetime() {
+  return 60 * (30 + Math.random() * 30);
+}
+__name(max_lifetime, "max_lifetime");
+function parseTransform(x) {
+  return {
+    undefined: x.undefined,
+    column: {
+      from: typeof x.column === "function" ? x.column : x.column && x.column.from,
+      to: x.column && x.column.to
+    },
+    value: {
+      from: typeof x.value === "function" ? x.value : x.value && x.value.from,
+      to: x.value && x.value.to
+    },
+    row: {
+      from: typeof x.row === "function" ? x.row : x.row && x.row.from,
+      to: x.row && x.row.to
+    }
+  };
+}
+__name(parseTransform, "parseTransform");
+function parseUrl(url) {
+  if (!url || typeof url !== "string")
+    return { url: { searchParams: /* @__PURE__ */ new Map() } };
+  let host = url;
+  host = host.slice(host.indexOf("://") + 3).split(/[?/]/)[0];
+  host = decodeURIComponent(host.slice(host.indexOf("@") + 1));
+  const urlObj = new URL(url.replace(host, host.split(",")[0]));
+  return {
+    url: {
+      username: decodeURIComponent(urlObj.username),
+      password: decodeURIComponent(urlObj.password),
+      host: urlObj.host,
+      hostname: urlObj.hostname,
+      port: urlObj.port,
+      pathname: urlObj.pathname,
+      searchParams: urlObj.searchParams
+    },
+    multihost: host.indexOf(",") > -1 && host
+  };
+}
+__name(parseUrl, "parseUrl");
+function osUsername() {
+  try {
+    return os.userInfo().username;
+  } catch (_) {
+    return process.env.USERNAME || process.env.USER || process.env.LOGNAME;
+  }
+}
+__name(osUsername, "osUsername");
+
+// worker/pg/hyperdrive.ts
+var numbers = {
+  to: 20,
+  from: [20, 1700],
+  serialize: /* @__PURE__ */ __name((v) => String(v), "serialize"),
+  parse: /* @__PURE__ */ __name((v) => Number(v), "parse")
+};
+var asQuery = /* @__PURE__ */ __name((tx) => async (text6, params) => {
+  const rows2 = await tx.unsafe(
+    text6,
+    params
+  );
+  return {
+    rows: [...rows2],
+    // D1 counts changed rows; a SELECT changes none.
+    count: rows2.command === "SELECT" ? 0 : rows2.count
+  };
+}, "asQuery");
+async function inTransaction(connectionString, fn) {
+  for (let attempt = 0; ; attempt++) {
+    const sql = src_default(connectionString, {
+      max: 1,
+      connect_timeout: 10,
+      // Hyperdrive caches type lookups; skip the extra round trip.
+      fetch_types: false,
+      types: { bigint: numbers }
+    });
+    let started = false;
+    try {
+      return await sql.begin((tx) => {
+        started = true;
+        return fn(tx);
+      });
+    } catch (e) {
+      if (started || attempt > 0 || !connectionLost(e)) throw e;
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  }
+}
+__name(inTransaction, "inTransaction");
+var LOST = /* @__PURE__ */ new Set([
+  "CONNECT_TIMEOUT",
+  "CONNECTION_CLOSED",
+  "CONNECTION_ENDED",
+  "CONNECTION_DESTROYED",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ETIMEDOUT"
+]);
+function connectionLost(e) {
+  const code = e?.code;
+  return typeof code === "string" && LOST.has(code);
+}
+__name(connectionLost, "connectionLost");
+function hyperdrivePool(connectionString) {
+  return {
+    transaction: /* @__PURE__ */ __name((fn) => inTransaction(connectionString, (tx) => fn(asQuery(tx))), "transaction")
+  };
+}
+__name(hyperdrivePool, "hyperdrivePool");
+function hyperdriveAdmin(connectionString) {
+  return {
+    transaction: /* @__PURE__ */ __name((fn) => inTransaction(
+      connectionString,
+      (tx) => fn({
+        query: asQuery(tx),
+        exec: /* @__PURE__ */ __name(async (text6) => {
+          await tx.unsafe(text6).simple();
+        }, "exec")
+      })
+    ), "transaction")
+  };
+}
+__name(hyperdriveAdmin, "hyperdriveAdmin");
+
+// worker/data.ts
+function devCreditData(env) {
+  if (!env.DEV_CREDIT_DB || env.DEV_CREDIT_DB === env.CHECKOUT_DB || env.PAYG_TEST_DB || env.CONSOLE_WRITE_FREEZE === "true")
+    return;
+  return d1Data(env.DEV_CREDIT_DB).system();
+}
+__name(devCreditData, "devCreditData");
+function trialData(env) {
+  if (!env.PAYG_TEST_DB || env.PAYG_TEST_DB === env.CHECKOUT_DB || env.CONSOLE_WRITE_FREEZE === "true")
+    return;
+  return d1Data(env.PAYG_TEST_DB);
+}
+__name(trialData, "trialData");
+function consoleData(env) {
+  const data = chosen(env);
+  return data && env.CONSOLE_WRITE_FREEZE === "true" ? frozenData(data) : data;
+}
+__name(consoleData, "consoleData");
+function chosen(env) {
+  if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
+    const claws = env.CLAWS;
+    let list3;
+    const pools = {
+      app: hyperdrivePool(env.CONSOLE_PG.connectionString),
+      system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString)
+    };
+    return pgData(pools, async (account2) => {
+      if (!claws) return [];
+      list3 ??= claws.get("claws").then(parseClaws);
+      return (await list3).filter((r) => r.account === account2).map((r) => r.name);
+    });
+  }
+  return env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB) : void 0;
+}
+__name(chosen, "chosen");
+function pgSetupData(env) {
+  if (!env.CONSOLE_PG_ADMIN) return void 0;
+  return {
+    admin: hyperdriveAdmin(env.CONSOLE_PG_ADMIN.connectionString),
+    d1: env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB).system() : void 0,
+    passwords: {
+      app_a: env.PG_APP_A_PASSWORD ?? "",
+      app_b: env.PG_APP_B_PASSWORD ?? "",
+      system_a: env.PG_SYSTEM_A_PASSWORD ?? "",
+      system_b: env.PG_SYSTEM_B_PASSWORD ?? ""
+    },
+    onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
+    frozen: env.CONSOLE_WRITE_FREEZE === "true"
+  };
+}
+__name(pgSetupData, "pgSetupData");
+function pgBackupData(env) {
+  if (!(env.CONSOLE_PG_SYSTEM && env.CONSOLE_PG && env.PG_BACKUPS)) return;
+  if (!env.PG_BACKUP_KEY) return;
+  return {
+    system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString),
+    bucket: env.PG_BACKUPS,
+    key: env.PG_BACKUP_KEY
+  };
+}
+__name(pgBackupData, "pgBackupData");
+
+// worker/routes/context.ts
+var headers = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff"
+};
+function json(body8, status2 = 200) {
+  return new Response(JSON.stringify(body8), { status: status2, headers });
+}
+__name(json, "json");
+
+// worker/billing/dev-credit.ts
+var uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+var fields = [
+  "account_id",
+  "buyer_uid",
+  "box_id",
+  "order_id",
+  "quote_id",
+  "currency",
+  "hourly_e8",
+  "backup_hourly_e8",
+  "available_e8",
+  "issued_ms",
+  "expires_ms",
+  "duration_minutes",
+  "server_label"
+];
+var bad = /* @__PURE__ */ __name(() => json(
+  {
+    error: "Credit order unavailable. Check the current order before trying again."
+  },
+  409
+), "bad");
+var money = /* @__PURE__ */ __name((n) => Number.isSafeInteger(n) && n > 0 && n <= Math.floor(Number.MAX_SAFE_INTEGER / 120), "money");
+function valid(q, p) {
+  return Object.keys(q).length === fields.length && fields.every((k) => Object.hasOwn(q, k)) && q.account_id === p.account_id && q.buyer_uid === p.buyer_uid && q.box_id === p.box_id && q.order_id === p.order_id && typeof q.quote_id === "string" && /^[0-9a-f]{64}$/.test(q.quote_id) && q.currency === "AUD" && money(q.hourly_e8) && // Both the reviewed deployment and the wallet must support this exact rate.
+  q.backup_hourly_e8 === (p.backup_hourly_e8 ?? null) && (q.backup_hourly_e8 === null || money(q.backup_hourly_e8)) && Number.isSafeInteger(q.available_e8) && q.available_e8 >= 0 && Number.isSafeInteger(q.duration_minutes) && q.duration_minutes >= 1 && q.duration_minutes <= 60 && Number.isSafeInteger(q.issued_ms) && Number.isSafeInteger(q.expires_ms) && q.issued_ms > 0 && q.expires_ms > q.issued_ms && q.expires_ms - q.issued_ms <= 9e5 && typeof q.server_label === "string" && q.server_label.trim() === q.server_label && /^[ -~]{1,64}$/.test(q.server_label);
+}
+__name(valid, "valid");
+var active = /* @__PURE__ */ __name((q, now) => q.issued_ms <= now && q.expires_ms > now, "active");
+var state = /* @__PURE__ */ __name((row) => row.claimed_ms !== null ? "claimed" : row.requested_ms !== null ? "requested" : "offered", "state");
+function receipt(q, row) {
+  return json({ order_id: q.order_id, quote_id: q.quote_id, state: state(row) });
+}
+__name(receipt, "receipt");
+var devAccount = "chqdyg";
+function devCredit(env) {
+  const db = devCreditData(env);
+  if (!db || !env.DEV_CREDIT_SETTINGS) return;
+  const p = JSON.parse(env.DEV_CREDIT_SETTINGS);
+  if (p.account_id !== devAccount || typeof p.buyer_uid !== "string" || !uuid.test(p.buyer_uid) || typeof p.order_id !== "string" || !uuid.test(p.order_id) || p.order_id === p.buyer_uid || typeof p.box_id !== "string" || !/^b[0-9a-hjkmnp-tv-z]{5}$/.test(p.box_id))
+    return;
+  return ledger(db, p);
+}
+__name(devCredit, "devCredit");
+function ledger(db, p) {
+  async function read2() {
+    const row = await db.prepare("SELECT * FROM dev_credit_order WHERE slot=1").first();
+    if (!row) return null;
+    const q = JSON.parse(row.quote);
+    if (!valid(q, p)) throw Error("Credit order binding changed");
+    return { row, q };
+  }
+  __name(read2, "read");
+  return {
+    async owner(uid2, input2) {
+      if (uid2 !== p.buyer_uid) return bad();
+      const current5 = await read2();
+      if (!current5) return bad();
+      const { q, row } = current5;
+      if (!input2) {
+        return json({
+          products: [],
+          credit: {
+            account: q.account_id,
+            order: q.order_id,
+            quote: q.quote_id,
+            server: q.server_label,
+            hourlyE8: q.hourly_e8,
+            backupHourlyE8: q.backup_hourly_e8,
+            availableE8: q.available_e8,
+            minutes: q.duration_minutes,
+            expires: q.expires_ms,
+            state: row.requested_ms === null && !active(q, Date.now()) ? "expired" : state(row),
+            name: row.agent_name,
+            backups: row.backups === 1
+          }
+        });
+      }
+      if (Object.keys(input2).length !== 5 || input2.sku !== "dev-credit" || input2.request_id !== q.order_id || input2.quote_id !== q.quote_id || typeof input2.backups !== "boolean" || typeof input2.agent_name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(input2.agent_name) || input2.agent_name.trim() !== input2.agent_name)
+        return bad();
+      if (input2.backups && q.backup_hourly_e8 === null) return bad();
+      const hourly = q.hourly_e8 + (input2.backups ? q.backup_hourly_e8 : 0);
+      if (Math.ceil(hourly * q.duration_minutes / 60) > q.available_e8)
+        return bad();
+      const now = Date.now();
+      if (!active(q, now) || row.requested_ms !== null) return bad();
+      const result = await db.prepare(
+        "UPDATE dev_credit_order SET agent_name=?,backups=?,requested_ms=? WHERE slot=1 AND quote=? AND requested_ms IS NULL"
+      ).bind(input2.agent_name, Number(input2.backups), now, row.quote).run();
+      if (result.meta.changes !== 1) return bad();
+      return json({ order_id: q.order_id, state: "requested" }, 201);
+    },
+    async runner(action3, input2) {
+      if (action3 === "quote") {
+        const q2 = input2;
+        if (!valid(q2, p) || !active(q2, Date.now())) return bad();
+        const encoded = JSON.stringify(
+          Object.fromEntries(fields.map((k) => [k, q2[k]]))
+        );
+        await db.prepare(
+          "INSERT INTO dev_credit_order(slot,quote) VALUES (1,?) ON CONFLICT(slot) DO NOTHING"
+        ).bind(encoded).run();
+        const current6 = await read2();
+        return current6?.row.quote === encoded ? receipt(q2, current6.row) : bad();
+      }
+      const current5 = await read2();
+      if (!current5 || input2.order_id !== p.order_id) return bad();
+      const { q, row } = current5;
+      if (action3 === "intent")
+        return json({
+          intent: row.requested_ms === null ? null : {
+            ...q,
+            agent_name: row.agent_name,
+            backups: row.backups === 1,
+            requested_ms: row.requested_ms,
+            state: state(row)
+          }
+        });
+      if (action3 !== "claim" || Object.keys(input2).length !== 2 || input2.quote_id !== q.quote_id || row.requested_ms === null)
+        return bad();
+      if (row.claimed_ms !== null) return receipt(q, row);
+      const now = Date.now();
+      if (!active(q, row.requested_ms) || now < row.requested_ms) return bad();
+      const result = await db.prepare(
+        "UPDATE dev_credit_order SET claimed_ms=? WHERE slot=1 AND quote=? AND requested_ms=? AND claimed_ms IS NULL"
+      ).bind(now, row.quote, row.requested_ms).run();
+      return result.meta.changes === 1 ? receipt(q, { ...row, claimed_ms: now }) : bad();
+    }
+  };
+}
+__name(ledger, "ledger");
 
 // worker/box-status.ts
 var NOW = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))';
@@ -3843,17 +6799,17 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
   }
   _defaultIdempotencyKey(method, apiMode) {
     const genKey = /* @__PURE__ */ __name(() => {
-      let uuid3;
+      let uuid4;
       try {
-        uuid3 = this._stripe._platformFunctions.uuid4();
+        uuid4 = this._stripe._platformFunctions.uuid4();
       } catch {
-        uuid3 = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+        uuid4 = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
           const r = Math.random() * 16 | 0;
           const v = c === "x" ? r : r & 3 | 8;
           return v.toString(16);
         });
       }
-      return `stripe-node-retry-${uuid3}`;
+      return `stripe-node-retry-${uuid4}`;
     }, "genKey");
     if (apiMode === "v2") {
       if (method === "POST" || method === "DELETE") {
@@ -21456,2812 +24412,6 @@ Stripe._requestSenderFactory = defaultRequestSenderFactory;
 Stripe.initialize(new WebPlatformFunctions());
 var stripe_esm_worker_default = Stripe;
 
-// worker/claws.ts
-var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-function parseClaws(raw, strictAccount) {
-  if (!raw) return [];
-  const value = JSON.parse(raw);
-  if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
-  return value.filter((c) => {
-    const valid = typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname);
-    if (!valid && strictAccount && c?.account === strictAccount)
-      throw new Error("invalid account inventory");
-    return valid;
-  });
-}
-__name(parseClaws, "parseClaws");
-function clawsFor(email, records, on = []) {
-  const address = email.trim().toLowerCase();
-  const at2 = address.lastIndexOf("@");
-  if (at2 < 1) return [];
-  const domain = address.slice(at2 + 1);
-  return records.filter(
-    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
-  ).concat(on).map((c) => ({
-    name: c.name,
-    label: c.label || c.name,
-    url: `https://${c.hostname}/`,
-    ...c.account ? { account: c.account } : {},
-    status: c.status,
-    version: c.version
-  })).sort((a, b2) => a.label.localeCompare(b2.label));
-}
-__name(clawsFor, "clawsFor");
-
-// worker/db.ts
-var ACCOUNT = /^[a-z0-9]{6}$/;
-var BOX = /^[a-z0-9]{6}$/;
-function toPostgres(sql) {
-  let out = "";
-  let next = 0;
-  let numbered = null;
-  for (let i = 0; i < sql.length; i++) {
-    const c = sql[i];
-    if (c === "'" || c === '"') {
-      const end = sql.indexOf(c, i + 1);
-      if (end < 0) throw new Error("unclosed quote in SQL");
-      out += sql.slice(i, end + 1);
-      i = end;
-    } else if (c === "/" && sql[i + 1] === "*") {
-      const end = sql.indexOf("*/", i + 2);
-      if (end < 0) throw new Error("unclosed comment in SQL");
-      out += sql.slice(i, end + 2);
-      i = end + 1;
-    } else if (c === "-" && sql[i + 1] === "-") {
-      const end = sql.indexOf("\n", i);
-      const stop = end < 0 ? sql.length : end;
-      out += sql.slice(i, stop);
-      i = stop - 1;
-    } else if (c === "?") {
-      const digits = /^\d+/.exec(sql.slice(i + 1))?.[0];
-      const isNumbered = digits !== void 0;
-      if (numbered !== null && numbered !== isNumbered)
-        throw new Error('SQL mixes "?" and "?N" placeholders');
-      numbered = isNumbered;
-      out += `$${isNumbered ? digits : ++next}`;
-      if (digits) i += digits.length;
-    } else out += c;
-  }
-  return out;
-}
-__name(toPostgres, "toPostgres");
-var ROLE = { app: "console_app", system: "console_system" };
-async function enter(query2, scope4) {
-  await query2(
-    `SELECT set_config('role', $1, true), set_config('search_path', 'console, pg_temp', true),
-            set_config('app.account_id', $2, true), set_config('app.box_ids', $3, true)`,
-    scope4.role === "app" ? [ROLE.app, scope4.account, scope4.boxes.join(",")] : [ROLE.system, "", ""]
-  );
-}
-__name(enter, "enter");
-var PgStatement = class _PgStatement {
-  constructor(db, sql, params = []) {
-    this.db = db;
-    this.sql = sql;
-    this.params = params;
-  }
-  db;
-  sql;
-  params;
-  static {
-    __name(this, "PgStatement");
-  }
-  bind(...values2) {
-    return new _PgStatement(this.db, this.sql, values2);
-  }
-  async first(column) {
-    const [row] = (await this.all()).results;
-    if (!row) return null;
-    return column === void 0 ? row : row[column] ?? null;
-  }
-  async all() {
-    const [result] = await this.db.batch([this]);
-    return result;
-  }
-  async run() {
-    const { success, meta } = await this.all();
-    return { success, meta };
-  }
-};
-var PgDatabase = class {
-  constructor(pool, scope4) {
-    this.pool = pool;
-    this.scope = scope4;
-  }
-  pool;
-  scope;
-  static {
-    __name(this, "PgDatabase");
-  }
-  prepare(sql) {
-    return new PgStatement(this, toPostgres(sql));
-  }
-  batch(statements) {
-    for (const s of statements)
-      if (!(s instanceof PgStatement) || s.db !== this)
-        throw new Error("batch takes statements from this database only");
-    return this.pool.transaction(async (query2) => {
-      await enter(query2, this.scope);
-      const results = [];
-      for (const s of statements) {
-        const { rows: rows2, count } = await query2(s.sql, s.params.map(param));
-        results.push({ success: true, meta: { changes: count }, results: rows2 });
-      }
-      return results;
-    });
-  }
-};
-function param(value) {
-  if (value === void 0) throw new Error("SQL parameter is undefined");
-  return value;
-}
-__name(param, "param");
-function pgDatabase(pool, scope4) {
-  if (scope4.role === "app") {
-    if (!ACCOUNT.test(scope4.account)) throw new Error("bad account id");
-    for (const box5 of scope4.boxes)
-      if (!BOX.test(box5)) throw new Error("bad box id");
-  }
-  return new PgDatabase(pool, scope4);
-}
-__name(pgDatabase, "pgDatabase");
-var WritesPaused = class extends Error {
-  static {
-    __name(this, "WritesPaused");
-  }
-  constructor() {
-    super("Saving is paused for a few minutes.");
-  }
-};
-function readsOnly(sql) {
-  const text6 = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ").trim();
-  if (/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(text6)) return true;
-  return /^WITH\b/i.test(text6) && !/\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT|MERGE)\b/i.test(text6);
-}
-__name(readsOnly, "readsOnly");
-function frozenDb(db) {
-  return {
-    prepare(sql) {
-      if (!readsOnly(sql)) throw new WritesPaused();
-      return db.prepare(sql);
-    },
-    batch: /* @__PURE__ */ __name((statements) => db.batch(statements), "batch")
-  };
-}
-__name(frozenDb, "frozenDb");
-function frozenData(data) {
-  return {
-    system: /* @__PURE__ */ __name(() => frozenDb(data.system()), "system"),
-    forAccount: /* @__PURE__ */ __name(async (account2) => frozenDb(await data.forAccount(account2)), "forAccount")
-  };
-}
-__name(frozenData, "frozenData");
-function d1Data(db) {
-  const shaped = db;
-  return {
-    system: /* @__PURE__ */ __name(() => shaped, "system"),
-    forAccount: /* @__PURE__ */ __name(async (account2) => {
-      if (!ACCOUNT.test(account2)) throw new Error("bad account id");
-      return shaped;
-    }, "forAccount")
-  };
-}
-__name(d1Data, "d1Data");
-function pgData(pools, boxesOf2) {
-  const system = pgDatabase(pools.system, { role: "system" });
-  return {
-    system: /* @__PURE__ */ __name(() => system, "system"),
-    forAccount: /* @__PURE__ */ __name(async (account2) => pgDatabase(pools.app, {
-      role: "app",
-      account: account2,
-      boxes: (await boxesOf2(account2)).filter((b2) => BOX.test(b2))
-    }), "forAccount")
-  };
-}
-__name(pgData, "pgData");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/polyfills.js
-import { EventEmitter } from "node:events";
-import { Buffer as Buffer2 } from "node:buffer";
-var Crypto = globalThis.crypto;
-var ids = 1;
-var tasks = /* @__PURE__ */ new Set();
-var v4Seg = "(?:[0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])";
-var v4Str = `(${v4Seg}[.]){3}${v4Seg}`;
-var IPv4Reg = new RegExp(`^${v4Str}$`);
-var v6Seg = "(?:[0-9a-fA-F]{1,4})";
-var IPv6Reg = new RegExp(
-  `^((?:${v6Seg}:){7}(?:${v6Seg}|:)|(?:${v6Seg}:){6}(?:${v4Str}|:${v6Seg}|:)|(?:${v6Seg}:){5}(?::${v4Str}|(:${v6Seg}){1,2}|:)|(?:${v6Seg}:){4}(?:(:${v6Seg}){0,1}:${v4Str}|(:${v6Seg}){1,3}|:)|(?:${v6Seg}:){3}(?:(:${v6Seg}){0,2}:${v4Str}|(:${v6Seg}){1,4}|:)|(?:${v6Seg}:){2}(?:(:${v6Seg}){0,3}:${v4Str}|(:${v6Seg}){1,5}|:)|(?:${v6Seg}:){1}(?:(:${v6Seg}){0,4}:${v4Str}|(:${v6Seg}){1,6}|:)|(?::((?::${v6Seg}){0,5}:${v4Str}|(?::${v6Seg}){1,7}|:)))(%[0-9a-zA-Z-.:]{1,})?$`
-);
-var textEncoder = new TextEncoder();
-var crypto2 = {
-  randomBytes: /* @__PURE__ */ __name((l) => Crypto.getRandomValues(Buffer2.alloc(l)), "randomBytes"),
-  pbkdf2Sync: /* @__PURE__ */ __name(async (password, salt, iterations, keylen) => Crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      hash: "SHA-256",
-      salt,
-      iterations
-    },
-    await Crypto.subtle.importKey(
-      "raw",
-      textEncoder.encode(password),
-      "PBKDF2",
-      false,
-      ["deriveBits"]
-    ),
-    keylen * 8,
-    ["deriveBits"]
-  ), "pbkdf2Sync"),
-  createHash: /* @__PURE__ */ __name((type) => ({
-    update: /* @__PURE__ */ __name((x) => ({
-      digest: /* @__PURE__ */ __name((encoding) => {
-        if (!(x instanceof Uint8Array)) {
-          x = textEncoder.encode(x);
-        }
-        let prom;
-        if (type === "sha256") {
-          prom = Crypto.subtle.digest("SHA-256", x);
-        } else if (type === "md5") {
-          prom = Crypto.subtle.digest("md5", x);
-        } else {
-          throw Error("createHash only supports sha256 or md5 in this environment, not ${type}.");
-        }
-        if (encoding === "hex") {
-          return prom.then((arrayBuf) => Buffer2.from(arrayBuf).toString("hex"));
-        } else if (encoding) {
-          throw Error(`createHash only supports hex encoding or unencoded in this environment, not ${encoding}`);
-        } else {
-          return prom;
-        }
-      }, "digest")
-    }), "update")
-  }), "createHash"),
-  createHmac: /* @__PURE__ */ __name((type, key2) => ({
-    update: /* @__PURE__ */ __name((x) => ({
-      digest: /* @__PURE__ */ __name(async () => Buffer2.from(
-        await Crypto.subtle.sign(
-          "HMAC",
-          await Crypto.subtle.importKey("raw", key2, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
-          textEncoder.encode(x)
-        )
-      ), "digest")
-    }), "update")
-  }), "createHmac")
-};
-var performance = globalThis.performance;
-var process = {
-  env: {}
-};
-var os = {
-  userInfo() {
-    return { username: "postgres" };
-  }
-};
-var fs = {
-  readFile() {
-    throw new Error("Reading files not supported on CloudFlare");
-  }
-};
-var net = {
-  isIP: /* @__PURE__ */ __name((x) => IPv4Reg.test(x) ? 4 : IPv6Reg.test(x) ? 6 : 0, "isIP"),
-  Socket
-};
-var tls = {
-  connect({ socket: tcp, servername }) {
-    tcp.writer.releaseLock();
-    tcp.reader.releaseLock();
-    tcp.readyState = "upgrading";
-    tcp.raw = tcp.raw.startTls({ servername });
-    tcp.raw.closed.then(
-      () => tcp.emit("close"),
-      (e) => tcp.emit("error", e)
-    );
-    tcp.writer = tcp.raw.writable.getWriter();
-    tcp.reader = tcp.raw.readable.getReader();
-    tcp.writer.ready.then(() => {
-      tcp.read();
-      tcp.readyState = "upgrade";
-    });
-    return tcp;
-  }
-};
-function Socket() {
-  const tcp = Object.assign(new EventEmitter(), {
-    readyState: "open",
-    raw: null,
-    writer: null,
-    reader: null,
-    connect,
-    write: write2,
-    end,
-    destroy,
-    read: read2
-  });
-  return tcp;
-  async function connect(port, host) {
-    try {
-      tcp.readyState = "opening";
-      const { connect: connect2 } = await import("cloudflare:sockets");
-      tcp.raw = connect2(host + ":" + port, tcp.ssl ? { secureTransport: "starttls" } : {});
-      tcp.raw.closed.then(
-        () => {
-          tcp.readyState !== "upgrade" ? close() : (tcp.readyState = "open", tcp.emit("secureConnect"));
-        },
-        (e) => tcp.emit("error", e)
-      );
-      tcp.writer = tcp.raw.writable.getWriter();
-      tcp.reader = tcp.raw.readable.getReader();
-      tcp.ssl ? readFirst() : read2();
-      tcp.writer.ready.then(() => {
-        tcp.readyState = "open";
-        tcp.emit("connect");
-      });
-    } catch (err) {
-      error(err);
-    }
-  }
-  __name(connect, "connect");
-  function close() {
-    if (tcp.readyState === "closed")
-      return;
-    tcp.readyState = "closed";
-    tcp.emit("close");
-  }
-  __name(close, "close");
-  function write2(data, cb) {
-    tcp.writer.write(data).then(cb, error);
-    return true;
-  }
-  __name(write2, "write");
-  function end(data) {
-    return data ? tcp.write(data, () => tcp.raw.close()) : tcp.raw.close();
-  }
-  __name(end, "end");
-  function destroy() {
-    tcp.destroyed = true;
-    tcp.end();
-  }
-  __name(destroy, "destroy");
-  async function read2() {
-    try {
-      let done2, value;
-      while ({ done: done2, value } = await tcp.reader.read(), !done2)
-        tcp.emit("data", Buffer2.from(value));
-    } catch (err) {
-      error(err);
-    }
-  }
-  __name(read2, "read");
-  async function readFirst() {
-    const { value } = await tcp.reader.read();
-    tcp.emit("data", Buffer2.from(value));
-  }
-  __name(readFirst, "readFirst");
-  function error(err) {
-    tcp.emit("error", err);
-    tcp.emit("close");
-  }
-  __name(error, "error");
-}
-__name(Socket, "Socket");
-function setImmediate(fn) {
-  const id4 = ids++;
-  tasks.add(id4);
-  queueMicrotask(() => {
-    if (tasks.has(id4)) {
-      fn();
-      tasks.delete(id4);
-    }
-  });
-  return id4;
-}
-__name(setImmediate, "setImmediate");
-function clearImmediate(id4) {
-  tasks.delete(id4);
-}
-__name(clearImmediate, "clearImmediate");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
-import { Buffer as Buffer3 } from "node:buffer";
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/query.js
-var originCache = /* @__PURE__ */ new Map();
-var originStackCache = /* @__PURE__ */ new Map();
-var originError = /* @__PURE__ */ Symbol("OriginError");
-var CLOSE = {};
-var Query = class extends Promise {
-  static {
-    __name(this, "Query");
-  }
-  constructor(strings, args, handler, canceller, options = {}) {
-    let resolve2, reject3;
-    super((a, b2) => {
-      resolve2 = a;
-      reject3 = b2;
-    });
-    this.tagged = Array.isArray(strings.raw);
-    this.strings = strings;
-    this.args = args;
-    this.handler = handler;
-    this.canceller = canceller;
-    this.options = options;
-    this.state = null;
-    this.statement = null;
-    this.resolve = (x) => (this.active = false, resolve2(x));
-    this.reject = (x) => (this.active = false, reject3(x));
-    this.active = false;
-    this.cancelled = null;
-    this.executed = false;
-    this.signature = "";
-    this[originError] = this.handler.debug ? new Error() : this.tagged && cachedError(this.strings);
-  }
-  get origin() {
-    return (this.handler.debug ? this[originError].stack : this.tagged && originStackCache.has(this.strings) ? originStackCache.get(this.strings) : originStackCache.set(this.strings, this[originError].stack).get(this.strings)) || "";
-  }
-  static get [Symbol.species]() {
-    return Promise;
-  }
-  cancel() {
-    return this.canceller && (this.canceller(this), this.canceller = null);
-  }
-  simple() {
-    this.options.simple = true;
-    this.options.prepare = false;
-    return this;
-  }
-  async readable() {
-    this.simple();
-    this.streaming = true;
-    return this;
-  }
-  async writable() {
-    this.simple();
-    this.streaming = true;
-    return this;
-  }
-  cursor(rows2 = 1, fn) {
-    this.options.simple = false;
-    if (typeof rows2 === "function") {
-      fn = rows2;
-      rows2 = 1;
-    }
-    this.cursorRows = rows2;
-    if (typeof fn === "function")
-      return this.cursorFn = fn, this;
-    let prev;
-    return {
-      [Symbol.asyncIterator]: () => ({
-        next: /* @__PURE__ */ __name(() => {
-          if (this.executed && !this.active)
-            return { done: true };
-          prev && prev();
-          const promise = new Promise((resolve2, reject3) => {
-            this.cursorFn = (value) => {
-              resolve2({ value, done: false });
-              return new Promise((r) => prev = r);
-            };
-            this.resolve = () => (this.active = false, resolve2({ done: true }));
-            this.reject = (x) => (this.active = false, reject3(x));
-          });
-          this.execute();
-          return promise;
-        }, "next"),
-        return() {
-          prev && prev(CLOSE);
-          return { done: true };
-        }
-      })
-    };
-  }
-  describe() {
-    this.options.simple = false;
-    this.onlyDescribe = this.options.prepare = true;
-    return this;
-  }
-  stream() {
-    throw new Error(".stream has been renamed to .forEach");
-  }
-  forEach(fn) {
-    this.forEachFn = fn;
-    this.handle();
-    return this;
-  }
-  raw() {
-    this.isRaw = true;
-    return this;
-  }
-  values() {
-    this.isRaw = "values";
-    return this;
-  }
-  async handle() {
-    !this.executed && (this.executed = true) && await 1 && this.handler(this);
-  }
-  execute() {
-    this.handle();
-    return this;
-  }
-  then() {
-    this.handle();
-    return super.then.apply(this, arguments);
-  }
-  catch() {
-    this.handle();
-    return super.catch.apply(this, arguments);
-  }
-  finally() {
-    this.handle();
-    return super.finally.apply(this, arguments);
-  }
-};
-function cachedError(xs) {
-  if (originCache.has(xs))
-    return originCache.get(xs);
-  const x = Error.stackTraceLimit;
-  Error.stackTraceLimit = 4;
-  originCache.set(xs, new Error());
-  Error.stackTraceLimit = x;
-  return originCache.get(xs);
-}
-__name(cachedError, "cachedError");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/errors.js
-var PostgresError = class extends Error {
-  static {
-    __name(this, "PostgresError");
-  }
-  constructor(x) {
-    super(x.message);
-    this.name = this.constructor.name;
-    Object.assign(this, x);
-  }
-};
-var Errors = {
-  connection: connection2,
-  postgres,
-  generic,
-  notSupported
-};
-function connection2(x, options, socket) {
-  const { host, port } = socket || options;
-  const error = Object.assign(
-    new Error("write " + x + " " + (options.path || host + ":" + port)),
-    {
-      code: x,
-      errno: x,
-      address: options.path || host
-    },
-    options.path ? {} : { port }
-  );
-  Error.captureStackTrace(error, connection2);
-  return error;
-}
-__name(connection2, "connection");
-function postgres(x) {
-  const error = new PostgresError(x);
-  Error.captureStackTrace(error, postgres);
-  return error;
-}
-__name(postgres, "postgres");
-function generic(code, message2) {
-  const error = Object.assign(new Error(code + ": " + message2), { code });
-  Error.captureStackTrace(error, generic);
-  return error;
-}
-__name(generic, "generic");
-function notSupported(x) {
-  const error = Object.assign(
-    new Error(x + " (B) is not supported"),
-    {
-      code: "MESSAGE_NOT_SUPPORTED",
-      name: x
-    }
-  );
-  Error.captureStackTrace(error, notSupported);
-  return error;
-}
-__name(notSupported, "notSupported");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/types.js
-var types = {
-  string: {
-    to: 25,
-    from: null,
-    // defaults to string
-    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize")
-  },
-  number: {
-    to: 0,
-    from: [21, 23, 26, 700, 701],
-    serialize: /* @__PURE__ */ __name((x) => "" + x, "serialize"),
-    parse: /* @__PURE__ */ __name((x) => +x, "parse")
-  },
-  json: {
-    to: 114,
-    from: [114, 3802],
-    serialize: /* @__PURE__ */ __name((x) => JSON.stringify(x), "serialize"),
-    parse: /* @__PURE__ */ __name((x) => JSON.parse(x), "parse")
-  },
-  boolean: {
-    to: 16,
-    from: 16,
-    serialize: /* @__PURE__ */ __name((x) => x === true ? "t" : "f", "serialize"),
-    parse: /* @__PURE__ */ __name((x) => x === "t", "parse")
-  },
-  date: {
-    to: 1184,
-    from: [1082, 1114, 1184],
-    serialize: /* @__PURE__ */ __name((x) => (x instanceof Date ? x : new Date(x)).toISOString(), "serialize"),
-    parse: /* @__PURE__ */ __name((x) => new Date(x), "parse")
-  },
-  bytea: {
-    to: 17,
-    from: 17,
-    serialize: /* @__PURE__ */ __name((x) => "\\x" + Buffer3.from(x).toString("hex"), "serialize"),
-    parse: /* @__PURE__ */ __name((x) => Buffer3.from(x.slice(2), "hex"), "parse")
-  }
-};
-var NotTagged = class {
-  static {
-    __name(this, "NotTagged");
-  }
-  then() {
-    notTagged();
-  }
-  catch() {
-    notTagged();
-  }
-  finally() {
-    notTagged();
-  }
-};
-var Identifier = class extends NotTagged {
-  static {
-    __name(this, "Identifier");
-  }
-  constructor(value) {
-    super();
-    this.value = escapeIdentifier(value);
-  }
-};
-var Parameter = class extends NotTagged {
-  static {
-    __name(this, "Parameter");
-  }
-  constructor(value, type, array) {
-    super();
-    this.value = value;
-    this.type = type;
-    this.array = array;
-  }
-};
-var Builder = class extends NotTagged {
-  static {
-    __name(this, "Builder");
-  }
-  constructor(first, rest) {
-    super();
-    this.first = first;
-    this.rest = rest;
-  }
-  build(before, parameters, types2, options) {
-    const keyword = builders.map(([x, fn]) => ({ fn, i: before.search(x) })).sort((a, b2) => a.i - b2.i).pop();
-    return keyword.i === -1 ? escapeIdentifiers(this.first, options) : keyword.fn(this.first, this.rest, parameters, types2, options);
-  }
-};
-function handleValue(x, parameters, types2, options) {
-  let value = x instanceof Parameter ? x.value : x;
-  if (value === void 0) {
-    x instanceof Parameter ? x.value = options.transform.undefined : value = x = options.transform.undefined;
-    if (value === void 0)
-      throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
-  }
-  return "$" + types2.push(
-    x instanceof Parameter ? (parameters.push(x.value), x.array ? x.array[x.type || inferType(x.value)] || x.type || firstIsString(x.value) : x.type) : (parameters.push(x), inferType(x))
-  );
-}
-__name(handleValue, "handleValue");
-var defaultHandlers = typeHandlers(types);
-function stringify(q, string, value, parameters, types2, options) {
-  for (let i = 1; i < q.strings.length; i++) {
-    string += stringifyValue(string, value, parameters, types2, options) + q.strings[i];
-    value = q.args[i];
-  }
-  return string;
-}
-__name(stringify, "stringify");
-function stringifyValue(string, value, parameters, types2, o) {
-  return value instanceof Builder ? value.build(string, parameters, types2, o) : value instanceof Query ? fragment(value, parameters, types2, o) : value instanceof Identifier ? value.value : value && value[0] instanceof Query ? value.reduce((acc, x) => acc + " " + fragment(x, parameters, types2, o), "") : handleValue(value, parameters, types2, o);
-}
-__name(stringifyValue, "stringifyValue");
-function fragment(q, parameters, types2, options) {
-  q.fragment = true;
-  return stringify(q, q.strings[0], q.args[0], parameters, types2, options);
-}
-__name(fragment, "fragment");
-function valuesBuilder(first, parameters, types2, columns, options) {
-  return first.map(
-    (row) => "(" + columns.map(
-      (column) => stringifyValue("values", row[column], parameters, types2, options)
-    ).join(",") + ")"
-  ).join(",");
-}
-__name(valuesBuilder, "valuesBuilder");
-function values(first, rest, parameters, types2, options) {
-  const multi = Array.isArray(first[0]);
-  const columns = rest.length ? rest.flat() : Object.keys(multi ? first[0] : first);
-  return valuesBuilder(multi ? first : [first], parameters, types2, columns, options);
-}
-__name(values, "values");
-function select(first, rest, parameters, types2, options) {
-  typeof first === "string" && (first = [first].concat(rest));
-  if (Array.isArray(first))
-    return escapeIdentifiers(first, options);
-  let value;
-  const columns = rest.length ? rest.flat() : Object.keys(first);
-  return columns.map((x) => {
-    value = first[x];
-    return (value instanceof Query ? fragment(value, parameters, types2, options) : value instanceof Identifier ? value.value : handleValue(value, parameters, types2, options)) + " as " + escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x);
-  }).join(",");
-}
-__name(select, "select");
-var builders = Object.entries({
-  values,
-  in: /* @__PURE__ */ __name((...xs) => {
-    const x = values(...xs);
-    return x === "()" ? "(null)" : x;
-  }, "in"),
-  select,
-  as: select,
-  returning: select,
-  "\\(": select,
-  update(first, rest, parameters, types2, options) {
-    return (rest.length ? rest.flat() : Object.keys(first)).map(
-      (x) => escapeIdentifier(options.transform.column.to ? options.transform.column.to(x) : x) + "=" + stringifyValue("values", first[x], parameters, types2, options)
-    );
-  },
-  insert(first, rest, parameters, types2, options) {
-    const columns = rest.length ? rest.flat() : Object.keys(Array.isArray(first) ? first[0] : first);
-    return "(" + escapeIdentifiers(columns, options) + ")values" + valuesBuilder(Array.isArray(first) ? first : [first], parameters, types2, columns, options);
-  }
-}).map(([x, fn]) => [new RegExp("((?:^|[\\s(])" + x + "(?:$|[\\s(]))(?![\\s\\S]*\\1)", "i"), fn]);
-function notTagged() {
-  throw Errors.generic("NOT_TAGGED_CALL", "Query not called as a tagged template literal");
-}
-__name(notTagged, "notTagged");
-var serializers = defaultHandlers.serializers;
-var parsers = defaultHandlers.parsers;
-function firstIsString(x) {
-  if (Array.isArray(x))
-    return firstIsString(x[0]);
-  return typeof x === "string" ? 1009 : 0;
-}
-__name(firstIsString, "firstIsString");
-var mergeUserTypes = /* @__PURE__ */ __name(function(types2) {
-  const user = typeHandlers(types2 || {});
-  return {
-    serializers: Object.assign({}, serializers, user.serializers),
-    parsers: Object.assign({}, parsers, user.parsers)
-  };
-}, "mergeUserTypes");
-function typeHandlers(types2) {
-  return Object.keys(types2).reduce((acc, k) => {
-    types2[k].from && [].concat(types2[k].from).forEach((x) => acc.parsers[x] = types2[k].parse);
-    if (types2[k].serialize) {
-      acc.serializers[types2[k].to] = types2[k].serialize;
-      types2[k].from && [].concat(types2[k].from).forEach((x) => acc.serializers[x] = types2[k].serialize);
-    }
-    return acc;
-  }, { parsers: {}, serializers: {} });
-}
-__name(typeHandlers, "typeHandlers");
-function escapeIdentifiers(xs, { transform: { column } }) {
-  return xs.map((x) => escapeIdentifier(column.to ? column.to(x) : x)).join(",");
-}
-__name(escapeIdentifiers, "escapeIdentifiers");
-var escapeIdentifier = /* @__PURE__ */ __name(function escape(str) {
-  return '"' + str.replace(/"/g, '""').replace(/\./g, '"."') + '"';
-}, "escape");
-var inferType = /* @__PURE__ */ __name(function inferType2(x) {
-  return x instanceof Parameter ? x.type : x instanceof Date ? 1184 : x instanceof Uint8Array ? 17 : x === true || x === false ? 16 : typeof x === "bigint" ? 20 : Array.isArray(x) ? inferType2(x[0]) : 0;
-}, "inferType");
-var escapeBackslash = /\\/g;
-var escapeQuote = /"/g;
-function arrayEscape(x) {
-  return x.replace(escapeBackslash, "\\\\").replace(escapeQuote, '\\"');
-}
-__name(arrayEscape, "arrayEscape");
-var arraySerializer = /* @__PURE__ */ __name(function arraySerializer2(xs, serializer, options, typarray) {
-  if (Array.isArray(xs) === false)
-    return xs;
-  if (!xs.length)
-    return "{}";
-  const first = xs[0];
-  const delimiter = typarray === 1020 ? ";" : ",";
-  if (Array.isArray(first) && !first.type)
-    return "{" + xs.map((x) => arraySerializer2(x, serializer, options, typarray)).join(delimiter) + "}";
-  return "{" + xs.map((x) => {
-    if (x === void 0) {
-      x = options.transform.undefined;
-      if (x === void 0)
-        throw Errors.generic("UNDEFINED_VALUE", "Undefined values are not allowed");
-    }
-    return x === null ? "null" : '"' + arrayEscape(serializer ? serializer(x.type ? x.value : x) : "" + x) + '"';
-  }).join(delimiter) + "}";
-}, "arraySerializer");
-var arrayParserState = {
-  i: 0,
-  char: null,
-  str: "",
-  quoted: false,
-  last: 0
-};
-var arrayParser = /* @__PURE__ */ __name(function arrayParser2(x, parser, typarray) {
-  arrayParserState.i = arrayParserState.last = 0;
-  return arrayParserLoop(arrayParserState, x, parser, typarray);
-}, "arrayParser");
-function arrayParserLoop(s, x, parser, typarray) {
-  const xs = [];
-  const delimiter = typarray === 1020 ? ";" : ",";
-  for (; s.i < x.length; s.i++) {
-    s.char = x[s.i];
-    if (s.quoted) {
-      if (s.char === "\\") {
-        s.str += x[++s.i];
-      } else if (s.char === '"') {
-        xs.push(parser ? parser(s.str) : s.str);
-        s.str = "";
-        s.quoted = x[s.i + 1] === '"';
-        s.last = s.i + 2;
-      } else {
-        s.str += s.char;
-      }
-    } else if (s.char === '"') {
-      s.quoted = true;
-    } else if (s.char === "{") {
-      s.last = ++s.i;
-      xs.push(arrayParserLoop(s, x, parser, typarray));
-    } else if (s.char === "}") {
-      s.quoted = false;
-      s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
-      s.last = s.i + 1;
-      break;
-    } else if (s.char === delimiter && s.p !== "}" && s.p !== '"') {
-      xs.push(parser ? parser(x.slice(s.last, s.i)) : x.slice(s.last, s.i));
-      s.last = s.i + 1;
-    }
-    s.p = s.char;
-  }
-  s.last < s.i && xs.push(parser ? parser(x.slice(s.last, s.i + 1)) : x.slice(s.last, s.i + 1));
-  return xs;
-}
-__name(arrayParserLoop, "arrayParserLoop");
-var toCamel = /* @__PURE__ */ __name((x) => {
-  let str = x[0];
-  for (let i = 1; i < x.length; i++)
-    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
-  return str;
-}, "toCamel");
-var toPascal = /* @__PURE__ */ __name((x) => {
-  let str = x[0].toUpperCase();
-  for (let i = 1; i < x.length; i++)
-    str += x[i] === "_" ? x[++i].toUpperCase() : x[i];
-  return str;
-}, "toPascal");
-var toKebab = /* @__PURE__ */ __name((x) => x.replace(/_/g, "-"), "toKebab");
-var fromCamel = /* @__PURE__ */ __name((x) => x.replace(/([A-Z])/g, "_$1").toLowerCase(), "fromCamel");
-var fromPascal = /* @__PURE__ */ __name((x) => (x.slice(0, 1) + x.slice(1).replace(/([A-Z])/g, "_$1")).toLowerCase(), "fromPascal");
-var fromKebab = /* @__PURE__ */ __name((x) => x.replace(/-/g, "_"), "fromKebab");
-function createJsonTransform(fn) {
-  return /* @__PURE__ */ __name(function jsonTransform(x, column) {
-    return typeof x === "object" && x !== null && (column.type === 114 || column.type === 3802) ? Array.isArray(x) ? x.map((x2) => jsonTransform(x2, column)) : Object.entries(x).reduce((acc, [k, v]) => Object.assign(acc, { [fn(k)]: jsonTransform(v, column) }), {}) : x;
-  }, "jsonTransform");
-}
-__name(createJsonTransform, "createJsonTransform");
-toCamel.column = { from: toCamel };
-toCamel.value = { from: createJsonTransform(toCamel) };
-fromCamel.column = { to: fromCamel };
-var camel = { ...toCamel };
-camel.column.to = fromCamel;
-toPascal.column = { from: toPascal };
-toPascal.value = { from: createJsonTransform(toPascal) };
-fromPascal.column = { to: fromPascal };
-var pascal = { ...toPascal };
-pascal.column.to = fromPascal;
-toKebab.column = { from: toKebab };
-toKebab.value = { from: createJsonTransform(toKebab) };
-fromKebab.column = { to: fromKebab };
-var kebab = { ...toKebab };
-kebab.column.to = fromKebab;
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
-import { Buffer as Buffer5 } from "node:buffer";
-import Stream from "node:stream";
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/result.js
-var Result = class extends Array {
-  static {
-    __name(this, "Result");
-  }
-  constructor() {
-    super();
-    Object.defineProperties(this, {
-      count: { value: null, writable: true },
-      state: { value: null, writable: true },
-      command: { value: null, writable: true },
-      columns: { value: null, writable: true },
-      statement: { value: null, writable: true }
-    });
-  }
-  static get [Symbol.species]() {
-    return Array;
-  }
-};
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/queue.js
-var queue_default = Queue;
-function Queue(initial = []) {
-  let xs = initial.slice();
-  let index = 0;
-  return {
-    get length() {
-      return xs.length - index;
-    },
-    remove: /* @__PURE__ */ __name((x) => {
-      const index2 = xs.indexOf(x);
-      return index2 === -1 ? null : (xs.splice(index2, 1), x);
-    }, "remove"),
-    push: /* @__PURE__ */ __name((x) => (xs.push(x), x), "push"),
-    shift: /* @__PURE__ */ __name(() => {
-      const out = xs[index++];
-      if (index === xs.length) {
-        index = 0;
-        xs = [];
-      } else {
-        xs[index - 1] = void 0;
-      }
-      return out;
-    }, "shift")
-  };
-}
-__name(Queue, "Queue");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/bytes.js
-import { Buffer as Buffer4 } from "node:buffer";
-var size = 256;
-var buffer = Buffer4.allocUnsafe(size);
-var messages = "BCcDdEFfHPpQSX".split("").reduce((acc, x) => {
-  const v = x.charCodeAt(0);
-  acc[x] = () => {
-    buffer[0] = v;
-    b.i = 5;
-    return b;
-  };
-  return acc;
-}, {});
-var b = Object.assign(reset, messages, {
-  N: String.fromCharCode(0),
-  i: 0,
-  inc(x) {
-    b.i += x;
-    return b;
-  },
-  str(x) {
-    const length = Buffer4.byteLength(x);
-    fit(length);
-    b.i += buffer.write(x, b.i, length, "utf8");
-    return b;
-  },
-  i16(x) {
-    fit(2);
-    buffer.writeUInt16BE(x, b.i);
-    b.i += 2;
-    return b;
-  },
-  i32(x, i) {
-    if (i || i === 0) {
-      buffer.writeUInt32BE(x, i);
-      return b;
-    }
-    fit(4);
-    buffer.writeUInt32BE(x, b.i);
-    b.i += 4;
-    return b;
-  },
-  z(x) {
-    fit(x);
-    buffer.fill(0, b.i, b.i + x);
-    b.i += x;
-    return b;
-  },
-  raw(x) {
-    buffer = Buffer4.concat([buffer.subarray(0, b.i), x]);
-    b.i = buffer.length;
-    return b;
-  },
-  end(at2 = 1) {
-    buffer.writeUInt32BE(b.i - at2, at2);
-    const out = buffer.subarray(0, b.i);
-    b.i = 0;
-    buffer = Buffer4.allocUnsafe(size);
-    return out;
-  }
-});
-var bytes_default = b;
-function fit(x) {
-  if (buffer.length - b.i < x) {
-    const prev = buffer, length = prev.length;
-    buffer = Buffer4.allocUnsafe(length + (length >> 1) + x);
-    prev.copy(buffer);
-  }
-}
-__name(fit, "fit");
-function reset() {
-  b.i = 0;
-  return b;
-}
-__name(reset, "reset");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/connection.js
-var connection_default = Connection;
-var uid = 1;
-var Sync = bytes_default().S().end();
-var Flush = bytes_default().H().end();
-var SSLRequest = bytes_default().i32(8).i32(80877103).end(8);
-var ExecuteUnnamed = Buffer5.concat([bytes_default().E().str(bytes_default.N).i32(0).end(), Sync]);
-var DescribeUnnamed = bytes_default().D().str("S").str(bytes_default.N).end();
-var noop = /* @__PURE__ */ __name(() => {
-}, "noop");
-var retryRoutines = /* @__PURE__ */ new Set([
-  "FetchPreparedStatement",
-  "RevalidateCachedQuery",
-  "transformAssignedExpr"
-]);
-var errorFields = {
-  83: "severity_local",
-  // S
-  86: "severity",
-  // V
-  67: "code",
-  // C
-  77: "message",
-  // M
-  68: "detail",
-  // D
-  72: "hint",
-  // H
-  80: "position",
-  // P
-  112: "internal_position",
-  // p
-  113: "internal_query",
-  // q
-  87: "where",
-  // W
-  115: "schema_name",
-  // s
-  116: "table_name",
-  // t
-  99: "column_name",
-  // c
-  100: "data type_name",
-  // d
-  110: "constraint_name",
-  // n
-  70: "file",
-  // F
-  76: "line",
-  // L
-  82: "routine"
-  // R
-};
-function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = noop } = {}) {
-  const {
-    ssl,
-    max,
-    user,
-    host,
-    port,
-    database,
-    parsers: parsers2,
-    transform,
-    onnotice,
-    onnotify,
-    onparameter,
-    max_pipeline,
-    keep_alive,
-    backoff: backoff2,
-    target_session_attrs
-  } = options;
-  const sent = queue_default(), id4 = uid++, backend = { pid: null, secret: null }, idleTimer = timer(end, options.idle_timeout), lifeTimer = timer(end, options.max_lifetime), connectTimer = timer(connectTimedOut, options.connect_timeout);
-  let socket = null, cancelMessage, result = new Result(), incoming = Buffer5.alloc(0), needsTypes = options.fetch_types, backendParameters = {}, statements = {}, statementId = Math.random().toString(36).slice(2), statementCount = 1, closedDate = 0, remaining = 0, hostIndex = 0, retries = 0, length = 0, delay = 0, rows2 = 0, serverSignature = null, nextWriteTimer = null, terminated = false, incomings = null, results = null, initial = null, ending = null, stream = null, chunk = null, ended = null, nonce = null, query2 = null, final = null;
-  const connection3 = {
-    queue: queues.closed,
-    idleTimer,
-    connect(query3) {
-      initial = query3;
-      reconnect();
-    },
-    terminate,
-    execute,
-    cancel,
-    end,
-    count: 0,
-    id: id4
-  };
-  queues.closed && queues.closed.push(connection3);
-  return connection3;
-  async function createSocket() {
-    let x;
-    try {
-      x = options.socket ? await Promise.resolve(options.socket(options)) : new net.Socket();
-    } catch (e) {
-      error(e);
-      return;
-    }
-    x.on("error", error);
-    x.on("close", closed);
-    x.on("drain", drain);
-    return x;
-  }
-  __name(createSocket, "createSocket");
-  async function cancel({ pid, secret }, resolve2, reject3) {
-    try {
-      cancelMessage = bytes_default().i32(16).i32(80877102).i32(pid).i32(secret).end(16);
-      await connect();
-      socket.once("error", reject3);
-      socket.once("close", resolve2);
-    } catch (error2) {
-      reject3(error2);
-    }
-  }
-  __name(cancel, "cancel");
-  function execute(q) {
-    if (terminated)
-      return queryError(q, Errors.connection("CONNECTION_DESTROYED", options));
-    if (q.cancelled)
-      return;
-    try {
-      q.state = backend;
-      query2 ? sent.push(q) : (query2 = q, query2.active = true);
-      build2(q);
-      return write2(toBuffer(q)) && !q.describeFirst && !q.cursorFn && sent.length < max_pipeline && (!q.options.onexecute || q.options.onexecute(connection3));
-    } catch (error2) {
-      sent.length === 0 && write2(Sync);
-      errored(error2);
-      return true;
-    }
-  }
-  __name(execute, "execute");
-  function toBuffer(q) {
-    if (q.parameters.length >= 65534)
-      throw Errors.generic("MAX_PARAMETERS_EXCEEDED", "Max number of parameters (65534) exceeded");
-    return q.options.simple ? bytes_default().Q().str(q.statement.string + bytes_default.N).end() : q.describeFirst ? Buffer5.concat([describe(q), Flush]) : q.prepare ? q.prepared ? prepared(q) : Buffer5.concat([describe(q), prepared(q)]) : unnamed2(q);
-  }
-  __name(toBuffer, "toBuffer");
-  function describe(q) {
-    return Buffer5.concat([
-      Parse(q.statement.string, q.parameters, q.statement.types, q.statement.name),
-      Describe("S", q.statement.name)
-    ]);
-  }
-  __name(describe, "describe");
-  function prepared(q) {
-    return Buffer5.concat([
-      Bind(q.parameters, q.statement.types, q.statement.name, q.cursorName),
-      q.cursorFn ? Execute("", q.cursorRows) : ExecuteUnnamed
-    ]);
-  }
-  __name(prepared, "prepared");
-  function unnamed2(q) {
-    return Buffer5.concat([
-      Parse(q.statement.string, q.parameters, q.statement.types),
-      DescribeUnnamed,
-      prepared(q)
-    ]);
-  }
-  __name(unnamed2, "unnamed");
-  function build2(q) {
-    const parameters = [], types2 = [];
-    const string = stringify(q, q.strings[0], q.args[0], parameters, types2, options);
-    !q.tagged && q.args.forEach((x) => handleValue(x, parameters, types2, options));
-    q.prepare = options.prepare && ("prepare" in q.options ? q.options.prepare : true);
-    q.string = string;
-    q.signature = q.prepare && types2 + string;
-    q.onlyDescribe && delete statements[q.signature];
-    q.parameters = q.parameters || parameters;
-    q.prepared = q.prepare && q.signature in statements;
-    q.describeFirst = q.onlyDescribe || parameters.length && !q.prepared;
-    q.statement = q.prepared ? statements[q.signature] : { string, types: types2, name: q.prepare ? statementId + statementCount++ : "" };
-    typeof options.debug === "function" && options.debug(id4, string, parameters, types2);
-  }
-  __name(build2, "build");
-  function write2(x, fn) {
-    chunk = chunk ? Buffer5.concat([chunk, x]) : Buffer5.from(x);
-    if (fn || chunk.length >= 1024)
-      return nextWrite(fn);
-    nextWriteTimer === null && (nextWriteTimer = setImmediate(nextWrite));
-    return true;
-  }
-  __name(write2, "write");
-  function nextWrite(fn) {
-    const x = socket.write(chunk, fn);
-    nextWriteTimer !== null && clearImmediate(nextWriteTimer);
-    chunk = nextWriteTimer = null;
-    return x;
-  }
-  __name(nextWrite, "nextWrite");
-  function connectTimedOut() {
-    errored(Errors.connection("CONNECT_TIMEOUT", options, socket));
-    socket.destroy();
-  }
-  __name(connectTimedOut, "connectTimedOut");
-  async function secure() {
-    write2(SSLRequest);
-    const canSSL = await new Promise((r) => socket.once("data", (x) => r(x[0] === 83)));
-    if (!canSSL && ssl === "prefer")
-      return connected();
-    socket.removeAllListeners();
-    socket = tls.connect({
-      socket,
-      servername: net.isIP(socket.host) ? void 0 : socket.host,
-      ...ssl === "require" || ssl === "allow" || ssl === "prefer" ? { rejectUnauthorized: false } : ssl === "verify-full" ? {} : typeof ssl === "object" ? ssl : {}
-    });
-    socket.on("secureConnect", connected);
-    socket.on("error", error);
-    socket.on("close", closed);
-    socket.on("drain", drain);
-  }
-  __name(secure, "secure");
-  function drain() {
-    !query2 && onopen(connection3);
-  }
-  __name(drain, "drain");
-  function data(x) {
-    if (incomings) {
-      incomings.push(x);
-      remaining -= x.length;
-      if (remaining > 0)
-        return;
-    }
-    incoming = incomings ? Buffer5.concat(incomings, length - remaining) : incoming.length === 0 ? x : Buffer5.concat([incoming, x], incoming.length + x.length);
-    while (incoming.length > 4) {
-      length = incoming.readUInt32BE(1);
-      if (length >= incoming.length) {
-        remaining = length - incoming.length;
-        incomings = [incoming];
-        break;
-      }
-      try {
-        handle(incoming.subarray(0, length + 1));
-      } catch (e) {
-        query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
-        errored(e);
-      }
-      incoming = incoming.subarray(length + 1);
-      remaining = 0;
-      incomings = null;
-    }
-  }
-  __name(data, "data");
-  async function connect() {
-    terminated = false;
-    backendParameters = {};
-    socket || (socket = await createSocket());
-    if (!socket)
-      return;
-    connectTimer.start();
-    if (options.socket)
-      return ssl ? secure() : connected();
-    socket.on("connect", ssl ? secure : connected);
-    if (options.path)
-      return socket.connect(options.path);
-    socket.ssl = ssl;
-    socket.connect(port[hostIndex], host[hostIndex]);
-    socket.host = host[hostIndex];
-    socket.port = port[hostIndex];
-    hostIndex = (hostIndex + 1) % port.length;
-  }
-  __name(connect, "connect");
-  function reconnect() {
-    setTimeout(connect, closedDate ? closedDate + delay - performance.now() : 0);
-  }
-  __name(reconnect, "reconnect");
-  function connected() {
-    try {
-      statements = {};
-      needsTypes = options.fetch_types;
-      statementId = Math.random().toString(36).slice(2);
-      statementCount = 1;
-      lifeTimer.start();
-      socket.on("data", data);
-      keep_alive && socket.setKeepAlive && socket.setKeepAlive(true, 1e3 * keep_alive);
-      const s = StartupMessage();
-      write2(s);
-    } catch (err) {
-      error(err);
-    }
-  }
-  __name(connected, "connected");
-  function error(err) {
-    if (connection3.queue === queues.connecting && options.host[retries + 1])
-      return;
-    errored(err);
-    while (sent.length)
-      queryError(sent.shift(), err);
-  }
-  __name(error, "error");
-  function errored(err) {
-    stream && (stream.destroy(err), stream = null);
-    query2 && queryError(query2, err);
-    initial && (queryError(initial, err), initial = null);
-  }
-  __name(errored, "errored");
-  function queryError(query3, err) {
-    if (query3.reserve)
-      return query3.reject(err);
-    if (!err || typeof err !== "object")
-      err = new Error(err);
-    "query" in err || "parameters" in err || Object.defineProperties(err, {
-      stack: { value: err.stack + query3.origin.replace(/.*\n/, "\n"), enumerable: options.debug },
-      query: { value: query3.string, enumerable: options.debug },
-      parameters: { value: query3.parameters, enumerable: options.debug },
-      args: { value: query3.args, enumerable: options.debug },
-      types: { value: query3.statement && query3.statement.types, enumerable: options.debug }
-    });
-    query3.reject(err);
-  }
-  __name(queryError, "queryError");
-  function end() {
-    return ending || (!connection3.reserved && onend(connection3), !connection3.reserved && !initial && !query2 && sent.length === 0 ? (terminate(), new Promise((r) => socket && socket.readyState !== "closed" ? socket.once("close", r) : r())) : ending = new Promise((r) => ended = r));
-  }
-  __name(end, "end");
-  function terminate() {
-    terminated = true;
-    if (stream || query2 || initial || sent.length)
-      error(Errors.connection("CONNECTION_DESTROYED", options));
-    clearImmediate(nextWriteTimer);
-    if (socket) {
-      socket.removeListener("data", data);
-      socket.removeListener("connect", connected);
-      socket.readyState === "open" && socket.end(bytes_default().X().end());
-    }
-    ended && (ended(), ending = ended = null);
-  }
-  __name(terminate, "terminate");
-  async function closed(hadError) {
-    incoming = Buffer5.alloc(0);
-    remaining = 0;
-    incomings = null;
-    clearImmediate(nextWriteTimer);
-    socket.removeListener("data", data);
-    socket.removeListener("connect", connected);
-    idleTimer.cancel();
-    lifeTimer.cancel();
-    connectTimer.cancel();
-    socket.removeAllListeners();
-    socket = null;
-    if (initial)
-      return reconnect();
-    !hadError && (query2 || sent.length) && error(Errors.connection("CONNECTION_CLOSED", options, socket));
-    closedDate = performance.now();
-    hadError && options.shared.retries++;
-    delay = (typeof backoff2 === "function" ? backoff2(options.shared.retries) : backoff2) * 1e3;
-    onclose(connection3, Errors.connection("CONNECTION_CLOSED", options, socket));
-  }
-  __name(closed, "closed");
-  function handle(xs, x = xs[0]) {
-    (x === 68 ? DataRow : (
-      // D
-      x === 100 ? CopyData : (
-        // d
-        x === 65 ? NotificationResponse : (
-          // A
-          x === 83 ? ParameterStatus : (
-            // S
-            x === 90 ? ReadyForQuery : (
-              // Z
-              x === 67 ? CommandComplete : (
-                // C
-                x === 50 ? BindComplete : (
-                  // 2
-                  x === 49 ? ParseComplete : (
-                    // 1
-                    x === 116 ? ParameterDescription : (
-                      // t
-                      x === 84 ? RowDescription : (
-                        // T
-                        x === 82 ? Authentication : (
-                          // R
-                          x === 110 ? NoData : (
-                            // n
-                            x === 75 ? BackendKeyData : (
-                              // K
-                              x === 69 ? ErrorResponse : (
-                                // E
-                                x === 115 ? PortalSuspended : (
-                                  // s
-                                  x === 51 ? CloseComplete : (
-                                    // 3
-                                    x === 71 ? CopyInResponse : (
-                                      // G
-                                      x === 78 ? NoticeResponse : (
-                                        // N
-                                        x === 72 ? CopyOutResponse : (
-                                          // H
-                                          x === 99 ? CopyDone : (
-                                            // c
-                                            x === 73 ? EmptyQueryResponse : (
-                                              // I
-                                              x === 86 ? FunctionCallResponse : (
-                                                // V
-                                                x === 118 ? NegotiateProtocolVersion : (
-                                                  // v
-                                                  x === 87 ? CopyBothResponse : (
-                                                    // W
-                                                    /* c8 ignore next */
-                                                    UnknownMessage
-                                                  )
-                                                )
-                                              )
-                                            )
-                                          )
-                                        )
-                                      )
-                                    )
-                                  )
-                                )
-                              )
-                            )
-                          )
-                        )
-                      )
-                    )
-                  )
-                )
-              )
-            )
-          )
-        )
-      )
-    ))(xs);
-  }
-  __name(handle, "handle");
-  function DataRow(x) {
-    let index = 7;
-    let length2;
-    let column;
-    let value;
-    const row = query2.isRaw ? new Array(query2.statement.columns.length) : {};
-    for (let i = 0; i < query2.statement.columns.length; i++) {
-      column = query2.statement.columns[i];
-      length2 = x.readInt32BE(index);
-      index += 4;
-      value = length2 === -1 ? null : query2.isRaw === true ? x.subarray(index, index += length2) : column.parser === void 0 ? x.toString("utf8", index, index += length2) : column.parser.array === true ? column.parser(x.toString("utf8", index + 1, index += length2)) : column.parser(x.toString("utf8", index, index += length2));
-      query2.isRaw ? row[i] = query2.isRaw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
-    }
-    query2.forEachFn ? query2.forEachFn(transform.row.from ? transform.row.from(row) : row, result) : result[rows2++] = transform.row.from ? transform.row.from(row) : row;
-  }
-  __name(DataRow, "DataRow");
-  function ParameterStatus(x) {
-    const [k, v] = x.toString("utf8", 5, x.length - 1).split(bytes_default.N);
-    backendParameters[k] = v;
-    if (options.parameters[k] !== v) {
-      options.parameters[k] = v;
-      onparameter && onparameter(k, v);
-    }
-  }
-  __name(ParameterStatus, "ParameterStatus");
-  function ReadyForQuery(x) {
-    query2 && query2.options.simple && query2.resolve(results || result);
-    query2 = results = null;
-    result = new Result();
-    connectTimer.cancel();
-    if (initial) {
-      if (target_session_attrs) {
-        if (!backendParameters.in_hot_standby || !backendParameters.default_transaction_read_only)
-          return fetchState();
-        else if (tryNext(target_session_attrs, backendParameters))
-          return terminate();
-      }
-      if (needsTypes) {
-        initial.reserve && (initial = null);
-        return fetchArrayTypes();
-      }
-      initial && !initial.reserve && execute(initial);
-      options.shared.retries = retries = 0;
-      initial = null;
-      return;
-    }
-    while (sent.length && (query2 = sent.shift()) && (query2.active = true, query2.cancelled))
-      Connection(options).cancel(query2.state, query2.cancelled.resolve, query2.cancelled.reject);
-    if (query2)
-      return;
-    connection3.reserved ? !connection3.reserved.release && x[5] === 73 ? ending ? terminate() : (connection3.reserved = null, onopen(connection3)) : connection3.reserved() : ending ? terminate() : onopen(connection3);
-  }
-  __name(ReadyForQuery, "ReadyForQuery");
-  function CommandComplete(x) {
-    rows2 = 0;
-    for (let i = x.length - 1; i > 0; i--) {
-      if (x[i] === 32 && x[i + 1] < 58 && result.count === null)
-        result.count = +x.toString("utf8", i + 1, x.length - 1);
-      if (x[i - 1] >= 65) {
-        result.command = x.toString("utf8", 5, i);
-        result.state = backend;
-        break;
-      }
-    }
-    final && (final(), final = null);
-    if (result.command === "BEGIN" && max !== 1 && !connection3.reserved)
-      return errored(Errors.generic("UNSAFE_TRANSACTION", "Only use sql.begin, sql.reserved or max: 1"));
-    if (query2.options.simple)
-      return BindComplete();
-    if (query2.cursorFn) {
-      result.count && query2.cursorFn(result);
-      write2(Sync);
-    }
-    query2.resolve(result);
-  }
-  __name(CommandComplete, "CommandComplete");
-  function ParseComplete() {
-    query2.parsing = false;
-  }
-  __name(ParseComplete, "ParseComplete");
-  function BindComplete() {
-    !result.statement && (result.statement = query2.statement);
-    result.columns = query2.statement.columns;
-  }
-  __name(BindComplete, "BindComplete");
-  function ParameterDescription(x) {
-    const length2 = x.readUInt16BE(5);
-    for (let i = 0; i < length2; ++i)
-      !query2.statement.types[i] && (query2.statement.types[i] = x.readUInt32BE(7 + i * 4));
-    query2.prepare && (statements[query2.signature] = query2.statement);
-    query2.describeFirst && !query2.onlyDescribe && (write2(prepared(query2)), query2.describeFirst = false);
-  }
-  __name(ParameterDescription, "ParameterDescription");
-  function RowDescription(x) {
-    if (result.command) {
-      results = results || [result];
-      results.push(result = new Result());
-      result.count = null;
-      query2.statement.columns = null;
-    }
-    const length2 = x.readUInt16BE(5);
-    let index = 7;
-    let start2;
-    query2.statement.columns = Array(length2);
-    for (let i = 0; i < length2; ++i) {
-      start2 = index;
-      while (x[index++] !== 0) ;
-      const table2 = x.readUInt32BE(index);
-      const number = x.readUInt16BE(index + 4);
-      const type = x.readUInt32BE(index + 6);
-      query2.statement.columns[i] = {
-        name: transform.column.from ? transform.column.from(x.toString("utf8", start2, index - 1)) : x.toString("utf8", start2, index - 1),
-        parser: parsers2[type],
-        table: table2,
-        number,
-        type
-      };
-      index += 18;
-    }
-    result.statement = query2.statement;
-    if (query2.onlyDescribe)
-      return query2.resolve(query2.statement), write2(Sync);
-  }
-  __name(RowDescription, "RowDescription");
-  async function Authentication(x, type = x.readUInt32BE(5)) {
-    (type === 3 ? AuthenticationCleartextPassword : type === 5 ? AuthenticationMD5Password : type === 10 ? SASL : type === 11 ? SASLContinue : type === 12 ? SASLFinal : type !== 0 ? UnknownAuth : noop)(x, type);
-  }
-  __name(Authentication, "Authentication");
-  async function AuthenticationCleartextPassword() {
-    const payload = await Pass();
-    write2(
-      bytes_default().p().str(payload).z(1).end()
-    );
-  }
-  __name(AuthenticationCleartextPassword, "AuthenticationCleartextPassword");
-  async function AuthenticationMD5Password(x) {
-    const payload = "md5" + await md5(
-      Buffer5.concat([
-        Buffer5.from(await md5(await Pass() + user)),
-        x.subarray(9)
-      ])
-    );
-    write2(
-      bytes_default().p().str(payload).z(1).end()
-    );
-  }
-  __name(AuthenticationMD5Password, "AuthenticationMD5Password");
-  async function SASL() {
-    nonce = (await crypto2.randomBytes(18)).toString("base64");
-    bytes_default().p().str("SCRAM-SHA-256" + bytes_default.N);
-    const i = bytes_default.i;
-    write2(bytes_default.inc(4).str("n,,n=*,r=" + nonce).i32(bytes_default.i - i - 4, i).end());
-  }
-  __name(SASL, "SASL");
-  async function SASLContinue(x) {
-    const res = x.toString("utf8", 9).split(",").reduce((acc, x2) => (acc[x2[0]] = x2.slice(2), acc), {});
-    const saltedPassword = await crypto2.pbkdf2Sync(
-      await Pass(),
-      Buffer5.from(res.s, "base64"),
-      parseInt(res.i),
-      32,
-      "sha256"
-    );
-    const clientKey = await hmac2(saltedPassword, "Client Key");
-    const auth = "n=*,r=" + nonce + ",r=" + res.r + ",s=" + res.s + ",i=" + res.i + ",c=biws,r=" + res.r;
-    serverSignature = (await hmac2(await hmac2(saltedPassword, "Server Key"), auth)).toString("base64");
-    const payload = "c=biws,r=" + res.r + ",p=" + xor(
-      clientKey,
-      Buffer5.from(await hmac2(await sha256(clientKey), auth))
-    ).toString("base64");
-    write2(
-      bytes_default().p().str(payload).end()
-    );
-  }
-  __name(SASLContinue, "SASLContinue");
-  function SASLFinal(x) {
-    if (x.toString("utf8", 9).split(bytes_default.N, 1)[0].slice(2) === serverSignature)
-      return;
-    errored(Errors.generic("SASL_SIGNATURE_MISMATCH", "The server did not return the correct signature"));
-    socket.destroy();
-  }
-  __name(SASLFinal, "SASLFinal");
-  function Pass() {
-    return Promise.resolve(
-      typeof options.pass === "function" ? options.pass() : options.pass
-    );
-  }
-  __name(Pass, "Pass");
-  function NoData() {
-    result.statement = query2.statement;
-    result.statement.columns = [];
-    if (query2.onlyDescribe)
-      return query2.resolve(query2.statement), write2(Sync);
-  }
-  __name(NoData, "NoData");
-  function BackendKeyData(x) {
-    backend.pid = x.readUInt32BE(5);
-    backend.secret = x.readUInt32BE(9);
-  }
-  __name(BackendKeyData, "BackendKeyData");
-  async function fetchArrayTypes() {
-    needsTypes = false;
-    const types2 = await new Query([`
-      select b.oid, b.typarray
-      from pg_catalog.pg_type a
-      left join pg_catalog.pg_type b on b.oid = a.typelem
-      where a.typcategory = 'A'
-      group by b.oid, b.typarray
-      order by b.oid
-    `], [], execute);
-    types2.forEach(({ oid, typarray }) => addArrayType(oid, typarray));
-  }
-  __name(fetchArrayTypes, "fetchArrayTypes");
-  function addArrayType(oid, typarray) {
-    if (!!options.parsers[typarray] && !!options.serializers[typarray]) return;
-    const parser = options.parsers[oid];
-    options.shared.typeArrayMap[oid] = typarray;
-    options.parsers[typarray] = (xs) => arrayParser(xs, parser, typarray);
-    options.parsers[typarray].array = true;
-    options.serializers[typarray] = (xs) => arraySerializer(xs, options.serializers[oid], options, typarray);
-  }
-  __name(addArrayType, "addArrayType");
-  function tryNext(x, xs) {
-    return x === "read-write" && xs.default_transaction_read_only === "on" || x === "read-only" && xs.default_transaction_read_only === "off" || x === "primary" && xs.in_hot_standby === "on" || x === "standby" && xs.in_hot_standby === "off" || x === "prefer-standby" && xs.in_hot_standby === "off" && options.host[retries];
-  }
-  __name(tryNext, "tryNext");
-  function fetchState() {
-    const query3 = new Query([`
-      show transaction_read_only;
-      select pg_catalog.pg_is_in_recovery()
-    `], [], execute, null, { simple: true });
-    query3.resolve = ([[a], [b2]]) => {
-      backendParameters.default_transaction_read_only = a.transaction_read_only;
-      backendParameters.in_hot_standby = b2.pg_is_in_recovery ? "on" : "off";
-    };
-    query3.execute();
-  }
-  __name(fetchState, "fetchState");
-  function ErrorResponse(x) {
-    query2 && (query2.cursorFn || query2.describeFirst) && write2(Sync);
-    const error2 = Errors.postgres(parseError(x));
-    query2 && query2.retried ? errored(query2.retried) : query2 && query2.prepared && retryRoutines.has(error2.routine) ? retry(query2, error2) : errored(error2);
-  }
-  __name(ErrorResponse, "ErrorResponse");
-  function retry(q, error2) {
-    delete statements[q.signature];
-    q.retried = error2;
-    execute(q);
-  }
-  __name(retry, "retry");
-  function NotificationResponse(x) {
-    if (!onnotify)
-      return;
-    let index = 9;
-    while (x[index++] !== 0) ;
-    onnotify(
-      x.toString("utf8", 9, index - 1),
-      x.toString("utf8", index, x.length - 1)
-    );
-  }
-  __name(NotificationResponse, "NotificationResponse");
-  async function PortalSuspended() {
-    try {
-      const x = await Promise.resolve(query2.cursorFn(result));
-      rows2 = 0;
-      x === CLOSE ? write2(Close(query2.portal)) : (result = new Result(), write2(Execute("", query2.cursorRows)));
-    } catch (err) {
-      write2(Sync);
-      query2.reject(err);
-    }
-  }
-  __name(PortalSuspended, "PortalSuspended");
-  function CloseComplete() {
-    result.count && query2.cursorFn(result);
-    query2.resolve(result);
-  }
-  __name(CloseComplete, "CloseComplete");
-  function CopyInResponse() {
-    stream = new Stream.Writable({
-      autoDestroy: true,
-      write(chunk2, encoding, callback) {
-        socket.write(bytes_default().d().raw(chunk2).end(), callback);
-      },
-      destroy(error2, callback) {
-        callback(error2);
-        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
-        stream = null;
-      },
-      final(callback) {
-        socket.write(bytes_default().c().end());
-        final = callback;
-      }
-    });
-    query2.resolve(stream);
-  }
-  __name(CopyInResponse, "CopyInResponse");
-  function CopyOutResponse() {
-    stream = new Stream.Readable({
-      read() {
-        socket.resume();
-      }
-    });
-    query2.resolve(stream);
-  }
-  __name(CopyOutResponse, "CopyOutResponse");
-  function CopyBothResponse() {
-    stream = new Stream.Duplex({
-      autoDestroy: true,
-      read() {
-        socket.resume();
-      },
-      /* c8 ignore next 11 */
-      write(chunk2, encoding, callback) {
-        socket.write(bytes_default().d().raw(chunk2).end(), callback);
-      },
-      destroy(error2, callback) {
-        callback(error2);
-        socket.write(bytes_default().f().str(error2 + bytes_default.N).end());
-        stream = null;
-      },
-      final(callback) {
-        socket.write(bytes_default().c().end());
-        final = callback;
-      }
-    });
-    query2.resolve(stream);
-  }
-  __name(CopyBothResponse, "CopyBothResponse");
-  function CopyData(x) {
-    stream && (stream.push(x.subarray(5)) || socket.pause());
-  }
-  __name(CopyData, "CopyData");
-  function CopyDone() {
-    stream && stream.push(null);
-    stream = null;
-  }
-  __name(CopyDone, "CopyDone");
-  function NoticeResponse(x) {
-    onnotice ? onnotice(parseError(x)) : console.log(parseError(x));
-  }
-  __name(NoticeResponse, "NoticeResponse");
-  function EmptyQueryResponse() {
-  }
-  __name(EmptyQueryResponse, "EmptyQueryResponse");
-  function FunctionCallResponse() {
-    errored(Errors.notSupported("FunctionCallResponse"));
-  }
-  __name(FunctionCallResponse, "FunctionCallResponse");
-  function NegotiateProtocolVersion() {
-    errored(Errors.notSupported("NegotiateProtocolVersion"));
-  }
-  __name(NegotiateProtocolVersion, "NegotiateProtocolVersion");
-  function UnknownMessage(x) {
-    console.error("Postgres.js : Unknown Message:", x[0]);
-  }
-  __name(UnknownMessage, "UnknownMessage");
-  function UnknownAuth(x, type) {
-    console.error("Postgres.js : Unknown Auth:", type);
-  }
-  __name(UnknownAuth, "UnknownAuth");
-  function Bind(parameters, types2, statement2 = "", portal = "") {
-    let prev, type;
-    bytes_default().B().str(portal + bytes_default.N).str(statement2 + bytes_default.N).i16(0).i16(parameters.length);
-    parameters.forEach((x, i) => {
-      if (x === null)
-        return bytes_default.i32(4294967295);
-      type = types2[i];
-      parameters[i] = x = type in options.serializers ? options.serializers[type](x) : "" + x;
-      prev = bytes_default.i;
-      bytes_default.inc(4).str(x).i32(bytes_default.i - prev - 4, prev);
-    });
-    bytes_default.i16(0);
-    return bytes_default.end();
-  }
-  __name(Bind, "Bind");
-  function Parse(str, parameters, types2, name = "") {
-    bytes_default().P().str(name + bytes_default.N).str(str + bytes_default.N).i16(parameters.length);
-    parameters.forEach((x, i) => bytes_default.i32(types2[i] || 0));
-    return bytes_default.end();
-  }
-  __name(Parse, "Parse");
-  function Describe(x, name = "") {
-    return bytes_default().D().str(x).str(name + bytes_default.N).end();
-  }
-  __name(Describe, "Describe");
-  function Execute(portal = "", rows3 = 0) {
-    return Buffer5.concat([
-      bytes_default().E().str(portal + bytes_default.N).i32(rows3).end(),
-      Flush
-    ]);
-  }
-  __name(Execute, "Execute");
-  function Close(portal = "") {
-    return Buffer5.concat([
-      bytes_default().C().str("P").str(portal + bytes_default.N).end(),
-      bytes_default().S().end()
-    ]);
-  }
-  __name(Close, "Close");
-  function StartupMessage() {
-    return cancelMessage || bytes_default().inc(4).i16(3).z(2).str(
-      Object.entries(Object.assign(
-        {
-          user,
-          database,
-          client_encoding: "UTF8"
-        },
-        options.connection
-      )).filter(([, v]) => v).map(([k, v]) => k + bytes_default.N + v).join(bytes_default.N)
-    ).z(2).end(0);
-  }
-  __name(StartupMessage, "StartupMessage");
-}
-__name(Connection, "Connection");
-function parseError(x) {
-  const error = {};
-  let start2 = 5;
-  for (let i = 5; i < x.length - 1; i++) {
-    if (x[i] === 0) {
-      error[errorFields[x[start2]]] = x.toString("utf8", start2 + 1, i);
-      start2 = i + 1;
-    }
-  }
-  return error;
-}
-__name(parseError, "parseError");
-function md5(x) {
-  return crypto2.createHash("md5").update(x).digest("hex");
-}
-__name(md5, "md5");
-function hmac2(key2, x) {
-  return crypto2.createHmac("sha256", key2).update(x).digest();
-}
-__name(hmac2, "hmac");
-function sha256(x) {
-  return crypto2.createHash("sha256").update(x).digest();
-}
-__name(sha256, "sha256");
-function xor(a, b2) {
-  const length = Math.max(a.length, b2.length);
-  const buffer2 = Buffer5.allocUnsafe(length);
-  for (let i = 0; i < length; i++)
-    buffer2[i] = a[i] ^ b2[i];
-  return buffer2;
-}
-__name(xor, "xor");
-function timer(fn, seconds) {
-  seconds = typeof seconds === "function" ? seconds() : seconds;
-  if (!seconds)
-    return { cancel: noop, start: noop };
-  let timer2;
-  return {
-    cancel() {
-      timer2 && (clearTimeout(timer2), timer2 = null);
-    },
-    start() {
-      timer2 && clearTimeout(timer2);
-      timer2 = setTimeout(done2, seconds * 1e3, arguments);
-    }
-  };
-  function done2(args) {
-    fn.apply(null, args);
-    timer2 = null;
-  }
-  __name(done2, "done");
-}
-__name(timer, "timer");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/subscribe.js
-import { Buffer as Buffer6 } from "node:buffer";
-var noop2 = /* @__PURE__ */ __name(() => {
-}, "noop");
-function Subscribe(postgres2, options) {
-  const subscribers = /* @__PURE__ */ new Map(), slot = "postgresjs_" + Math.random().toString(36).slice(2), state = {};
-  let connection3, stream, ended = false;
-  const sql = subscribe.sql = postgres2({
-    ...options,
-    transform: { column: {}, value: {}, row: {} },
-    max: 1,
-    fetch_types: false,
-    idle_timeout: null,
-    max_lifetime: null,
-    connection: {
-      ...options.connection,
-      replication: "database"
-    },
-    onclose: /* @__PURE__ */ __name(async function() {
-      if (ended)
-        return;
-      stream = null;
-      state.pid = state.secret = void 0;
-      connected(await init(sql, slot, options.publications));
-      subscribers.forEach((event2) => event2.forEach(({ onsubscribe }) => onsubscribe()));
-    }, "onclose"),
-    no_subscribe: true
-  });
-  const end = sql.end, close = sql.close;
-  sql.end = async () => {
-    ended = true;
-    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
-    return end();
-  };
-  sql.close = async () => {
-    stream && await new Promise((r) => (stream.once("close", r), stream.end()));
-    return close();
-  };
-  return subscribe;
-  async function subscribe(event2, fn, onsubscribe = noop2, onerror = noop2) {
-    event2 = parseEvent(event2);
-    if (!connection3)
-      connection3 = init(sql, slot, options.publications);
-    const subscriber = { fn, onsubscribe };
-    const fns = subscribers.has(event2) ? subscribers.get(event2).add(subscriber) : subscribers.set(event2, /* @__PURE__ */ new Set([subscriber])).get(event2);
-    const unsubscribe = /* @__PURE__ */ __name(() => {
-      fns.delete(subscriber);
-      fns.size === 0 && subscribers.delete(event2);
-    }, "unsubscribe");
-    return connection3.then((x) => {
-      connected(x);
-      onsubscribe();
-      stream && stream.on("error", onerror);
-      return { unsubscribe, state, sql };
-    });
-  }
-  __name(subscribe, "subscribe");
-  function connected(x) {
-    stream = x.stream;
-    state.pid = x.state.pid;
-    state.secret = x.state.secret;
-  }
-  __name(connected, "connected");
-  async function init(sql2, slot2, publications) {
-    if (!publications)
-      throw new Error("Missing publication names");
-    const xs = await sql2.unsafe(
-      `CREATE_REPLICATION_SLOT ${slot2} TEMPORARY LOGICAL pgoutput NOEXPORT_SNAPSHOT`
-    );
-    const [x] = xs;
-    const stream2 = await sql2.unsafe(
-      `START_REPLICATION SLOT ${slot2} LOGICAL ${x.consistent_point} (proto_version '1', publication_names '${publications}')`
-    ).writable();
-    const state2 = {
-      lsn: Buffer6.concat(x.consistent_point.split("/").map((x2) => Buffer6.from(("00000000" + x2).slice(-8), "hex")))
-    };
-    stream2.on("data", data);
-    stream2.on("error", error);
-    stream2.on("close", sql2.close);
-    return { stream: stream2, state: xs.state };
-    function error(e) {
-      console.error("Unexpected error during logical streaming - reconnecting", e);
-    }
-    __name(error, "error");
-    function data(x2) {
-      if (x2[0] === 119) {
-        parse(x2.subarray(25), state2, sql2.options.parsers, handle, options.transform);
-      } else if (x2[0] === 107 && x2[17]) {
-        state2.lsn = x2.subarray(1, 9);
-        pong();
-      }
-    }
-    __name(data, "data");
-    function handle(a, b2) {
-      const path2 = b2.relation.schema + "." + b2.relation.table;
-      call("*", a, b2);
-      call("*:" + path2, a, b2);
-      b2.relation.keys.length && call("*:" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
-      call(b2.command, a, b2);
-      call(b2.command + ":" + path2, a, b2);
-      b2.relation.keys.length && call(b2.command + ":" + path2 + "=" + b2.relation.keys.map((x2) => a[x2.name]), a, b2);
-    }
-    __name(handle, "handle");
-    function pong() {
-      const x2 = Buffer6.alloc(34);
-      x2[0] = "r".charCodeAt(0);
-      x2.fill(state2.lsn, 1);
-      x2.writeBigInt64BE(BigInt(Date.now() - Date.UTC(2e3, 0, 1)) * BigInt(1e3), 25);
-      stream2.write(x2);
-    }
-    __name(pong, "pong");
-  }
-  __name(init, "init");
-  function call(x, a, b2) {
-    subscribers.has(x) && subscribers.get(x).forEach(({ fn }) => fn(a, b2, x));
-  }
-  __name(call, "call");
-}
-__name(Subscribe, "Subscribe");
-function Time(x) {
-  return new Date(Date.UTC(2e3, 0, 1) + Number(x / BigInt(1e3)));
-}
-__name(Time, "Time");
-function parse(x, state, parsers2, handle, transform) {
-  const char = /* @__PURE__ */ __name((acc, [k, v]) => (acc[k.charCodeAt(0)] = v, acc), "char");
-  Object.entries({
-    R: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const r = state[x2.readUInt32BE(i)] = {
-        schema: x2.toString("utf8", i += 4, i = x2.indexOf(0, i)) || "pg_catalog",
-        table: x2.toString("utf8", i + 1, i = x2.indexOf(0, i + 1)),
-        columns: Array(x2.readUInt16BE(i += 2)),
-        keys: []
-      };
-      i += 2;
-      let columnIndex = 0, column;
-      while (i < x2.length) {
-        column = r.columns[columnIndex++] = {
-          key: x2[i++],
-          name: transform.column.from ? transform.column.from(x2.toString("utf8", i, i = x2.indexOf(0, i))) : x2.toString("utf8", i, i = x2.indexOf(0, i)),
-          type: x2.readUInt32BE(i += 1),
-          parser: parsers2[x2.readUInt32BE(i)],
-          atttypmod: x2.readUInt32BE(i += 4)
-        };
-        column.key && r.keys.push(column);
-        i += 4;
-      }
-    }, "R"),
-    Y: /* @__PURE__ */ __name(() => {
-    }, "Y"),
-    // Type
-    O: /* @__PURE__ */ __name(() => {
-    }, "O"),
-    // Origin
-    B: /* @__PURE__ */ __name((x2) => {
-      state.date = Time(x2.readBigInt64BE(9));
-      state.lsn = x2.subarray(1, 9);
-    }, "B"),
-    I: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const relation = state[x2.readUInt32BE(i)];
-      const { row } = tuples(x2, relation.columns, i += 7, transform);
-      handle(row, {
-        command: "insert",
-        relation
-      });
-    }, "I"),
-    D: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const relation = state[x2.readUInt32BE(i)];
-      i += 4;
-      const key2 = x2[i] === 75;
-      handle(
-        key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform).row : null,
-        {
-          command: "delete",
-          relation,
-          key: key2
-        }
-      );
-    }, "D"),
-    U: /* @__PURE__ */ __name((x2) => {
-      let i = 1;
-      const relation = state[x2.readUInt32BE(i)];
-      i += 4;
-      const key2 = x2[i] === 75;
-      const xs = key2 || x2[i] === 79 ? tuples(x2, relation.columns, i += 3, transform) : null;
-      xs && (i = xs.i);
-      const { row } = tuples(x2, relation.columns, i + 3, transform);
-      handle(row, {
-        command: "update",
-        relation,
-        key: key2,
-        old: xs && xs.row
-      });
-    }, "U"),
-    T: /* @__PURE__ */ __name(() => {
-    }, "T"),
-    // Truncate,
-    C: /* @__PURE__ */ __name(() => {
-    }, "C")
-    // Commit
-  }).reduce(char, {})[x[0]](x);
-}
-__name(parse, "parse");
-function tuples(x, columns, xi, transform) {
-  let type, column, value;
-  const row = transform.raw ? new Array(columns.length) : {};
-  for (let i = 0; i < columns.length; i++) {
-    type = x[xi++];
-    column = columns[i];
-    value = type === 110 ? null : type === 117 ? void 0 : column.parser === void 0 ? x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)) : column.parser.array === true ? column.parser(x.toString("utf8", xi + 5, xi += 4 + x.readUInt32BE(xi))) : column.parser(x.toString("utf8", xi + 4, xi += 4 + x.readUInt32BE(xi)));
-    transform.raw ? row[i] = transform.raw === true ? value : transform.value.from ? transform.value.from(value, column) : value : row[column.name] = transform.value.from ? transform.value.from(value, column) : value;
-  }
-  return { i: xi, row: transform.row.from ? transform.row.from(row) : row };
-}
-__name(tuples, "tuples");
-function parseEvent(x) {
-  const xs = x.match(/^(\*|insert|update|delete)?:?([^.]+?\.?[^=]+)?=?(.+)?/i) || [];
-  if (!xs)
-    throw new Error("Malformed subscribe pattern: " + x);
-  const [, command, path2, key2] = xs;
-  return (command || "*") + (path2 ? ":" + (path2.indexOf(".") === -1 ? "public." + path2 : path2) : "") + (key2 ? "=" + key2 : "");
-}
-__name(parseEvent, "parseEvent");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/large.js
-import Stream2 from "node:stream";
-function largeObject(sql, oid, mode = 131072 | 262144) {
-  return new Promise(async (resolve2, reject3) => {
-    await sql.begin(async (sql2) => {
-      let finish;
-      !oid && ([{ oid }] = await sql2`select lo_creat(-1) as oid`);
-      const [{ fd }] = await sql2`select lo_open(${oid}, ${mode}) as fd`;
-      const lo = {
-        writable,
-        readable,
-        close: /* @__PURE__ */ __name(() => sql2`select lo_close(${fd})`.then(finish), "close"),
-        tell: /* @__PURE__ */ __name(() => sql2`select lo_tell64(${fd})`, "tell"),
-        read: /* @__PURE__ */ __name((x) => sql2`select loread(${fd}, ${x}) as data`, "read"),
-        write: /* @__PURE__ */ __name((x) => sql2`select lowrite(${fd}, ${x})`, "write"),
-        truncate: /* @__PURE__ */ __name((x) => sql2`select lo_truncate64(${fd}, ${x})`, "truncate"),
-        seek: /* @__PURE__ */ __name((x, whence = 0) => sql2`select lo_lseek64(${fd}, ${x}, ${whence})`, "seek"),
-        size: /* @__PURE__ */ __name(() => sql2`
-          select
-            lo_lseek64(${fd}, location, 0) as position,
-            seek.size
-          from (
-            select
-              lo_lseek64($1, 0, 2) as size,
-              tell.location
-            from (select lo_tell64($1) as location) tell
-          ) seek
-        `, "size")
-      };
-      resolve2(lo);
-      return new Promise(async (r) => finish = r);
-      async function readable({
-        highWaterMark = 2048 * 8,
-        start: start2 = 0,
-        end = Infinity
-      } = {}) {
-        let max = end - start2;
-        start2 && await lo.seek(start2);
-        return new Stream2.Readable({
-          highWaterMark,
-          async read(size2) {
-            const l = size2 > max ? size2 - max : size2;
-            max -= size2;
-            const [{ data }] = await lo.read(l);
-            this.push(data);
-            if (data.length < size2)
-              this.push(null);
-          }
-        });
-      }
-      __name(readable, "readable");
-      async function writable({
-        highWaterMark = 2048 * 8,
-        start: start2 = 0
-      } = {}) {
-        start2 && await lo.seek(start2);
-        return new Stream2.Writable({
-          highWaterMark,
-          write(chunk, encoding, callback) {
-            lo.write(chunk).then(() => callback(), callback);
-          }
-        });
-      }
-      __name(writable, "writable");
-    }).catch(reject3);
-  });
-}
-__name(largeObject, "largeObject");
-
-// node_modules/.pnpm/postgres@3.4.7/node_modules/postgres/cf/src/index.js
-Object.assign(Postgres, {
-  PostgresError,
-  toPascal,
-  pascal,
-  toCamel,
-  camel,
-  toKebab,
-  kebab,
-  fromPascal,
-  fromCamel,
-  fromKebab,
-  BigInt: {
-    to: 20,
-    from: [20],
-    parse: /* @__PURE__ */ __name((x) => BigInt(x), "parse"),
-    // eslint-disable-line
-    serialize: /* @__PURE__ */ __name((x) => x.toString(), "serialize")
-  }
-});
-var src_default = Postgres;
-function Postgres(a, b2) {
-  const options = parseOptions(a, b2), subscribe = options.no_subscribe || Subscribe(Postgres, { ...options });
-  let ending = false;
-  const queries = queue_default(), connecting = queue_default(), reserved = queue_default(), closed = queue_default(), ended = queue_default(), open3 = queue_default(), busy = queue_default(), full = queue_default(), queues = { connecting, reserved, closed, ended, open: open3, busy, full };
-  const connections = [...Array(options.max)].map(() => connection_default(options, queues, { onopen, onend, onclose }));
-  const sql = Sql(handler);
-  Object.assign(sql, {
-    get parameters() {
-      return options.parameters;
-    },
-    largeObject: largeObject.bind(null, sql),
-    subscribe,
-    CLOSE,
-    END: CLOSE,
-    PostgresError,
-    options,
-    reserve,
-    listen,
-    begin,
-    close,
-    end
-  });
-  return sql;
-  function Sql(handler2) {
-    handler2.debug = options.debug;
-    Object.entries(options.types).reduce((acc, [name, type]) => {
-      acc[name] = (x) => new Parameter(x, type.to);
-      return acc;
-    }, typed);
-    Object.assign(sql2, {
-      types: typed,
-      typed,
-      unsafe,
-      notify,
-      array,
-      json: json3,
-      file
-    });
-    return sql2;
-    function typed(value, type) {
-      return new Parameter(value, type);
-    }
-    __name(typed, "typed");
-    function sql2(strings, ...args) {
-      const query2 = strings && Array.isArray(strings.raw) ? new Query(strings, args, handler2, cancel) : typeof strings === "string" && !args.length ? new Identifier(options.transform.column.to ? options.transform.column.to(strings) : strings) : new Builder(strings, args);
-      return query2;
-    }
-    __name(sql2, "sql");
-    function unsafe(string, args = [], options2 = {}) {
-      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
-      const query2 = new Query([string], args, handler2, cancel, {
-        prepare: false,
-        ...options2,
-        simple: "simple" in options2 ? options2.simple : args.length === 0
-      });
-      return query2;
-    }
-    __name(unsafe, "unsafe");
-    function file(path2, args = [], options2 = {}) {
-      arguments.length === 2 && !Array.isArray(args) && (options2 = args, args = []);
-      const query2 = new Query([], args, (query3) => {
-        fs.readFile(path2, "utf8", (err, string) => {
-          if (err)
-            return query3.reject(err);
-          query3.strings = [string];
-          handler2(query3);
-        });
-      }, cancel, {
-        ...options2,
-        simple: "simple" in options2 ? options2.simple : args.length === 0
-      });
-      return query2;
-    }
-    __name(file, "file");
-  }
-  __name(Sql, "Sql");
-  async function listen(name, fn, onlisten) {
-    const listener = { fn, onlisten };
-    const sql2 = listen.sql || (listen.sql = Postgres({
-      ...options,
-      max: 1,
-      idle_timeout: null,
-      max_lifetime: null,
-      fetch_types: false,
-      onclose() {
-        Object.entries(listen.channels).forEach(([name2, { listeners }]) => {
-          delete listen.channels[name2];
-          Promise.all(listeners.map((l) => listen(name2, l.fn, l.onlisten).catch(() => {
-          })));
-        });
-      },
-      onnotify(c, x) {
-        c in listen.channels && listen.channels[c].listeners.forEach((l) => l.fn(x));
-      }
-    }));
-    const channels2 = listen.channels || (listen.channels = {}), exists = name in channels2;
-    if (exists) {
-      channels2[name].listeners.push(listener);
-      const result2 = await channels2[name].result;
-      listener.onlisten && listener.onlisten();
-      return { state: result2.state, unlisten };
-    }
-    channels2[name] = { result: sql2`listen ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`, listeners: [listener] };
-    const result = await channels2[name].result;
-    listener.onlisten && listener.onlisten();
-    return { state: result.state, unlisten };
-    async function unlisten() {
-      if (name in channels2 === false)
-        return;
-      channels2[name].listeners = channels2[name].listeners.filter((x) => x !== listener);
-      if (channels2[name].listeners.length)
-        return;
-      delete channels2[name];
-      return sql2`unlisten ${sql2.unsafe('"' + name.replace(/"/g, '""') + '"')}`;
-    }
-    __name(unlisten, "unlisten");
-  }
-  __name(listen, "listen");
-  async function notify(channel, payload) {
-    return await sql`select pg_notify(${channel}, ${"" + payload})`;
-  }
-  __name(notify, "notify");
-  async function reserve() {
-    const queue = queue_default();
-    const c = open3.length ? open3.shift() : await new Promise((resolve2, reject3) => {
-      const query2 = { reserve: resolve2, reject: reject3 };
-      queries.push(query2);
-      closed.length && connect(closed.shift(), query2);
-    });
-    move(c, reserved);
-    c.reserved = () => queue.length ? c.execute(queue.shift()) : move(c, reserved);
-    c.reserved.release = true;
-    const sql2 = Sql(handler2);
-    sql2.release = () => {
-      c.reserved = null;
-      onopen(c);
-    };
-    return sql2;
-    function handler2(q) {
-      c.queue === full ? queue.push(q) : c.execute(q) || move(c, full);
-    }
-    __name(handler2, "handler");
-  }
-  __name(reserve, "reserve");
-  async function begin(options2, fn) {
-    !fn && (fn = options2, options2 = "");
-    const queries2 = queue_default();
-    let savepoints = 0, connection3, prepare = null;
-    try {
-      await sql.unsafe("begin " + options2.replace(/[^a-z ]/ig, ""), [], { onexecute }).execute();
-      return await Promise.race([
-        scope4(connection3, fn),
-        new Promise((_, reject3) => connection3.onclose = reject3)
-      ]);
-    } catch (error) {
-      throw error;
-    }
-    async function scope4(c, fn2, name) {
-      const sql2 = Sql(handler2);
-      sql2.savepoint = savepoint;
-      sql2.prepare = (x) => prepare = x.replace(/[^a-z0-9$-_. ]/gi);
-      let uncaughtError, result;
-      name && await sql2`savepoint ${sql2(name)}`;
-      try {
-        result = await new Promise((resolve2, reject3) => {
-          const x = fn2(sql2);
-          Promise.resolve(Array.isArray(x) ? Promise.all(x) : x).then(resolve2, reject3);
-        });
-        if (uncaughtError)
-          throw uncaughtError;
-      } catch (e) {
-        await (name ? sql2`rollback to ${sql2(name)}` : sql2`rollback`);
-        throw e instanceof PostgresError && e.code === "25P02" && uncaughtError || e;
-      }
-      if (!name) {
-        prepare ? await sql2`prepare transaction '${sql2.unsafe(prepare)}'` : await sql2`commit`;
-      }
-      return result;
-      function savepoint(name2, fn3) {
-        if (name2 && Array.isArray(name2.raw))
-          return savepoint((sql3) => sql3.apply(sql3, arguments));
-        arguments.length === 1 && (fn3 = name2, name2 = null);
-        return scope4(c, fn3, "s" + savepoints++ + (name2 ? "_" + name2 : ""));
-      }
-      __name(savepoint, "savepoint");
-      function handler2(q) {
-        q.catch((e) => uncaughtError || (uncaughtError = e));
-        c.queue === full ? queries2.push(q) : c.execute(q) || move(c, full);
-      }
-      __name(handler2, "handler");
-    }
-    __name(scope4, "scope");
-    function onexecute(c) {
-      connection3 = c;
-      move(c, reserved);
-      c.reserved = () => queries2.length ? c.execute(queries2.shift()) : move(c, reserved);
-    }
-    __name(onexecute, "onexecute");
-  }
-  __name(begin, "begin");
-  function move(c, queue) {
-    c.queue.remove(c);
-    queue.push(c);
-    c.queue = queue;
-    queue === open3 ? c.idleTimer.start() : c.idleTimer.cancel();
-    return c;
-  }
-  __name(move, "move");
-  function json3(x) {
-    return new Parameter(x, 3802);
-  }
-  __name(json3, "json");
-  function array(x, type) {
-    if (!Array.isArray(x))
-      return array(Array.from(arguments));
-    return new Parameter(x, type || (x.length ? inferType(x) || 25 : 0), options.shared.typeArrayMap);
-  }
-  __name(array, "array");
-  function handler(query2) {
-    if (ending)
-      return query2.reject(Errors.connection("CONNECTION_ENDED", options, options));
-    if (open3.length)
-      return go(open3.shift(), query2);
-    if (closed.length)
-      return connect(closed.shift(), query2);
-    busy.length ? go(busy.shift(), query2) : queries.push(query2);
-  }
-  __name(handler, "handler");
-  function go(c, query2) {
-    return c.execute(query2) ? move(c, busy) : move(c, full);
-  }
-  __name(go, "go");
-  function cancel(query2) {
-    return new Promise((resolve2, reject3) => {
-      query2.state ? query2.active ? connection_default(options).cancel(query2.state, resolve2, reject3) : query2.cancelled = { resolve: resolve2, reject: reject3 } : (queries.remove(query2), query2.cancelled = true, query2.reject(Errors.generic("57014", "canceling statement due to user request")), resolve2());
-    });
-  }
-  __name(cancel, "cancel");
-  async function end({ timeout = null } = {}) {
-    if (ending)
-      return ending;
-    await 1;
-    let timer2;
-    return ending = Promise.race([
-      new Promise((r) => timeout !== null && (timer2 = setTimeout(destroy, timeout * 1e3, r))),
-      Promise.all(connections.map((c) => c.end()).concat(
-        listen.sql ? listen.sql.end({ timeout: 0 }) : [],
-        subscribe.sql ? subscribe.sql.end({ timeout: 0 }) : []
-      ))
-    ]).then(() => clearTimeout(timer2));
-  }
-  __name(end, "end");
-  async function close() {
-    await Promise.all(connections.map((c) => c.end()));
-  }
-  __name(close, "close");
-  async function destroy(resolve2) {
-    await Promise.all(connections.map((c) => c.terminate()));
-    while (queries.length)
-      queries.shift().reject(Errors.connection("CONNECTION_DESTROYED", options));
-    resolve2();
-  }
-  __name(destroy, "destroy");
-  function connect(c, query2) {
-    move(c, connecting);
-    c.connect(query2);
-    return c;
-  }
-  __name(connect, "connect");
-  function onend(c) {
-    move(c, ended);
-  }
-  __name(onend, "onend");
-  function onopen(c) {
-    if (queries.length === 0)
-      return move(c, open3);
-    let max = Math.ceil(queries.length / (connecting.length + 1)), ready2 = true;
-    while (ready2 && queries.length && max-- > 0) {
-      const query2 = queries.shift();
-      if (query2.reserve)
-        return query2.reserve(c);
-      ready2 = c.execute(query2);
-    }
-    ready2 ? move(c, busy) : move(c, full);
-  }
-  __name(onopen, "onopen");
-  function onclose(c, e) {
-    move(c, closed);
-    c.reserved = null;
-    c.onclose && (c.onclose(e), c.onclose = null);
-    options.onclose && options.onclose(c.id);
-    queries.length && connect(c, queries.shift());
-  }
-  __name(onclose, "onclose");
-}
-__name(Postgres, "Postgres");
-function parseOptions(a, b2) {
-  if (a && a.shared)
-    return a;
-  const env = process.env, o = (!a || typeof a === "string" ? b2 : a) || {}, { url, multihost } = parseUrl(a), query2 = [...url.searchParams].reduce((a2, [b3, c]) => (a2[b3] = c, a2), {}), host = o.hostname || o.host || multihost || url.hostname || env.PGHOST || "localhost", port = o.port || url.port || env.PGPORT || 5432, user = o.user || o.username || url.username || env.PGUSERNAME || env.PGUSER || osUsername();
-  o.no_prepare && (o.prepare = false);
-  query2.sslmode && (query2.ssl = query2.sslmode, delete query2.sslmode);
-  "timeout" in o && (console.log("The timeout option is deprecated, use idle_timeout instead"), o.idle_timeout = o.timeout);
-  query2.sslrootcert === "system" && (query2.ssl = "verify-full");
-  const ints = ["idle_timeout", "connect_timeout", "max_lifetime", "max_pipeline", "backoff", "keep_alive"];
-  const defaults = {
-    max: 10,
-    ssl: false,
-    idle_timeout: null,
-    connect_timeout: 30,
-    max_lifetime,
-    max_pipeline: 100,
-    backoff,
-    keep_alive: 60,
-    prepare: true,
-    debug: false,
-    fetch_types: true,
-    publications: "alltables",
-    target_session_attrs: null
-  };
-  return {
-    host: Array.isArray(host) ? host : host.split(",").map((x) => x.split(":")[0]),
-    port: Array.isArray(port) ? port : host.split(",").map((x) => parseInt(x.split(":")[1] || port)),
-    path: o.path || host.indexOf("/") > -1 && host + "/.s.PGSQL." + port,
-    database: o.database || o.db || (url.pathname || "").slice(1) || env.PGDATABASE || user,
-    user,
-    pass: o.pass || o.password || url.password || env.PGPASSWORD || "",
-    ...Object.entries(defaults).reduce(
-      (acc, [k, d]) => {
-        const value = k in o ? o[k] : k in query2 ? query2[k] === "disable" || query2[k] === "false" ? false : query2[k] : env["PG" + k.toUpperCase()] || d;
-        acc[k] = typeof value === "string" && ints.includes(k) ? +value : value;
-        return acc;
-      },
-      {}
-    ),
-    connection: {
-      application_name: env.PGAPPNAME || "postgres.js",
-      ...o.connection,
-      ...Object.entries(query2).reduce((acc, [k, v]) => (k in defaults || (acc[k] = v), acc), {})
-    },
-    types: o.types || {},
-    target_session_attrs: tsa(o, url, env),
-    onnotice: o.onnotice,
-    onnotify: o.onnotify,
-    onclose: o.onclose,
-    onparameter: o.onparameter,
-    socket: o.socket,
-    transform: parseTransform(o.transform || { undefined: void 0 }),
-    parameters: {},
-    shared: { retries: 0, typeArrayMap: {} },
-    ...mergeUserTypes(o.types)
-  };
-}
-__name(parseOptions, "parseOptions");
-function tsa(o, url, env) {
-  const x = o.target_session_attrs || url.searchParams.get("target_session_attrs") || env.PGTARGETSESSIONATTRS;
-  if (!x || ["read-write", "read-only", "primary", "standby", "prefer-standby"].includes(x))
-    return x;
-  throw new Error("target_session_attrs " + x + " is not supported");
-}
-__name(tsa, "tsa");
-function backoff(retries) {
-  return (0.5 + Math.random() / 2) * Math.min(3 ** retries / 100, 20);
-}
-__name(backoff, "backoff");
-function max_lifetime() {
-  return 60 * (30 + Math.random() * 30);
-}
-__name(max_lifetime, "max_lifetime");
-function parseTransform(x) {
-  return {
-    undefined: x.undefined,
-    column: {
-      from: typeof x.column === "function" ? x.column : x.column && x.column.from,
-      to: x.column && x.column.to
-    },
-    value: {
-      from: typeof x.value === "function" ? x.value : x.value && x.value.from,
-      to: x.value && x.value.to
-    },
-    row: {
-      from: typeof x.row === "function" ? x.row : x.row && x.row.from,
-      to: x.row && x.row.to
-    }
-  };
-}
-__name(parseTransform, "parseTransform");
-function parseUrl(url) {
-  if (!url || typeof url !== "string")
-    return { url: { searchParams: /* @__PURE__ */ new Map() } };
-  let host = url;
-  host = host.slice(host.indexOf("://") + 3).split(/[?/]/)[0];
-  host = decodeURIComponent(host.slice(host.indexOf("@") + 1));
-  const urlObj = new URL(url.replace(host, host.split(",")[0]));
-  return {
-    url: {
-      username: decodeURIComponent(urlObj.username),
-      password: decodeURIComponent(urlObj.password),
-      host: urlObj.host,
-      hostname: urlObj.hostname,
-      port: urlObj.port,
-      pathname: urlObj.pathname,
-      searchParams: urlObj.searchParams
-    },
-    multihost: host.indexOf(",") > -1 && host
-  };
-}
-__name(parseUrl, "parseUrl");
-function osUsername() {
-  try {
-    return os.userInfo().username;
-  } catch (_) {
-    return process.env.USERNAME || process.env.USER || process.env.LOGNAME;
-  }
-}
-__name(osUsername, "osUsername");
-
-// worker/pg/hyperdrive.ts
-var numbers = {
-  to: 20,
-  from: [20, 1700],
-  serialize: /* @__PURE__ */ __name((v) => String(v), "serialize"),
-  parse: /* @__PURE__ */ __name((v) => Number(v), "parse")
-};
-var asQuery = /* @__PURE__ */ __name((tx) => async (text6, params) => {
-  const rows2 = await tx.unsafe(
-    text6,
-    params
-  );
-  return {
-    rows: [...rows2],
-    // D1 counts changed rows; a SELECT changes none.
-    count: rows2.command === "SELECT" ? 0 : rows2.count
-  };
-}, "asQuery");
-async function inTransaction(connectionString, fn) {
-  for (let attempt = 0; ; attempt++) {
-    const sql = src_default(connectionString, {
-      max: 1,
-      connect_timeout: 10,
-      // Hyperdrive caches type lookups; skip the extra round trip.
-      fetch_types: false,
-      types: { bigint: numbers }
-    });
-    let started = false;
-    try {
-      return await sql.begin((tx) => {
-        started = true;
-        return fn(tx);
-      });
-    } catch (e) {
-      if (started || attempt > 0 || !connectionLost(e)) throw e;
-    } finally {
-      await sql.end({ timeout: 5 });
-    }
-  }
-}
-__name(inTransaction, "inTransaction");
-var LOST = /* @__PURE__ */ new Set([
-  "CONNECT_TIMEOUT",
-  "CONNECTION_CLOSED",
-  "CONNECTION_ENDED",
-  "CONNECTION_DESTROYED",
-  "ECONNRESET",
-  "ECONNREFUSED",
-  "EPIPE",
-  "ETIMEDOUT"
-]);
-function connectionLost(e) {
-  const code = e?.code;
-  return typeof code === "string" && LOST.has(code);
-}
-__name(connectionLost, "connectionLost");
-function hyperdrivePool(connectionString) {
-  return {
-    transaction: /* @__PURE__ */ __name((fn) => inTransaction(connectionString, (tx) => fn(asQuery(tx))), "transaction")
-  };
-}
-__name(hyperdrivePool, "hyperdrivePool");
-function hyperdriveAdmin(connectionString) {
-  return {
-    transaction: /* @__PURE__ */ __name((fn) => inTransaction(
-      connectionString,
-      (tx) => fn({
-        query: asQuery(tx),
-        exec: /* @__PURE__ */ __name(async (text6) => {
-          await tx.unsafe(text6).simple();
-        }, "exec")
-      })
-    ), "transaction")
-  };
-}
-__name(hyperdriveAdmin, "hyperdriveAdmin");
-
-// worker/data.ts
-function trialData(env) {
-  if (!env.PAYG_TEST_DB || env.PAYG_TEST_DB === env.CHECKOUT_DB || env.CONSOLE_WRITE_FREEZE === "true")
-    return;
-  return d1Data(env.PAYG_TEST_DB);
-}
-__name(trialData, "trialData");
-function consoleData(env) {
-  const data = chosen(env);
-  return data && env.CONSOLE_WRITE_FREEZE === "true" ? frozenData(data) : data;
-}
-__name(consoleData, "consoleData");
-function chosen(env) {
-  if (env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM) {
-    const claws = env.CLAWS;
-    let list3;
-    const pools = {
-      app: hyperdrivePool(env.CONSOLE_PG.connectionString),
-      system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString)
-    };
-    return pgData(pools, async (account2) => {
-      if (!claws) return [];
-      list3 ??= claws.get("claws").then(parseClaws);
-      return (await list3).filter((r) => r.account === account2).map((r) => r.name);
-    });
-  }
-  return env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB) : void 0;
-}
-__name(chosen, "chosen");
-function pgSetupData(env) {
-  if (!env.CONSOLE_PG_ADMIN) return void 0;
-  return {
-    admin: hyperdriveAdmin(env.CONSOLE_PG_ADMIN.connectionString),
-    d1: env.CHECKOUT_DB ? d1Data(env.CHECKOUT_DB).system() : void 0,
-    passwords: {
-      app_a: env.PG_APP_A_PASSWORD ?? "",
-      app_b: env.PG_APP_B_PASSWORD ?? "",
-      system_a: env.PG_SYSTEM_A_PASSWORD ?? "",
-      system_b: env.PG_SYSTEM_B_PASSWORD ?? ""
-    },
-    onPostgres: Boolean(env.CONSOLE_PG && env.CONSOLE_PG_SYSTEM),
-    frozen: env.CONSOLE_WRITE_FREEZE === "true"
-  };
-}
-__name(pgSetupData, "pgSetupData");
-function pgBackupData(env) {
-  if (!(env.CONSOLE_PG_SYSTEM && env.CONSOLE_PG && env.PG_BACKUPS)) return;
-  if (!env.PG_BACKUP_KEY) return;
-  return {
-    system: hyperdrivePool(env.CONSOLE_PG_SYSTEM.connectionString),
-    bucket: env.PG_BACKUPS,
-    key: env.PG_BACKUP_KEY
-  };
-}
-__name(pgBackupData, "pgBackupData");
-
 // worker/credits.ts
 function creditsMode(env) {
   const key2 = env.STRIPE_SECRET_KEY || "";
@@ -24363,12 +24513,12 @@ function single(reply2, requireCursor = false) {
   return data[0];
 }
 __name(single, "single");
-function active(record3, now) {
+function active2(record3, now) {
   const start2 = Date.parse(text(at(record3, "starting_at")) ?? "");
   const end = at(record3, "ending_before");
   return start2 <= now && (end == null || now < Date.parse(text(end) ?? ""));
 }
-__name(active, "active");
+__name(active2, "active");
 function noInvoiceSchedule(schedule) {
   if (schedule == null) return true;
   const items = at(schedule, "schedule_items");
@@ -24385,7 +24535,7 @@ function checkContract(record3, customer, mc, now) {
     (c) => at(c, "type") !== "PREPAID" || !noInvoiceSchedule(at(c, "invoice_schedule")) || at(c, "invoice_contract") != null
   ) || credits.some((c) => at(c, "invoice_schedule") != null))
     unavailable();
-  if (!id4 || at(record3, "customer_id") !== customer || at(record3, "rate_card_id") !== mc.rate_card_id || !active(record3, now) || [
+  if (!id4 || at(record3, "customer_id") !== customer || at(record3, "rate_card_id") !== mc.rate_card_id || !active2(record3, now) || [
     "archived_at",
     "minimum_config",
     "hierarchy_configuration",
@@ -24434,7 +24584,7 @@ async function checkEntitlement(metronome, customer, contract, mc, now) {
   const row = data[0];
   const rate = at(row, "override_rate") ?? at(row, "list_rate");
   const noGroups = /* @__PURE__ */ __name((value) => value == null || typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0, "noGroups");
-  if (at(row, "product_id") !== mc.usage_product_id || at(row, "rate_card_id") !== mc.rate_card_id || at(row, "entitled") !== true || !active(row, now) || !noGroups(at(row, "pricing_group_values")) || !noGroups(at(rate, "pricing_group_values")) || at(row, "billing_frequency") !== void 0 && at(row, "billing_frequency") !== "MONTHLY" || at(row, "minimum_config") != null || at(rate, "rate_type") !== "FLAT" || at(rate, "price") !== 1 || at(rate, "minimum_config") != null || at(rate, "tiers") != null && (!Array.isArray(at(rate, "tiers")) || rows(at(rate, "tiers")).length) || at(rate, "credit_type", "id") !== mc.credit_type_id || !["AUD", "AUD (dollars)"].includes(
+  if (at(row, "product_id") !== mc.usage_product_id || at(row, "rate_card_id") !== mc.rate_card_id || at(row, "entitled") !== true || !active2(row, now) || !noGroups(at(row, "pricing_group_values")) || !noGroups(at(rate, "pricing_group_values")) || at(row, "billing_frequency") !== void 0 && at(row, "billing_frequency") !== "MONTHLY" || at(row, "minimum_config") != null || at(rate, "rate_type") !== "FLAT" || at(rate, "price") !== 1 || at(rate, "minimum_config") != null || at(rate, "tiers") != null && (!Array.isArray(at(rate, "tiers")) || rows(at(rate, "tiers")).length) || at(rate, "credit_type", "id") !== mc.credit_type_id || !["AUD", "AUD (dollars)"].includes(
     text(at(rate, "credit_type", "name")) ?? ""
   ))
     unavailable();
@@ -25011,12 +25161,12 @@ function prepaidOrder(trial, orders, quote) {
     return actor.account === account2 && actor.uid === uid2;
   }
   __name(belongs, "belongs");
-  function valid(actor) {
+  function valid2(actor) {
     requireProof(
       belongs(actor) && account2 === quote.account && order === quote.order && Number.isSafeInteger(quote.hourlyE8) && quote.hourlyE8 > 0 && Number.isSafeInteger(quote.holdE8) && quote.holdE8 >= quote.hourlyE8 && quote.holdE8 <= 1818e6 && Number.isSafeInteger(quote.expires) && quote.expires === trial.expires && orders !== trial.trialStore
     );
   }
-  __name(valid, "valid");
+  __name(valid2, "valid");
   async function intent() {
     return orders.prepare(
       `SELECT o.agent_name AS name,o.paid_at AS paid,r.stage,r.state FROM checkout_orders o
@@ -25031,9 +25181,9 @@ function prepaidOrder(trial, orders, quote) {
     // provider evidence. They never stand in for payment or a wallet hold.
     async fundingReferences(id4) {
       if (id4 !== order) return null;
-      valid({ account: account2, uid: uid2 });
-      const receipt2 = await intent();
-      if (!receipt2?.paid || receipt2.paid < trial.start || receipt2.paid >= trial.expires)
+      valid2({ account: account2, uid: uid2 });
+      const receipt3 = await intent();
+      if (!receipt3?.paid || receipt3.paid < trial.start || receipt3.paid >= trial.expires)
         return null;
       const row = await trial.trialStore.prepare(
         `SELECT t.id,t.account_id,t.created_by,t.price_id,t.session_id,t.commit_id,t.commit_cents,
@@ -25042,7 +25192,7 @@ function prepaidOrder(trial, orders, quote) {
          WHERE t.id=? AND t.account_id=? AND t.created_by=? AND t.price_id=? AND t.paid_at=?
          AND t.failed_at IS NULL AND t.commit_id IS NOT NULL AND t.price_cents=2000
          AND t.commit_cents>0 AND t.commit_cents<=2000 AND t.session_id IS NOT NULL`
-      ).bind(order, account2, uid2, trial.price, receipt2.paid).first();
+      ).bind(order, account2, uid2, trial.price, receipt3.paid).first();
       return row ? {
         ...row,
         candidate: quote.candidate,
@@ -25053,7 +25203,7 @@ function prepaidOrder(trial, orders, quote) {
       } : null;
     },
     async webhook(request) {
-      valid({ account: account2, uid: uid2 });
+      valid2({ account: account2, uid: uid2 });
       const response = await receivePayg(
         trial,
         request,
@@ -25085,12 +25235,12 @@ function prepaidOrder(trial, orders, quote) {
       return response;
     },
     async status(actor) {
-      valid(actor);
+      valid2(actor);
       const current5 = await intent();
       const claim3 = current5 && !current5.paid ? await trial.trialStore.prepare(
         "SELECT session_id,paid_at,failed_at FROM credit_topups WHERE id=? AND account_id=? AND created_by=?"
       ).bind(order, account2, uid2).first() : null;
-      const state = current5?.state === "built" ? "ready" : current5?.state === "halted" ? "stopped" : current5?.paid ? "building" : Date.now() >= quote.expires ? "expired" : current5 ? claim3?.paid_at || claim3?.failed_at || Date.now() + 15 * 6e4 >= quote.expires ? "pending" : claim3?.session_id ? "resume" : Date.now() + 46 * 6e4 <= quote.expires ? "recover" : "stopped" : Date.now() + 46 * 6e4 > quote.expires ? "expired" : "offer";
+      const state2 = current5?.state === "built" ? "ready" : current5?.state === "halted" ? "stopped" : current5?.paid ? "building" : Date.now() >= quote.expires ? "expired" : current5 ? claim3?.paid_at || claim3?.failed_at || Date.now() + 15 * 6e4 >= quote.expires ? "pending" : claim3?.session_id ? "resume" : Date.now() + 46 * 6e4 <= quote.expires ? "recover" : "stopped" : Date.now() + 46 * 6e4 > quote.expires ? "expired" : "offer";
       const credit = current5?.paid ? await trial.trialStore.prepare(
         "SELECT commit_cents FROM credit_topups WHERE id=? AND account_id=? AND created_by=? AND paid_at=? AND commit_id IS NOT NULL"
       ).bind(order, account2, uid2, current5.paid).first() : null;
@@ -25101,13 +25251,13 @@ function prepaidOrder(trial, orders, quote) {
         hourlyE8: quote.hourlyE8,
         holdE8: quote.holdE8,
         expires: quote.expires,
-        state,
+        state: state2,
         name: current5?.name ?? null,
         stage: current5?.stage ?? null
       };
     },
     async start(actor, id4, name) {
-      valid(actor);
+      valid2(actor);
       const previous2 = await intent();
       requireProof(
         id4 === order && /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(name) && Date.now() >= trial.start && Date.now() + (previous2 ? 15 : 46) * 6e4 <= trial.expires
@@ -25137,7 +25287,7 @@ __name(prepaidOrder, "prepaidOrder");
 
 // worker/billing/payg-bindings.ts
 var origin2 = "https://platform.arcforge.au";
-var uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+var uuid2 = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function trialOnly(env) {
   return [
     env.PAYG_TEST_DB,
@@ -25169,7 +25319,7 @@ function bindTrial(env, orders, trialStore) {
       "usageProduct"
     ].every((k) => typeof s[k] === "string"))
       return;
-    if (s.account !== "cmanat" || !uuid.test(s.uid) || !uuid.test(s.order) || s.uid === s.order || !/^[a-f0-9]{40}$/.test(s.candidate) || !uuid.test(s.usageProduct) || !/^price_[a-zA-Z0-9]+$/.test(s.price) || !/^acct_[a-zA-Z0-9]+$/.test(s.stripeAccount) || !Number.isSafeInteger(s.start) || !Number.isSafeInteger(s.expires) || s.start % 1e3 !== 0 || s.expires % 1e3 !== 0 || s.start > Date.now() || s.expires <= Date.now() || s.expires - s.start > 36e5 || env.CHECKOUT_ORIGIN !== origin2 || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET || !db || !stripeKey || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(stripeKey) || stripeKey === env.STRIPE_SECRET_KEY || !signingSecret || signingSecret === env.STRIPE_WEBHOOK_SECRET || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(signingSecret) || !metronomeSandboxKey?.trim() || /^(sk|rk|pk|whsec)_/.test(metronomeSandboxKey) || "METRONOME_API_KEY" in env && env.METRONOME_API_KEY === metronomeSandboxKey)
+    if (s.account !== "cmanat" || !uuid2.test(s.uid) || !uuid2.test(s.order) || s.uid === s.order || !/^[a-f0-9]{40}$/.test(s.candidate) || !uuid2.test(s.usageProduct) || !/^price_[a-zA-Z0-9]+$/.test(s.price) || !/^acct_[a-zA-Z0-9]+$/.test(s.stripeAccount) || !Number.isSafeInteger(s.start) || !Number.isSafeInteger(s.expires) || s.start % 1e3 !== 0 || s.expires % 1e3 !== 0 || s.start > Date.now() || s.expires <= Date.now() || s.expires - s.start > 36e5 || env.CHECKOUT_ORIGIN !== origin2 || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET || !db || !stripeKey || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(stripeKey) || stripeKey === env.STRIPE_SECRET_KEY || !signingSecret || signingSecret === env.STRIPE_WEBHOOK_SECRET || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(signingSecret) || !metronomeSandboxKey?.trim() || /^(sk|rk|pk|whsec)_/.test(metronomeSandboxKey) || "METRONOME_API_KEY" in env && env.METRONOME_API_KEY === metronomeSandboxKey)
       return;
     if (!orders || !trialStore) return;
     const {
@@ -25208,17 +25358,6 @@ function bindTrial(env, orders, trialStore) {
   }
 }
 __name(bindTrial, "bindTrial");
-
-// worker/routes/context.ts
-var headers = {
-  "content-type": "application/json; charset=utf-8",
-  "cache-control": "no-store",
-  "x-content-type-options": "nosniff"
-};
-function json(body8, status2 = 200) {
-  return new Response(JSON.stringify(body8), { status: status2, headers });
-}
-__name(json, "json");
 
 // worker/cancel-feedback.ts
 var CANCEL_REASONS = [
@@ -29412,6 +29551,22 @@ async function handleRunner(request, env, deps = {}) {
     return await readStaffBoxBuild(db, preview[1], account2);
   }
   try {
+    const dev = /^\/api\/runner\/dev-credit\/(quote|intent|claim)$/.exec(path2);
+    if (dev) {
+      const ledger2 = devCredit(env);
+      if (!ledger2) return json({ error: "not found" }, 404);
+      const action3 = dev[1];
+      if (action3 === "intent") {
+        if (request.method !== "GET" || url.searchParams.size !== 1 || !url.searchParams.has("order_id"))
+          return json({ error: "invalid intent request" }, 400);
+        return await ledger2.runner(action3, {
+          order_id: url.searchParams.get("order_id")
+        });
+      }
+      if (request.method !== "POST" || url.search)
+        return json({ error: "invalid credit request" }, 400);
+      return await ledger2.runner(action3, await body2(request));
+    }
     if (path2 === "/api/runner/reef-diagnostics" && deps.reef)
       return await deps.reef(db);
     const staffBox = STAFF_BOX.exec(path2);
@@ -29420,12 +29575,12 @@ async function handleRunner(request, env, deps = {}) {
         return json({ error: "method not allowed" }, 405);
       return await reportStaffBoxBuild(db, staffBox[1], await body2(request));
     }
-    const receipt2 = SUPPORT_RECEIPT.exec(path2);
-    if (receipt2) {
+    const receipt3 = SUPPORT_RECEIPT.exec(path2);
+    if (receipt3) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       if (url.search) return json({ error: "query not allowed" }, 400);
-      return await supportReceipt(db, receipt2[1] ?? null);
+      return await supportReceipt(db, receipt3[1] ?? null);
     }
     if (path2 === "/api/runner/orders") {
       if (request.method !== "GET")
@@ -29810,14 +29965,14 @@ async function dueReviews(db) {
 __name(dueReviews, "dueReviews");
 async function reportRemoval(db, id4, value) {
   only2(value, ["state", "stage"]);
-  const { state, stage } = value;
-  if (typeof state !== "string" || !["removing", "removed", "halted"].includes(state))
+  const { state: state2, stage } = value;
+  if (typeof state2 !== "string" || !["removing", "removed", "halted"].includes(state2))
     throw new BadRequest3("state is removing, removed or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest3("stage is a whole number from 0 to 9");
   const row = await db.prepare("SELECT state FROM box_removals WHERE id = ?").bind(id4).first();
   if (!row) return json({ error: "not found" }, 404);
-  if (row.state === "removed" && state === "removed" && stage === 9) {
+  if (row.state === "removed" && state2 === "removed" && stage === 9) {
     const result = await db.prepare(
       `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
  AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
@@ -29825,11 +29980,11 @@ async function reportRemoval(db, id4, value) {
     ).bind(id4, Date.now() - retentionMs).run();
     return result.meta.changes === 1 ? json({ ok: true }) : json({ error: "No due review" }, 409);
   }
-  if (!REMOVAL_MOVES[row.state]?.includes(state))
-    return json({ error: `a ${row.state} removal cannot be ${state}` }, 409);
+  if (!REMOVAL_MOVES[row.state]?.includes(state2))
+    return json({ error: `a ${row.state} removal cannot be ${state2}` }, 409);
   await db.prepare(
     "UPDATE box_removals SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
-  ).bind(state, stage, Date.now(), id4, row.state).run();
+  ).bind(state2, stage, Date.now(), id4, row.state).run();
   return json({ ok: true });
 }
 __name(reportRemoval, "reportRemoval");
@@ -29861,18 +30016,18 @@ async function openResizes(db) {
 __name(openResizes, "openResizes");
 async function reportResize(db, id4, value) {
   only2(value, ["state", "stage"]);
-  const { state, stage } = value;
-  if (typeof state !== "string" || !["resizing", "resized", "halted"].includes(state))
+  const { state: state2, stage } = value;
+  if (typeof state2 !== "string" || !["resizing", "resized", "halted"].includes(state2))
     throw new BadRequest3("state is resizing, resized or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest3("stage is a whole number from 0 to 9");
   const row = await db.prepare("SELECT state FROM box_resizes WHERE id = ?").bind(id4).first();
   if (!row) return json({ error: "not found" }, 404);
-  if (!RESIZE_MOVES[row.state]?.includes(state))
-    return json({ error: `a ${row.state} resize cannot be ${state}` }, 409);
+  if (!RESIZE_MOVES[row.state]?.includes(state2))
+    return json({ error: `a ${row.state} resize cannot be ${state2}` }, 409);
   await db.prepare(
     "UPDATE box_resizes SET state = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4 AND state = ?5"
-  ).bind(state, stage, Date.now(), id4, row.state).run();
+  ).bind(state2, stage, Date.now(), id4, row.state).run();
   return json({ ok: true });
 }
 __name(reportResize, "reportResize");
@@ -29920,9 +30075,9 @@ async function claimPartial(db, id4, pin, value) {
   const before = parse3(previous2), after = parse3(next);
   const data = before?.data, dispatch = after?.data?.trial_dispatch;
   const now = Date.now();
-  const uuid3 = new RegExp("^" + UUID3 + "$");
+  const uuid4 = new RegExp("^" + UUID3 + "$");
   const sha = /^[a-f0-9]{40}$/;
-  if (pin.account !== "cmanat" || pin.order !== id4 || typeof pin.uid !== "string" || !uuid3.test(pin.uid) || typeof pin.candidate !== "string" || !sha.test(pin.candidate) || typeof pin.start !== "number" || typeof pin.expires !== "number" || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || pin.start > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5 || data?.order?.order_id !== id4 || data.order.buyer_uid !== pin.uid || data.order.account_id !== pin.account || data.order.livemode !== false || data.order.sku !== "personal" || data.box !== "cmanat" || data.build !== "standard" || data.cut !== pin.candidate || data.test_candidate !== pin.candidate || typeof data.trial_hold !== "string" || !uuid3.test(data.trial_hold) || [id4, pin.uid].includes(data.trial_hold) || "test_subscription" in data || "trial_dispatch" in data || !Number.isInteger(data.stage) || data.stage < 4 || data.stage >= 9 || (data.done === void 0 ? data.stage !== 4 : !Array.isArray(data.done) || data.done.includes(9)) || now < pin.expires && data.halted !== true || !dispatch || typeof dispatch.provider_id !== "string" || !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) || typeof dispatch.retired_commit !== "string" || !sha.test(dispatch.retired_commit) || dispatch.removal_id !== data.trial_hold || !/^[a-f0-9]{64}$/.test(after.mac) || after.v !== before.v || JSON.stringify({ ...after.data, trial_dispatch: void 0 }) !== JSON.stringify(data))
+  if (pin.account !== "cmanat" || pin.order !== id4 || typeof pin.uid !== "string" || !uuid4.test(pin.uid) || typeof pin.candidate !== "string" || !sha.test(pin.candidate) || typeof pin.start !== "number" || typeof pin.expires !== "number" || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || pin.start > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5 || data?.order?.order_id !== id4 || data.order.buyer_uid !== pin.uid || data.order.account_id !== pin.account || data.order.livemode !== false || data.order.sku !== "personal" || data.box !== "cmanat" || data.build !== "standard" || data.cut !== pin.candidate || data.test_candidate !== pin.candidate || typeof data.trial_hold !== "string" || !uuid4.test(data.trial_hold) || [id4, pin.uid].includes(data.trial_hold) || "test_subscription" in data || "trial_dispatch" in data || !Number.isInteger(data.stage) || data.stage < 4 || data.stage >= 9 || (data.done === void 0 ? data.stage !== 4 : !Array.isArray(data.done) || data.done.includes(9)) || now < pin.expires && data.halted !== true || !dispatch || typeof dispatch.provider_id !== "string" || !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) || typeof dispatch.retired_commit !== "string" || !sha.test(dispatch.retired_commit) || dispatch.removal_id !== data.trial_hold || !/^[a-f0-9]{64}$/.test(after.mac) || after.v !== before.v || JSON.stringify({ ...after.data, trial_dispatch: void 0 }) !== JSON.stringify(data))
     return json({ error: "claim mismatch" }, 409);
   const result = await db.prepare(
     `UPDATE runner_orders SET state='halted',progress=?1,updated_at=?2
@@ -29986,15 +30141,15 @@ async function setHalt(db, clear, value) {
 __name(setHalt, "setHalt");
 async function reportOrder(db, orderId, value) {
   only2(value, ["state", "stage", "box_id"]);
-  const { state, stage } = value;
+  const { state: state2, stage } = value;
   const boxId = value.box_id ?? null;
-  if (!STATES.includes(state))
+  if (!STATES.includes(state2))
     throw new BadRequest3("state is building, built or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest3("stage is a whole number from 0 to 9");
   if (boxId !== null && (typeof boxId !== "string" || !BOX_ID.test(boxId)))
     throw new BadRequest3("invalid box id");
-  if (state === "built" && (boxId === null || stage !== 9))
+  if (state2 === "built" && (boxId === null || stage !== 9))
     throw new BadRequest3("a built order names its box at stage 9");
   const paid = await db.prepare(
     `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
@@ -30013,10 +30168,10 @@ async function reportOrder(db, orderId, value) {
          AND (runner_orders.state != 'built'
               OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
-  ).bind(orderId, state, stage, boxId, now).run();
+  ).bind(orderId, state2, stage, boxId, now).run();
   if (!done2.meta.changes)
     return json({ error: "the order is built, or names another box" }, 409);
-  return json({ order_id: orderId, state, stage, box_id: boxId });
+  return json({ order_id: orderId, state: state2, stage, box_id: boxId });
 }
 __name(reportOrder, "reportOrder");
 async function openBackups(db) {
@@ -30038,10 +30193,10 @@ async function openBackups(db) {
 __name(openBackups, "openBackups");
 async function reportBackup(db, exports, id4, value) {
   only2(value, ["state", "object", "report"]);
-  const { state } = value;
+  const { state: state2 } = value;
   const object3 = value.object ?? null;
   const report2 = value.report ?? null;
-  if (state !== "running" && state !== "done" && state !== "failed")
+  if (state2 !== "running" && state2 !== "done" && state2 !== "failed")
     throw new BadRequest3("state is running, done or failed");
   const row = await db.prepare(
     "SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?"
@@ -30050,63 +30205,63 @@ async function reportBackup(db, exports, id4, value) {
   let reportText = null;
   const listing = DEVICE_KINDS.includes(row.kind);
   if (listing && report2 !== null) {
-    const list3 = state !== "running" ? deviceReport(report2) : null;
+    const list3 = state2 !== "running" ? deviceReport(report2) : null;
     if (!list3) throw new BadRequest3("report is the finished devices job's list");
     reportText = JSON.stringify(list3);
     if (reportText.length > MAX_DEVICE_REPORT)
       throw new BadRequest3("the devices list is too long");
   } else if (report2 !== null) {
     reportText = JSON.stringify(report2);
-    if (row.kind !== "import" || state === "running" || typeof report2 !== "object" || Array.isArray(report2) || reportText.length > MAX_REPORT2)
+    if (row.kind !== "import" || state2 === "running" || typeof report2 !== "object" || Array.isArray(report2) || reportText.length > MAX_REPORT2)
       throw new BadRequest3("report is the finished import job's report");
   }
   if (listing) {
     if (object3 !== null) throw new BadRequest3("a devices read names no object");
-    if (row.kind === "devices" && state === "done" && reportText === null)
+    if (row.kind === "devices" && state2 === "done" && reportText === null)
       throw new BadRequest3("a done devices read gives its list");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
-      if (row.state === state) return json({ id: id4, state });
+      if (row.state === state2) return json({ id: id4, state: state2 });
       return json({ error: "the ask is finished" }, 409);
     }
     await db.prepare(
       "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
-    ).bind(state, reportText, Date.now(), id4).run();
-    return json({ id: id4, state });
+    ).bind(state2, reportText, Date.now(), id4).run();
+    return json({ id: id4, state: state2 });
   }
   if (row.kind === "import") {
     if (object3 !== null) throw new BadRequest3("an import names no object");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
-      if (row.state === state) return json({ id: id4, state });
+      if (row.state === state2) return json({ id: id4, state: state2 });
       return json({ error: "the ask is finished" }, 409);
     }
     if (row.state !== "queued" && row.state !== "running")
       return json({ error: "the upload is not finished" }, 409);
     await db.prepare(
       "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
-    ).bind(state, reportText, Date.now(), id4).run();
-    if (state !== "running" && row.object) await exports?.delete(row.object);
-    return json({ id: id4, state });
+    ).bind(state2, reportText, Date.now(), id4).run();
+    if (state2 !== "running" && row.object) await exports?.delete(row.object);
+    return json({ id: id4, state: state2 });
   }
   if (object3 !== null) {
-    if (row.kind !== "export" || state !== "done" || typeof object3 !== "string" || !EXPORT_OBJECT.test(object3) || !object3.startsWith(`exports/${row.box_id}/${id4}`))
+    if (row.kind !== "export" || state2 !== "done" || typeof object3 !== "string" || !EXPORT_OBJECT.test(object3) || !object3.startsWith(`exports/${row.box_id}/${id4}`))
       throw new BadRequest3(
         "object is the export archive of this ask, when done"
       );
-  } else if (row.kind === "export" && state === "done")
+  } else if (row.kind === "export" && state2 === "done")
     throw new BadRequest3("a done export names its archive");
   const finished = row.state === "done" || row.state === "failed";
   if (!finished && typeof object3 === "string" && !await exports?.head(object3))
     throw new BadRequest3("the archive is not in the export bucket");
   if (finished) {
-    if (row.state === state && row.object === object3) return json({ id: id4, state });
+    if (row.state === state2 && row.object === object3) return json({ id: id4, state: state2 });
     return json({ error: "the ask is finished" }, 409);
   }
   await db.prepare(
     "UPDATE backup_requests SET state = ?, object = ?, updated_at = ? WHERE id = ?"
-  ).bind(state, object3, Date.now(), id4).run();
-  return json({ id: id4, state });
+  ).bind(state2, object3, Date.now(), id4).run();
+  return json({ id: id4, state: state2 });
 }
 __name(reportBackup, "reportBackup");
 async function importArchive(db, exports, id4) {
@@ -30287,12 +30442,12 @@ function lease(env) {
   return { order, hold, candidate, expires };
 }
 __name(lease, "lease");
-async function active2(env, pin) {
+async function active3(env, pin) {
   const current5 = lease(env);
   if (!current5 || JSON.stringify(current5) !== JSON.stringify(pin)) return false;
   return target2Built(env);
 }
-__name(active2, "active");
+__name(active3, "active");
 async function connectTrial(req, env, verify2 = verifyService) {
   try {
     const url = new URL(req.url);
@@ -30312,7 +30467,7 @@ async function connectTrial(req, env, verify2 = verifyService) {
       audience: side === "box" ? ba : ga,
       clientId: side === "box" ? bc : gc
     });
-    if (!await active2(env, pin)) return denied();
+    if (!await active3(env, pin)) return denied();
     const roomId = room.idFromName(JSON.stringify(pin));
     return await room.get(roomId).fetch(internal + side, { headers: { Upgrade: "websocket" } });
   } catch {
@@ -30393,8 +30548,8 @@ var Pair = class {
   }
 };
 var Target2Pair = class {
-  constructor(state, env) {
-    this.state = state;
+  constructor(state2, env) {
+    this.state = state2;
     this.env = env;
   }
   state;
@@ -30408,10 +30563,10 @@ var Target2Pair = class {
     try {
       const side = request.url === internal + "box" ? "box" : request.url === internal + "gateway" ? "gateway" : void 0;
       const pin = lease(this.env);
-      if (!pin || !side || request.method !== "GET" || request.headers.get("upgrade") !== "websocket" || this.env.TARGET2_PAIR?.idFromName(JSON.stringify(pin)).toString() !== this.state.id.toString() || !await active2(this.env, pin))
+      if (!pin || !side || request.method !== "GET" || request.headers.get("upgrade") !== "websocket" || this.env.TARGET2_PAIR?.idFromName(JSON.stringify(pin)).toString() !== this.state.id.toString() || !await active3(this.env, pin))
         return denied();
       if (!this.pair || this.pair.ended)
-        this.pair = new Pair(pin, () => active2(this.env, pin));
+        this.pair = new Pair(pin, () => active3(this.env, pin));
       const [client, edge] = Object.values(new WebSocketPair());
       joined = this.pair;
       if (!joined.join(side, edge)) return denied();
@@ -30930,9 +31085,9 @@ async function acceptsClosedBy(db) {
 }
 __name(acceptsClosedBy, "acceptsClosedBy");
 var closedByProbe = "SELECT closed_by_uid, closed_by_name, closed_by_kind, closed_at FROM support_tickets LIMIT 0";
-async function closedByWrite(db, state, actor, now) {
+async function closedByWrite(db, state2, actor, now) {
   if (!await acceptsClosedBy(db)) return { set: "", args: [] };
-  if (state !== "closed")
+  if (state2 !== "closed")
     return {
       set: ", closed_by_uid = NULL, closed_by_name = NULL, closed_by_kind = NULL, closed_at = NULL",
       args: []
@@ -30958,16 +31113,16 @@ async function acceptsReplyKeys(db) {
 }
 __name(acceptsReplyKeys, "acceptsReplyKeys");
 async function customerReply(db, ticket, input2) {
-  const receipt2 = /* @__PURE__ */ __name(() => db.prepare(readKeyedMessage).bind(ticket.id, input2.by, input2.requestId).first(), "receipt");
-  let row = await receipt2();
+  const receipt3 = /* @__PURE__ */ __name(() => db.prepare(readKeyedMessage).bind(ticket.id, input2.by, input2.requestId).first(), "receipt");
+  let row = await receipt3();
   if (!row) {
     try {
       await reply(db, ticket, { ...input2, kind: "customer", state: "open" });
     } catch (error) {
-      row = await receipt2();
+      row = await receipt3();
       if (!row) throw error;
     }
-    row ??= await receipt2();
+    row ??= await receipt3();
   }
   if (!row || !Number.isSafeInteger(row.id))
     throw new Error("Unconfirmed support reply");
@@ -30987,7 +31142,7 @@ async function assertRoom(db, ticketId) {
 __name(assertRoom, "assertRoom");
 async function reply(db, ticket, input2, now = Date.now()) {
   await assertRoom(db, ticket.id);
-  const state = await ticketStateWrite(
+  const state2 = await ticketStateWrite(
     db,
     ticket.id,
     input2.state,
@@ -30995,17 +31150,17 @@ async function reply(db, ticket, input2, now = Date.now()) {
     now,
     input2.syncStatusInChatwoot
   );
-  await db.batch([insertMessage(db, ticket.id, input2, now), state]);
+  await db.batch([insertMessage(db, ticket.id, input2, now), state2]);
 }
 __name(reply, "reply");
-async function updateCustomerState(db, ticket, state, actor, sync = false) {
+async function updateCustomerState(db, ticket, state2, actor, sync = false) {
   const previous2 = Date.parse(ticket.updated);
   const now = Math.max(Date.now(), previous2 + 1);
-  const closed = await closedByWrite(db, state, actor, now);
+  const closed = await closedByWrite(db, state2, actor, now);
   const write2 = sync ? db.prepare(
     `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set}, chatwoot_status_revision = ?, chatwoot_status_check_at = ? WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?`
   ).bind(
-    state,
+    state2,
     now,
     ...closed.args,
     crypto.randomUUID(),
@@ -31017,7 +31172,7 @@ async function updateCustomerState(db, ticket, state, actor, sync = false) {
   ) : db.prepare(
     `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ? AND account_id = ? AND updated_at = ? AND state = ?`
   ).bind(
-    state,
+    state2,
     now,
     ...closed.args,
     ticket.id,
@@ -31028,12 +31183,12 @@ async function updateCustomerState(db, ticket, state, actor, sync = false) {
   return (await write2.run()).meta.changes === 1;
 }
 __name(updateCustomerState, "updateCustomerState");
-async function setState(db, id4, state, actor, now = Date.now(), syncStatusInChatwoot = false) {
-  await (await ticketStateWrite(db, id4, state, actor, now, syncStatusInChatwoot)).run();
+async function setState(db, id4, state2, actor, now = Date.now(), syncStatusInChatwoot = false) {
+  await (await ticketStateWrite(db, id4, state2, actor, now, syncStatusInChatwoot)).run();
 }
 __name(setState, "setState");
-async function ticketStateWrite(db, id4, state, actor, now, syncStatusInChatwoot = false, only3 = { sql: "", args: [] }) {
-  const closed = await closedByWrite(db, state, actor, now);
+async function ticketStateWrite(db, id4, state2, actor, now, syncStatusInChatwoot = false, only3 = { sql: "", args: [] }) {
+  const closed = await closedByWrite(db, state2, actor, now);
   return syncStatusInChatwoot ? db.prepare(
     `
         UPDATE support_tickets SET state = ?, updated_at = ?${closed.set},
@@ -31041,7 +31196,7 @@ async function ticketStateWrite(db, id4, state, actor, now, syncStatusInChatwoot
         WHERE id = ?${only3.sql}
       `
   ).bind(
-    state,
+    state2,
     now,
     ...closed.args,
     crypto.randomUUID(),
@@ -31050,7 +31205,7 @@ async function ticketStateWrite(db, id4, state, actor, now, syncStatusInChatwoot
     ...only3.args
   ) : db.prepare(
     `UPDATE support_tickets SET state = ?, updated_at = ?${closed.set} WHERE id = ?${only3.sql}`
-  ).bind(state, now, ...closed.args, id4, ...only3.args);
+  ).bind(state2, now, ...closed.args, id4, ...only3.args);
 }
 __name(ticketStateWrite, "ticketStateWrite");
 async function renameTicket(db, ticket, title) {
@@ -31425,10 +31580,10 @@ function createChatwootReader(config2, fetchImpl = fetch) {
     },
     async conversation(ref2) {
       const payload = await request(conversationPath(ref2));
-      const state = typeof payload.status === "string" ? STATES3.get(payload.status) : void 0;
+      const state2 = typeof payload.status === "string" ? STATES3.get(payload.status) : void 0;
       if (ref2.inboxId === void 0 && (!positiveId(payload.inbox_id) || !config2.inboxIds.has(payload.inbox_id)))
         throw new ChatwootApiError(404, "Chatwoot inbox is outside the bridge");
-      if (payload.id !== ref2.conversationId || payload.account_id !== ref2.accountId || !positiveId(payload.inbox_id) || ref2.inboxId !== void 0 && payload.inbox_id !== ref2.inboxId || !state || !timestamp(payload.updated_at))
+      if (payload.id !== ref2.conversationId || payload.account_id !== ref2.accountId || !positiveId(payload.inbox_id) || ref2.inboxId !== void 0 && payload.inbox_id !== ref2.inboxId || !state2 || !timestamp(payload.updated_at))
         throw new ChatwootApiError(502, "unexpected Chatwoot conversation");
       const meta = object(payload.meta);
       const sender = object(meta.sender);
@@ -31453,7 +31608,7 @@ function createChatwootReader(config2, fetchImpl = fetch) {
       return {
         ...typeof customTitle === "string" ? { platformTitle: customTitle } : {},
         inboxId: payload.inbox_id,
-        state,
+        state: state2,
         updatedAt: payload.updated_at,
         ...timestamp(payload.contact_last_seen_at) ? { contactLastSeen: payload.contact_last_seen_at } : {},
         lastMessageAt: timestamp(payload.last_message_at) ? payload.last_message_at : null,
@@ -31553,7 +31708,7 @@ function createChatwootReader(config2, fetchImpl = fetch) {
         throw error;
       }
     },
-    async createPlatformConversation(input2, identityKey, title, state, beforeSend) {
+    async createPlatformConversation(input2, identityKey, title, state2, beforeSend) {
       verifyConversationRequest(input2);
       const identifierHash = await hmac4(identityKey, input2.identifier);
       if (!await beforeSend()) return;
@@ -31571,7 +31726,7 @@ function createChatwootReader(config2, fetchImpl = fetch) {
             arcforge_agent_name: input2.agent.name
           }
         },
-        status: DESK_STATE[state]
+        status: DESK_STATE[state2]
       });
       return verifyProvisionedConversation(conversation, input2);
     },
@@ -31676,17 +31831,17 @@ function createChatwootReader(config2, fetchImpl = fetch) {
       if (confirmed.platformTitle !== title)
         throw new ChatwootApiError(502, "Chatwoot title not confirmed");
     },
-    async setPlatformStatus(link, state, beforeSend) {
+    async setPlatformStatus(link, state2, beforeSend) {
       const current5 = await reader.conversation(link);
       await verifyLinkedContact(link, current5);
-      if (current5.state === state) return current5;
+      if (current5.state === state2) return current5;
       if (!await beforeSend()) return;
       await request(`${conversationPath(link)}/toggle_status`, {
-        status: DESK_STATE[state]
+        status: DESK_STATE[state2]
       });
       const confirmed = await reader.conversation(link);
       await verifyLinkedContact(link, confirmed);
-      if (confirmed.state !== state)
+      if (confirmed.state !== state2)
         throw new ChatwootApiError(409, "Chatwoot status was not confirmed");
       return confirmed;
     },
@@ -31703,17 +31858,17 @@ function createChatwootReader(config2, fetchImpl = fetch) {
         );
       if (beforeSend && !await beforeSend())
         throw new ChatwootApiError(409, "Platform message is already claimed");
-      const fields2 = {
+      const fields3 = {
         content: message2.text,
         content_type: "text",
         message_type: message2.direction,
         private: privateNote,
         source_id: message2.sourceId
       };
-      let payload = fields2;
+      let payload = fields3;
       if (message2.image || message2.file) {
         const form = new FormData();
-        for (const [key2, value] of Object.entries(fields2))
+        for (const [key2, value] of Object.entries(fields3))
           form.set(key2, String(value));
         if (message2.image) {
           const file = decodeImage(message2.image);
@@ -31947,7 +32102,7 @@ __name(enqueueChatwootConversation, "enqueueChatwootConversation");
 async function queueWebhook(db, ref2, now) {
   const revision = crypto.randomUUID();
   const keys = ref2.deliveryReceipt ? [ref2.receipt, ref2.deliveryReceipt] : [ref2.receipt];
-  const receipt2 = db.prepare(`
+  const receipt3 = db.prepare(`
     INSERT INTO support_chatwoot_webhook_receipts (receipt, revision, expires_at)
     VALUES (?, ?, ?)
     ON CONFLICT (receipt) DO UPDATE SET revision = excluded.revision, expires_at = excluded.expires_at
@@ -31955,7 +32110,7 @@ async function queueWebhook(db, ref2, now) {
   `);
   await db.batch([
     ...keys.map(
-      (key2) => receipt2.bind(key2, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
+      (key2) => receipt3.bind(key2, revision, now + WEBHOOK_RECEIPT_LIFETIME, now)
     ),
     db.prepare(
       `
@@ -32794,7 +32949,7 @@ function notifications(services) {
       });
       if (entry?.claim !== claim3 || entry.state !== "sending") return;
       const d = entry.delivery;
-      let state = "suppressed";
+      let state2 = "suppressed";
       let attempted = false;
       try {
         const recipient = await keyFor(d) === key2 ? await resolve(services, d) : null;
@@ -32809,20 +32964,20 @@ function notifications(services) {
               incidentId: d.incidentId
             }
           );
-          if (result === "sent") state = "sent";
-          else if (result === "rejected") state = "dead";
+          if (result === "sent") state2 = "sent";
+          else if (result === "rejected") state2 = "dead";
           else if (result === "retry")
-            state = entry.attempts < 3 ? "queued" : "dead";
-          else state = "uncertain";
+            state2 = entry.attempts < 3 ? "queued" : "dead";
+          else state2 = "uncertain";
         }
       } catch {
-        state = attempted ? "uncertain" : entry.attempts < 3 ? "queued" : "dead";
+        state2 = attempted ? "uncertain" : entry.attempts < 3 ? "queued" : "dead";
       }
       await services.store.update(
         key2,
-        (current5) => current5?.state === "sending" && current5.claim === claim3 ? { ...current5, state } : current5
+        (current5) => current5?.state === "sending" && current5.claim === claim3 ? { ...current5, state: state2 } : current5
       );
-      return state;
+      return state2;
     }
   };
 }
@@ -33117,7 +33272,7 @@ async function processChatwootDelivery(db, reader, scope4, platformInboxId, now 
     await delayCheck(db, pending2.id, now);
     return "awaiting-receipt";
   }
-  const receipt2 = await db.prepare(
+  const receipt3 = await db.prepare(
     `
     UPDATE support_chatwoot_delivery SET remote_message_id = ?
      WHERE message_id = ? AND remote_message_id IS NULL
@@ -33126,7 +33281,7 @@ async function processChatwootDelivery(db, reader, scope4, platformInboxId, now 
        )
   `
   ).bind(remoteId, pending2.id, pending2.ticket_id).run();
-  return receipt2.meta.changes ? "delivered" : "idle";
+  return receipt3.meta.changes ? "delivered" : "idle";
 }
 __name(processChatwootDelivery, "processChatwootDelivery");
 function platformMessage(pending2) {
@@ -33883,10 +34038,10 @@ function parseReport(input2) {
   const applied = input2.applied_version;
   if (!Number.isSafeInteger(applied) || applied < 0)
     throw new ContractError("bad applied_version");
-  const { fields: fields2, results, status: status2 } = input2;
-  if (!isObject4(fields2) || !isObject4(results) || !isObject4(status2))
+  const { fields: fields3, results, status: status2 } = input2;
+  if (!isObject4(fields3) || !isObject4(results) || !isObject4(status2))
     throw new ContractError("report parts must be objects");
-  for (const [name, value] of Object.entries(fields2)) {
+  for (const [name, value] of Object.entries(fields3)) {
     if (!isField(name) || !FIELDS2[name].check(value, "box"))
       throw new ContractError(`bad reported field ${name}`);
   }
@@ -33903,7 +34058,7 @@ function parseReport(input2) {
   return {
     contract: CONTRACT_VERSION,
     applied_version: applied,
-    fields: fields2,
+    fields: fields3,
     results,
     status: {
       openclaw: status2.openclaw,
@@ -33925,10 +34080,10 @@ async function readWanted(db, boxId) {
     "SELECT version, fields, updated_by, updated_at FROM box_wanted_state WHERE box_id = ?"
   ).bind(boxId).first();
   if (!row) return null;
-  const { _name_revision: name_revision, ...fields2 } = JSON.parse(
+  const { _name_revision: name_revision, ...fields3 } = JSON.parse(
     row.fields
   );
-  return { ...row, fields: fields2, name_revision };
+  return { ...row, fields: fields3, name_revision };
 }
 __name(readWanted, "readWanted");
 function readReportRow(db, boxId) {
@@ -33958,22 +34113,22 @@ function publicStatus(text6) {
 }
 __name(publicStatus, "publicStatus");
 function mergeFields(current5, change3) {
-  const fields2 = { ...current5 };
+  const fields3 = { ...current5 };
   for (const [name, value] of Object.entries(change3)) {
-    if (value === null) delete fields2[name];
-    else fields2[name] = value;
+    if (value === null) delete fields3[name];
+    else fields3[name] = value;
   }
-  return fields2;
+  return fields3;
 }
 __name(mergeFields, "mergeFields");
 async function changeWanted(db, accountId, boxId, change3, by, now, expectedVersion) {
   const current5 = await readWanted(db, boxId);
   if (expectedVersion !== void 0 && current5?.version !== expectedVersion)
     throw new StaleError("wanted state changed");
-  const fields2 = mergeFields(current5?.fields, change3);
+  const fields3 = mergeFields(current5?.fields, change3);
   const version = (current5?.version ?? 0) + 1;
   const name_revision = "agent.name" in change3 ? { version, source: "console" } : current5?.name_revision;
-  const text6 = JSON.stringify({ ...fields2, _name_revision: name_revision });
+  const text6 = JSON.stringify({ ...fields3, _name_revision: name_revision });
   const result = current5 ? await db.prepare(
     `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = ?, updated_at = ?
             WHERE box_id = ? AND version = ?`
@@ -33982,7 +34137,7 @@ async function changeWanted(db, accountId, boxId, change3, by, now, expectedVers
            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(box_id) DO NOTHING`
   ).bind(boxId, accountId, version, text6, by, now).run();
   if (result.meta.changes !== 1) throw new StaleError("wanted state changed");
-  return { version, fields: fields2, updated_by: by, updated_at: now, name_revision };
+  return { version, fields: fields3, updated_by: by, updated_at: now, name_revision };
 }
 __name(changeWanted, "changeWanted");
 async function saveReport(db, boxId, report2, now) {
@@ -34075,7 +34230,7 @@ async function keepReport(db, boxId, report2, now) {
   const name_revision = changed3.some(
     ([name]) => name === "agent.name"
   ) ? { version, source: "gateway" } : wanted.name_revision;
-  const fields2 = mergeFields(wanted.fields, Object.fromEntries(changed3));
+  const fields3 = mergeFields(wanted.fields, Object.fromEntries(changed3));
   await db.prepare(
     `UPDATE box_wanted_state SET version = ?, fields = ?, updated_by = 'box', updated_at = ?
        WHERE box_id = ? AND version = ?
@@ -34083,7 +34238,7 @@ async function keepReport(db, boxId, report2, now) {
            AND applied_version = ? AND status = ? AND fields = ? AND results = ?)`
   ).bind(
     version,
-    JSON.stringify({ ...fields2, _name_revision: name_revision }),
+    JSON.stringify({ ...fields3, _name_revision: name_revision }),
     now,
     boxId,
     wanted.version,
@@ -34215,8 +34370,8 @@ async function support(req, env, account2, box5, path2) {
     return json({ agent: agent2, job: job2, revision: revision2, question, guide });
   }
   const { job, revision, draft } = body8;
-  const valid = /* @__PURE__ */ __name((s, max) => typeof s === "string" && !!s.trim() && s.length <= max, "valid");
-  if (Object.keys(body8).length !== 4 || !valid(job, 256) || !valid(revision, 256) || !valid(draft, 4e3))
+  const valid2 = /* @__PURE__ */ __name((s, max) => typeof s === "string" && !!s.trim() && s.length <= max, "valid");
+  if (Object.keys(body8).length !== 4 || !valid2(job, 256) || !valid2(revision, 256) || !valid2(draft, 4e3))
     return invalid2();
   return await runtime.complete(account2, box5, {
     job,
@@ -34858,7 +35013,7 @@ function decodeProof(value, size2) {
   return bytes2;
 }
 __name(decodeProof, "decodeProof");
-async function verifyLocalProof(key2, signature, fields2) {
+async function verifyLocalProof(key2, signature, fields3) {
   try {
     const publicKey = await crypto.subtle.importKey(
       "raw",
@@ -34871,7 +35026,7 @@ async function verifyLocalProof(key2, signature, fields2) {
       "Ed25519",
       publicKey,
       decodeProof(signature, 64),
-      new TextEncoder().encode(JSON.stringify(fields2))
+      new TextEncoder().encode(JSON.stringify(fields3))
     );
   } catch {
     return false;
@@ -34899,8 +35054,8 @@ function gatewayPlugins(reply2) {
     if (!validId(p.id) || ids2.has(p.id) || typeof p.enabled !== "boolean" || typeof p.origin !== "string" || !object2(p.runtime))
       return;
     ids2.add(p.id);
-    const state = p.runtime.state;
-    const status2 = p.state === "error" || state === "service-failed" ? "failed" : state === "active" ? "loaded" : state === "disabled" ? "disabled" : "unknown";
+    const state2 = p.runtime.state;
+    const status2 = p.state === "error" || state2 === "service-failed" ? "failed" : state2 === "active" ? "loaded" : state2 === "disabled" ? "disabled" : "unknown";
     result.push({
       id: p.id,
       bundled: p.origin === "bundled",
@@ -34972,7 +35127,7 @@ function connectorReader(transport) {
 __name(connectorReader, "connectorReader");
 
 // worker/customize/templates.ts
-var fields = ["model", "voice", "avatar", "tools", "skills"];
+var fields2 = ["model", "voice", "avatar", "tools", "skills"];
 var ref = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 function validList(value) {
   return Array.isArray(value) && value.length <= 100 && new Set(value).size === value.length && value.every((item) => typeof item === "string" && ref.test(item));
@@ -34985,7 +35140,7 @@ function importTemplate(type, bytes2) {
       new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes2)
     );
     if (!obj || obj.version !== 1 || Object.keys(obj).some(
-      (k) => !["version", "name", ...fields, "plugins"].includes(k)
+      (k) => !["version", "name", ...fields2, "plugins"].includes(k)
     ))
       return null;
     const result = {};
@@ -34993,7 +35148,7 @@ function importTemplate(type, bytes2) {
       if (!FIELDS2["agent.name"].check(obj.name, "console")) return null;
       result.name = obj.name;
     }
-    for (const k of [...fields, "plugins"]) {
+    for (const k of [...fields2, "plugins"]) {
       if (!(k in obj)) continue;
       if (k === "tools" || k === "skills" || k === "plugins") {
         if (!validList(obj[k])) return null;
@@ -35011,7 +35166,7 @@ function importTemplate(type, bytes2) {
 __name(importTemplate, "importTemplate");
 function exportTemplate(profile2, publicIds) {
   const out = {};
-  for (const k of fields) {
+  for (const k of fields2) {
     const v = profile2.overrides?.[k];
     if (k === "skills" || k === "tools") {
       if (Array.isArray(v) && validList(v) && v.every((id4) => publicIds.has(id4)))
@@ -35040,7 +35195,7 @@ async function previewTemplate(ctx, target, expectedRevision, mediaType, bytes2)
   const changes = [];
   if (manifest.name !== void 0 && manifest.name !== name)
     changes.push({ field: "name", before: name, after: manifest.name });
-  for (const field of fields) {
+  for (const field of fields2) {
     const before = overrides?.[field] ?? defaults?.[field] ?? null;
     const after = manifest[field];
     if (after !== void 0 && JSON.stringify(Array.isArray(before) ? [...before].sort() : before) !== JSON.stringify(after))
@@ -35103,7 +35258,7 @@ async function verifyInventory(source, query2) {
   const key2 = await source.key(query2);
   if (!key2) return;
   const challenge = crypto.randomUUID();
-  const fields2 = [
+  const fields3 = [
     "customize.read.v1",
     query2.kind,
     challenge,
@@ -35115,7 +35270,7 @@ async function verifyInventory(source, query2) {
   if (typeof signature !== "string" || signature.length !== 86 || typeof revision !== "string" || !revision.trim() || revision.length > 256 || !Number.isSafeInteger(observedAt) || observedAt < 0 || typeof body8 !== "string" || body8.length > 262144 || new TextEncoder().encode(body8).length > 262144)
     return;
   if (await source.key(query2) !== key2 || !await verifyLocalProof(key2, signature, [
-    ...fields2,
+    ...fields3,
     observedAt,
     revision,
     body8
@@ -35677,7 +35832,7 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
       })
     );
     const refreshed = await access.visible(identity3, accountId);
-    const valid = gathered.flatMap((entry) => {
+    const valid2 = gathered.flatMap((entry) => {
       if (!entry) return [];
       const { grant: prior, evidence } = entry;
       const matches2 = refreshed.filter((g) => g.computerId === prior.computerId);
@@ -35699,20 +35854,20 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
       enabled: enabled2,
       actorId,
       accountId,
-      grants: valid.map((e) => e.grant),
-      inventory: valid.map((e) => e.evidence.inventory),
-      runtime: valid.flatMap(
+      grants: valid2.map((e) => e.grant),
+      inventory: valid2.map((e) => e.evidence.inventory),
+      runtime: valid2.flatMap(
         (e) => e.evidence.runtime ? [e.evidence.runtime] : []
       ),
       now: Date.now()
     };
-    return { read: read3, valid };
+    return { read: read3, valid: valid2 };
   }
   __name(read2, "read");
   return {
     async list(identity3, accountId, search = "") {
-      const { read: scope4, valid } = await read2(identity3, accountId);
-      const machines = valid.flatMap(
+      const { read: scope4, valid: valid2 } = await read2(identity3, accountId);
+      const machines = valid2.flatMap(
         ({ grant: grant3, evidence }) => systems(
           {
             ...scope4,
@@ -35731,7 +35886,7 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
         (row) => row.agents.map((agent2) => ({
           ...agent2,
           label: agent2.upstreamAgentId,
-          canOpen: valid.some(
+          canOpen: valid2.some(
             (e) => e.grant.computerId === agent2.computerId && e.canOpen
           )
         }))
@@ -35740,7 +35895,7 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
         accountId,
         actorId: identity3.uid,
         grantRevision: JSON.stringify(
-          valid.filter((e) => listed.has(e.grant.computerId)).map((e) => e.grant.grantRevision)
+          valid2.filter((e) => listed.has(e.grant.computerId)).map((e) => e.grant.grantRevision)
         ),
         agents,
         machines
@@ -35748,9 +35903,9 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
     },
     async resolve(identity3, accountId, selector) {
       if (selector?.scope !== "agent") return { code: "invalid" };
-      const { read: scope4, valid } = await read2(identity3, accountId, selector);
-      if (valid.length !== 1) return { code: "not_found" };
-      const { evidence, canOpen } = valid[0];
+      const { read: scope4, valid: valid2 } = await read2(identity3, accountId, selector);
+      if (valid2.length !== 1) return { code: "not_found" };
+      const { evidence, canOpen } = valid2[0];
       const { computerId, gatewayId, generation } = evidence.inventory.computer;
       const host = { computerId, gatewayId, generation, nodeId: null };
       if (!evidence.permits(host, "discover"))
@@ -36913,7 +37068,7 @@ AND NOT EXISTS (
     AND parent.resource='gateway' AND parent.source='probe' AND parent.state='offline'
     AND (s.resource<>'gateway' OR s.source<>'probe')
 ) ORDER BY s.opened_ms DESC,s.occurrence`;
-async function active3(db, grant3, now, includeDismissed) {
+async function active4(db, grant3, now, includeDismissed) {
   if (!(grant3.expiresAt > now) || !grant3.recipient) return [];
   const rows2 = await db.prepare(feed).bind(
     grant3.recipient,
@@ -36927,9 +37082,9 @@ async function active3(db, grant3, now, includeDismissed) {
     (r) => r.resource === "gateway" || visible2.has(r.resource)
   );
 }
-__name(active3, "active");
+__name(active4, "active");
 async function inbox(db, grant3, now) {
-  return (await active3(db, grant3, now, false)).map((r) => ({
+  return (await active4(db, grant3, now, false)).map((r) => ({
     occurrence: r.occurrence,
     title: titles[r.state],
     at: r.opened_ms,
@@ -36944,7 +37099,7 @@ __name(inbox, "inbox");
 var mark = `INSERT INTO signal_receipts(account_id,box_id,occurrence,recipient,read_ms,dismissed_ms)
 SELECT account_id,box_id,occurrence,?,?,? FROM signal_streams WHERE ${whereHost} AND occurrence=? AND resource=?
 ON CONFLICT(account_id,box_id,occurrence,recipient) DO UPDATE SET dismissed_ms=COALESCE(signal_receipts.dismissed_ms,excluded.dismissed_ms)`;
-async function receipt(db, grant3, occurrence, action3, now) {
+async function receipt2(db, grant3, occurrence, action3, now) {
   if (!(grant3.expiresAt > now) || !grant3.recipient) return false;
   const lookup = `SELECT resource FROM signal_streams WHERE ${whereHost} AND occurrence=?`;
   const row = await db.prepare(lookup).bind(...scope2(grant3.accountId, grant3), occurrence).first();
@@ -36961,7 +37116,7 @@ async function receipt(db, grant3, occurrence, action3, now) {
     row.resource
   ).run()).meta.changes === 1;
 }
-__name(receipt, "receipt");
+__name(receipt2, "receipt");
 
 // worker/signals/inbox-api.ts
 async function handleInbox(request, ctx) {
@@ -36990,7 +37145,7 @@ async function handleInbox(request, ctx) {
       if (grant3.accountId !== account2 || grant3.recipient !== user.recipient || grant3.expiresAt <= now)
         continue;
       if (action3 === "read" || action3 === "dismiss") {
-        if (await receipt(ctx.db, grant3, occurrence, action3, Date.now()))
+        if (await receipt2(ctx.db, grant3, occurrence, action3, Date.now()))
           return reply2({ ok: true });
       } else items.push(...await inbox(ctx.db, grant3, now));
     }
@@ -37185,6 +37340,10 @@ function accountName2(raw) {
 __name(accountName2, "accountName");
 function ordersFrom(env, email = "") {
   return {
+    creditPilot: env.DEV_CREDIT_DB !== void 0 || env.DEV_CREDIT_SETTINGS !== void 0 ? async (uid2, input2) => {
+      const pilot = devCredit(env);
+      return pilot ? pilot.owner(uid2, input2) : json({ error: "Credit order unavailable" }, 409);
+    } : void 0,
     prepaid: trialFrom(env),
     prepaidOnly: trialOnly(env),
     products: /* @__PURE__ */ __name(async (accountId) => {
@@ -37420,6 +37579,17 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
   if (request.method !== "GET" && request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
   await authorize(dir, ctx.identity, accountId, "boxes.buy");
+  if (accountId === devAccount && orders.creditPilot) {
+    const result = await orders.creditPilot(
+      ctx.identity.uid,
+      request.method === "GET" ? void 0 : await body4(request)
+    );
+    if (result.status === 201) {
+      const { order_id } = await result.clone().json();
+      await audit(ctx, accountId, "order.create", order_id);
+    }
+    return result;
+  }
   const actor = { account: accountId, uid: ctx.identity.uid };
   const prepaid = orders.prepaid?.belongs(actor) ? orders.prepaid : void 0;
   if (orders.prepaidOnly === accountId && !prepaid)
@@ -38245,8 +38415,8 @@ function archiveBoxOnPath(path2) {
 }
 __name(archiveBoxOnPath, "archiveBoxOnPath");
 function archiveBoxes(value) {
-  const valid = new RegExp(`^${BOX6}$`);
-  return new Set((value ?? "").split(",").filter((box5) => valid.test(box5)));
+  const valid2 = new RegExp(`^${BOX6}$`);
+  return new Set((value ?? "").split(",").filter((box5) => valid2.test(box5)));
 }
 __name(archiveBoxes, "archiveBoxes");
 function archiveStatus(row) {
@@ -39043,20 +39213,20 @@ async function change(request) {
   }
   if (typeof value !== "object" || value === null || Object.keys(value).some((k) => k !== "fields"))
     throw new BadRequest5('send {"fields": {...}}');
-  let fields2;
+  let fields3;
   try {
-    fields2 = parseChange(value.fields);
+    fields3 = parseChange(value.fields);
   } catch (e) {
     if (e instanceof ContractError) throw new BadRequest5(e.message);
     throw e;
   }
-  for (const [name, v] of Object.entries(fields2)) {
+  for (const [name, v] of Object.entries(fields3)) {
     if (ownerOf(name) !== "user")
       throw new HttpError(403, `${name} is kept by Arc Forge`);
     if (name === "agent.picture" && v?.source === "custom")
       throw new BadRequest5("upload a custom picture with the picture upload");
   }
-  return fields2;
+  return fields3;
 }
 __name(change, "change");
 var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
@@ -39079,7 +39249,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
         boxId,
         "boxes.settings.manage"
       );
-      const fields2 = await change(request);
+      const fields3 = await change(request);
       if (await readConnection(db, boxId) !== "connected")
         return json(
           { error: "Settings are read-only until the next connection report." },
@@ -39090,7 +39260,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
           db,
           accountId,
           record3.name,
-          fields2,
+          fields3,
           ctx.identity.uid ?? "",
           Date.now()
         );
@@ -39106,7 +39276,7 @@ var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
         ctx,
         accountId,
         "box.settings",
-        `${record3.name}/${Object.keys(fields2).sort().join(",")}`
+        `${record3.name}/${Object.keys(fields3).sort().join(",")}`
       );
       return json(await view2(db, record3.name, role));
     }
@@ -40283,14 +40453,14 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
 // worker/reef-rpc.ts
 var action2 = "support.channels.status";
 var box3 = "cw42km";
-var uuid2 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+var uuid3 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 function requireScope(scope4) {
   if (scope4.box !== box3 || !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(scope4.account))
     throw new Error("outside pilot");
 }
 __name(requireScope, "requireScope");
 function checked(id4) {
-  if (typeof id4 !== "string" || !uuid2.test(id4) || id4 === "00000000-0000-0000-0000-000000000000")
+  if (typeof id4 !== "string" || !uuid3.test(id4) || id4 === "00000000-0000-0000-0000-000000000000")
     throw new Error("missing identity");
   return id4;
 }
@@ -41296,11 +41466,11 @@ var handleTickets = /* @__PURE__ */ __name(async (request, ctx) => {
   if (files) return fileRoute(request, ctx, files[1], files[2]);
   const staff = STAFF.exec(path2);
   if (staff) return staffRoute(request, ctx, staff[1], !!staff[2], staff[3]);
-  const receipt2 = path2.endsWith("/read");
-  const m = ACCOUNT6.exec(receipt2 ? path2.slice(0, -5) : path2);
-  if (receipt2 && (!m?.[2] || m[3])) return null;
+  const receipt3 = path2.endsWith("/read");
+  const m = ACCOUNT6.exec(receipt3 ? path2.slice(0, -5) : path2);
+  if (receipt3 && (!m?.[2] || m[3])) return null;
   if (!m) return null;
-  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4], receipt2);
+  return customerRoute(request, ctx, m[1], m[2], !!m[3], m[4], receipt3);
 }, "handleTickets");
 async function fileRoute(request, ctx, path2, id4) {
   const staff = STAFF.exec(path2);
@@ -41490,7 +41660,7 @@ async function openTicketSession(request, ctx, db, ticket, messageId, maySeeBox)
   });
 }
 __name(openTicketSession, "openTicketSession");
-async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId, receipt2 = false, file) {
+async function customerRoute(request, ctx, account2, ticketId, messages2, sessionMessageId, receipt3 = false, file) {
   if (!ctx.dir || !ctx.data) return json({ error: "not connected" }, 404);
   const role = await authorize(
     ctx.dir,
@@ -41643,7 +41813,7 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
   if (!ticket || !await mayRead(ticket)) throw new HttpError(404, "not found");
   if (file)
     return file.id ? downloadFile(request, ctx, ticket, file.id) : uploadFile(request, ctx, ticket, uid2);
-  if (receipt2) {
+  if (receipt3) {
     if (request.method !== "PUT")
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(
@@ -41780,8 +41950,8 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId, f
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
     const s = ctx.url.searchParams.get("state");
-    const state2 = STATES2.find((x) => x === s);
-    return json({ tickets: await listTickets(db, { state: state2 }) });
+    const state3 = STATES2.find((x) => x === s);
+    return json({ tickets: await listTickets(db, { state: state3 }) });
   }
   const ticket = await getTicket(db, ticketId);
   if (!ticket) throw new HttpError(404, "not found");
@@ -41803,21 +41973,21 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId, f
     );
   const pickState = /* @__PURE__ */ __name((value, fallback) => {
     if (value === void 0 && fallback) return fallback;
-    const state2 = STATES2.find((x) => x === value);
-    if (!state2) throw new HttpError(400, "state is open, waiting or closed");
-    return state2;
+    const state3 = STATES2.find((x) => x === value);
+    if (!state3) throw new HttpError(400, "state is open, waiting or closed");
+    return state3;
   }, "pickState");
   if (messages2) {
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
     const v2 = await readBody(request, ["body", "state"], "send {body, state?}");
-    const state2 = pickState(v2.state, "waiting");
+    const state3 = pickState(v2.state, "waiting");
     await reply(db, ticket, {
       by: ctx.identity.uid,
       name: ctx.identity.name || "Arc Forge support",
       kind: "staff",
       body: text4(v2.body, BODY_MAX, "a reply"),
-      state: state2,
+      state: state3,
       syncStatusInChatwoot: ctx.syncStatusInChatwoot
     });
     await audit(ctx, ticket.account, "support.staff.reply", ticket.id);
@@ -41853,11 +42023,11 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId, f
     );
     return json({ ok: true });
   }
-  const state = pickState(v.state);
+  const state2 = pickState(v.state);
   await setState(
     db,
     ticket.id,
-    state,
+    state2,
     {
       by: ctx.identity.uid,
       name: ctx.identity.name || "Arc Forge support",
@@ -41866,7 +42036,7 @@ async function staffRoute(request, ctx, ticketId, messages2, sessionMessageId, f
     void 0,
     ctx.syncStatusInChatwoot
   );
-  await audit(ctx, ticket.account, `support.staff.${state}`, ticket.id);
+  await audit(ctx, ticket.account, `support.staff.${state2}`, ticket.id);
   return json({ ok: true });
 }
 __name(staffRoute, "staffRoute");
@@ -42078,9 +42248,9 @@ async function runnerReef(request, db, claws, dir, staff) {
     if (input2.op === "current") return json(access);
     if (input2.op !== "finish" || !exact(input2.value, ["state", "checkedAt"]))
       return refused();
-    const { state, checkedAt } = input2.value;
+    const { state: state2, checkedAt } = input2.value;
     const now = Date.now();
-    if (typeof state !== "string" || !reasons.has(state) && !["connected", "disconnected", "unknown"].includes(state) || typeof checkedAt !== "number" || !Number.isSafeInteger(checkedAt) || checkedAt < job.issued_ms || checkedAt > now)
+    if (typeof state2 !== "string" || !reasons.has(state2) && !["connected", "disconnected", "unknown"].includes(state2) || typeof checkedAt !== "number" || !Number.isSafeInteger(checkedAt) || checkedAt < job.issued_ms || checkedAt > now)
       return refused();
     const saved = await db.prepare(
       `UPDATE rpc_jobs SET result=?, reason=?, checked_ms=? WHERE id=? AND account_id=? AND box_id=? AND grant_id=? AND result IS NULL AND expires_ms>?
@@ -42088,8 +42258,8 @@ async function runnerReef(request, db, claws, dir, staff) {
     AND EXISTS (SELECT 1 FROM rpc_events e WHERE e.job_id=rpc_jobs.id AND e.outcome='checked')
     AND NOT EXISTS (SELECT 1 FROM rpc_events e WHERE e.job_id=rpc_jobs.id AND e.outcome='withheld')`
     ).bind(
-      reasons.has(state) ? "unknown" : state,
-      reasons.has(state) ? state : null,
+      reasons.has(state2) ? "unknown" : state2,
+      reasons.has(state2) ? state2 : null,
       checkedAt,
       job.id,
       box4,
