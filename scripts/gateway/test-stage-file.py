@@ -16,6 +16,15 @@ send, upload = sender["send"], sender["upload"]
 
 
 class SenderTest(unittest.TestCase):
+    def test_drain_after_gateway_timeout(self):
+        receipt = b"Offline only. Counts for comparison, not permission to switch:" + b" 1"*14
+        stream = io.BytesIO(b"z"*65536 + b"\n" + receipt + b"\n")
+        receipts = []
+        with redirect_stdout(io.StringIO()) as output:
+            sender["read_result"](stream, receipts)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(receipts, [receipt])
+
     def test_frame_boundaries(self):
         content = bytes(range(256))*256 + b"}~"
         wire = io.BytesIO()

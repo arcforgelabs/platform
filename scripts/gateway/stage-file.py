@@ -83,6 +83,15 @@ def upload(ssh, recipient, completed, prefix):
         proc.stdout.close()
 
 
+def read_result(stream, receipts):
+    # An interrupted remote PTY can echo queued frames. Keep the return
+    # pipe drained while writing, never log echoed data or buffer the stream.
+    while line := stream.readline(2048):
+        if re.fullmatch(rb"Offline only\. Counts for comparison, not permission to switch:( [0-9]+){14}",line.strip()):
+            if len(receipts) < 2:
+                receipts.append(line.strip())
+
+
 def send(sha, journal):
     if (os.name != "nt" or journal not in JOURNALS or not re.fullmatch("[0-9a-f]{40}", sha)
             or not re.fullmatch("[0-9a-f]{64}", EXPECTED) or not 10**9 < SIZE < 12*1024**3):
@@ -97,14 +106,14 @@ def send(sha, journal):
     timer = threading.Timer(7200, ssh.kill)
     timer.start()
     try:
-        sent = receipt = False
+        receipts = []
         while line := ssh.stdout.readline(2048):
             if len(line) >= 2048:
                 raise ValueError("unexpected output")
             match = re.fullmatch(rb"Ready for sealed file (age1[a-z0-9]{58}) (0|[1-9][0-9]?) ([0-9a-f]{64})",
                                  line.rstrip(b"\r\n"))
             if line.lstrip().startswith(b"Ready for sealed file"):
-                if not match or sent or (journal == JOURNALS[0] and match[2] != b"0"):
+                if not match or (journal == JOURNALS[0] and match[2] != b"0"):
                     raise ValueError("unexpected checkpoint")
                 # Lock waits and approval must not consume the transfer budget.
                 timer.cancel()
@@ -113,17 +122,17 @@ def send(sha, journal):
                 timer.start()
                 recipient = match[1].decode("ascii")
                 print("Destination ready. Sealing and sending the approved archive.",flush=True)
+                reader = threading.Thread(target=read_result, args=(ssh.stdout, receipts), daemon=True)
+                reader.start()
                 upload(ssh, recipient, int(match[2]), match[3].decode("ascii"))
-                sent = True
-            elif not sent:
-                # The workstation launcher and Staff instructions stay in the private terminal.
-                sys.stdout.buffer.write(line)
-                sys.stdout.buffer.flush()
-            elif re.fullmatch(rb"Offline only\. Counts for comparison, not permission to switch:( [0-9]+){14}",line.strip()):
-                receipt = True
-                print(line.decode().strip(),flush=True)
-        if ssh.wait(timeout=30) or not sent or not receipt:
-            raise ValueError("missing restore receipt")
+                reader.join()
+                break
+            # The workstation launcher and Staff instructions stay in the private terminal.
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+        if ssh.wait(timeout=30) or len(receipts) != 1:
+            raise ValueError("missing or ambiguous restore receipt")
+        print(receipts[0].decode(), flush=True)
     finally:
         timer.cancel()
         if ssh.poll() is None:
