@@ -64,9 +64,10 @@ test('Workspace status checks its own application, viewer group and freshness in
     calls++
     return Response.json({keys:[{...jwk,kid:'fixture'}]})
   })
+  const viewerEmail=name=>[name,"arcforge.au"].join("@")
   async function sign(change={}) {
     const body=b64({alg:'RS256',kid:'fixture'})+'.'+b64({iss,type:'app',aud:[aud],sub:owner,
-      email:'one@arcforge.au',custom:{clawrouter_roles:['clawrouter-viewers']},iat:now-5,exp:now+895,...change})
+      email:viewerEmail('one'),custom:{clawrouter_roles:['clawrouter-viewers']},iat:now-5,exp:now+895,...change})
     return body+'.'+Buffer.from(await crypto.subtle.sign(alg,pair.privateKey,Buffer.from(body))).toString('base64url')
   }
   const read=(value,path='/workspace',worker=candidate)=>worker.fetch(new Request(host+path,
@@ -91,7 +92,7 @@ test('Workspace status checks its own application, viewer group and freshness in
   assert.equal(hits,start)
   assert.deepEqual(await (await read(valid)).json(),{environment:'staging',version:'test',release:'fixture',retention:false})
   assert.equal(hits,start+1)
-  const second={sub:'second',email:'two@arcforge.au'}
+  const second={sub:'second',email:viewerEmail('two')}
   assert.equal((await read(await sign({...second,custom:{clawrouter_roles:['clawrouter-admins','clawrouter-viewers']}}))).status,200)
   assert.equal((await read(await sign({...second,custom:{clawrouter_roles:'clawrouter-viewers'}}))).status,200)
   assert.equal((await read(await sign({...second,custom:{clawrouter_roles:['clawrouter-admins']}}))).status,403)

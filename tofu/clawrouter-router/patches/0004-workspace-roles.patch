@@ -30,6 +30,6 @@ diff --git a/worker/access.ts b/worker/access.ts
 +  }
 +  // Only the existing private Staff provider sends this attribute.
 +  const legacy = Array.isArray(staff) && staff.length === 1 ? staff[0] : staff;
-+  if (typeof legacy !== "string" || !legacy.trim()) return false;
++  if (typeof legacy !== "string" || legacy !== email.split("@")[0]) return false;
    if (commaSet(env.CLAWROUTER_ACCESS_ADMIN_EMAILS).has(email)) return true;
    const domain = email.split("@")[1];

@@ -128,4 +128,4 @@ keeps a record of policies, tenants and grants.
 
 ## Workspace Console roles
 
-Patch 0004 reads clawrouter_roles from the verified Access application JWT. Only clawrouter-admins grants Workspace administration. Require the existing signed staff_username marker for the private Staff email rules during migration. Confirm both claim shapes before deployment. Keep the previous bundle ready and follow tofu/clawrouter-access/README.md for attachment and withdrawal.
+Patch 0004 reads clawrouter_roles from the verified Access application JWT. Only clawrouter-admins grants Workspace administration. Require the existing signed staff_username marker for the private Staff email rules during migration. Confirm both claim shapes before deployment. Repair forward and follow tofu/clawrouter-access/README.md for attachment and withdrawal.
