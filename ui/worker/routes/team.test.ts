@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory, Role } from '../keycloak'
+import { migratedD1 } from '../pg/d1-migrated'
 
 // The team routes against an in-memory directory. Each test names the
 // caller's live role; the directory, not the token, decides it.
@@ -303,4 +304,78 @@ describe('PUT signin-rule', () => {
       'second-step'
     )
   })
+})
+
+it('reads enrolled local computers through the Worker and rejects a stale edit', async () => {
+  const db = await migratedD1('local-people')
+  try {
+    const revoked: string[] = []
+    const service: NonNullable<Env['ARC_FORGE_GRANTS']> = {
+      manages: async (account) => account === ACC,
+      inventory: async (accountId, actorId) => ({
+        accountId,
+        actorId,
+        membershipId: 'membership',
+        organisationRole: 'member',
+        expiresAt: Date.now() + 60000,
+        computers: [
+          {
+            accountId,
+            computerId: 'studio',
+            gatewayId: 'gateway',
+            generation: 1,
+            verifiedLevels: ['viewer'],
+            runtime: ['discover'],
+            policy: ['discover'],
+          },
+        ],
+      }),
+      management: async () => ({
+        allowed: ['viewer'],
+        computers: [
+          { id: 'studio', label: 'Studio Mac', agents: ['Local writer'] },
+        ],
+      }),
+      revoke: async (_, uid) => {
+        revoked.push(uid)
+      },
+    }
+    const bound = { CHECKOUT_DB: db.d1, ARC_FORGE_GRANTS: service }
+    const path = '/members/' + USER + '/access'
+    expect(
+      (await call('owner', 'GET', '/team', undefined, bound)).body
+        .versionedGrants
+    ).toBe(true)
+    const read = await call('owner', 'GET', path, undefined, bound)
+    expect(read.body.computers).toEqual([
+      { id: 'studio', label: 'Studio Mac', agents: ['Local writer'] },
+    ])
+    const change = {
+      expectedRevision: read.body.expectedRevision,
+      assignment: { mode: 'restricted', byComputer: { studio: 'viewer' } },
+    }
+    expect((await call('member', 'PUT', path, change, bound)).status).toBe(403)
+    expect((await call('owner', 'PUT', path, change, bound)).status).toBe(200)
+    expect(revoked).toEqual([USER])
+    expect((await call('owner', 'PUT', path, change, bound)).status).toBe(409)
+    expect(
+      (
+        await call(
+          'owner',
+          'PUT',
+          '/boxes/b7k2mq/users/' + USER,
+          { level: 'operate' },
+          bound
+        )
+      ).status
+    ).toBe(409)
+    service.manages = async () => {
+      throw Error('unavailable')
+    }
+    expect((await call('owner', 'GET', '/team', undefined, bound)).status).toBe(
+      503
+    )
+  } finally {
+    await db.dispose()
+  }
 })

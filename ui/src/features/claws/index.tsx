@@ -1,20 +1,27 @@
 import { useEffect, useState } from 'react'
-import { Link, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import {
-  Columns3,
-  ContactRound,
-  LayoutGrid,
+  Cloud,
+  Activity,
+  Pause,
+  CircleDashed,
+  LoaderCircle,
+  WifiOff,
+  Unplug,
   ChevronDown,
   ListFilter,
   RotateCcw,
   Ellipsis,
   Laptop,
-  ListTree,
+  PanelRight,
   Plus,
+  ArrowDownAZ,
+  ArrowDownZA,
   Search,
   Upload,
 } from 'lucide-react'
-import { type Claw, homeAgent, useClaws } from '@/lib/api'
+import { type Claw, homeAgent, useClaws, useMe } from '@/lib/api'
+import { useAgentStatuses } from '@/lib/console-api'
 import {
   type SelfHostedGateway,
   useSelfHostedGateways,
@@ -52,14 +59,23 @@ import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
+import {
+  useSystemAgents,
+  type Agent as SystemAgent,
+} from '../gateways/system-access'
 import { AgentDetails } from './agent-details'
 import { ClawCard } from './claw-card'
 import { EmptyAgents } from './empty-agents'
+import { GalleryStudio } from './gallery-studio'
+import { GalleryTracking } from './gallery-tracking'
+import './gallery.css'
+import { useLocalPrimary } from './local-primary'
 import { SelfHostedCard } from './self-hosted-card'
 import { TwoStepNudge } from './two-step-nudge'
 
-type Filter = 'all' | 'online' | 'offline' | 'unknown'
-type LocalStatus = NonNullable<SelfHostedGateway['remote']>['status']
+type Filter = 'updating' | 'all' | 'online' | 'offline' | 'unknown'
+type LocalStatus =
+  'updating' | NonNullable<SelfHostedGateway['remote']>['status']
 export type Agent =
   | { kind: 'native'; id: string; claw: Claw }
   | {
@@ -73,8 +89,13 @@ export function Claws() {
   const drawer = useDrawerLayout(),
     phone = usePhoneHeader(),
     tablet = drawer && !phone
-  const { backup, tool } =
-    useSearch({ from: '/_authenticated/agents', shouldThrow: false }) ?? {}
+  const {
+    backup,
+    tool,
+    local: linked,
+    cloud: linkedCloud,
+    account: linkedAccount,
+  } = useSearch({ from: '/_authenticated/agents', shouldThrow: false }) ?? {}
   const query = useClaws()
   const { active, canCreate } = useOrganisation()
 
@@ -83,20 +104,59 @@ export function Claws() {
   )
 
   const [search, setSearch] = useState('')
+  const [nameOrder, setNameOrder] = useState<NameOrder>('off')
   const [sort, setSort] = useState<Sort>('default')
+  const viewer = useMe().data
+  const hosts = useSystemAgents(
+    sort === 'machine' ? active?.id : undefined,
+    viewer?.uid,
+    viewer?.inventoryAccount === active?.id && !!active
+  )
   const [filter, setFilter] = useState<Filter>('all')
 
   const [connectOpen, setConnectOpen] = useState(false)
 
+  const [scope, setScope] = useState<{
+    account?: string
+    kind: 'All' | 'Cloud' | 'Local'
+  }>({ kind: 'All' })
+  const primary = useLocalPrimary(active?.id)
+  const cloud = useAgentStatuses(query.data) ?? []
+  const local = selfHosted.gateways
+  const mixed = cloud.length > 0 && local.length > 0
+  const kind = mixed && scope.account === active?.id ? scope.kind : 'All'
   const list = useAgentList(
-    query.data ?? [],
-    selfHosted.gateways,
+    kind === 'Local' ? [] : cloud,
+    kind === 'Cloud' ? [] : local,
     filter,
-    sort,
-    search
+    nameOrder,
+    search,
+    local.some((g) => g.id === primary.id)
   )
 
-  const [selected, setSelected] = useState<string>()
+  const navigate = useNavigate()
+  const selected =
+    linked && linkedAccount
+      ? 'self-hosted:' + linkedAccount + ':' + linked
+      : linkedCloud
+        ? 'native:' + (linkedAccount ?? '') + ':' + linkedCloud
+        : undefined
+  function setSelected(id?: string) {
+    const entry = list.shown.find((a) => a.id === id)
+    void navigate({
+      to: '/agents',
+      replace: true,
+      resetScroll: false,
+      search: {
+        account:
+          entry?.kind === 'native'
+            ? entry.claw.account
+            : (entry?.gateway.account ?? linkedAccount),
+        local: entry?.kind === 'self-hosted' ? entry.gateway.id : undefined,
+        cloud: entry?.kind === 'native' ? entry.claw.name : undefined,
+      },
+    })
+  }
   const compact = useIsMobile('(max-width: 767px)')
   const current = list.shown.find((a) => a.id === selected)
   const close = () => setSelected(undefined)
@@ -111,6 +171,7 @@ export function Claws() {
     <Page
       title='Agents'
       wide={!!current && !compact}
+      contentClassName='agents-page'
       toolbar={
         <CollectionToolbar
           status={
@@ -157,9 +218,24 @@ export function Claws() {
                 </PopoverContent>
               </Popover>
               <FilterSort
+                nameOrder={nameOrder}
+                onNameOrder={setNameOrder}
                 sort={sort}
                 onSort={setSort}
                 counts={list.counts}
+                placement={
+                  mixed
+                    ? {
+                        kind,
+                        cloud: cloud.length,
+                        local: local.length,
+                        change: (kind) => {
+                          close()
+                          setScope({ account: active?.id, kind })
+                        },
+                      }
+                    : undefined
+                }
                 filter={filter}
                 onFilter={setFilter}
               />
@@ -167,7 +243,7 @@ export function Claws() {
                 variant='ghost'
                 size='icon'
                 aria-label='Agent details'
-                title='Details'
+                title={current ? 'Close agent details' : 'Show agent details'}
                 aria-expanded={!!current}
                 disabled={!list.shown.length}
                 className='text-muted-foreground aria-expanded:bg-accent aria-expanded:text-strong'
@@ -175,7 +251,7 @@ export function Claws() {
                   setSelected(current ? undefined : list.shown[0]?.id)
                 }
               >
-                <ListTree />
+                <PanelRight />
               </Button>
             </>
           }
@@ -251,25 +327,26 @@ export function Claws() {
       )}
       <QueryView query={query} what='The agent list'>
         {() => (
-          <div className='flex items-start gap-6'>
-            <div className='min-w-0 flex-1'>
-              <Agents
-                list={list}
-                pending={selfHosted.pending}
-                filter={filter}
-                selected={current?.id}
-                select={setSelected}
-              />
+          <GalleryStudio>
+            <div className='agent-layout' data-expanded={!!current && !compact}>
+              <div className='min-w-0'>
+                <GalleryTracking>
+                  <Agents
+                    list={list}
+                    pending={selfHosted.pending}
+                    filter={filter}
+                    hosts={hosts}
+                    sort={sort}
+                    selected={current?.id}
+                    select={setSelected}
+                  />
+                </GalleryTracking>
+              </div>
+              {current && (
+                <AgentDetails agent={current} compact={compact} close={close} />
+              )}
             </div>
-            {current && (
-              <AgentDetails
-                key={current.id}
-                agent={current}
-                compact={compact}
-                close={close}
-              />
-            )}
-          </div>
+          </GalleryStudio>
         )}
       </QueryView>
     </Page>
@@ -280,8 +357,9 @@ function useAgentList(
   claws: Claw[],
   selfHosted: SelfHostedGateway[],
   filter: Filter,
-  sort: Sort,
-  search: string
+  sort: NameOrder,
+  search: string,
+  hasLocalPrimary: boolean
 ) {
   const [now, setNow] = useState(Date.now)
   const nextExpiry = selfHosted.reduce(
@@ -312,7 +390,11 @@ function useAgentList(
     ...claws.map((claw): Agent => ({
       kind: 'native',
       id: `native:${claw.account ?? ''}:${claw.name}`,
-      claw: claw === primary ? { ...claw, primary: true } : claw,
+      claw: hasLocalPrimary
+        ? { ...claw, primary: false }
+        : claw === primary
+          ? { ...claw, primary: true }
+          : claw,
     })),
     ...selfHosted.map((gateway): Agent => {
       const { remote } = gateway
@@ -332,10 +414,13 @@ function useAgentList(
   // Unknown (25 Nov 2026: All 2 with Online 0 and Offline 0).
   const stateOf = (agent: Agent): Filter => {
     if (agent.kind === 'self-hosted') {
+      if (agent.status === 'updating') return 'updating'
       if (agent.status === 'ready') return 'online'
       if (agent.status === 'unavailable') return 'offline'
       return 'unknown'
     }
+    if (agent.claw.status === 'updating') return 'updating'
+    if (agent.claw.connection === 'stale') return 'offline'
     const status = agent.claw.status
     return !status ? 'unknown' : status === 'online' ? 'online' : 'offline'
   }
@@ -345,7 +430,7 @@ function useAgentList(
       : matches(search, a.gateway.name, a.gateway.id)
   )
   const shown = results.filter((c) => filter === 'all' || stateOf(c) === filter)
-  if (sort !== 'default') {
+  if (sort === 'asc' || sort === 'desc') {
     const name = (a: Agent) =>
       a.kind === 'native' ? a.claw.label : a.gateway.name
     const collator = new Intl.Collator(undefined, {
@@ -359,27 +444,25 @@ function useAgentList(
   const counts: Record<Filter, number> = {
     all: results.length,
     online: 0,
+    updating: 0,
     offline: 0,
     unknown: 0,
   }
   for (const agent of results) counts[stateOf(agent)]++
-  return { empty: agents.length === 0, search, counts, shown, stateOf }
+  return { empty: agents.length === 0, search, counts, shown }
 }
 
-const concepts = [
-  ['Directory', ContactRound],
-  ['Portfolio', LayoutGrid],
-  ['Board', Columns3],
-] as const
-type Concept = (typeof concepts)[number][0]
-
 function Agents({
+  hosts,
   list,
+  sort,
   pending,
   filter,
   selected,
   select,
 }: {
+  hosts?: SystemAgent[]
+  sort: Sort
   list: ReturnType<typeof useAgentList>
   pending: boolean
   filter: Filter
@@ -387,18 +470,64 @@ function Agents({
   select: (id: string) => void
 }) {
   const { empty, shown } = list
-  const [concept, setConcept] = useState<Concept>('Directory')
+
   if (empty)
     return pending ? (
       <p role='status'>Loading Local agents…</p>
     ) : (
       <EmptyAgents />
     )
+
+  function signal(a: Agent) {
+    if (a.kind === 'native') {
+      if (a.claw.status === 'updating') return 'updating'
+      if (a.claw.connection === 'stale') return 'offline'
+      return !a.claw.status
+        ? 'unknown'
+        : a.claw.status === 'online'
+          ? 'online'
+          : 'offline'
+    }
+    return a.status === 'ready'
+      ? 'online'
+      : a.status === 'unavailable'
+        ? 'offline'
+        : a.status
+  }
   const renderAgent = (agent: Agent) => (
     <div
+      data-signal={signal(agent)}
+      onAnimationEnd={(event) => {
+        if (
+          event.animationName !== 'gallery-ripple' &&
+          event.animationName !== 'gallery-echo'
+        )
+          return
+        // Restart both waves together only after the full pair and rest.
+        const card = event.currentTarget
+        const variation =
+          parseFloat(
+            getComputedStyle(card).getPropertyValue('--gallery-variation') ||
+              '50%'
+          ) / 100
+        card.style.setProperty(
+          '--gallery-jitter',
+          String(1 + (Math.random() * 2 - 1) * variation * 0.16)
+        )
+        card.style.setProperty(
+          '--gallery-pulse',
+          event.animationName === 'gallery-ripple' ? 'pulse-b' : 'pulse-a'
+        )
+        card.style.setProperty(
+          '--gallery-cycle',
+          event.animationName === 'gallery-ripple'
+            ? 'gallery-echo'
+            : 'gallery-ripple'
+        )
+      }}
       className={cn(
-        'relative h-full cursor-pointer rounded-lg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring [&>[data-slot=card]]:h-full',
-        selected === agent.id && 'ring-2 ring-primary/70'
+        'relative h-full cursor-pointer rounded-[18px] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring [&>[data-slot=card]]:h-full',
+        selected === agent.id && 'agent-selected'
       )}
       onClick={(e) => {
         if (
@@ -421,111 +550,118 @@ function Agents({
       />
       {agent.kind === 'native' ? (
         <ClawCard
+          selected={selected === agent.id}
+          profileShortcut={() => select(agent.id)}
+          offline={signal(agent) === 'offline'}
           details
           claw={agent.claw}
-          layout={concept === 'Directory' ? 'row' : 'poster'}
+          layout='row'
         />
       ) : (
         <SelfHostedCard
+          selected={selected === agent.id}
+          onDetails={() => select(agent.id)}
           gateway={agent.gateway}
           status={agent.status}
-          row={concept === 'Directory'}
+          row
         />
       )}
     </div>
   )
+  if (!shown.length && list.search.trim())
+    return <NoMatch search={list.search} />
+  if (!shown.length)
+    return (
+      <EmptyState
+        shape='cards'
+        title={
+          filter === 'unknown'
+            ? 'Every agent has reported its status'
+            : `No agents are ${filter} now`
+        }
+      />
+    )
+
+  const lanes = [
+    ['online', 'Online', Activity],
+    ['updating', 'Updating', LoaderCircle],
+    ['offline', 'Offline', WifiOff],
+    ['paused', 'Disconnected', Pause],
+    ['disabled', 'Access off', Unplug],
+    ['unknown', 'Status unknown', CircleDashed],
+  ] as const
+  const gallery = (items: Agent[]) => (
+    <div className='portraits'>
+      {items.map((a) => (
+        <div key={a.id}>{renderAgent(a)}</div>
+      ))}
+    </div>
+  )
+  if (sort === 'default') return gallery(shown)
+  const groups = new Map<
+    string,
+    { title: string; Icon: typeof Cloud; items: Agent[] }
+  >()
+  if (sort === 'host') {
+    const cloud = shown.filter((a) => a.kind === 'native')
+    const local = shown.filter((a) => a.kind === 'self-hosted')
+    if (cloud.length)
+      groups.set('cloud', { title: 'Cloud', Icon: Cloud, items: cloud })
+    if (local.length)
+      groups.set('local', { title: 'Local', Icon: Laptop, items: local })
+  } else if (sort === 'machine') {
+    const byAgent = new Map(hosts?.map((a) => [a.agentId, a.computerId]))
+    for (const a of shown) {
+      const native = a.kind === 'native'
+      const host = native
+        ? (byAgent.get(a.claw.name) ?? a.claw.name)
+        : a.gateway.id
+      const key = a.kind + ':' + host
+      if (!groups.has(key))
+        groups.set(key, {
+          title: native ? host : a.gateway.name,
+          Icon: native ? Cloud : Laptop,
+          items: [],
+        })
+      groups.get(key)!.items.push(a)
+    }
+  } else {
+    for (const [key, title, Icon] of lanes) {
+      const items = shown.filter((a) => signal(a) === key)
+      if (items.length) groups.set(key, { title, Icon, items })
+    }
+  }
   return (
-    <>
-      <div
-        role='group'
-        aria-label='Agent layout'
-        className='mb-6 flex flex-wrap items-center gap-x-5 gap-y-1 border-b'
-      >
-        {concepts.map(([name, Icon]) => (
-          <button
-            key={name}
-            type='button'
-            aria-pressed={concept === name}
-            onClick={() => setConcept(name)}
-            className='flex h-10 items-center gap-1.5 border-b-2 border-transparent text-sm text-muted-foreground transition-colors hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground max-sm:text-xs'
-          >
-            <Icon className='size-4 max-sm:hidden' />
-            {name}
-          </button>
-        ))}
-      </div>
-      {shown.length === 0 && list.search.trim() ? (
-        <NoMatch search={list.search} />
-      ) : shown.length === 0 ? (
-        <EmptyState
-          shape='cards'
-          title={
-            filter === 'unknown'
-              ? 'Every agent has reported its status'
-              : `No agents are ${filter} now`
-          }
-        />
-      ) : concept === 'Board' ? (
-        <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] items-start gap-4'>
-          {statuses.map(({ key, label, dot }) => {
-            if (key === 'all' || (filter !== 'all' && key !== filter))
-              return null
-            const group = shown.filter((a) => list.stateOf(a) === key)
-            if (!group.length) return null
-            return (
-              <section
-                key={key}
-                className='min-w-0 rounded-2xl bg-muted/40 p-2'
-              >
-                <h2 className='flex items-center gap-2 px-2 pt-1 pb-3 text-sm font-medium'>
-                  <span className={cn('size-2 rounded-full', dot)} />
-                  {label}
-                  <span className='ms-auto text-xs text-muted-foreground'>
-                    {group.length}
-                  </span>
-                </h2>
-                <ul className='space-y-2'>
-                  {group.map((a) => (
-                    <li key={a.id}>{renderAgent(a)}</li>
-                  ))}
-                </ul>
-              </section>
-            )
-          })}
-        </div>
-      ) : (
-        // Keep the four-column card width (64rem less three 1rem gaps).
-        <div
-          className={cn(
-            'grid auto-rows-fr gap-4',
-            concept !== 'Directory'
-              ? 'grid-cols-[repeat(auto-fit,min(100%,15.25rem))] justify-center'
-              : 'grid-cols-[repeat(auto-fill,minmax(min(100%,26rem),1fr))]'
-          )}
-        >
-          {shown.map((agent) => (
-            <div key={agent.id} className='[&>*]:h-full'>
-              {renderAgent(agent)}
-            </div>
-          ))}
-        </div>
-      )}
-    </>
+    <div className='grouped-gallery'>
+      {Array.from(groups, ([key, { title, Icon, items }]) => (
+        <section key={key} data-group={sort === 'status' ? key : undefined}>
+          <h2 className='wrap-anywhere'>
+            <Icon aria-hidden size={17} />
+            {title}
+            <span>{items.length}</span>
+          </h2>
+          {gallery(items)}
+        </section>
+      ))}
+    </div>
   )
 }
 
 const statuses: { key: Filter; label: string; dot?: string }[] = [
   { key: 'all', label: 'All agents' },
   { key: 'online', label: 'Online', dot: 'bg-ok' },
-  { key: 'offline', label: 'Offline', dot: 'bg-warn' },
-  { key: 'unknown', label: 'Unknown', dot: 'bg-muted-foreground' },
+  { key: 'updating', label: 'Updating', dot: 'bg-warn' },
+  { key: 'offline', label: 'Offline', dot: 'bg-destructive' },
+  { key: 'unknown', label: 'Status unknown', dot: 'bg-muted-foreground' },
 ]
 
 const orders = [
-  { key: 'default', label: 'Default' },
-  { key: 'asc', label: 'Name (A-Z)' },
-  { key: 'desc', label: 'Name (Z-A)' },
+  { key: 'default', label: 'None' },
+  { key: 'status', label: 'Status' },
+  { key: 'machine', label: 'Machine' },
+  { key: 'host', label: 'Host' },
 ] as const
+type NameOrder = 'off' | 'asc' | 'desc'
 type Sort = (typeof orders)[number]['key']
 
 function Picker<T extends string>({
@@ -586,19 +722,34 @@ function Picker<T extends string>({
 }
 
 function FilterSort({
+  nameOrder,
+  onNameOrder,
+  placement,
   filter,
   onFilter,
   counts,
   sort,
   onSort,
 }: {
+  nameOrder: NameOrder
+  onNameOrder: (order: NameOrder) => void
+  placement?: {
+    kind: 'All' | 'Cloud' | 'Local'
+    cloud: number
+    local: number
+    change: (kind: 'All' | 'Cloud' | 'Local') => void
+  }
   filter: Filter
   onFilter: (f: Filter) => void
   counts: Record<Filter, number>
   sort: Sort
   onSort: (s: Sort) => void
 }) {
-  const changed = filter !== 'all' || sort !== 'default'
+  const changed =
+    nameOrder !== 'off' ||
+    (placement && placement.kind !== 'All') ||
+    filter !== 'all' ||
+    sort !== 'default'
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -628,28 +779,82 @@ function FilterSort({
         <h3 className='px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground uppercase'>
           Filters
         </h3>
+        {placement && (
+          <Picker
+            title='Run on'
+            value={placement.kind}
+            change={placement.change}
+            options={[
+              {
+                key: 'All',
+                label: 'All',
+                count: placement.local + placement.cloud,
+              },
+              { key: 'Cloud', label: 'Cloud', count: placement.cloud },
+              { key: 'Local', label: 'Local', count: placement.local },
+            ]}
+          />
+        )}
         <Picker
           title='Status'
           value={filter}
-          options={statuses.map((o) => ({ ...o, count: counts[o.key] }))}
+          options={statuses
+            .filter(
+              (o) =>
+                o.key !== 'updating' ||
+                counts.updating > 0 ||
+                filter === 'updating'
+            )
+            .map((o) => ({ ...o, count: counts[o.key] }))}
           change={onFilter}
         />
         <h3 className='mx-2 mt-1 border-t pt-2 pb-1 text-xs font-medium text-muted-foreground uppercase'>
           Display
         </h3>
-        <Picker title='Sort by' value={sort} options={orders} change={onSort} />
+        <Button
+          variant='ghost'
+          className='h-9 w-full justify-between rounded-lg px-2 font-normal'
+          aria-label={
+            'Sort names ' +
+            (nameOrder === 'off' ? 'off' : nameOrder === 'asc' ? 'A–Z' : 'Z–A')
+          }
+          onClick={() =>
+            onNameOrder(
+              nameOrder === 'off' ? 'asc' : nameOrder === 'asc' ? 'desc' : 'off'
+            )
+          }
+        >
+          Sort names
+          <span
+            className={cn(
+              'flex items-center gap-2',
+              nameOrder === 'off' ? 'text-muted-foreground' : 'text-primary'
+            )}
+          >
+            {nameOrder === 'off' ? 'Off' : nameOrder === 'asc' ? 'A–Z' : 'Z–A'}
+            {nameOrder === 'desc' ? <ArrowDownZA /> : <ArrowDownAZ />}
+          </span>
+        </Button>
+        <Picker
+          title='Group by'
+          value={sort}
+          options={orders}
+          change={onSort}
+        />
         <div className='mx-2 my-1 border-t' />
         <Button
           variant='ghost'
           disabled={!changed}
           className='h-9 w-full justify-start rounded-lg px-2 font-normal'
           onClick={() => {
+            placement?.change('All')
             onFilter('all')
+            onNameOrder('off')
             onSort('default')
           }}
         >
           <RotateCcw className='size-4 text-muted-foreground' />
-          Reset to default
+          Reset all
         </Button>
       </PopoverContent>
     </Popover>

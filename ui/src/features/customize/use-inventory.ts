@@ -38,7 +38,7 @@ export function useInventory() {
     data?.actorId === viewer &&
     data?.customize &&
     data.expiresAt > now
-      ? data.agents.filter((a) => a.canOpen)
+      ? data.agents.filter((a) => a.canInspect ?? a.canOpen)
       : []
 
   const storageKey =
@@ -115,13 +115,13 @@ export function useInventory() {
     // leaves hidden agents out of the list.
     residents:
       agent && choices.length
-        ? (data?.agents.filter(
+        ? choices.filter(
             (a) =>
               a.agentId !== agent.agentId &&
               a.computerId === agent.computerId &&
               a.gatewayId === agent.gatewayId &&
               a.generation === agent.generation
-          ) ?? [])
+          )
         : [],
     // Time since this browser received the report, so a wrong device clock
     // cannot make a current report look old.

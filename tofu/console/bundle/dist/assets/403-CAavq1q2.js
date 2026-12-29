@@ -1,0 +1,1 @@
+import{t as _}from"./forbidden-CYRFa2ef.js";var $=_;export{$ as component};

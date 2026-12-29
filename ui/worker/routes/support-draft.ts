@@ -61,7 +61,7 @@ async function context(ctx: RouteContext, id: string) {
     t.originBox ||
     !(await ctx.dir.roleOf(t.account, t.openedBy)) ||
     (t.box &&
-      (ctx.usesVersionedGrants?.(t.account) ||
+      ((await ctx.usesVersionedGrants?.(t.account)) ||
         ctx.grantPolicy ||
         (await blockedFrom(ctx.dir, t.account, t.box, t.openedBy))))
   )

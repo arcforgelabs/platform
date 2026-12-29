@@ -4,6 +4,7 @@ import { apiErrorOf, demo, sendJson } from '@/lib/api'
 // The person's own account (ui/worker/routes/me-account.ts). The Worker
 // reads it from Keycloak as the person; Keycloak never shows its own page.
 export type MeAccount = {
+  localStaging?: boolean
   profile: { email: string; firstName: string; lastName: string }
   methods: { id: string; type: string; label: string; created: number | null }[]
   sessions: {

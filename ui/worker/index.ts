@@ -21,6 +21,11 @@
 //   cookie key) turn on the console's own Keycloak sign-in (signin.ts);
 //   rate limit AUTH_LIMITER (optional)
 import { AccessError, verifyAccess, type Identity } from './access'
+import {
+  activityFeatures,
+  boundActivity,
+  type ActivityBinding,
+} from './account/activity-binding'
 import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
 import {
@@ -48,6 +53,14 @@ import type { CreditsEnv } from './credits'
 import { consoleData, pgBackupData } from './data'
 import { WritesPaused } from './db'
 import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
+import {
+  boundAccount,
+  boundInventory,
+  type InventoryBinding,
+  inventoryRoute,
+  inventoryAccount,
+  type InventoryServices,
+} from './gateways/inventory-access'
 import { withPrimary, replacePrimary } from './home-agent'
 import {
   ConflictError,
@@ -57,6 +70,7 @@ import {
   type KeycloakEnv,
 } from './keycloak'
 import { BACKUP_CRON, nightly } from './pg/backup'
+import type { GrantPolicy } from './pg/member-grants'
 import { handleAccountName } from './routes/account-name'
 import { handleAccounts } from './routes/accounts'
 import { handleActivity } from './routes/activity'
@@ -183,6 +197,11 @@ export interface Env
     SupportDeskEnv,
     SupportFilesEnv {
   ARC_FORGE_HOST?: HostOrders
+  ARC_FORGE_INVENTORY?: InventoryBinding
+  ARC_FORGE_ACTIVITY?: ActivityBinding
+  ARC_FORGE_GRANTS?: GrantPolicy & {
+    manages(account: string): Promise<boolean>
+  }
   SUPPORT_DRAFT_PORTAL?: string
   SUPPORT_DRAFT_LOCALE?: string
   ASSETS: Fetcher
@@ -307,6 +326,7 @@ export async function handleApi(
   request: Request,
   env: Env,
   deps: {
+    inventory?: InventoryServices
     pilot?: ConsolePilot
     verify?: typeof verifyAccess
     directory?: AccountsDirectory | null
@@ -492,7 +512,11 @@ async function routeApi(
   env: Env,
   url: URL,
   identity: Identity,
-  deps: { directory?: AccountsDirectory | null; pilot?: ConsolePilot }
+  deps: {
+    directory?: AccountsDirectory | null
+    pilot?: ConsolePilot
+    inventory?: InventoryServices
+  }
 ): Promise<Response> {
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
   const data = consoleData(env)
@@ -508,7 +532,12 @@ async function routeApi(
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,
-    usesVersionedGrants: (account) => !!deps.pilot?.enabled(account),
+    usesVersionedGrants: (account) =>
+      deps.pilot
+        ? deps.pilot.enabled(account)
+        : (env.ARC_FORGE_GRANTS?.manages(account)
+            .then((value) => value !== false)
+            .catch(() => true) ?? false),
     supportRuntime: env.SUPPORT_RUNTIME,
     supportDraftBox: env.SUPPORT_DRAFT_BOX,
     draftPortal:
@@ -549,6 +578,52 @@ async function routeApi(
         account,
         (await visibleAgents(ctx)).claws
       )
+    if (
+      !deps.pilot &&
+      account &&
+      account !== ctx.staffAccount &&
+      env.ARC_FORGE_GRANTS &&
+      /^\/api\/accounts\/[^/]+\/(team|members|boxes|invites)(\/|$)/.test(
+        url.pathname
+      )
+    ) {
+      const managed = await env.ARC_FORGE_GRANTS.manages(account).catch(
+        () => null
+      )
+      if (managed !== false) {
+        if (managed !== true || !ctx.data)
+          return json({ error: 'access unavailable' }, 503)
+        if (
+          request.method !== 'GET' &&
+          url.pathname.startsWith('/api/accounts/' + account + '/boxes/')
+        )
+          return json({ error: 'use member access' }, 409)
+        ctx.grantPolicy = env.ARC_FORGE_GRANTS
+      }
+    }
+    if (
+      !deps.pilot &&
+      account &&
+      env.ARC_FORGE_ACTIVITY &&
+      url.pathname === '/api/accounts/' + account + '/session-activity'
+    ) {
+      return (
+        (await boundActivity(request, ctx, env.ARC_FORGE_ACTIVITY)) ??
+        json({ error: 'not found' }, 404)
+      )
+    }
+    if (deps.inventory && !deps.pilot) {
+      const inventory = await inventoryRoute(request, ctx, deps.inventory)
+      if (inventory) return inventory
+    }
+    if (!deps.inventory && !deps.pilot && env.ARC_FORGE_INVENTORY) {
+      const response = await boundInventory(
+        request,
+        ctx,
+        env.ARC_FORGE_INVENTORY
+      )
+      if (response) return response
+    }
     const systems = await handleSystems(request, ctx, deps.pilot)
     if (systems) return systems
     const response = await consoleRoute(request, ctx, deps.pilot)
@@ -558,7 +633,7 @@ async function routeApi(
       if (res) return res
     }
     if (request.method !== 'GET') return json({ error: 'not found' }, 404)
-    return await builtIn(url, env, ctx, deps.pilot)
+    return await builtIn(url, env, ctx, deps.pilot, deps.inventory)
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status)
     if (e instanceof WritesPaused) return paused()
@@ -606,7 +681,8 @@ async function builtIn(
   url: URL,
   env: Env,
   ctx: RouteContext,
-  pilot?: ConsolePilot
+  pilot?: ConsolePilot,
+  inventory?: InventoryServices
 ) {
   const { identity, dir } = ctx
   switch (url.pathname) {
@@ -666,6 +742,11 @@ async function builtIn(
         staffRole,
         pilotAccount: pilotId,
         arcForgeHost: env.ARC_FORGE_HOST ? true : undefined,
+        inventoryAccount: pilot
+          ? undefined
+          : inventory
+            ? inventoryAccount(inventory, ctx, accounts)
+            : await boundAccount(env.ARC_FORGE_INVENTORY, ctx, accounts),
         accountFeatures:
           pilotId && (pilot?.preferences || choices)
             ? {
@@ -674,7 +755,9 @@ async function builtIn(
                   activity: choices ? { agents: choices } : undefined,
                 },
               }
-            : undefined,
+            : pilot
+              ? undefined
+              : await activityFeatures(env.ARC_FORGE_ACTIVITY, ctx, accounts),
         accounts,
         // The support desk's address (staff open tickets there), and the
         // chat widget's settings for a customer (support-desk.ts). Staff
@@ -767,11 +850,12 @@ const security = {
   'x-content-type-options': 'nosniff',
 }
 
-export default {
+const worker = {
   async fetch(
     request: Request,
     env: Env,
-    ctx?: ExecutionContext
+    ctx?: ExecutionContext,
+    inventory?: InventoryServices
   ): Promise<Response> {
     const url = new URL(request.url)
     let res: Response
@@ -821,7 +905,7 @@ export default {
                 : url.pathname.startsWith('/api/connector/')
                   ? await handleConnector(request, env)
                   : url.pathname.startsWith('/api/')
-                    ? await handleApi(request, env)
+                    ? await handleApi(request, env, { inventory })
                     : url.pathname.startsWith('/checkout/') ||
                         url.pathname === '/webhooks/stripe' ||
                         url.pathname === '/webhooks/stripe/payg'
@@ -915,3 +999,14 @@ export default {
     await flushCheckoutOutbox(env)
   },
 } satisfies ExportedHandler<Env>
+
+// Keep rollout decisions out of request fields and environment JSON.
+export function consoleWorker(inventory?: InventoryServices) {
+  return {
+    fetch(request: Request, env: Env, ctx?: ExecutionContext) {
+      return worker.fetch(request, env, ctx, inventory)
+    },
+    scheduled: worker.scheduled,
+  } satisfies ExportedHandler<Env>
+}
+export default consoleWorker()

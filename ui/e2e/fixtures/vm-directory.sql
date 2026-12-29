@@ -1,0 +1,13 @@
+BEGIN;
+CREATE SCHEMA fixture;
+CREATE TABLE fixture.org(id text primary key, name text, shadow text);
+INSERT INTO fixture.org VALUES ('c7k2mq','bbc123 + bef456',null),('c235hc','bst234',null);
+CREATE TABLE fixture.person(uid text primary key, first text, last text, email text);
+CREATE TABLE fixture.membership(account text references fixture.org,uid text references fixture.person,role text,primary key(account,uid));
+CREATE TABLE fixture.viewer(mode text primary key,uid text references fixture.person,staff boolean,pilot boolean,only_org text references fixture.org,unassigned boolean);
+CREATE TABLE fixture.agent(account text references fixture.org,id text primary key,label text,palette text,status text,users text[] default '{}',metrics jsonb,retention int,last_backup timestamptz,host_id text references fixture.agent);
+INSERT INTO fixture.agent(account,id,host_id) VALUES ('c7k2mq','bbc123',null),('c7k2mq','bef456',null),('c7k2mq','bnv789','bef456'),('c235hc','bst234',null);
+CREATE TABLE fixture.service(account text references fixture.org,path text,body jsonb);
+CREATE TABLE fixture.preference(account text references fixture.org,uid text references fixture.person,category text,enabled boolean);
+CREATE TABLE fixture.presence(account text, uid text, online_since timestamptz, online_until timestamptz, primary key(account,uid));
+COMMIT;

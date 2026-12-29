@@ -164,6 +164,7 @@ export function PixelRain({
       if (level > 0) {
         layer(0, muted)
         layer(1, muted)
+        layer(2, accent)
       }
       // The mascot sits on the rain grid. At rest it is in the centre; while
       // the rain shows it rides the far layer, or follows the pointer.
@@ -211,7 +212,6 @@ export function PixelRain({
           )
         }
       })
-      if (level > 0) layer(2, accent) // near rain passes in front
       ctx!.globalAlpha = 1
     }
     function loop(now: number) {

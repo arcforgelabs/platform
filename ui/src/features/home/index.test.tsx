@@ -43,7 +43,7 @@ describe('Home agent card', () => {
       .element(screen.getByRole('heading', { name: 'Acme assistant' }))
       .toBeVisible()
     await expect
-      .element(screen.getByRole('link', { name: 'Open agent' }))
+      .element(screen.getByRole('link', { name: 'Open Agent' }))
       .toHaveAttribute('href', 'https://acme.example.test/')
     await expect
       .element(screen.getByRole('heading', { name: 'Loading agents' }))
@@ -127,12 +127,12 @@ describe('Home agent card', () => {
       { queryKey: ['claws'] }
     )
     await expect
-      .element(screen.getByRole('link', { name: 'Open agent' }))
+      .element(screen.getByRole('link', { name: 'Open Agent' }))
       .toBeVisible()
     finish(new Response(null, { status: 503 }))
     await refresh
     await expect
-      .element(screen.getByRole('link', { name: 'Open agent' }))
+      .element(screen.getByRole('link', { name: 'Open Agent' }))
       .toBeVisible()
     await expect
       .element(screen.getByRole('heading', { name: 'Couldn’t load agents' }))

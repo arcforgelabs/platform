@@ -9,6 +9,7 @@ type Agent = {
   upstreamAgentId: string
   label: string
   canOpen: boolean
+  canInspect?: boolean
 }
 export type Picker = {
   accountId: string

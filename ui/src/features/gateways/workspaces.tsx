@@ -1,6 +1,8 @@
 import { useContext } from 'react'
 import { useSearch } from '@tanstack/react-router'
+import { useMe } from '@/lib/api'
 import { consolePreview } from '@/lib/console-preview'
+import { useOrganisation } from '@/components/layout/use-organisation'
 import { Page } from '@/components/page'
 import { InventoryWorkspace } from '../customize/inventory-workspace'
 import {
@@ -14,6 +16,12 @@ import { Customize } from './pilot'
 export function CustomizeWorkspace() {
   const { section } = useSearch({ from: '/_authenticated/customize' })
   const data = useContext(GatewayContext)
+  const { active } = useOrganisation()
+  const me = useMe().data
+  const inventory =
+    active && me?.inventoryAccounts?.includes(active.id)
+      ? active.id
+      : me?.inventoryAccount
   if (
     consolePreview &&
     section === 'templates' &&
@@ -25,9 +33,9 @@ export function CustomizeWorkspace() {
     return <LocalCustomize />
   // Templates and settings keep the draft tools until publishing is proven.
   if (
-    data?.customize &&
-    !data.denied &&
-    !data.unavailable &&
+    (data?.customize || (!!inventory && active?.id === inventory)) &&
+    !data?.denied &&
+    !data?.unavailable &&
     section !== 'templates' &&
     section !== 'settings'
   )

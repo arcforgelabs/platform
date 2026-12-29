@@ -211,6 +211,9 @@ export function SectionSidebar({ drawer = false }: { drawer?: boolean } = {}) {
   const customize = section?.title === 'Customize'
   const inventory =
     consolePreview ||
+    (!!active &&
+      (active.id === me?.inventoryAccount ||
+        me?.inventoryAccounts?.includes(active.id))) ||
     (!!gateway?.customize && !gateway.denied && !gateway.unavailable)
   const support = section?.title === 'Support'
   const title = support ? 'Requests' : (section?.title ?? 'Pages')

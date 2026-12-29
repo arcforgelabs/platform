@@ -1,7 +1,17 @@
-import { type RefObject, useRef, useState } from 'react'
+import {
+  createContext,
+  type RefObject,
+  useContext,
+  useRef,
+  useState,
+} from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
+  Bookmark,
+  Crown,
+  WifiOff,
+  Power,
   Archive,
   ArchiveRestore,
   CircleAlert,
@@ -12,7 +22,6 @@ import {
   LoaderCircle,
   Maximize2,
   Pencil,
-  Smile,
   Star,
   Trash2,
   Undo2,
@@ -35,7 +44,6 @@ import { Card } from '@/components/ui/card'
 import { Dialog, DialogTrigger } from '@/components/ui/dialog'
 import {
   DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -51,13 +59,25 @@ import {
   CopyAgentUrl,
   MetadataIcon,
 } from './agent-card-metadata'
-import { archiveLabel } from './agent-labels'
+import { archiveLabel, localErrorDetails } from './agent-labels'
+import { AgentLocation, type LocalPlacement } from './agent-location'
+import { AgentMenuItems, AgentMenuContent } from './agent-menu-items'
 import { AgentNameInput } from './agent-name'
+import { agentPress } from './agent-press'
 import { ArchiveBox } from './archive-box'
 import { DeleteBox } from './delete-box'
+import {
+  DisconnectedBricks,
+  OfflineStreams,
+  maxStreams,
+  maxBricks,
+  PrimaryMarker,
+} from './gallery-selection'
+import { GalleryLight } from './gallery-tracking'
 import { LobsterPortrait } from './lobster-portrait'
-import { MascotPicker } from './mascot-picker'
+import { useLocalPrimary } from './local-primary'
 import { ResizeBox } from './resize-box'
+import { UpdateButton } from './update-feed'
 import { useRename } from './use-agent-rename'
 
 export function BackupStatus({
@@ -111,6 +131,10 @@ function CardPicture({
   children: React.ReactNode
 }) {
   const lobster = picture === 'lobsterdex'
+  const avatar = illustration.image
+  const avatarPalette = avatar?.match(
+    /^\/lobsterdex\/([a-z0-9_-]+)\.svg$/i
+  )?.[1]
   const drift = useBlobMotion() === 'drift'
   return (
     <div
@@ -128,14 +152,16 @@ function CardPicture({
             : 'h-36'
       )}
     >
-      {lobster && claw.appearance?.avatar && !illustration.saved ? (
+      {lobster && avatarPalette ? (
+        <LobsterPortrait palette={avatarPalette} small={row} />
+      ) : lobster && avatar ? (
         <img
           alt=''
           className={cn(
-            'object-contain transition-transform motion-safe:group-hover/card:scale-110',
-            row ? 'size-12' : 'size-24'
+            'rounded-full object-cover object-center',
+            row ? 'size-full' : 'size-24'
           )}
-          src={claw.appearance.avatar}
+          src={avatar}
         />
       ) : lobster ? (
         <LobsterPortrait palette={illustration.id} small={row} />
@@ -168,11 +194,17 @@ const revealOnCard =
   'opacity-0 group-hover/card:opacity-100 group-has-[:focus-visible]/card:opacity-100 group-has-[[data-state=open]]/card:opacity-100 [@media(hover:none)]:opacity-100 [@media(any-pointer:coarse)]:opacity-100'
 
 export function ClawCard({
+  selected = false,
+  profileShortcut,
+  offline,
   claw,
   layout = 'poster',
   details = false,
 }: {
+  selected?: boolean
   claw: Claw
+  profileShortcut?: () => void
+  offline?: boolean
   details?: boolean
   // feature: the poster with a taller picture, for the main agent on Home.
   layout?: 'poster' | 'row' | 'feature'
@@ -195,9 +227,9 @@ export function ClawCard({
   const menuButton = useRef<HTMLButtonElement>(null)
   const actions = (
     <ClawActions
+      profileShortcut={profileShortcut}
       claw={claw}
       split={!row}
-      managed={claw.appearance?.syncAvatar ? canRename : Boolean(backup)}
       menuButton={menuButton}
       renamePending={Boolean(readOnly) || rename.isPending || editingName}
       onRename={canRename ? () => setEditingName(true) : undefined}
@@ -206,10 +238,15 @@ export function ClawCard({
   const nameSize = row ? 'text-base font-medium' : 'text-xl'
   return (
     <AgentCardFrame
+      selected={selected}
       claw={claw}
       layout={layout}
       details={details}
-      canOpen={!claw.archive || claw.archive === 'available'}
+      offline={offline}
+      onDetails={
+        offline || claw.status === 'updating' ? profileShortcut : undefined
+      }
+      canOpen={!!claw.url && (!claw.archive || claw.archive === 'available')}
       actions={actions}
       editor={
         editingName &&
@@ -249,7 +286,52 @@ export function ClawCard({
   )
 }
 
+const MenuState = createContext<((open: boolean) => void) | undefined>(
+  undefined
+)
+export function AgentMenu({ children }: { children: React.ReactNode }) {
+  const onOpenChange = useContext(MenuState)
+  return (
+    <DropdownMenu modal={false} onOpenChange={onOpenChange}>
+      {children}
+    </DropdownMenu>
+  )
+}
+
+// Interleave lanes so lower densities still cover the portrait. Negative
+// delays start each stream partway through its fall, even on first hover.
+const streams = Array.from({ length: maxStreams }, (_, i) => (
+  <i
+    key={i}
+    style={
+      {
+        left: ((0.5 + ((i * 7 + 4) % maxStreams)) * 100) / maxStreams + '%',
+        '--phase': -((i * 0.618 + 0.34) % 1),
+        '--pace': 0.78 + ((i * 37) % 53) / 100,
+        '--length': 0.62 + ((i * 17) % 39) / 100,
+        '--light': 0.55 + ((i * 29) % 46) / 100,
+      } as React.CSSProperties
+    }
+  />
+))
+
+const fragments = Array.from({ length: maxBricks }, (_, i) => (
+  <i
+    key={i}
+    style={
+      {
+        '--angle': i * 137.508 + 'deg',
+        '--radius': 30 + ((i * 13) % 16) + '%',
+        '--pace': 0.72 + ((i * 31) % 63) / 100,
+        '--offset': -((i * 443) % 1500) + 'ms',
+      } as React.CSSProperties
+    }
+  />
+))
+
 export function AgentCardFrame({
+  selected = false,
+  offline = false,
   claw,
   layout,
   details,
@@ -257,15 +339,22 @@ export function AgentCardFrame({
   actions,
   editor,
   metadata,
+  placement,
+  onDetails,
 }: {
+  selected?: boolean
+  offline?: boolean
   claw: Claw
   layout: 'poster' | 'row' | 'feature'
   details: boolean
   canOpen: boolean
   actions: React.ReactNode
   editor?: React.ReactNode
+  onDetails?: () => void
+  placement?: LocalPlacement
   metadata?: React.ReactNode
 }) {
+  const marker = useContext(PrimaryMarker)
   const row = layout === 'row'
   const nameSize = row ? 'text-base font-medium' : 'text-xl'
   const picture: AgentPicture =
@@ -273,41 +362,155 @@ export function AgentCardFrame({
   const illustration = useIllustration(claw)
   const openLink = useRef<HTMLAnchorElement>(null)
   const [nearOpen, setNearOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
-  const openButton = canOpen && (
-    <a
-      ref={openLink}
+  const indicator = useRef<HTMLButtonElement>(null)
+  const connection = placement?.status
+  const updating = connection === 'updating' || claw.status === 'updating'
+  const streamCount = useContext(OfflineStreams)
+  const brickCount = useContext(DisconnectedBricks)
+  const broken = offline || connection === 'unavailable'
+
+  const off = connection === 'paused' || connection === 'disabled'
+  const issue =
+    connection === 'paused'
+      ? 'Disconnected'
+      : connection === 'disabled'
+        ? 'Disabled'
+        : 'Offline'
+  async function copyIssue() {
+    const message = placement
+      ? localErrorDetails(placement.lastSeen ?? null)
+      : 'Arc Forge Console — Cloud agent — ' +
+        (claw.connection === 'stale' ? 'Connection lost' : 'Gateway offline')
+    try {
+      await navigator.clipboard.writeText(message)
+      toast.success('Error details copied')
+    } catch {
+      onDetails?.()
+      toast.error('Could not copy error details')
+    }
+  }
+  const powerButton = off && placement?.reconnect && (
+    <button
+      type='button'
+      {...agentPress}
+      ref={indicator}
       data-near={nearOpen}
-      href={claw.url}
-      target='_blank'
-      rel='noopener noreferrer'
-      aria-label={`Open ${claw.label}`}
-      className={cn(
-        buttonVariants({ variant: 'outline', size: 'icon' }),
-        artworkControl,
-        'group/open w-auto gap-0 px-[9px] duration-200',
-        row || details
-          ? 'row-open'
-          : [revealOnCard, 'absolute start-4 bottom-4 z-[2]']
-      )}
+      onClick={placement.reconnect}
+      aria-label={'Reconnect ' + claw.label}
+      className='connection-control row-open power'
     >
-      <OpenClawMark outline className='size-4 shrink-0' />
-      <span
-        aria-hidden
-        className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 group-data-[near=true]/open:ms-1.5 group-data-[near=true]/open:me-1 group-data-[near=true]/open:max-w-16 group-data-[near=true]/open:opacity-100 motion-reduce:transition-none [@media(any-pointer:coarse)]:ms-1.5 [@media(any-pointer:coarse)]:me-1 [@media(any-pointer:coarse)]:max-w-16 [@media(any-pointer:coarse)]:opacity-100'
-      >
-        Open
+      <Power aria-hidden size={16} />
+      <span aria-hidden className='issue-label'>
+        Reconnect
       </span>
-    </a>
+    </button>
+  )
+  const busy = placement?.connecting ? 'Connecting' : 'Disconnecting'
+  const openButton = updating ? (
+    onDetails ? (
+      <UpdateButton
+        onDetails={onDetails}
+        name={claw.label}
+        near={nearOpen}
+        indicator={indicator}
+      />
+    ) : (
+      <span role='status'>Updating</span>
+    )
+  ) : placement?.connecting || placement?.disconnecting ? (
+    <span
+      role='status'
+      className='joining'
+      data-power-on={placement.connecting}
+      aria-label={busy + ' ' + claw.label}
+    >
+      <i aria-hidden />
+      {busy}
+    </span>
+  ) : powerButton && !canOpen ? (
+    powerButton
+  ) : onDetails && (!placement || (!canOpen && connection !== 'ready')) ? (
+    <button
+      type='button'
+      {...agentPress}
+      ref={indicator}
+      data-near={nearOpen}
+      title={off ? 'Connection details' : 'Copy error details'}
+      onClick={off ? onDetails : copyIssue}
+      aria-label={
+        off
+          ? claw.label + ' · Connection details'
+          : 'Copy offline error for ' + claw.label
+      }
+      className={'connection-control row-open ' + (off ? 'power' : 'diagnose')}
+    >
+      {off ? (
+        <Power aria-hidden size={16} />
+      ) : (
+        <WifiOff aria-hidden size={16} />
+      )}
+      <span aria-hidden className='issue-label'>
+        {issue}
+      </span>
+    </button>
+  ) : (
+    canOpen && (
+      <a
+        {...agentPress}
+        ref={openLink}
+        data-restored={placement?.restored || undefined}
+        data-near={nearOpen}
+        href={claw.url}
+        target='_blank'
+        rel='noopener noreferrer'
+        aria-label={`Open ${claw.label}`}
+        className={cn(
+          buttonVariants({ variant: 'outline', size: 'icon' }),
+          artworkControl,
+          'group/open w-auto gap-0 px-[9px] duration-200',
+          row || details
+            ? 'row-open'
+            : [revealOnCard, 'absolute start-4 bottom-4 z-[2]']
+        )}
+      >
+        <OpenClawMark outline className='size-4 shrink-0' />
+        <span
+          aria-hidden
+          className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100 group-data-[near=true]/open:ms-1.5 group-data-[near=true]/open:me-1 group-data-[near=true]/open:max-w-16 group-data-[near=true]/open:opacity-100 motion-reduce:transition-none [@media(any-pointer:coarse)]:ms-1.5 [@media(any-pointer:coarse)]:me-1 [@media(any-pointer:coarse)]:max-w-16 [@media(any-pointer:coarse)]:opacity-100'
+        >
+          Open
+        </span>
+      </a>
+    )
   )
   return (
     <Card
+      data-selected={selected || undefined}
+      data-power-down={
+        placement?.disconnecting || placement?.poweredDown || undefined
+      }
+      title={
+        updating
+          ? undefined
+          : placement
+            ? (
+                {
+                  updating: 'Updating',
+                  ready: 'Ready to open',
+                  paused: 'Disconnected',
+                  disabled: 'Access off',
+                  unavailable: 'Can’t connect',
+                } as const
+              )[placement.status]
+            : claw.status || 'Status unknown'
+      }
       style={
         picture === 'lobsterdex'
           ? ({
-              '--artwork-shell':
-                illustration.id === 'mood' ? '#7f77dd' : illustration.shell,
+              '--artwork-shell': illustration.shell,
             } as React.CSSProperties)
           : undefined
       }
@@ -324,18 +527,22 @@ export function AgentCardFrame({
       // On the Card, so the mascot follows the pointer anywhere on the card
       // (24 Nov 2026).
       onPointerMove={(e) => {
-        const link = openLink.current
+        const link = openLink.current ?? indicator.current
         if (link && e.pointerType === 'mouse') {
-          // Anchor to the icon, not the expanding edge, to avoid flicker.
-          // Portalled menus can bubble pointer events from outside this card.
-          const mark = link.querySelector('svg')?.getBoundingClientRect()
+          // Gallery pills expand equally on both sides. Their center stays
+          // fixed while the icon moves, so approaching from either side works.
+          const centered = row && details
+          const radius = centered ? 26 : 136
+          const mark = centered
+            ? link.getBoundingClientRect()
+            : link.querySelector('svg')?.getBoundingClientRect()
           if (mark) {
             const dx = e.clientX - (mark.left + mark.width / 2)
             const dy = e.clientY - (mark.top + mark.height / 2)
             setNearOpen(
               e.currentTarget.contains(e.target as Node) &&
                 (link.contains(e.target as Node) ||
-                  dx * dx + dy * dy <= 136 * 136)
+                  dx * dx + dy * dy <= radius * radius)
             )
           }
         }
@@ -355,15 +562,58 @@ export function AgentCardFrame({
           'items-center gap-3 p-3 [&_.agent-artwork]:size-16 [&_.agent-artwork]:min-h-0 [&_.agent-artwork]:self-center [&_.agent-artwork]:rounded-xl'
       )}
     >
+      {marker && claw.primary && !editor && (
+        <span
+          key={marker}
+          className='primary-marker'
+          data-marker={marker}
+          role='img'
+          aria-label={claw.label + ' is your primary agent'}
+          title='Primary agent'
+        >
+          {marker === 'Bookmark' ? (
+            <Bookmark aria-hidden size={18} fill='currentColor' />
+          ) : marker === 'Crown' ? (
+            <Crown aria-hidden size={14} />
+          ) : (
+            <>
+              <Star aria-hidden size={10} fill='currentColor' />
+              Primary
+            </>
+          )}
+        </span>
+      )}
       <CardPicture
         illustration={illustration}
         claw={claw}
         picture={picture}
         row={row}
         tall={layout === 'feature'}
-        hover={hover}
+        hover={!updating && !broken && !off && (hover || menuOpen || selected)}
         pointer={pointer}
       >
+        {updating && (
+          <span className='update-orbit' aria-hidden>
+            {[0, 1, 2].map((lane) => (
+              <span key={lane}>
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <i key={i} style={{ '--index': i } as React.CSSProperties} />
+                ))}
+              </span>
+            ))}
+          </span>
+        )}
+        {broken ? (
+          <span aria-hidden className='offline-rain'>
+            {streams.slice(0, streamCount)}
+          </span>
+        ) : (
+          connection === 'paused' && (
+            <span aria-hidden className='offline-fragments'>
+              {fragments.slice(0, brickCount)}
+            </span>
+          )
+        )}
         {!row && !details && openButton}
         {/* The more menu at the top right. */}
         {!row && (
@@ -372,6 +622,13 @@ export function AgentCardFrame({
           </div>
         )}
       </CardPicture>
+      {row && details && (
+        <GalleryLight>
+          <span className='gallery-beat' />
+          <span className='gallery-breath' />
+          <span className='gallery-halo' />
+        </GalleryLight>
+      )}
       <div
         className={
           row
@@ -391,7 +648,7 @@ export function AgentCardFrame({
                 {claw.label}
               </h3>
             )}
-            {claw.primary && !editor && (
+            {!marker && claw.primary && !editor && (
               <Star
                 role='img'
                 aria-label={claw.label + ' is your primary agent'}
@@ -420,9 +677,16 @@ export function AgentCardFrame({
             row ? 'gap-0 sm:gap-1' : 'mt-3'
           )}
         >
+          {!editor && (details || placement) && (
+            <AgentLocation claw={claw} placement={placement} />
+          )}
           {metadata}
           {(row || details) && openButton}
-          {row && actions}
+          {row && (
+            <MenuState.Provider value={setMenuOpen}>
+              {actions}
+            </MenuState.Provider>
+          )}
         </div>
       </div>
     </Card>
@@ -475,7 +739,7 @@ export function StatusIcon({ claw }: { claw: Claw }) {
         : lastState(claw)
   const notice = agentNotice(claw)
   if (notice) {
-    const Icon = notice === 'Awaiting report' ? CircleHelp : CircleAlert
+    const Icon = notice === 'Status unknown' ? CircleHelp : CircleAlert
     return (
       <Dialog>
         <DialogTrigger asChild>
@@ -502,29 +766,6 @@ export function StatusIcon({ claw }: { claw: Claw }) {
 }
 
 // A small tag for Home, as Blacksmith's "Peak" and "Coming soon" tags.
-export function ClawStatus({ claw }: { claw: Claw }) {
-  if (claw.archive && claw.archive !== 'available')
-    return (
-      <span className='rounded-md border px-2 py-0.5 text-xs'>
-        {archiveLabel[claw.archive]}
-      </span>
-    )
-  if (!claw.status) return null
-  const online = claw.status === 'online'
-  return (
-    <span
-      className='flex shrink-0 items-center gap-1.5 rounded-md border bg-background/80 px-2 py-0.5 text-xs text-strong capitalize backdrop-blur-sm'
-      title={claw.version ? `Version ${claw.version}` : undefined}
-    >
-      <span
-        aria-hidden
-        className={cn('size-1.5 rounded-full', online ? 'bg-ok' : 'bg-warn')}
-      />
-      {claw.status}
-    </span>
-  )
-}
-
 // On the poster card each action sits in a top corner of the picture.
 export function Corner({
   split,
@@ -544,23 +785,64 @@ export function Corner({
   )
 }
 
-// Agent actions share the menu in Cards and List. The Open button remains separate.
+function useBoxEligibility(claw: Claw) {
+  const { data: me } = useMe()
+  const owner =
+    Boolean(claw.account) &&
+    me?.accounts?.some((a) => a.id === claw.account && a.role === 'owner')
+  // Delete box shows only while the delete is open and the box has no ask.
+  const removal = useBoxRemoval(claw.name, Boolean(owner))
+  const active = !claw.archive || claw.archive === 'available'
+  const canDelete =
+    owner && active && removal.isSuccess && removal.data === null
+  return { me, owner, removal, active, canDelete }
+}
+export function DeleteBoxAction({ claw }: { claw: Claw }) {
+  const { canDelete } = useBoxEligibility(claw)
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  if (!canDelete) return null
+  return (
+    <>
+      <Button
+        ref={trigger}
+        variant='outline'
+        className='w-full border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive'
+        onClick={() => setOpen(true)}
+      >
+        <Trash2 />
+        Delete box
+      </Button>
+      <DeleteBox
+        claw={claw}
+        open={open}
+        onOpenChange={setOpen}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault()
+          trigger.current?.focus()
+        }}
+      />
+    </>
+  )
+}
+
 function ClawActions({
+  profileShortcut,
   claw,
   split,
-  managed,
   menuButton,
   renamePending,
   onRename,
 }: {
   claw: Claw
   split: boolean
-  managed: boolean
   menuButton: RefObject<HTMLButtonElement | null>
   renamePending: boolean
+  profileShortcut?: () => void
   onRename?: () => void
 }) {
-  const { data: me } = useMe()
+  const { me, owner, removal, active, canDelete } = useBoxEligibility(claw)
+  const localPrimary = useLocalPrimary(claw.account)
   const pinned = claw.primary === true
   const client = useQueryClient()
   const save = useMutation({
@@ -584,16 +866,11 @@ function ClawActions({
       )
     },
     onError: () => toast.error('Could not save your Home preference.'),
-    onSuccess: () => toast.success(claw.label + ' is now your primary agent.'),
+    onSuccess: () => {
+      if (localPrimary.id) localPrimary.choose(null)
+      toast.success(claw.label + ' is now your primary agent.')
+    },
   })
-  const owner =
-    Boolean(claw.account) &&
-    me?.accounts?.some((a) => a.id === claw.account && a.role === 'owner')
-  // Delete box shows only while the delete is open and the box has no ask.
-  const removal = useBoxRemoval(claw.name, Boolean(owner))
-  const active = !claw.archive || claw.archive === 'available'
-  const canDelete =
-    owner && active && removal.isSuccess && removal.data === null
   // Resize box shows only when a bigger size is on sale and no resize or
   // delete of the box is open.
   const resizes = useBoxResizes(claw.name, Boolean(owner))
@@ -602,7 +879,6 @@ function ClawActions({
     resizes.data?.resize && resizes.data.resize.state !== 'resized'
   const canResize = canDelete && sizes.length > 0 && !openResize
   const navigate = useNavigate()
-  const [avatarOpen, setAvatarOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [resizeOpen, setResizeOpen] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
@@ -619,6 +895,14 @@ function ClawActions({
     claw.archive !== 'archive-cancel-blocked'
   const unarchive =
     claw.archive === 'archived' || claw.archive === 'restore-blocked'
+  const canCancelArchive =
+    owner &&
+    (claw.archive === 'archiving' ||
+      claw.archive === 'archive-blocked' ||
+      claw.archive === 'archive-cancel-blocked')
+  const canPin = me?.uid && claw.account && active
+  const otherActions = canResize || archiveAction || canCancelArchive
+  if (profileShortcut && !canPin && !otherActions) return null
   const backToMenu = (e: Event) => {
     e.preventDefault()
     menuButton.current?.focus()
@@ -626,23 +910,19 @@ function ClawActions({
   return (
     <>
       <Corner split={split} at='end-4'>
-        <DropdownMenu modal={false}>
+        <AgentMenu>
           <DropdownMenuTrigger asChild>
             <Button
               ref={menuButton}
               variant='outline'
               size='icon'
-              className={artworkControl}
+              className={cn(artworkControl, profileShortcut && 'gallery-menu')}
               aria-label={`More for ${claw.label}`}
             >
               <Ellipsis />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent
-            className='w-56 max-w-[calc(100vw-1.5rem)] rounded-xl p-1.5 shadow-xl [&_[role=menuitem]]:min-h-10 [&_[role=menuitem]]:gap-3 [&_[role=menuitem]]:rounded-lg [&_[role=menuitem]]:px-3 [&_[role=menuitem]]:text-sm'
-            sideOffset={6}
-            collisionPadding={12}
-            align='end'
+          <AgentMenuContent
             onCloseAutoFocus={(e) => {
               if (renameSelected.current) {
                 renameSelected.current = false
@@ -658,31 +938,19 @@ function ClawActions({
                   onRename?.()
                 return
               }
-              if (
-                avatarOpen ||
-                deleteOpen ||
-                resizeOpen ||
-                archiveOpen ||
-                cancelArchiveOpen
-              )
+              if (deleteOpen || resizeOpen || archiveOpen || cancelArchiveOpen)
                 e.preventDefault()
             }}
           >
             {/* View backups and Update OpenClaw are off the menu for now
                 (24 Nov 2026); their routes stay. */}
-            {me?.uid && claw.account && active && (
-              <>
-                <DropdownMenuItem
-                  disabled={pinned || save.isPending}
-                  onSelect={() => save.mutate()}
-                >
-                  <Star className={cn(pinned && 'fill-primary text-primary')} />
-                  {pinned ? 'Primary agent' : 'Set as primary'}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator className='mx-2 my-1' />
-              </>
-            )}
-            {onRename && (
+            <AgentMenuItems
+              pin={canPin ? () => save.mutate() : undefined}
+              pinned={pinned}
+              pending={save.isPending}
+              more={!profileShortcut || !!otherActions}
+            />
+            {!profileShortcut && onRename && (
               <DropdownMenuItem
                 disabled={renamePending}
                 onSelect={() => {
@@ -692,25 +960,22 @@ function ClawActions({
                 <Pencil /> Rename
               </DropdownMenuItem>
             )}
-            {managed && (
-              <DropdownMenuItem onSelect={() => setAvatarOpen(true)}>
-                <Smile /> Avatar
+            {!profileShortcut && (
+              <DropdownMenuItem
+                onSelect={() =>
+                  void navigate({
+                    to: '/support',
+                    search: {
+                      account: claw.account ?? undefined,
+                      compose: true,
+                      agent: claw.name,
+                    },
+                  })
+                }
+              >
+                <LifeBuoy /> Support
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem
-              onSelect={() =>
-                void navigate({
-                  to: '/support',
-                  search: {
-                    account: claw.account ?? undefined,
-                    compose: true,
-                    agent: claw.name,
-                  },
-                })
-              }
-            >
-              <LifeBuoy /> Support
-            </DropdownMenuItem>
             {canResize && (
               <DropdownMenuItem onSelect={() => setResizeOpen(true)}>
                 <Maximize2 /> Resize
@@ -722,18 +987,15 @@ function ClawActions({
                 {unarchive ? 'Unarchive' : 'Archive'}
               </DropdownMenuItem>
             )}
-            {owner &&
-              (claw.archive === 'archiving' ||
-                claw.archive === 'archive-blocked' ||
-                claw.archive === 'archive-cancel-blocked') && (
-                <DropdownMenuItem
-                  aria-label='Cancel archive'
-                  onSelect={() => setCancelArchiveOpen(true)}
-                >
-                  <Undo2 /> Cancel
-                </DropdownMenuItem>
-              )}
-            {canDelete && (
+            {canCancelArchive && (
+              <DropdownMenuItem
+                aria-label='Cancel archive'
+                onSelect={() => setCancelArchiveOpen(true)}
+              >
+                <Undo2 /> Cancel
+              </DropdownMenuItem>
+            )}
+            {!profileShortcut && canDelete && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -744,17 +1006,9 @@ function ClawActions({
                 </DropdownMenuItem>
               </>
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </AgentMenuContent>
+        </AgentMenu>
       </Corner>
-      {managed && (
-        <MascotPicker
-          claw={claw}
-          open={avatarOpen}
-          onOpenChange={setAvatarOpen}
-          onCloseAutoFocus={backToMenu}
-        />
-      )}
       {canResize && (
         <ResizeBox
           claw={claw}
@@ -781,7 +1035,7 @@ function ClawActions({
           onCloseAutoFocus={backToMenu}
         />
       )}
-      {owner && (
+      {!profileShortcut && owner && (
         <DeleteBox
           claw={claw}
           open={deleteOpen}

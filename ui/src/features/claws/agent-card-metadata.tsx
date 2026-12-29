@@ -10,10 +10,12 @@ import {
   CircleAlert,
   CircleHelp,
   CircleMinus,
+  LoaderCircle,
   CirclePause,
   Cloud,
   Copy,
   Monitor,
+  Link2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -22,6 +24,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { shareableAgentUrl } from './agent-link'
+import { localProfileUrl } from './local-primary'
 
 function CardTooltip({
   children,
@@ -151,6 +155,7 @@ export function AgentKind({ local = false }: { local?: boolean }) {
 }
 
 const statusSymbols = {
+  updating: LoaderCircle,
   down: CircleMinus,
   paused: CirclePause,
   unknown: CircleHelp,
@@ -191,11 +196,13 @@ export function AgentStatus({
 }
 
 export function CopyAgentUrl({
-  url,
+  url: value,
+  local,
   label,
   showHost = false,
 }: {
-  url: string
+  url?: string
+  local?: { account: string; id: string; accountName: string }
   label: string
   showHost?: boolean
 }) {
@@ -206,6 +213,10 @@ export function CopyAgentUrl({
     return () => window.clearTimeout(timeout)
   }, [feedback])
 
+  const url = local
+    ? localProfileUrl(local.account, local.id)
+    : shareableAgentUrl(value ?? '')
+  if (!url) return null
   const Icon = feedback ? (feedback.copied ? Check : CircleAlert) : Copy
   const message = feedback
     ? feedback.copied
@@ -213,7 +224,7 @@ export function CopyAgentUrl({
       : 'Could not copy link'
     : ''
 
-  async function copy() {
+  const copy = async () => {
     try {
       await navigator.clipboard.writeText(url)
       setFeedback({ copied: true })
@@ -225,7 +236,7 @@ export function CopyAgentUrl({
   return (
     <>
       <CardTooltip
-        summary={message || 'Copy link'}
+        summary={message || (local ? 'Copy link · ' + url : 'Copy link')}
         onAction={copy}
         previewOnTouch={!showHost}
         className='max-w-[min(24rem,calc(100vw-2rem))] text-start wrap-anywhere'
@@ -245,14 +256,22 @@ export function CopyAgentUrl({
           aria-label={`Copy URL for ${label}`}
           className={
             showHost
-              ? 'h-8 w-full cursor-pointer justify-start gap-4 rounded-lg px-2 font-normal text-foreground transition-colors hover:bg-foreground/10 hover:text-primary focus-visible:bg-foreground/10 any-pointer-coarse:h-11'
+              ? 'group/address h-7 w-auto max-w-full cursor-pointer gap-1.5 rounded-full px-2 text-xs font-normal text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:bg-foreground/5 any-pointer-coarse:h-10 [&_svg]:size-3.5'
               : 'size-8 cursor-pointer text-muted-foreground any-pointer-coarse:size-11'
           }
         >
+          {showHost && !feedback && (
+            <Link2
+              className='group-hover/address:hidden group-focus-visible/address:hidden'
+              aria-hidden
+            />
+          )}
           <Icon
             aria-hidden
             className={cn(
-              showHost && !feedback && 'text-muted-foreground',
+              showHost &&
+                !feedback &&
+                'hidden group-hover/address:block group-focus-visible/address:block',
               feedback &&
                 'motion-safe:animate-in motion-safe:duration-150 motion-safe:zoom-in-75',
               feedback && (feedback.copied ? 'text-ok' : 'text-destructive')
@@ -260,7 +279,9 @@ export function CopyAgentUrl({
           />
           {showHost && (
             <span className='truncate'>
-              {url.split('://').pop()?.split(/[/?#]/)[0]}
+              {local
+                ? local.accountName + ' / ' + label
+                : url.split('://').pop()?.split(/[/?#]/)[0]}
             </span>
           )}
         </Button>

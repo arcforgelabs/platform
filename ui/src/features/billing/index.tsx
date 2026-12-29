@@ -24,6 +24,7 @@ import { More } from '@/components/more'
 import { QueryView } from '@/components/page'
 import { OrganisationStatement } from '@/features/usage/statement'
 import { UsagePage } from '@/features/usage/usage-page'
+import { ComputerOrders } from './computer-orders'
 import { ModelSettings } from './model-settings'
 
 const soon = () =>
@@ -43,7 +44,7 @@ export function Billing() {
   const me = useMe()
   const { active, accounts, requested } = useOrganisation()
   const restricted = !!active && active.role !== 'owner'
-  const query = useBilling(!restricted)
+  const query = useBilling(!restricted && (!active || demo))
   if (restricted)
     return (
       <UsagePage description='Credits, payment details and invoices.'>
@@ -57,7 +58,7 @@ export function Billing() {
   const missing = query.error instanceof ApiError && query.error.status === 404
   return (
     <UsagePage description='Credits, payment details and invoices.'>
-      {missing || other ? (
+      {missing || other || (active && !demo) ? (
         <AccountBilling />
       ) : (
         <QueryView query={query} what='Billing'>
@@ -75,22 +76,33 @@ function AccountBilling() {
   const scoped = (me.data?.accounts?.length ?? 0) > 1 || requested !== undefined
   if (scoped && active?.role !== 'owner')
     return <p>Organisation billing is unavailable for this account.</p>
-  if (active?.role !== 'owner' || demo) return legacy
+  if (active?.role !== 'owner' || demo || !me.data) return legacy
+  const single = me.data.accounts?.length === 1
   return (
-    <div className='space-y-4'>
-      <OrganisationStatement
-        key={active.id}
-        accountId={active.id}
-        fallback={
-          me.data?.accounts?.length === 1 &&
-          active.id === me.data?.accounts?.[0]?.id ? (
-            legacy
-          ) : (
-            <p>Organisation billing is unavailable for this account.</p>
-          )
-        }
-      />
-    </div>
+    <OrganisationStatement
+      key={active.id}
+      accountId={active.id}
+      fallback={
+        <div className='space-y-4'>
+          <ComputerOrders
+            accountId={active.id}
+            viewer={me.data.uid ?? me.data.email}
+            withPortal={
+              single
+                ? (card) => (
+                    <BillingView billing={notConnected} computers={card} />
+                  )
+                : undefined
+            }
+          />
+          {single && (
+            <More label='Model settings'>
+              <ModelSettings />
+            </More>
+          )}
+        </div>
+      }
+    />
   )
 }
 
@@ -99,7 +111,13 @@ function AccountBilling() {
 // history. Every Update and the portal button open the Stripe customer
 // portal: card, email, invoices and cancel (with a reason step). Only an
 // Owner may open it; the Worker checks.
-function BillingView({ billing }: { billing: BillingData }) {
+function BillingView({
+  billing,
+  computers,
+}: {
+  billing: BillingData
+  computers?: React.ReactNode
+}) {
   const [boxes, setBoxes] = useState<PortalBox[] | null>(null)
   const [busy, setBusy] = useState(false)
   const { data: usage } = useUsage()
@@ -133,31 +151,33 @@ function BillingView({ billing }: { billing: BillingData }) {
   return (
     <div className='space-y-4'>
       <div className='grid gap-4 @3xl/content:grid-cols-2'>
-        <Card className='min-w-0 gap-0 p-4 sm:p-6'>
-          <div className='font-number text-4xl font-semibold text-strong tabular-nums'>
-            {usage ? money(usage.included.used, usage.currency) : '–'}
-          </div>
-          <p className='mt-1 text-sm text-muted-foreground'>
-            {usage
-              ? `${day(usage.periodStart)} – ${day(usage.periodEnd)}`
-              : 'This period'}
-          </p>
-          <dl className='mt-5 divide-y border-t text-sm'>
-            <Line label='Plan' value={billing.plan} />
-            <Line
-              label='AI included'
-              value={
-                usage
-                  ? `${money(usage.included.used, usage.currency)} of ${money(usage.included.limit, usage.currency)}`
-                  : '–'
-              }
-            />
-            <Line
-              label='Renews'
-              value={billing.renews ? day(billing.renews) : '–'}
-            />
-          </dl>
-        </Card>
+        {computers ?? (
+          <Card className='min-w-0 gap-0 p-4 sm:p-6'>
+            <div className='font-number text-4xl font-semibold text-strong tabular-nums'>
+              {usage ? money(usage.included.used, usage.currency) : '–'}
+            </div>
+            <p className='mt-1 text-sm text-muted-foreground'>
+              {usage
+                ? `${day(usage.periodStart)} – ${day(usage.periodEnd)}`
+                : 'This period'}
+            </p>
+            <dl className='mt-5 divide-y border-t text-sm'>
+              <Line label='Plan' value={billing.plan} />
+              <Line
+                label='AI included'
+                value={
+                  usage
+                    ? `${money(usage.included.used, usage.currency)} of ${money(usage.included.limit, usage.currency)}`
+                    : '–'
+                }
+              />
+              <Line
+                label='Renews'
+                value={billing.renews ? day(billing.renews) : '–'}
+              />
+            </dl>
+          </Card>
+        )}
         <Card className='@container/billing-details min-w-0 gap-5 p-4 sm:p-6'>
           <Detail icon={Building2} label='Organisation' value={org ?? '–'} />
           <Detail
@@ -207,7 +227,11 @@ function BillingView({ billing }: { billing: BillingData }) {
             ))}
           </div>
         )}
-        {billing.invoices.length === 0 ? (
+        {computers ? (
+          <p className='text-sm text-muted-foreground'>
+            Open the billing portal to view previous invoices and download PDFs.
+          </p>
+        ) : billing.invoices.length === 0 ? (
           <EmptyState item='gem' title='No invoice history yet'>
             Each invoice shows here, with its PDF.
           </EmptyState>
@@ -230,9 +254,11 @@ function BillingView({ billing }: { billing: BillingData }) {
           </ul>
         )}
       </Card>
-      <More label='Model settings'>
-        <ModelSettings />
-      </More>
+      {!computers && (
+        <More label='Model settings'>
+          <ModelSettings />
+        </More>
+      )}
     </div>
   )
 }

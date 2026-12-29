@@ -1,6 +1,12 @@
 import { useState } from 'react'
-import { Link } from '@tanstack/react-router'
-import { Search } from 'lucide-react'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { ChevronRight, Search } from 'lucide-react'
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Page } from '@/components/page'
 import type { fetchCustomize } from './client'
@@ -79,6 +85,8 @@ function Inventory({
   name: string
   residents: string[]
 }) {
+  const { hash } = useLocation()
+  const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const kind = skills ? 'skill' : 'plugin'
   const report = skills ? view.skills : view.plugins
@@ -88,12 +96,32 @@ function Inventory({
         id: s.id,
         origin: origins[s.origin],
         state: skillState(s),
+        facts: [
+          ['Available to ' + name, s.eligible ? 'Yes' : 'No'],
+          ['Missing requirements', String(s.missingRequirements)],
+        ],
       }))
     : view.plugins?.data.map((p) => ({
         id: p.id,
         origin: p.bundled ? 'Built in' : 'Added to this computer',
         state: pluginState(p),
+        facts: [
+          ['Enabled', p.enabled ? 'Yes' : 'No'],
+          [
+            'Restart required',
+            p.restartRequired == null
+              ? 'Unknown'
+              : p.restartRequired
+                ? 'Yes'
+                : 'No',
+          ],
+        ],
       }))
+  const selected = items?.find(
+    (i) =>
+      hash === kind + '-' + i.id ||
+      hash === kind + '-' + encodeURIComponent(i.id)
+  )
   const term = query.trim().toLowerCase()
   const rows = items?.filter((i) => i.id.toLowerCase().includes(term)) ?? []
   return (
@@ -113,40 +141,69 @@ function Inventory({
         </label>
         <CustomizeAgentMenu />
       </div>
-      <div className='space-y-1 text-sm text-muted-foreground'>
-        <p>
-          {skills ? <>Skills for {name} on </> : <>Shared by every agent on </>}
-          <Link
-            to='/systems'
-            className='text-foreground underline-offset-4 hover:underline'
-          >
-            {view.target.computerId}
-          </Link>
-          {!skills && residents.length > 0 && (
-            <>
-              , including {[name, ...residents.slice(0, -1)].join(', ')} and{' '}
-              {residents[residents.length - 1]}
-            </>
-          )}
-          .
+      {!skills && !!residents.length && (
+        <p className='text-xs text-muted-foreground'>
+          Shared with {residents.join(', ')}
         </p>
-        {report && (
-          <p role={stale ? 'status' : undefined}>
+      )}
+      {selected && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open)
+              void navigate({
+                to: '/customize',
+                search: true,
+                hash: '',
+                replace: true,
+              })
+          }}
+        >
+          <DialogContent className='sm:max-w-sm'>
+            <div className='flex items-center gap-3 pe-6'>
+              <ToolIcon id={selected.id} label={selected.id} large />
+              <div className='min-w-0'>
+                <DialogTitle className='wrap-anywhere'>
+                  {selected.id}
+                </DialogTitle>
+                <DialogDescription className='mt-1'>
+                  {skills ? 'Skill' : 'Plugin'} · {selected.origin}
+                </DialogDescription>
+              </div>
+            </div>
             {stale && (
-              <strong className='font-medium text-foreground'>
-                Out of date ·{' '}
-              </strong>
+              <p role='status' className='text-sm text-muted-foreground'>
+                Out of date
+              </p>
             )}
-            Last reported{' '}
-            <time dateTime={new Date(report.observedAt).toISOString()}>
-              {new Date(report.observedAt).toLocaleString('en-AU', {
-                dateStyle: 'medium',
-                timeStyle: 'short',
-              })}
-            </time>
-          </p>
-        )}
-      </div>
+            <dl className='divide-y text-sm'>
+              {[['Status', selected.state], ...selected.facts].map(
+                ([label, value]) => (
+                  <div
+                    key={label}
+                    className='flex justify-between gap-4 py-3 wrap-anywhere'
+                  >
+                    <dt className='text-muted-foreground'>{label}</dt>
+                    <dd className='text-end font-medium'>{value}</dd>
+                  </div>
+                )
+              )}
+            </dl>
+          </DialogContent>
+        </Dialog>
+      )}
+      {stale && report && (
+        <p role='status' className='text-sm text-muted-foreground'>
+          <strong className='font-medium text-foreground'>Out of date</strong> ·
+          Last reported{' '}
+          <time dateTime={new Date(report.observedAt).toISOString()}>
+            {new Date(report.observedAt).toLocaleString('en-AU', {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })}
+          </time>
+        </p>
+      )}
       {!report ? (
         <p role='status' className='rounded-2xl bg-card p-5 text-sm'>
           {skills ? 'Skill' : 'Plugin'} list unavailable. There is no current
@@ -174,19 +231,28 @@ function Inventory({
                 <li
                   key={i.id}
                   id={kind + '-' + i.id}
-                  className='flex min-w-0 scroll-mt-20 items-center gap-3 rounded-2xl bg-card p-4 target:bg-muted'
+                  className='min-w-0 scroll-mt-20'
                 >
-                  <span className='grid size-10 shrink-0 place-items-center rounded-xl bg-background/60'>
-                    <ToolIcon id={i.id} label={i.id} large />
-                  </span>
-                  <span className='min-w-0 flex-1 text-sm'>
-                    <span className='block font-medium wrap-anywhere'>
-                      {i.id}
+                  <Link
+                    to='/customize'
+                    search={true}
+                    hash={kind + '-' + i.id}
+                    aria-haspopup='dialog'
+                    className='group flex h-full items-center gap-3 rounded-2xl bg-card p-4 transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring'
+                  >
+                    <span className='grid size-10 shrink-0 place-items-center rounded-xl bg-background/60'>
+                      <ToolIcon id={i.id} label={i.id} large />
                     </span>
-                    <span className='mt-1 block text-xs leading-5 text-muted-foreground'>
-                      {i.origin} · {i.state}
+                    <span className='min-w-0 flex-1 text-sm'>
+                      <span className='block font-medium wrap-anywhere'>
+                        {i.id}
+                      </span>
+                      <span className='mt-1 block text-xs leading-5 text-muted-foreground'>
+                        {i.origin} · {i.state}
+                      </span>
                     </span>
-                  </span>
+                    <ChevronRight className='size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5' />
+                  </Link>
                 </li>
               ))}
             </ul>

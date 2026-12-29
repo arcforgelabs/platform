@@ -9,11 +9,16 @@ export type Agent = Pick<
   'computerId' | 'agentId' | 'label'
 > & { art?: Claw; gatewayId?: string }
 
-export function useSystemAgents(account?: string, viewer?: string) {
+export function useSystemAgents(
+  account?: string,
+  viewer?: string,
+  inventory = false
+) {
+  const canInspect = consolePreview || inventory
   const gateway = useContext(GatewayContext)
   const local = useQuery({
     queryKey: ['customize-agents', account, viewer],
-    enabled: consolePreview && !gateway && !!account && !!viewer,
+    enabled: canInspect && !gateway && !!account && !!viewer,
     queryFn: () =>
       getJson<Picker & { expiresAt: number }>(
         '/api/accounts/' + account + '/agents?view=customize'
@@ -31,7 +36,7 @@ export function useSystemAgents(account?: string, viewer?: string) {
   }, [local.data?.expiresAt, gateway])
   const snapshot =
     gateway ??
-    (consolePreview &&
+    (canInspect &&
     !local.error &&
     local.data?.expiresAt &&
     local.data.expiresAt > now
@@ -48,12 +53,12 @@ export function useSystemAgents(account?: string, viewer?: string) {
   const claws = art.error
     ? []
     : (art.data?.filter((c) => c.account === account) ?? [])
-  if (!gateway && !consolePreview) {
+  if (!gateway && !canInspect) {
     // Legacy managed records use the same ID for a box and its single agent.
     return art.data && !art.error
       ? claws.map((c) => ({
           agentId: c.name,
-          computerId: c.name,
+          computerId: c.computerId ?? c.name,
           label: c.label,
           art: c,
         }))
@@ -61,7 +66,7 @@ export function useSystemAgents(account?: string, viewer?: string) {
   }
   if (!valid) return undefined
   return snapshot.agents
-    .filter((a) => a.canOpen)
+    .filter((a) => (inventory ? (a.canInspect ?? a.canOpen) : a.canOpen))
     .map((a) => ({ ...a, art: claws.find((c) => c.name === a.agentId) }))
 }
 

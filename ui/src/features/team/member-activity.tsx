@@ -111,6 +111,12 @@ export function MemberFeed({
   const latest = recent[0]?.row.lastActivity
   return (
     <article className={profile ? 'mt-9 pb-10' : 'pb-10'}>
+      {data.partial && !changes && (
+        <p role='status' className='mb-4 text-sm text-muted-foreground'>
+          Some computers haven’t reported recently. Session history may be
+          incomplete.
+        </p>
+      )}
       {profile && (
         <>
           <header className='flex items-center gap-5'>

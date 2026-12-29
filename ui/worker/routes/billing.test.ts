@@ -1,6 +1,8 @@
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
+import type Stripe from 'stripe'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { computerBillingRoute } from '../billing/computers'
 import type { LegacyReader } from '../billing/reconcile'
 import { consoleData } from '../data'
 import type { AccountsDirectory, Role } from '../keycloak'
@@ -378,5 +380,180 @@ it('shows only the owner a complete paid-line inventory and recorded usage for t
         pending: true,
       },
     ],
+  })
+})
+
+describe('paid computer orders', () => {
+  function setup() {
+    let role: Role | null = 'owner'
+    const ctx = {
+      url: new URL(ORIGIN + '/api/accounts/' + ACCOUNT + '/billing/computers'),
+      identity: { uid: 'u-1' },
+      dir: { roleOf: async () => role },
+      data: consoleData({ CHECKOUT_DB: db }),
+      checkout: {
+        CHECKOUT_CATALOGUE: JSON.stringify([
+          { sku: 'team-server', label: 'Team', price_id: 'price_x' },
+        ]),
+      },
+    } as unknown as RouteContext
+    const reads: string[] = []
+    const item = {
+      quantity: 1,
+      price: { id: 'price_x', livemode: true },
+      current_period_end: 4102444800,
+    }
+    const invoice = {
+      id: 'in_x',
+      customer: 'cus_a',
+      livemode: true,
+      created: 1700000000,
+      total: 600,
+      status: 'paid',
+      number: 'INV1',
+      currency: 'aud',
+      parent: {
+        subscription_details: {
+          subscription: 'sub_a',
+          metadata: { order_id: 'o-a' },
+        },
+      },
+    }
+    const sub = {
+      id: 'sub_a',
+      customer: 'cus_a',
+      livemode: true,
+      metadata: { order_id: 'o-a' },
+      items: { data: [item], has_more: false },
+      status: 'active',
+      cancel_at_period_end: false,
+      cancel_at: null as number | null,
+      latest_invoice: invoice,
+    }
+    const session = {
+      id: 'cs_a',
+      customer: 'cus_a',
+      livemode: true,
+      metadata: { order_id: 'o-a' },
+      mode: 'subscription',
+      status: 'complete',
+      subscription: sub,
+    }
+    const route = computerBillingRoute(() => async (id) => {
+      reads.push(id)
+      if (id !== 'cs_a') throw new Error('offline')
+      return session as unknown as Stripe.Checkout.Session
+    })
+    const get = async () => (await route(new Request(ctx.url), ctx))!.json()
+    return {
+      ctx,
+      reads,
+      session,
+      sub,
+      invoice,
+      item,
+      get,
+      setRole: (v: Role | null) => {
+        role = v
+      },
+    }
+  }
+
+  it('returns only the account’s paid live checkouts, without provider IDs', async () => {
+    await order('o-a', 'cs_a')
+    await order('o-b', 'cs_b', 'c9zzzz')
+    await order('o-test', 'cs_test', ACCOUNT, true, true)
+    await order('o-unpaid', 'cs_unpaid', ACCOUNT, false)
+    const { get, reads, sub, invoice, item, session } = setup()
+    await expect(get()).resolves.toEqual({
+      accountId: ACCOUNT,
+      more: false,
+      portalAvailable: false,
+      orders: [
+        {
+          name: 'Helper',
+          plan: 'Team',
+          details: {
+            renewal: 'on',
+            periodEnd: 4102444800000,
+            latest: {
+              reference: 'INV1',
+              status: 'paid',
+              totalAudMinor: 600,
+              issued: 1700000000000,
+            },
+          },
+        },
+      ],
+    })
+    expect(reads).toEqual(['cs_a'])
+    sub.cancel_at = item.current_period_end + 86400
+    await expect(get()).resolves.toMatchObject({
+      orders: [{ details: { renewal: 'unknown' } }],
+    })
+    sub.cancel_at = item.current_period_end
+    await expect(get()).resolves.toMatchObject({
+      orders: [{ details: { renewal: 'off' } }],
+    })
+    sub.cancel_at = null
+    sub.cancel_at_period_end = true
+    await expect(get()).resolves.toMatchObject({
+      orders: [{ details: { renewal: 'off' } }],
+    })
+    invoice.parent.subscription_details.metadata.order_id = 'o-other'
+    await expect(get()).resolves.toMatchObject({
+      orders: [{ details: { latest: null } }],
+    })
+    invoice.parent.subscription_details.metadata.order_id = 'o-a'
+    invoice.customer = 'cus_b'
+    await expect(get()).resolves.toMatchObject({
+      orders: [{ details: { latest: null } }],
+    })
+    sub.customer = 'cus_b'
+    await expect(get()).resolves.toMatchObject({ orders: [{ details: null }] })
+    sub.customer = 'cus_a'
+    item.price.id = 'price_other'
+    await expect(get()).resolves.toMatchObject({ orders: [{ details: null }] })
+    item.price.id = 'price_x'
+    session.livemode = false
+    await expect(get()).resolves.toMatchObject({ orders: [{ details: null }] })
+  })
+
+  it('requires ownership even after a provider read, and refuses pilot or selector overrides', async () => {
+    await order('o-a', 'cs_a')
+    const { get, setRole, reads, ctx, session } = setup()
+    setRole('member')
+    await expect(get()).rejects.toMatchObject({ status: 403 })
+    setRole('owner')
+    ctx.url.search = '?customer=cus_b'
+    await expect(get()).rejects.toMatchObject({ status: 404 })
+    ctx.url.search = ''
+    ctx.checkout!.BILLING_SHADOW = 'live:c7k2mq:cus_a'
+    await expect(get()).rejects.toMatchObject({ status: 404 })
+    expect(reads).toEqual([])
+    delete ctx.checkout!.BILLING_SHADOW
+    const revoked = computerBillingRoute(() => async () => {
+      setRole(null)
+      return session as unknown as Stripe.Checkout.Session
+    })
+    await expect(revoked(new Request(ctx.url), ctx)).rejects.toMatchObject({
+      status: 404,
+    })
+  })
+
+  it('distinguishes no orders from missing provider data and bounds reads', async () => {
+    const { get, reads } = setup()
+    await expect(get()).resolves.toEqual({
+      accountId: ACCOUNT,
+      orders: [],
+      more: false,
+      portalAvailable: false,
+    })
+    for (let i = 0; i < 7; i++) await order('o-' + i, 'cs_' + i)
+    await expect(get()).resolves.toMatchObject({
+      more: true,
+      orders: Array.from({ length: 5 }, () => ({ details: null })),
+    })
+    expect(reads).toHaveLength(5)
   })
 })

@@ -4,7 +4,7 @@ These adapters implement the Customize boundary of [console V0 revision 1](https
 
 ## What a customer sees today
 
-The account router serves `GET /customize` only when the Worker is given a `ConsolePilot` with `customize`. The deployed entry point in [index.ts](../index.ts) passes none, so the route returns 404 and the page says customization is unavailable. Turning it on needs the release owner to supply the services listed below. No page change is needed.
+The [Worker entry point](../index.ts) defaults to no inventory services. The release owner can call `consoleWorker(services)` with [trusted read services](../gateways/inventory-access.ts) for a limited rollout. Keep both account switches off until Access, registry claims, enrolled keys and an authenticated reverse channel have been verified. See [the connector runbook](../gateways/connector-runtime.md#read-only-inventory). The existing broader ConsolePilot remains a separate path. No page change is needed.
 
 With those services, [InventoryWorkspace](../../src/features/customize/inventory-workspace.tsx) shows installed plugins and the selected agent's skills, read-only. It names other agents on the same computer only from the list the server already limited to that person. A missing report shows as unavailable, never as empty. The signed reader refuses reports older than 180 seconds and nothing stores the last one, so an offline computer shows as unavailable. The page marks a report out of date when it stays open past that age.
 
