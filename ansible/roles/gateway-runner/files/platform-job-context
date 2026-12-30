@@ -438,7 +438,8 @@ class Job:
                                         ["stage-service", self.sha, "stage-2835-service"],
                                         ["stage-inspect", self.sha, "stage-2835-inspect"],
                                         ["stage-relink", self.sha, "stage-2835-relink"],
-                                        ["stage-standard", self.sha, "stage-2835-standard"])
+                                        ["stage-standard", self.sha, "stage-2835-standard"],
+                                        ["stage-engine", self.sha, "stage-2835-engine"])
                 and self.authority.get("kind") == "installed"):
             return
         if (owner == "platform-role-direct" and args == ["output", "tofu/console"]

@@ -2605,6 +2605,25 @@ Do not replay. A separate reviewed adoption must repeat these checks, use
 the customer role's isolation profile, validate the sandbox and permissions
 and preserve all 14 disabled jobs before publishing a new writer.
 
+### Prepare the isolated customer runtime beside the restored service
+
+After a successful stage-2835-standard receipt at 3e26d864 and a fresh
+reviewed full installation, the named operator may run
+`sudo -n /usr/local/sbin/platform-role-direct stage-engine FULL_SHA stage-2835-engine`
+once with separate Staff approval. Check the prior release and unused job
+first. Require the end receipt with exit 0 and the same installed source.
+
+This repeats the data and host checks, keeps both box locks and uses the pinned
+build connection for a one-host play. It installs the customer prerequisites,
+metadata filter, standard service account, rootless engine, filtered web
+network, browser image and isolated loopback desktop. It does not move data,
+start a new Gateway, install provider credentials or switch traffic.
+No command here grants a shell. An interrupted installation may leave a
+partial account or running desktop. Preserve the isolation marker, existing
+service, SSH policy, all state and schedules. Reconcile before a separately
+reviewed continuation. Never repeat the fresh install or remove an existing
+home. Acceptance of actual chats and the later writer switch are separate.
+
 ### Isolated browser origin (#2835, historical only)
 
 The previous browser check stopped at its start record on 7bf9db1d. That
