@@ -248,9 +248,11 @@ STAGE_RESUME_JOB = "stage-2835-resume"
 STAGE_RESUME_SOURCE = "4cdaa4b0dea895cfbc58d0360fd989887eae85bb"
 STAGE_LAUNCH_JOB = "stage-2835-launch"
 STAGE_LAUNCH_SOURCE = "6ddfa77fe1d56207a3053db8b4b7a0842da29b58"
-STAGE_IDENTITY = "stage-identity"
-STAGE_BROWSER_JOB = "stage-2835-browser-check"
+STAGE_IDENTITY_SOURCE = "b8a54e0b7c9fb05fd94d0c0f167d165ec1b92c14"
 STAGE_IDENTITY_JOB = "stage-2835-identity"
+STAGE_PROFILE = "stage-history"
+STAGE_BROWSER_JOB = "stage-2835-browser-check"
+STAGE_PROFILE_JOB = "stage-2835-history"
 STAGE_WEB_JOB = "stage-2835-web"
 STAGE_WEB_SOURCE = "03513a5b513296738b3b5d0eb15d01cea149be26"
 STAGE_CHECK_SOURCE = "7bf9db1d22789f5c1661ec860d19aecb708b7a90"
@@ -298,7 +300,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
-    STAGE_IDENTITY: ("Restart brtnrg with only the fixed Cloudflare Access identity lookup. No model or routing changes", STAGE_IDENTITY),
+    STAGE_PROFILE: ("Restore brtnrg sessions, image and 14 paused schedules on a copy. No model or routing changes", STAGE_PROFILE),
     STAGE_SERVICE: ("Enable automatic private startup on prod-gw-brtnrg-01. Preserve history. No routing", STAGE_SERVICE),
     REEF_HOME: ("Reef 02 only. Require a sandbox on existing Home and verify retained history", REEF_HOME),
     REEF_ENGINE: ("Reef 02 only. Check Docker and select the verified rootless context only on reproduced failure", REEF_ENGINE),
@@ -343,7 +345,7 @@ def parse_request(argv):
         return argv[1], argv[2], None
     if argv and argv[0] == STAGE_RESTORE and (len(argv) != 3 or argv[-1] not in STAGE_PARTS):
         raise ValueError("wrong isolated restore journal")
-    if argv and argv[0] == STAGE_IDENTITY and (len(argv) != 3 or argv[-1] != STAGE_IDENTITY_JOB):
+    if argv and argv[0] == STAGE_PROFILE and (len(argv) != 3 or argv[-1] != STAGE_PROFILE_JOB):
         raise ValueError("wrong browser transition journal")
     if argv and argv[0] == STAGE_SERVICE and (len(argv) != 3 or argv[-1] != STAGE_SERVICE_JOB):
         raise ValueError("wrong private recovery journal")
@@ -882,6 +884,29 @@ def stage_web_receipt(entries, pending):
         raise ValueError("unexpected browser receipt")
 
 
+def stage_identity_receipt(entries, pending):
+    if len(entries)!=15 or pending is not None:
+        raise ValueError("expected completed identity setup")
+    stage_web_receipt(entries[:-2],None)
+    start,end=entries[-2:]
+    if (start.get("event")!="start" or start.get("operation")!="stage-identity"
+            or start.get("journal")!=STAGE_IDENTITY_JOB or start.get("target")!=TARGET
+            or start.get("source")!=STAGE_IDENTITY_SOURCE
+            or start.get("command")!=f"stage-identity {STAGE_IDENTITY_SOURCE}"
+            or start.get("staff_subject")!=entries[-3]["staff_subject"]
+            or not isinstance(start.get("job"),str) or not start["job"]
+            or not PLAN_SHA.fullmatch(start.get("proof_sha256",""))
+            or any(r.get("job")==start["job"] or r.get("proof_sha256")==start["proof_sha256"]
+                   for r in entries[:-2])
+            or any(k in start for k in ("exit","result"))
+            or any(k in row for k in ("retry_of","recovery_of") for row in (start,end))
+            or end.get("event")!="end" or end.get("result")!="done"
+            or type(end.get("exit")) is not int or end["exit"]!=0
+            or any(end.get(k)!=start[k] for k in ("source","target","operation","job","journal",
+                                                  "proof_sha256","staff_subject"))):
+        raise ValueError("unexpected identity receipt")
+
+
 def stage_check_receipt(entries, pending):
     if len(entries) != 11 or pending is not entries[-1]:
         raise ValueError("expected one interrupted browser check")
@@ -970,8 +995,8 @@ class Approval(JournalOwner):
         self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043", "console-d1-0055")) else ACCOUNT
         if self.mode in SURE_MODES:
             self.account = SURE_ACCOUNT
-        if self.mode in (STAGE_RESTORE, STAGE_SERVICE, STAGE_IDENTITY) or (
-                argv[0] == "status" and self.journal in (*STAGE_HISTORY, *STAGE_PARTS, STAGE_BOOT_JOB, STAGE_RESUME_JOB, STAGE_LAUNCH_JOB, STAGE_SERVICE_JOB, STAGE_BROWSER_JOB, STAGE_WEB_JOB, STAGE_IDENTITY_JOB)):
+        if self.mode in (STAGE_RESTORE, STAGE_SERVICE, STAGE_PROFILE) or (
+                argv[0] == "status" and self.journal in (*STAGE_HISTORY, *STAGE_PARTS, STAGE_BOOT_JOB, STAGE_RESUME_JOB, STAGE_LAUNCH_JOB, STAGE_SERVICE_JOB, STAGE_BROWSER_JOB, STAGE_WEB_JOB, STAGE_IDENTITY_JOB, STAGE_PROFILE_JOB)):
             self.account = "samuel-direct-stage-2835"
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
@@ -1103,12 +1128,12 @@ class Approval(JournalOwner):
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
-        if self.mode == STAGE_IDENTITY:
+        if self.mode == STAGE_PROFILE:
             if (self.account != "samuel-direct-stage-2835" or self.recovery_of is not None
-                    or self.journal != STAGE_IDENTITY_JOB):
+                    or self.journal != STAGE_PROFILE_JOB):
                 raise ValueError("wrong browser transition account or journal")
-            stage_web_receipt(entries, pending)
-            comparison = github("GET", f"/repos/{repo}/compare/{STAGE_WEB_SOURCE}...{self.sha}?per_page=1", token)
+            stage_identity_receipt(entries, pending)
+            comparison = github("GET", f"/repos/{repo}/compare/{STAGE_IDENTITY_SOURCE}...{self.sha}?per_page=1", token)
             if comparison.get("status") != "ahead":
                 raise ValueError("browser transition requires reviewed descendant")
         elif self.mode == STAGE_SERVICE:
@@ -4069,7 +4094,7 @@ def main(argv):
         return vultr_retire(approval, started)
     if argv[0] in PAYG_STORE or argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
         return target2_store(approval, launcher)
-    if argv[0] in (STAGE_RESTORE, STAGE_SERVICE, STAGE_IDENTITY):
+    if argv[0] in (STAGE_RESTORE, STAGE_SERVICE, STAGE_PROFILE):
         module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")
         return module.execute(approval, launcher)
     if argv[0] in LOCAL_DELIVERIES:
