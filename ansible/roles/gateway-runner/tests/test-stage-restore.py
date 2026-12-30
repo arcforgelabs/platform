@@ -75,7 +75,7 @@ class PrivateResumeAdmission(unittest.TestCase):
                              dict(identity, event="end", exit=0, result="done")])
 
     def test_browser_requires_exact_service_receipt(self):
-        self.argv = ["stage-web", "a"*40, "stage-2835-web"]
+        self.argv = ["stage-identity", "a"*40, "stage-2835-identity"]
         sha = self.direct["STAGE_SERVICE_SOURCE"]
         identity = dict(journal="stage-2835-service", job="service", operation="stage-service",
                         source=sha, target="prod-forge-gateway", staff_subject="fixture", proof_sha256="f"*64)
@@ -89,7 +89,19 @@ class PrivateResumeAdmission(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.qualify(rows)
         rows.append(prior)
+        with self.assertRaises(ValueError):
+            self.qualify(rows)
+        sha=self.direct["STAGE_WEB_SOURCE"]
+        web=dict(identity,journal="stage-2835-web",job="web",source=sha,
+                 proof_sha256="7"*64,operation="stage-web")
+        rows.extend([dict(web,event="start",command="stage-web "+sha),
+                     dict(web,event="end",result="done",exit=0)])
         self.qualify(rows)
+        with self.assertRaises(ValueError):
+            self.direct["parse_request"](["stage-web",sha,"stage-2835-web"])
+        for key in rows[-2]:
+            with self.assertRaises(ValueError):
+                self.qualify(rows[:-2]+[dict(rows[-2],**{key:""}),rows[-1]])
         for key in prior:
             with self.assertRaises(ValueError):
                 self.qualify(rows[:-1]+[dict(prior, **{key: ""})])
@@ -156,6 +168,76 @@ class PrivateResumeAdmission(unittest.TestCase):
                     scope["transition"](ctl,[])
                 self.assertEqual(states,{old:b"inactive",new:b"active",listen:b"inactive"})
                 self.assertFalse(scope["OVERRIDE"].is_file())
+
+    def test_identity_is_fixed_and_rejects_redirects(self):
+        helper = runpy.run_path(str(FILES/"stage-identity-request.py"))
+        connection = Mock()
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"fixture":true}'
+        with patch.object(helper["http"].client,"HTTPSConnection",connection):
+            for data in (b"bad\n", b"a.b.c\r\n", b"a.b.c\nurl", b"a.b."+b"x"*33000+b"\n"):
+                with self.assertRaises(ValueError):
+                    helper["identity"](data)
+            connection.assert_not_called()
+            self.assertEqual(helper["identity"](b"fixture.only.example\n"),response.read.return_value)
+            self.assertEqual(connection.call_args.args,("arcforgelabs.cloudflareaccess.com",))
+            self.assertTrue(connection.call_args.kwargs["context"].check_hostname)
+            self.assertEqual(connection.return_value.request.call_args.args,
+                             ("GET","/cdn-cgi/access/get-identity"))
+            for code,body in ((302,b"{}"), (403,b"{}"), (200,b"[]"), (200,b" "*131073)):
+                response.status, response.read.return_value = code,body
+                with self.assertRaises(ValueError):
+                    helper["identity"](b"fixture.only.example\n")
+
+    def test_identity_rollback(self):
+        scope = {}
+        exec(stage["boot_script"](FILES).removesuffix("main()\n") + "\n".join(
+             (FILES/name).read_text() for name in ("stage-service.py","stage-web.py","stage-identity.py")),scope)
+        for failure in ("probe","disable","lingering"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                for key in ("IDENTITY","SIGNED","BRIDGE"):
+                    scope[key]=Path(tmp)/scope[key].name
+                restarting=failure!="probe"
+                created=[scope["IDENTITY"]]+([scope["SIGNED"]] if restarting else [])
+                for p in created:
+                    p.touch()
+                if failure=="lingering":
+                    scope["BRIDGE"].touch()
+                scope["isolated"]=Mock(return_value=42 if restarting else 41)
+                scope["probe_socket"]=Mock()
+                calls=[]
+                def ctl(*args):
+                    calls.append(args)
+                    if args[0]=="disable" and failure=="disable":
+                        raise RuntimeError()
+                    return bytes(scope["RESET"])+b" "+bytes(scope["OVERRIDE"])
+                if restarting:
+                    with self.assertRaisesRegex(ValueError,"reconciliation required for socket"):
+                        scope["restore_browser"](ctl,created,41,True)
+                    self.assertFalse(scope["SIGNED"].exists())
+                    self.assertLess(calls.index(("restart",scope["DURABLE"])),
+                                    calls.index(("disable","--now",scope["IDENTITY"].name)))
+                else:
+                    scope["restore_browser"](ctl,created,41,False)
+                    self.assertFalse(any(c[0] in ("stop","restart","start") for c in calls))
+                scope["probe_socket"].assert_called()
+
+    def test_identity_scope_and_prerequisites(self):
+        script = stage["boot_script"](FILES)
+        scope = {}
+        exec(script.removesuffix("main()\n") + "\n".join((FILES/name).read_text() for name in
+             ("stage-service.py","stage-web.py","stage-identity.py")),scope)
+        self.assertIn("SocketMode=0600",scope["IDENTITY_DEF"])
+        self.assertIn("DynamicUser=yes",scope["REQUEST_DEF"])
+        self.assertIn("StandardError=null",scope["REQUEST_DEF"])
+        self.assertEqual(scope["SIGNED_DEF"].count("PrivateNetwork"),0)
+        self.assertNotIn("keycloak_new_box", (FILES/"platform-stage-restore").read_text())
+        self.assertIn("PrivateNetwork=yes",scope["DEFINITION"])
+        original=scope["browser_script"](script,["admin@example.invalid"])
+        self.assertEqual(original.count('subprocess.Popen(CLI+["gateway","--port",PORT]'),1)
+        with self.assertRaises(ValueError):
+            scope["isolated"](Mock(return_value=b"inactive"))
 
     def test_web_script_isolated(self):
         script = stage["boot_script"](FILES)
@@ -242,7 +324,7 @@ class PrivateResumeAdmission(unittest.TestCase):
         job = job_type.__new__(job_type)
         job.owner, job.sha = "/installed/platform-role-direct", self.argv[1]
         job.authority = {"kind": "installed"}
-        job.owner_args = ["stage-web", job.sha, "stage-2835-web"]
+        job.owner_args = ["stage-identity", job.sha, "stage-2835-identity"]
         job._policy(["staff-stage-inputs"], {})
         for args in (["staff-stage-check"], ["staff-stage-check", "extra"]):
             with self.assertRaises(ValueError):
