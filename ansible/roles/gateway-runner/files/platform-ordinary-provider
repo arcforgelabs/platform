@@ -416,7 +416,8 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         return account.pw_name
     if fleet_snapshot(argv) or security_gate(argv):
         if account.pw_name != "samuel":
-            raise ValueError("attended change requires Samuel's hardware account")
+            operation = "security gate" if security_gate(argv) else "fleet snapshot"
+            raise ValueError(f"{operation} requires Samuel's hardware account")
         return account.pw_name
     if replacement or direct_role or keycloak or sure_setup or first_approval:
         return dict(boot=boot.replace("-", ""), local=local, remote=remote,
@@ -481,7 +482,8 @@ def main(argv):
             if fleet_snapshot(argv) or security_gate(argv):
                 # The attended shell also checks the invoker. Never inherit caller values.
                 if admitted != "samuel":
-                    raise ValueError("attended change lost native admission")
+                    operation = "security gate" if security_gate(argv) else "fleet snapshot"
+                    raise ValueError(f"{operation} lost native admission")
                 env["SUDO_USER"] = admitted
             if argv[0] == "vultr-place-keys":
                 out = job.run([root + "/sbin/platform-tofu", "output", "tofu/vultr-identities"], cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
