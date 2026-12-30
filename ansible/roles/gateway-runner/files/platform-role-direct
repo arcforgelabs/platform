@@ -2205,6 +2205,28 @@ def console_3045_evidence(console, source, bindings):
         raise ValueError("Console migration or deployment changed")
 
 
+def console_3045_review_evidence(rules, console, source, plan, registrations, target, saved_digest):
+    """Inspect the entire private plan locally. Only return bounded review data."""
+    if not PLAN_SHA.fullmatch(target) or not PLAN_SHA.fullmatch(saved_digest):
+        raise ValueError("Invalid Console review target")
+    bindings = rules.console_3045_review(plan, registrations)
+    console_3045_evidence(console, source, bindings)
+    worker = next(row["change"] for row in plan["resource_changes"]
+                  if row["address"] == 'cloudflare_workers_script.console["console"]')
+    def artifacts(side):
+        return {"worker": worker[side]["content_sha256"],
+                "assets": worker[side]["assets"]["asset_manifest_sha256"]}
+    # Neither the provider records nor arbitrary labels from the plan may leave
+    # the private checker. All artifact fields above match fixed release pins.
+    return dict(target=target, plan=saved_digest, source=CONSOLE_3045_SOURCE,
+                confirmation=CONSOLE_3045_CONFIRMATION, stack=CONSOLE_3045_TREE,
+                before=artifacts("before"), after=artifacts("after"),
+                changes={"cloudflare_workers_script.console": "update"},
+                unchanged_resources=len(plan["resource_changes"]) - 1,
+                unchanged_bindings=len(bindings), unchanged_registrations=len(registrations),
+                refresh_records=len(plan.get("resource_drift", [])))
+
+
 def console_3045_prior(journals):
     """Require completed history. Never open or consume an order during inspection."""
     rows = console_order(journals)
