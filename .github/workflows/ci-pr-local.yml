@@ -40,7 +40,11 @@ jobs:
         HEAD: ${{ github.event.pull_request.head.sha }}
       run: |
         test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-        test "$(git show -s --format=%P HEAD)" = "$BASE $HEAD"
+        # GitHub can refresh the synthetic merge before updating the PR
+        # payload's base. Verify the full parent list and forward ancestry.
+        parent=$(git rev-parse HEAD^1)
+        test "$(git show -s --format=%P HEAD)" = "$parent $HEAD"
+        git merge-base --is-ancestor "$BASE" "$parent"
         python3 -I scripts/test-ci-runner.py
         python3 -I .github/scripts/test-ci-scope.py
         python3 -I .github/scripts/test-order-runner-scope.py
