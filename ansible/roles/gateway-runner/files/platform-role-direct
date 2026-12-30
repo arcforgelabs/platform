@@ -720,7 +720,7 @@ ACCESS_WRITE_ORDER = "clawrouter-2377-groups-apply-01"
 ACCESS_WRITE_ACCOUNT = "samuel-direct-access-2377-write"
 
 
-def access_changes(plan, *, verify_count=None):
+def access_changes(plan, *, verify_count=None, verify_inventory=None):
     policy = "cloudflare_zero_trust_access_policy."
     app = "cloudflare_zero_trust_access_application."
     new = {policy + 'workspace_console["admin"]', policy + 'workspace_console["status"]',
@@ -769,8 +769,16 @@ def access_changes(plan, *, verify_count=None):
     if not (old | new) <= seen:
         raise ValueError("incomplete Access plan")
     for key, change in plan["output_changes"].items():
-        if change["actions"] != ["no-op"] and not (key == "workspace_status_aud" and change["actions"] == ["create"]):
-            raise ValueError("unexpected Access output")
+        actions = change["actions"]
+        if actions == ["no-op"] or (key == "workspace_status_aud" and actions == ["create"]):
+            continue
+        if (key == "access_apps_on_host" and verify_inventory is not None
+                and verify_inventory(plan, change) is True):
+            continue
+        label = key if key in ("workspace_status_aud", "access_apps_on_host", "console_aud",
+                               "gateway_access_client_id", "gateway_access_client_secret") else "other"
+        action = actions[0] if actions in (["create"], ["update"], ["delete"]) else "other"
+        raise ValueError("unexpected Access output " + label + " " + action)
 
 
 def access_receipt(journals, action, sha, digest, status):

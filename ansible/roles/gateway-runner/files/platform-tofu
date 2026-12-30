@@ -3972,8 +3972,9 @@ if not runpy.run_path(sys.argv[1])["access_summary"](sys.stdin.buffer.read()):
     access_hash="${access_hash%% *}"
     tofu show -json "$tmp/tfplan" 2>/dev/null | python3 -I -c '
 import json, runpy, sys
-guard = runpy.run_path(sys.argv[2])["verified_staff_count"]
-runpy.run_path(sys.argv[1])["access_changes"](json.load(sys.stdin), verify_count=guard)
+guard = runpy.run_path(sys.argv[2])
+runpy.run_path(sys.argv[1])["access_changes"](json.load(sys.stdin),
+    verify_count=guard["verified_staff_count"], verify_inventory=guard["verified_inventory"])
 ' "$TOOLS/sbin/platform-role-direct" "$LIBEXEC/platform-access-diagnosis" || die "Access plan differs"
     access_record open "$sha" "$access_hash" 0 || die "Access journal unavailable"
     access_record review "$sha" "$access_hash" 0 || die "Access order held"

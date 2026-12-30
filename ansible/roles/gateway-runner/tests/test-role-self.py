@@ -1133,6 +1133,16 @@ class RoleSelfTests(unittest.TestCase):
                                                  mfa_disabled=False, session_duration="0m"))
         plan = dict(resource_changes=rows, output_changes={"workspace_status_aud": dict(actions=["create"])})
         d.access_changes(dict(plan, checks=[dict(status="pass")]))
+        update = dict(actions=["update"])
+        for key in ("console_aud", "gateway_access_client_id", "gateway_access_client_secret",
+                    "workspace_status_aud", "private-unrecognised"):
+            with self.assertRaises(ValueError) as stopped:
+                d.access_changes(dict(plan, output_changes={key: update}), verify_inventory=lambda *_: True)
+            self.assertNotIn("private-unrecognised", str(stopped.exception))
+        inventory = dict(plan, output_changes=dict(access_apps_on_host=update))
+        with self.assertRaisesRegex(ValueError, "unexpected Access output access_apps_on_host update"):
+            d.access_changes(inventory)
+        d.access_changes(inventory, verify_inventory=lambda p, c: p is inventory and c is update)
         for status in ("fail", "unknown", "error", None):
             with self.assertRaises(ValueError):
                 d.access_changes(dict(plan, checks=[dict(status=status)]))
@@ -2125,6 +2135,20 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         drift["change"].update(actions=["update"], after=staff.copy())
         plan = dict(resource_changes=rows, resource_drift=[drift], variables=dict(samuel_email=dict(value=email)))
         self.assertTrue(guard.verified_staff_count(plan))
+        gateway = "ClawRouter admin: staff gateway service token only"
+        rows[2]["change"]["before"].update(name=gateway, decision="non_identity")
+        item = dict(id=guard.CONSOLE, name=app["name"], paths=[d["uri"] for d in app["destinations"]])
+        prior = dict(item, policies=[gateway])
+        current = dict(item, policies=[gateway, staff["name"]])
+        update = dict(actions=["update"], before=[prior], after=[current], after_unknown=[dict(paths=[False])])
+        self.assertTrue(guard.verified_inventory(plan, update))
+        for obj, delta in ((update, dict(actions=["create"])), (update, dict(after_unknown=[dict(paths=[True])])),
+                           (update, dict(after=[current, current])), (prior, dict(id="other")),
+                           (current, dict(paths=item["paths"][:-1])), (current, dict(policies=[gateway])),
+                           (current, dict(extra=None)), (app, dict(policies=[])),
+                           (rows[2]["change"]["before"], dict(decision="allow"))):
+            with mock.patch.dict(obj, delta):
+                self.assertFalse(guard.verified_inventory(plan, update))
         direct = rs.load("access_count", os.path.join(HERE, "..", "files", "platform-role-direct"))
         with self.assertRaisesRegex(ValueError, "incomplete Access plan"):
             direct.access_changes(plan, verify_count=guard.verified_staff_count)
