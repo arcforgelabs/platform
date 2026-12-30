@@ -14,7 +14,7 @@ locals {
   # .github/workflows/. 15368 is the GitHub Actions app, so no other app or
   # token can post a status with the same name.
   github_actions_app_id = 15368
-  # One required check, as upstream openclaw/openclaw requires openclaw/ci-gate,
+  # Shared baseline for both repositories, with a private-only addition
   # in the CI-only ruleset "ci-gate" below.
   # platform/ci-gate (.github/workflows/ci.yml) passes when every lane that the
   # preflight job selected passed. A new lane needs no ruleset change.
@@ -82,7 +82,7 @@ resource "github_repository_ruleset" "main" {
 }
 
 # CI-only ruleset, as upstream openclaw/openclaw keeps openclaw/ci-gate: one
-# rule, the platform/ci-gate check from GitHub Actions (app 15368), and nothing
+# rule, both CI and Security Review from GitHub Actions (app 15368), and nothing
 # else. A maintainer with pull-request bypass on this ruleset can land a PR whose
 # only red is an attributed pre-existing failure, while ruleset "main" still
 # applies (docs/github-alignment/platform-landing.md, inherited CI). A failed or
@@ -113,7 +113,8 @@ resource "github_repository_ruleset" "ci_gate" {
       do_not_enforce_on_create             = false
 
       dynamic "required_check" {
-        for_each = local.required_checks
+        # Private Platform only. Keep the public repository independent.
+        for_each = concat(local.required_checks, ["platform/security-gate"])
         content {
           context        = required_check.value
           integration_id = local.github_actions_app_id

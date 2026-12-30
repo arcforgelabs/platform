@@ -1195,8 +1195,10 @@ jobs:
         cp .github/security-review-policy.yml "$work/.github/"
         upstream="$PWD/.security-review-upstream"
         stage="$PWD/.github/scripts/stage-security-review.sh"
+        test_gates="$PWD/.github/scripts/test-security-gates.mjs"
         cd "$work"
         bash "$stage" "$upstream" --with-runtime
+        node "$test_gates"
         runtime="$(mktemp -d)"
         cp .github/actions/setup-security-review/package.json .github/actions/setup-security-review/package-lock.json "$runtime/"
         (cd "$runtime" && npm ci --ignore-scripts --no-audit --no-fund)

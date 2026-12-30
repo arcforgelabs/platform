@@ -51,3 +51,34 @@ if [ "$mode" = "--with-runtime" ]; then
   mkdir -p .github/actions
   cp -R "$src/.github/actions/setup-security-review" .github/actions/
 fi
+
+# Bridge the private ruleset migration. Preserve the original combined status
+# until both contexts are required. The upstream writer still validates each
+# success, including duplicate heads and per-context status limits.
+shared=scripts/github/guard-shared.mjs
+signature='export async function publishGuardStatus(guard, state, description) {'
+test "$(grep -Fxc "$signature" "$shared")" = 1
+test "$(grep -Fxc '    "platform/ci-gate",' "$shared")" = 1
+sed -i -e 's/^export async function publishGuardStatus(/async function publishOneStatus(/' \
+       -e '/^    "platform\/ci-gate",$/a\    "platform/security-gate",' "$shared"
+cat >> "$shared" <<'JS'
+
+export async function publishGuardStatus(guard, state, description) {
+  if (guard.context !== "platform/ci-gate") {
+    return publishOneStatus(guard, state, description);
+  }
+  const security = { ...guard, context: "platform/security-gate" };
+  // Clear stale success on the enforced name first. Never clear the old
+  // gate to green until publication on the new name has succeeded.
+  if (state === "success") {
+    await publishOneStatus(security, state, description);
+    await publishOneStatus(guard, state, description);
+  } else {
+    const writes = await Promise.allSettled(
+      [guard, security].map((item) => publishOneStatus(item, state, description)),
+    );
+    const failure = writes.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
+}
+JS
