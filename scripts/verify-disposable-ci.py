@@ -1,6 +1,6 @@
 """Before issuing a build runner, compare the reviewed pin with current CI.
 
-Run from a clean, reviewed main checkout after fetching ci/pinned-disposable-v2.
+Run from a clean, reviewed main checkout after fetching ci/pinned-disposable-v3.
 No API calls or credentials. Only the wrapper and execution host may differ.
 """
 from pathlib import Path
@@ -9,8 +9,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 WF = ".github/workflows/"
-PIN = "bd7ca67525d32a3562c552ab26acb0c93a0d984f"
-LABELS = "    runs-on: [self-hosted, linux, x64, platform-build]\n"
+PIN = "032c04418322896ae68ace6f162468204cb4529f"
+LABELS = "    runs-on: [self-hosted, linux, x64, platform-build, \"google-${{ github.run_id }}\"]\n"
 
 
 def canonical(text, flow):
@@ -23,9 +23,8 @@ def canonical(text, flow):
         # It evaluates false for every event the reusable workflow admits.
         push_only = (" || (runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-gce-main-')"
                      " && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected"
-                     " && github.run_attempt == 1 && vars.PLATFORM_CI_GCE_BASE != ''"
-                     " && github.event.before == vars.PLATFORM_CI_GCE_BASE)")
-        end = "github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA"
+                     " && github.run_attempt == 1 && ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE))")
+        end = "((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)"
         if jobs.count(end + push_only + " }}") != 1:
             raise ValueError("Unexpected main worker selection")
         jobs = jobs.replace(end + push_only + " }}", end + " }}", 1)
@@ -46,11 +45,11 @@ def canonical(text, flow):
           github.event.repository.private && github.actor_id == '7961255' &&
           github.event.pull_request.head.repo.id == github.event.repository.id &&
           github.event.pull_request.base.ref == 'main' && !github.event.pull_request.draft &&
-          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.triggering_actor == github.actor) || (vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
           github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
-          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA }}
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
     permissions: {}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 2
     steps:
     - name: Require the complete graph, selected lanes and independent verdict
@@ -67,8 +66,13 @@ def canonical(text, flow):
         jobs = jobs.replace("    name: ${{ needs.disposable.result == 'skipped' && 'platform/ci-gate' || 'Hosted gate (inactive)' }}", "    name: platform/ci-gate", 1)
         jobs = jobs.replace("    needs: [pr-local, disposable]\n", "    needs: pr-local\n", 1)
         jobs = jobs.replace("      needs.disposable.result == 'skipped' &&\n", "", 1)
-        jobs = jobs.replace("    needs:\n    - disposable\n", "    needs:\n", 1)
-        jobs = jobs.replace("always() && needs.disposable.result == 'skipped'", "always()", 1)
+        # The reusable graph owns both its failure report and final gate.
+        for name in ("pr-failure-report", "ci-gate"):
+            block = jobs.split(f"  {name}:\n", 1)[1].split("    runs-on:", 1)[0]
+            if "    needs:\n    - disposable\n" not in block or "always() && needs.disposable.result == 'skipped'" not in block:
+                raise ValueError(f"Missing disposable exclusion for {name}")
+        jobs = jobs.replace("    needs:\n    - disposable\n", "    needs:\n", 2)
+        jobs = jobs.replace("always() && needs.disposable.result == 'skipped'", "always()", 2)
     else:
         guard = "    needs: disposable\n    if: ${{ !cancelled() && needs.disposable.result == 'skipped' && ("
         start, tail = jobs.split(guard)
@@ -80,6 +84,13 @@ def canonical(text, flow):
                           LABELS, jobs, flags=re.M)
     if count != (22 if flow == "ci" else 1):
         raise ValueError("Runner inventory changed")
+    if flow == "ci":
+        start = jobs.index("\n  native-build:")
+        end = jobs.index("\n    timeout-minutes:", start) + 1
+        native = jobs[start:end]
+        if native.count(LABELS) != 1:
+            raise ValueError("Expected one native runner selector")
+        jobs = jobs[:start] + native.replace(LABELS, LABELS.replace("google-", "google-native-")) + jobs[end:]
     return restrict(jobs, flow)
 
 
@@ -89,9 +100,9 @@ def guard(flow):
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
       github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
-      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
-      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/""" + flow + """.yml@refs/pull/{0}/merge', github.event.pull_request.number)"""
 
 

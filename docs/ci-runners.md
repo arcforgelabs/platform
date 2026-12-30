@@ -325,7 +325,7 @@ and branch, verify empty groups and remove temporary workflow grants.
 #### Match the build workflow revision
 
 Allow only the four disposable reusable workflows in the
-caller at their full pinned commit. Fetch the ci/pinned-disposable-v2
+caller at their full pinned commit. Fetch the ci/pinned-disposable-v3
 branch and run `python3 -I scripts/verify-disposable-ci.py` from reviewed
 main before issuing a guest. Stop on differences. Refresh the reusable
 jobs from main, review the changes and update the pin before using them.
@@ -352,3 +352,45 @@ A nested job alone cannot satisfy the publisher.
 Land changes to the caller through the normal PR route. Leave the
 disposable branch and SHA unset for that change. Test the new caller
 on a separate PR after it reaches protected main.
+
+### Temporary Google route for private CI
+
+The repository variable `PLATFORM_CI_GOOGLE=on` selects disposable
+Compute Engine guests for first attempts by IAMSamuelRodda in this private
+repository. Leave it absent until the controller is running, both pools
+have passed admission review and a matched PR and main run have passed.
+Enable `PLATFORM_CI_GOOGLE_SECURITY=on` separately only for the reviewed
+trusted workflows. Both settings must be on for general security routing.
+The merge-time resolver also uses Google when the merge commit matches
+the protected tip. Other actors, retries, edits, unmerged closures, comments
+and backlog reconciliation
+keep their original routes. Do not combine this switch with the single-head trial variables. Remove
+the switch before draining. Jobs already queued keep their original labels.
+
+The operator checks the protected workflow revision, internal PR head,
+synthetic merge, immutable reusable workflows and triggering run. Reject
+unexpected changes, forks, retries, shared runners and generic label
+matches. Validate actual assignments again at job start. Build guests
+cannot receive security credentials. Run the trusted jobs on fresh
+isolated guests and verify their removal. Keep working through the queue
+when capacity is scarce. Never report a passing gate from a different run.
+
+The switch covers Cato candidate builds and Console staging builds on
+supported events. Claw Router staging and bundle builds require GitHub hosting.
+It leaves privileged release, deployment and infrastructure workflows
+on their existing hosts. The Bubblewrap proof requires a hosted runner.
+Check the Ubuntu 22.04 desktop job and separately pinned customer data
+checks before claiming all path-specific workflows have moved.
+
+Each new selection carries a `google-<run ID>` label in addition to the
+role label. Match the complete set and exact repository, caller, ref,
+event, job and attempt. The run label keeps two eligible runs from
+competing for the same guest. It cannot establish permission by itself.
+
+
+Reserve two Google workers for the two independent native builds. Use
+`google-native-<run ID>` in place of `google-<run ID>` on those workers.
+Keep the same role labels. Never put both run labels on a worker.
+Issue both native workers as soon as preflight selects the builds.
+Return unused capacity to the general queue when native work is skipped.
+Both builds and the package comparison still have to pass.
