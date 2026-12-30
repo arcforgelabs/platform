@@ -1,7 +1,7 @@
 """Repair only the approved browser service, leaving its private network intact."""
 IDENTITY = FRAGMENT.parent/"stage-2835-identity.socket"
 REQUEST = FRAGMENT.parent/"stage-2835-identity@.service"
-INSTANCE = "stage-2835-identity@probe.service"
+INSTANCE = REQUEST.name.replace("@.", "@probe.")  # systemctl show needs a concrete instance
 BRIDGE = Path("/run/stage-2835-identity.sock")
 FETCH = WEB.with_name("stage-2835-identity.mjs")
 CLIENT = WEB.with_name("stage-2835-identity-request.py")
@@ -43,7 +43,7 @@ InaccessiblePaths=/var/lib/launch-2835
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 """
 SIGNED_DEF = f"""[Unit]
-Requires={IDENTITY.name}
+Wants={IDENTITY.name}
 After={IDENTITY.name}
 [Service]
 ExecStart=
@@ -64,19 +64,35 @@ def isolated(ctl):
     return pid
 
 
-def restore_browser(ctl,created):
-    if SIGNED in created:
-        ctl("stop",DURABLE)
-    if ctl("show",IDENTITY.name,"-p","LoadState","--value")==b"loaded":
-        ctl("disable","--now",IDENTITY.name)
-    require(not os.path.lexists(BRIDGE))
+def restore_browser(ctl,created,pid,restarting):
+    incomplete=[]
+    try:
+        if SIGNED in created:
+            SIGNED.unlink()
+        ctl("daemon-reload")
+        require(ctl("show",DURABLE,"-p","DropInPaths","--value")==bytes(RESET)+b" "+bytes(OVERRIDE))
+        if restarting:
+            ctl("reset-failed",DURABLE)
+            ctl("restart",DURABLE)
+        restored=isolated(ctl)
+        require(restarting or restored==pid)
+        probe_socket()
+    except BaseException:
+        incomplete.append("writer")
+    try:
+        if IDENTITY in created:
+            ctl("disable","--now",IDENTITY.name)
+        require(not os.path.lexists(BRIDGE))
+        require(not os.path.lexists(IDENTITY.parent/"sockets.target.wants"/IDENTITY.name))
+    except BaseException:
+        incomplete.append("socket")
+    if incomplete:
+        raise ValueError("Manual reconciliation required for "+",".join(incomplete))
     for p in reversed(created):
-        p.unlink()
+        if p!=SIGNED:
+            p.unlink()
     ctl("daemon-reload")
-    if SIGNED in created:
-        ctl("reset-failed",DURABLE)
-        ctl("start",DURABLE)
-    isolated(ctl)
+    require(isolated(ctl)==restored)
     probe_socket()
 
 
@@ -111,12 +127,13 @@ def setup_identity(script,members,client,fetch):
     compile(signed,"<signed-browser>","exec")
     compile(client,"<identity>","exec")
     created=[]
+    restarting=False
     def lost(*args):
         raise ConnectionError("disconnected")
     signal.signal(signal.SIGHUP,lost)
     try:
         for p,value in ((FETCH,fetch),(CLIENT,client),(IDENTITY,IDENTITY_DEF),
-                        (REQUEST,REQUEST_DEF),(UPDATED,signed),(SIGNED,SIGNED_DEF)):
+                        (REQUEST,REQUEST_DEF),(UPDATED,signed)):
             with p.open("x") as stream:
                 created.append(p)
                 stream.write(value)
@@ -125,8 +142,6 @@ def setup_identity(script,members,client,fetch):
                     os.fchown(stream.fileno(),0,pwd.getpwnam(USER).pw_gid)
         checked("systemd-analyze","verify",str(IDENTITY),str(REQUEST),str(FRAGMENT))
         ctl("daemon-reload")
-        require(ctl("show",DURABLE,"-p","DropInPaths","--value")==
-                b" ".join(map(bytes,(RESET,OVERRIDE,SIGNED))))
         for unit in (IDENTITY,REQUEST):
             name=INSTANCE if unit==REQUEST else unit.name
             require(ctl("show",name,"-p","FragmentPath","--value")==bytes(unit))
@@ -141,7 +156,16 @@ def setup_identity(script,members,client,fetch):
             test.connect(str(BRIDGE))
             test.sendall(b"health\n")
             require(test.makefile("rb").readline(32)==b"ready\n")
+        with SIGNED.open("x") as stream:
+            created.append(SIGNED)
+            stream.write(SIGNED_DEF)
+            os.fchmod(stream.fileno(),0o644)
+        checked("systemd-analyze","verify",str(FRAGMENT))
+        ctl("daemon-reload")
+        require(ctl("show",DURABLE,"-p","DropInPaths","--value")==
+                b" ".join(map(bytes,(RESET,OVERRIDE,SIGNED))))
         require(isolated(ctl)==pid)
+        restarting=True
         ctl("restart",DURABLE)
         require(isolated(ctl)!=pid and ctl("is-enabled",IDENTITY.name)==b"enabled")
         probe_socket()
@@ -150,5 +174,5 @@ def setup_identity(script,members,client,fetch):
         require(sys.stdin.buffer.readline(32)==b"confirmed\n")
     except BaseException:
         signal.signal(signal.SIGHUP,signal.SIG_IGN)
-        restore_browser(ctl,created)
+        restore_browser(ctl,created,pid,restarting)
         raise

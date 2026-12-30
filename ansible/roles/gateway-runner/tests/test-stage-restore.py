@@ -190,6 +190,39 @@ class PrivateResumeAdmission(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     helper["identity"](b"fixture.only.example\n")
 
+    def test_identity_rollback(self):
+        scope = {}
+        exec(stage["boot_script"](FILES).removesuffix("main()\n") + "\n".join(
+             (FILES/name).read_text() for name in ("stage-service.py","stage-web.py","stage-identity.py")),scope)
+        for failure in ("probe","disable","lingering"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                for key in ("IDENTITY","SIGNED","BRIDGE"):
+                    scope[key]=Path(tmp)/scope[key].name
+                restarting=failure!="probe"
+                created=[scope["IDENTITY"]]+([scope["SIGNED"]] if restarting else [])
+                for p in created:
+                    p.touch()
+                if failure=="lingering":
+                    scope["BRIDGE"].touch()
+                scope["isolated"]=Mock(return_value=42 if restarting else 41)
+                scope["probe_socket"]=Mock()
+                calls=[]
+                def ctl(*args):
+                    calls.append(args)
+                    if args[0]=="disable" and failure=="disable":
+                        raise RuntimeError()
+                    return bytes(scope["RESET"])+b" "+bytes(scope["OVERRIDE"])
+                if restarting:
+                    with self.assertRaisesRegex(ValueError,"reconciliation required for socket"):
+                        scope["restore_browser"](ctl,created,41,True)
+                    self.assertFalse(scope["SIGNED"].exists())
+                    self.assertLess(calls.index(("restart",scope["DURABLE"])),
+                                    calls.index(("disable","--now",scope["IDENTITY"].name)))
+                else:
+                    scope["restore_browser"](ctl,created,41,False)
+                    self.assertFalse(any(c[0] in ("stop","restart","start") for c in calls))
+                scope["probe_socket"].assert_called()
+
     def test_identity_scope_and_prerequisites(self):
         script = stage["boot_script"](FILES)
         scope = {}
