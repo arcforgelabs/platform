@@ -154,7 +154,7 @@ export function MascotPicker({
                 <img
                   alt='Preview'
                   src={preview}
-                  className='size-10 rounded-full object-cover'
+                  className='avatar-photo size-10 rounded-full object-cover'
                 />
                 <button
                   type='button'
@@ -193,7 +193,7 @@ export function MascotPicker({
               >
                 <img
                   alt=''
-                  className='size-14'
+                  className='avatar-illustration size-14'
                   src={'/lobsterdex/' + id + '.svg'}
                 />
                 <span className='max-w-full truncate capitalize'>{id}</span>

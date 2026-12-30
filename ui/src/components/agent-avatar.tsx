@@ -1,6 +1,7 @@
 import { useIllustration } from '@/lib/agent-palette'
 import { type Claw } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import './agent-avatar.css'
 import { PixelIcon } from './pixel-icon'
 
 export function AgentAvatar({
@@ -16,16 +17,11 @@ export function AgentAvatar({
       <img
         alt=''
         src={palette.image}
-        style={
-          palette.image.startsWith('/lobsterdex/')
-            ? { backgroundColor: palette.matte }
-            : undefined
-        }
         className={cn(
           className,
-          'rounded-full',
-          !palette.image.startsWith('/lobsterdex/') &&
-            'object-cover object-center p-0 outline-1 -outline-offset-1 outline-foreground/30'
+          palette.image.startsWith('/lobsterdex/')
+            ? 'avatar-illustration'
+            : 'avatar-photo rounded-full object-cover object-center p-0'
         )}
       />
     )
@@ -37,8 +33,7 @@ export function AgentAvatar({
       src={'/lobsterdex/' + palette.id + '.svg'}
       alt=''
       aria-hidden
-      style={{ backgroundColor: palette.matte }}
-      className={cn(className, 'rounded-full')}
+      className={cn(className, 'avatar-illustration')}
     />
   )
 }

@@ -90,7 +90,7 @@ export function LobsterPortrait({
       <span className={small ? 'dex-portrait size-14' : 'dex-portrait size-24'}>
         <img
           src={'/lobsterdex/' + palette + '.svg'}
-          className='size-full object-contain'
+          className='avatar-illustration size-full object-contain'
           alt=''
         />
       </span>
