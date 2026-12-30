@@ -1680,7 +1680,9 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_home_needs_completed_runtime_and_distinct_approval(self):
         direct = rs.load("reef_home", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home-verify"])[0], SHA)
+        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home-policy"])[0], SHA)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-home", SHA, "reef-2779-home-verify"])
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-home", SHA, "reef-2779-home-sdk"])
         with self.assertRaises(ValueError):
@@ -1697,7 +1699,13 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         attempt = [dict(event="start", at="2026-12-29T22:49:38Z", target=direct.TARGET, journal="reef-2779-home-sdk",
                         operation="reef-home", source="5edd03b2ed3f91b9c89620b71c7cc920852ca813")]
         receipts = {direct.REEF_HOME_PRIOR: previous, direct.REEF_HOME_SDK: attempt, direct.REEF_ENGINE_ACCOUNT: rows}
+        verify = [dict(event="start", at="2026-12-29T23:52:54Z", target=direct.TARGET, journal="reef-2779-home-verify",
+                       operation="reef-home", source="88c82bdece557e947f63452e80ac5b951b3891a3")]
+        receipts[direct.REEF_HOME_VERIFY] = verify
         direct.reef_rental_rows = mock.Mock(side_effect=receipts.__getitem__)
+        for drift in (dict(event="end"), dict(source=SHA), dict(at=""), dict(journal="reef-2779-home-sdk")):
+            with mock.patch.dict(verify[0], drift), self.assertRaises(ValueError):
+                direct.reef_home_binding()
         for drift in (dict(event="end"), dict(source=SHA), dict(at=""), dict(journal="reef-2779-home-verify")):
             with mock.patch.dict(attempt[0], drift), self.assertRaises(ValueError):
                 direct.reef_home_binding()
