@@ -302,6 +302,28 @@ only this new read. Keep the original apply guard and both earlier journals.
 To withdraw the route, remove its exact admission and helper in a reviewed
 role release and preserve the journal.
 
+### ClawRouter Staff policy comparison #2377
+
+The first read ended with resource drift on the existing Staff policy.
+Keep its journal spent. For the separate follow-up, use the same attended
+read-only procedure with the second exact order. Check the installed release
+and require an empty second journal before running the comparison once.
+
+```
+sudo -n /usr/local/sbin/platform-role-direct access-diagnose-2377-status <release-SHA> clawrouter-2377-groups-diagnose-02
+sudo -n /usr/local/sbin/platform-role-direct access-diagnose-2377 <release-SHA> clawrouter-2377-groups-diagnose-02
+```
+
+Read the status again. Compare the six results for the original Staff rules,
+optional controls, Console destinations and provider, policy order, refreshed
+policy and attachment count. Missing control keys leave controls unknown
+unless a visible mismatch takes precedence. Explicit null can match an unset
+source field. This comparison cannot prove effective MFA. The equal-json
+label means the two visible objects compare equal. It cannot rule out changes
+to hidden state. A successful read never authorizes an apply. Stop on any
+difference or uncertainty. Withdraw the second order by reverting only this
+route in a reviewed release. Retain both private journals.
+
 ### Reef Home sandbox requirement #2779
 
 The one-use Staff command

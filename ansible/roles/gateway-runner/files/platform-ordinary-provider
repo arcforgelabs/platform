@@ -219,7 +219,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("harbor-handoff", digest, "harbor-1580-delivery"),
                           ("console-plan-2766(?:-status)?", digest, "console-2766-release"),
                           ("access-plan-2377(?:-status)?", digest, "clawrouter-2377-groups-plan-01"),
-                          ("access-diagnose-2377(?:-status)?", digest, "clawrouter-2377-groups-diagnose-01"),
+                          ("access-diagnose-2377(?:-status)?", digest, "clawrouter-2377-groups-diagnose-0[12]"),
                           ("console-d1-0055(?:-reconcile)?", digest, "console-2766-d1"),
                           ("console-d1-0055-status", "console-2766-d1"),
                           ("check|tools|grafana-key-dates(?:-reconcile)?|archive-migrate|archive-migrate-reconcile|console-d1-004[123](?:-reconcile)?", digest, journal),

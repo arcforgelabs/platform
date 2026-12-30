@@ -277,7 +277,7 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(route + " ^harbor-handoff [0-9a-f]{40} harbor-1580-delivery$" in sudo, offered)
                 self.assertEqual(route + " ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$" in sudo, offered)
                 self.assertEqual(route + " ^access-plan-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-plan-01$" in sudo, offered)
-                self.assertEqual(route + " ^access-diagnose-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-diagnose-01$" in sudo, offered)
+                self.assertEqual(route + " ^access-diagnose-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-diagnose-0[12]$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
                 self.assertEqual(route + " ^(archive-migrate|archive-migrate-reconcile) " in sudo, offered)
