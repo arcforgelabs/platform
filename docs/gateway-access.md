@@ -2523,7 +2523,36 @@ destination and reconcile with the owner. Never repeat a started job.
 Rollback removes the new command in a reviewed role release. Do not restore
 the previous spent permission or discard the evidence.
 
-### Isolated browser origin (#2835)
+### Isolated browser sign-in (#2835)
+
+The browser origin completed at 03513a5b. Its command is retired. On the
+named workstation route, verify active source, the completed web receipt,
+unchanged sole owner, an unused stage-2835-identity journal and the protected
+route to the same socket. With separate Staff approval run
+`sudo -n /usr/local/sbin/platform-role-direct stage-identity FULL_SHA stage-2835-identity`.
+Never replay a started job.
+
+The installed OpenClaw 2026.12.17 browser profile lookup needs an outbound
+Cloudflare identity GET. The job requires the exact previous configuration,
+a healthy socket, an active private network with only loopback and external
+TLS reachability. It tests a dedicated Unix socket before restarting the
+same service. Only its user may connect. A per-request service sends only
+the standard Access assertion to the fixed team identity endpoint over
+verified HTTPS. It never follows redirects. The Node preload forwards only
+that exact lookup. OpenClaw retains identity, email and role validation.
+Recheck this transport contract before any runtime upgrade.
+
+No public route, model, general network, new group or original source
+changes. A successful journal proves local readiness only. Verify a fresh
+signed-in session and existing history separately. On failure reconcile
+the journal and host before any action. The installer attempts to restore
+the prior web unit. For later withdrawal use reviewed host maintenance to
+stop the writer, remove the identity override, disable the identity socket,
+drain accepted instances, remove only the new identity files, reload systemd,
+start the previous browser service and verify isolation and socket health.
+Do not collect browser assertions or identity responses.
+
+### Isolated browser origin (#2835, historical only)
 
 The previous browser check stopped at its start record on 7bf9db1d. That
 command is retired. Verify the existing request and inventory, single owner,
