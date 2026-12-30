@@ -1,0 +1,1 @@
+import{u as ee}from"./page-BAx2_vxd.js";var te=ee;export{te as component};

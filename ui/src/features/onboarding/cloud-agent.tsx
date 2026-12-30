@@ -346,11 +346,15 @@ function PaygCloud({ account, draft }: { account: string; draft: Identity }) {
         refresh={() => void offers.refetch()}
       />
     )
-  if (
-    prepaid?.account === account &&
-    ['pending', 'building', 'resume', 'recover'].includes(prepaid.state)
-  )
-    return <PrepaidCloud account={account} offer={prepaid} />
+  if (prepaid?.account === account)
+    return (
+      <PrepaidCloud
+        key={prepaid.order}
+        account={account}
+        offer={prepaid}
+        initialName={draft.name}
+      />
+    )
   const verified =
     b?.state === 'verified' &&
     [b.prepaidE8, b.heldE8, b.settledNotPostedE8, b.availableE8].every(

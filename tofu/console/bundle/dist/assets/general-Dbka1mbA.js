@@ -1,0 +1,1 @@
+import{r as ee}from"./general-C7pcszed.js";var te=ee;export{te as component};

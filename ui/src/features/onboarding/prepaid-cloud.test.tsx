@@ -93,3 +93,45 @@ it('resumes only the existing order after a lost redirect', async () => {
     { sku: 'prepaid-sandbox', request_id: prepaid.order, agent_name: 'Beacon' },
   ])
 })
+
+it('starts the scoped prepaid offer from Create agent with the chosen name', async () => {
+  const purchases: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      purchases.push([url, JSON.parse(String(init.body))])
+      return Response.json({
+        order_id: prepaid.order,
+        url: 'https://example.com/',
+      })
+    }
+    return Response.json({
+      products: [],
+      prepaid: { ...prepaid, state: 'offer' },
+    })
+  })
+  const screen = await renderRoute('/create-agent', {
+    me: { ...me, payAsYouGo: true },
+    claws: [],
+  })
+  await screen.getByLabelText('Display name').fill('Beacon')
+  await screen.getByRole('button', { name: 'Continue', exact: true }).click()
+  const pay = screen.getByRole('button', {
+    name: 'Pay A$20 in Stripe test mode',
+  })
+  await expect.element(pay).toBeEnabled()
+  expect(purchases).toEqual([])
+  await pay.click()
+  await expect
+    .element(screen.getByText(/could not confirm checkout/))
+    .toBeVisible()
+  expect(purchases).toEqual([
+    [
+      '/api/accounts/c7k2mq/orders',
+      {
+        sku: 'prepaid-sandbox',
+        agent_name: 'Beacon',
+        request_id: prepaid.order,
+      },
+    ],
+  ])
+})

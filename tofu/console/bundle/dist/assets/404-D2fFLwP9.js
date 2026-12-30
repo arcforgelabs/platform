@@ -1,0 +1,1 @@
+import{g as ee}from"./index-DPMJ8S-t.js";var te=ee;export{te as component};

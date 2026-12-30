@@ -14,11 +14,13 @@ const aud = new Intl.NumberFormat('en-AU', {
 export function PrepaidCloud({
   account,
   offer,
+  initialName = '',
 }: {
   account: string
   offer: PrepaidOffer
+  initialName?: string
 }) {
-  const [name, setName] = useState('')
+  const [name, setName] = useState(initialName)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   if (
