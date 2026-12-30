@@ -91,6 +91,60 @@ class Approval(unittest.TestCase):
             other = 3 if type(value) is int else "a" + value[1:] if value[0] != "a" else "b" + value[1:]
             self.assertNotEqual(replace(scope, **{field.name: other}).binding, scope.binding)
 
+    def native(self, history):
+        import runpy
+        from types import SimpleNamespace
+        direct = runpy.run_path(str(HERE.parents[2] / "ansible/roles/gateway-runner/files/platform-role-direct"))
+        def append(account, row, *, durable):
+            self.assertTrue(durable)
+            history.append(dict(row, at="test"))
+        journals = SimpleNamespace(journal_file=lambda account: None,
+                                   journal_entries=lambda account, strict: list(history),
+                                   journal_append=append)
+        namespace = direct["console_3045_record"].__globals__
+        self.enterContext(patch.dict(namespace, private_journal=lambda *_: None,
+                                     console_3045_prior=lambda *_: None))
+        native = direct["Console3045Approval"](journals, self.job.current)
+        for method in ("record_review", "bind_once", "consume_and_start", "record_exit"):
+            setattr(self.job, method, Mock(wraps=getattr(native, method)))
+        return native
+
+    def test_native_start_is_durable_and_single_use(self):
+        history = []
+        native = self.native(history)
+        def apply(saved):
+            self.assertEqual(history[-1]["event"], "start")
+            self.assertIn("proof_sha256", history[-1])
+            self.assertIn("request", history[-1]["context"])
+            return 0
+        self.plan.apply.side_effect = apply
+        self.assertEqual(cmd.execute(self.job, self.staff, self.argv), "verified")
+        self.assertEqual([r["event"] for r in history], ["open", "review", "start", "end"])
+        self.assertNotIn("fixture", json.dumps(history))
+        with self.assertRaises(ValueError):
+            native.consume_and_start(*self.job.consume_and_start.call_args.args)
+
+    def test_changed_review_or_session_stops_before_start(self):
+        for change in ("session", "time", "review", "request"):
+            with self.subTest(change=change):
+                self.now = 100
+                history = []
+                native = self.native(history)
+                def display(*args):
+                    if change == "session":
+                        native.pid = -1
+                    if change == "time":
+                        self.tick(301)
+                    if change == "review":
+                        history[0]["context"]["review_sha256"] = "0"*64
+                    if change == "request":
+                        history.insert(0, dict(journal="old", context=dict(
+                            request="4e293fad-b79a-488a-a994-af812c6b01b2")))
+                self.job.display.side_effect = display
+                self.held()
+                self.plan.apply.assert_not_called()
+                self.assertEqual(history[-1]["event"], "review")
+
     def test_no_alternate_command(self):
         self.argv[1] = "e"*40
         self.held()
@@ -158,8 +212,9 @@ class Approval(unittest.TestCase):
         self.assertEqual(role["bound_audiences"], [cmd.CLIENT])
         self.assertTrue(role["token_no_default_policy"])
         self.assertEqual(role["token_policies"], ["console-3045-auth"])
-        client = (HERE / "staff.tf.example").read_text()
-        self.assertRegex(client, r"\benabled\s+= false")
+        client = (HERE.parents[2] / "tofu/staff-keycloak/console-3045.tf").read_text()
+        self.assertRegex(client, r"\bdefault\s+= false")
+        self.assertRegex(client, r"\benabled\s+= var\.console_3045_approval_enabled")
         for expected in (cmd.SOURCE, cmd.ACTION, cmd.CLIENT, 'keycloak_user.staff["samuel"].id'):
             self.assertIn(expected, client)
         self.assertEqual((HERE / "console-3045-auth.hcl").read_text().splitlines()[1:],

@@ -39,6 +39,7 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day"):
     staff       scripts/openbao/staff-setup.sh: staff and machine sign-in.
                Reads the recovery key on stdin, from
                 scripts/openbao/staff-ceremony.sh on a YubiKey workstation
+    console-3045  isolated Console approval via staff-ceremony.sh --console-3045-only
     gateway-role  staff-setup.sh --gateway-role-only, with the recovery key
                   on stdin through staff-ceremony.sh --gateway-role-only
     runner-enroll  fixed pilot identities with a separately admitted owner and exact source
@@ -143,6 +144,7 @@ STEPS = {
     "raft-recover": ("", ["scripts/openbao/raft-recover.sh"]),
     "revoke-stray-root": ("", ["scripts/openbao/staff-setup.sh", "--revoke-stray-root"]),
     "staff": ("", ["scripts/openbao/staff-setup.sh"]),
+    "console-3045": ("", ["scripts/openbao/staff-setup.sh", "--console-3045-only"]),
     "gateway-role": ("", ["scripts/openbao/staff-setup.sh", "--gateway-role-only"]),
     "runner-github": ("", ["scripts/openbao/staff-setup.sh", "--runner-github-only"]),
     "drill-token-mint": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-mint"]),
@@ -224,7 +226,7 @@ def parse(argv: list[str]) -> tuple[str, str]:
             and re.fullmatch("[0-9a-f]{64}", argv[2])):
         return argv[0], argv[1]
     if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish", "runner-enroll") or not REF.fullmatch(argv[1]) \
-            or (argv[0] in ("publish", "gateway-role", "runner-github", "runner-enroll", *CLIENT_STEPS) and argv[1] == "main"):
+            or (argv[0] in ("publish", "console-3045", "gateway-role", "runner-github", "runner-enroll", *CLIENT_STEPS) and argv[1] == "main"):
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -344,9 +346,9 @@ def main(argv: list[str]) -> int:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     enrollment = step in ("runner-first", "runner-enroll", *WORKSPACE)
-    if (enrollment or step in ("runner-first-approval", *WORKSPACE_APPROVAL)) and os.environ.get("SUDO_USER") != "samuel":
+    if (enrollment or step in ("console-3045", "runner-first-approval", *WORKSPACE_APPROVAL)) and os.environ.get("SUDO_USER") != "samuel":
         raise SystemExit("only the admitted human operator can launch enrollment")
-    if step in ("runner-first", *WORKSPACE) and os.isatty(0):
+    if step in ("console-3045", "runner-first", *WORKSPACE) and os.isatty(0):
         raise SystemExit("first grant requires a private non-PTY pipe")
     if step == "publish":
         return publish_all(sha)
@@ -372,14 +374,14 @@ def main(argv: list[str]) -> int:
             repo = json.load(f)["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
-        strict_main = enrollment or step in CLIENT_STEPS or step in ("gateway-role", "runner-github")
+        strict_main = enrollment or step in CLIENT_STEPS or step in ("console-3045", "gateway-role", "runner-github")
         sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if strict_main
                else rs.resolve(token_tool.github, repo, token, sha))
-        if step in ("runner-first", *WORKSPACE) and sha != rs.resolve(token_tool.github, repo, token, "main", trains=False):
+        if step in ("console-3045", "runner-first", *WORKSPACE) and sha != rs.resolve(token_tool.github, repo, token, "main", trains=False):
             raise rs.Refused("first grant requires the current reviewed main")
         if step in CLIENT_STEPS:
             rs.not_older(token_tool.github, repo, token, sha)
-        if staff_write or enrollment or step in ("gateway-role", "runner-github"):
+        if staff_write or enrollment or step in ("console-3045", "gateway-role", "runner-github"):
             # Credential changes must not run from an older installed source.
             rs.not_older(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
@@ -495,7 +497,7 @@ def main(argv: list[str]) -> int:
     inherited_locks = ()
     if staff_write:
         inherited_locks = (openbao_lock, issuer_lock)
-    elif step == "runner-github":
+    elif step in ("runner-github", "console-3045"):
         inherited_locks = (openbao_lock,)
     rc = subprocess.run(cmd, cwd=os.path.join(dest, cwd), env=env, pass_fds=inherited_locks).returncode
     return 1 if publish(out) and rc == 0 else rc

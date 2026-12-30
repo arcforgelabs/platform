@@ -1,10 +1,15 @@
-# Inert template for the staff-keycloak stack. Activation is separate.
+# One release only. Keep off until the private owner and isolated mount are verified.
+variable "console_3045_approval_enabled" {
+  type    = bool
+  default = false
+}
+
 resource "keycloak_openid_client" "console_3045" {
   realm_id    = keycloak_realm.staff.id
   client_id   = "openbao-console-3045"
   name        = "Arc Forge Console #3045 - one reviewed plan - Samuel only"
   access_type = "PUBLIC"
-  enabled     = false
+  enabled     = var.console_3045_approval_enabled
 
   standard_flow_enabled                     = false
   implicit_flow_enabled                     = false
