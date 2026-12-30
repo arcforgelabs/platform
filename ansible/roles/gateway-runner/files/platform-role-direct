@@ -2116,6 +2116,59 @@ def console_2766_receipt(journals, action, digest, status, sha):
     journals.journal_append(CONSOLE_ACCOUNT, dict(record, event=action), durable=True)
 
 
+# The release and the installed tool revision have separate identities.
+# This is the complete tofu/console directory at the approved git revision,
+# including the entire bundle, provider lock and configuration, before init.
+CONSOLE_3045_BINDINGS = "c2079c603bfef0f8adb917350f2e77739b7c1b0409463d470207c9c5de95ef25"
+CONSOLE_3045_TREE = "d54135ad2133d50eded0bf23d0aa733a0ced21cc0fad35841e993335cb0df044"
+CONSOLE_3045_SOURCE = "34e3751e9a19fb3b10ab532ef7129a0297fd7430"
+CONSOLE_3045_CONFIRMATION = "aa81e80a60f92a0017fca8094ca9e3d3ea8211ab157b79ba0e38d1cd855834a5"
+
+
+def console_3045_evidence(console, source, bindings):
+    """Compare provider identity and D1 under the locks. Return no private data."""
+    account, names = console.history_manifest(source)
+    version = "358015f8-7204-4e71-bf7e-59e0b6804c25"
+    expected = CONSOLE_3045_BINDINGS
+    def fingerprint(data):
+        return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    # Only the public metadata fields enter the fingerprint, never secret values.
+    known = [{k: v for k, v in b.items() if v is not None} for b in bindings]
+    planned = console.binding_summary(version, dict(id=version, resources=dict(bindings=known)))
+    if fingerprint(planned["bindings"]) != expected:
+        raise ValueError("Console binding targets changed")
+    token = console.console_plan_token()
+    def deployments():
+        return console.deployment_rows(console.worker_get(account, token, "deployments"))
+    rows = deployments()
+    if (len(rows) != 2 or rows[0]["percentages"] != {version: 100}
+            or rows[1]["percentages"] != {"0c698925-84d4-433b-97d6-9e7a883d4972": 100}):
+        raise ValueError("Console traffic changed")
+    for row in rows:
+        key = next(iter(row["percentages"]))
+        live = console.binding_summary(key, console.worker_get(account, token, "versions/" + key))
+        if not live["billing_pilot_absent"] or key == version and fingerprint(live["bindings"]) != expected:
+            raise ValueError("Console baseline changed")
+    database = next(b["id"] for b in bindings if b["name"] == "CHECKOUT_DB")
+    if (len(names) != 54 or console.read_d1_history(account, database) != names
+            or deployments() != rows):
+        raise ValueError("Console migration or deployment changed")
+
+
+def console_3045_prior(journals):
+    """Require completed history. Never open or consume an order during inspection."""
+    rows = console_order(journals)
+    entries = journals.journal_entries(CONSOLE_ACCOUNT, strict=True)
+    if ([r["event"] for r in rows] != ["open", "start", "end", "start", "end"]
+            or rows[0].get("order") != CONSOLE_ISSUE
+            or rows[2].get("exit") != 0 or rows[4].get("exit") != 0
+            or [r.get("job") for r in rows[1:]] != ["console-2766-plan"]*2 + ["console-2766-apply"]*2
+            or entries[-1] != rows[-1]
+            or any(r.get("journal") == "console-3045-release" or r.get("run") == 52663354499
+                   or r.get("confirmation") == CONSOLE_3045_CONFIRMATION for r in entries)):
+        raise ValueError("Console release needs reconciliation")
+
+
 def access_digest(stack):
     digest = hashlib.sha256()
     if stack.is_symlink() or not stack.is_dir():

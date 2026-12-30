@@ -3585,6 +3585,62 @@ except Exception as error:
 PYTHON
 }
 
+# #3045 uses the existing attended apply, with one fixed stack and receipt.
+console_3045_source() {
+  python3 -I - "$TOOLS" "$1" <<'PYTHON'
+import runpy, sys
+from pathlib import Path
+root, sha = sys.argv[1:]
+owner = runpy.run_path(root + "/sbin/platform-role-direct")
+installed = runpy.run_path(root + "/sbin/platform-role-self")["installed_source"]()
+if (installed.selected() != sha or installed.verify_install(installed.snapshot(sha), sha) != root
+        or owner["access_digest"](Path.cwd()) != owner["CONSOLE_3045_TREE"]):
+    sys.exit("Console release source differs")
+PYTHON
+}
+
+# Private diagnostic only. Neither plan can reach apply. Only the refreshed
+# existing records may enter the preservation variable, never operator input.
+console_3045_inventory() {
+  python3 -I -c '
+import json, os, runpy, sys
+try:
+    rules = runpy.run_path(sys.argv[1])
+    rows = rules["console_3045_inventory"](rules["console_listing_json"](sys.stdin.read()))
+    fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as out:
+        json.dump({"console_listing_preserve": rows}, out, allow_nan=False)
+except Exception:
+    sys.exit("Unexpected Console inventory delta")
+' "$TOOLS/sbin/platform-reviewed-apply" "$tmp/console-listing.tfvars.json"
+}
+
+console_3045_compare() {
+  python3 -I -c '
+import runpy, sys
+try:
+    rules = runpy.run_path(sys.argv[1])
+    bindings = rules["console_3045_plan"](rules["console_listing_json"](sys.stdin.read()))
+    owner = runpy.run_path(sys.argv[2])
+    import types
+    console = types.SimpleNamespace(**runpy.run_path(sys.argv[3]))
+    owner["console_3045_evidence"](console, "../..", bindings)
+except Exception:
+    sys.exit("Console #3045 protected plan differs")
+' "$TOOLS/sbin/platform-reviewed-apply" "$TOOLS/sbin/platform-role-direct" "$TOOLS/sbin/platform-console"
+}
+
+console_3045_prior() {
+  python3 -I - "$TOOLS" <<'PYTHON'
+import runpy, sys, types
+root = sys.argv[1]
+owner = runpy.run_path(root + "/sbin/platform-role-direct")
+role = types.SimpleNamespace(load=runpy.run_path(root + "/sbin/platform-role-self")["load"])
+journals = owner["JournalOwner"](role, owner["trusted_file"], owner["CONSOLE_ACCOUNT"]).journal_owner()
+owner["console_3045_prior"](journals)
+PYTHON
+}
+
 console_2766_receipt() {
   python3 -I - "$TOOLS" "$@" <<'PYTHON'
 import runpy, sys, types
@@ -3744,6 +3800,20 @@ apply() {
   main_source "$sha" "$stack"
   load_env apply "$name"
   cd "$stack"
+  local console_3045=0
+  if [ "$stack" = tofu/console ] &&
+      [ "$(sha256sum <bundle/dist-worker/index.js)" = "75b417f154c814eff55eeb95f9a605374d2c49d38629be1505b65b68d16b98dc  -" ]; then
+    [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
+      die "attended Console operator required"
+    exec 6>"$LOCK_DIR/gateway-tools.lock"
+    flock -s -n 6 || die "Console publication busy"
+    trusted "$TOOLS/sbin/platform-role-direct"
+    trusted "$TOOLS/sbin/platform-reviewed-apply"
+    trusted "$TOOLS/sbin/platform-role-self"
+    trusted "$TOOLS/sbin/platform-console"
+    console_3045_source "$sha" || die "Console source refused"
+    console_3045=1
+  fi
   if [ "$name" = clawrouter-access ]; then
     [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
       die "attended Access operator required"
@@ -3890,6 +3960,16 @@ runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin))
     link_record open "$sha" "$link_digest" 0 || die "network receipt unavailable"
     link_record review "$sha" "$link_digest" 0 || die "network order held"
     echo "#2059 recovery-2059-retire-2981 $sha 0/1/0 policy only. SHA256 $link_digest"
+  elif [ "$console_3045" = 1 ]; then
+    console_3045_prior || die "Reconcile the prior Console release"
+    tofu plan -input=false -out="$tmp/observed" >/dev/null 2>&1 || die "Console full plan failed"
+    tofu show -json "$tmp/observed" 2>/dev/null | console_3045_inventory || die "Inventory check failed"
+    tofu plan -input=false -var-file="$tmp/console-listing.tfvars.json" -out="$tmp/tfplan" >/dev/null 2>&1 ||
+      die "Console preservation plan failed"
+    tofu show -json "$tmp/tfplan" 2>/dev/null | console_3045_compare || die "Console comparison failed"
+    # A successful comparison is not an activation grant. Never fall through
+    # to the ordinary yes prompt, including after a future plan is clean.
+    die "Console #3045 comparison passed. Activation requires a separate native order."
   elif [ "$stack" = tofu/console ] &&
       [ "$(sha256sum <bundle/dist-worker/index.js)" = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61  -" ]; then
     [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||

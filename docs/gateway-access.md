@@ -2620,3 +2620,25 @@ contact or any ambiguous result, do not replay. Reconcile the journal and
 the unit with the host owner. For rollback the admitted host owner stops
 `stage-2835-launch.service` and verifies it is inactive. Preserve both copies.
 A role revert alone does not stop an already running service.
+
+### Console #3045 comparison hold
+
+The GitHub confirmation in the [release record](deploy-drafts/console-3045/record.md)
+covers the bundle. It does not grant a gateway write. The read-only plan
+for that source failed the self-hosted tunnel precondition and proposed
+changing the CLAWS listing after a live registration. Do not disable the
+precondition, copy apply secrets into the plan sandbox or apply that plan.
+
+For the pinned Worker, the attended operator path stops before its ordinary
+confirmation prompt. It checks the installed revision, stack contents and
+closed predecessor and inspects two full plans under lock. Only a refreshed
+listing containing the four expected records can supply the private
+preservation input. The only allowed discrepancy in the first listing is
+the missing registration. The second listing must be unchanged. Neither
+plan is eligible for application. No new release receipt is opened.
+
+Before activation, reconcile plan inputs and the live inventory, then
+review the exact protected plan independently. The installed release owner
+must bind fresh hardware approval to the order, saved plan, state and runner
+generation and prevent another write through independent verification.
+Keep the original confirmation and the closed #2766 history intact.

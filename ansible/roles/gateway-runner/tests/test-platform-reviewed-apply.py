@@ -2162,5 +2162,126 @@ class installed_source:
                 call("review")
 
 
+class Console3045(unittest.TestCase):
+    def setUp(self):
+        Console2766.setUp(self)
+        self.plan.update(checks=[dict(status="pass")])
+        self.old[1]["name"] = "cw42km"
+        rows = self.old + [dict(name="bvmb6e"), dict(name="brtnrg")]
+        self.plan["variables"]["console_listing_preserve"] = dict(value=rows)
+        inventory = json.dumps(rows)
+        for side in ("before", "after"):
+            self.kv["change"][side]["value"] = inventory
+            self.worker["change"][side]["bindings"].extend(
+                dict(name=f"EXTRA_{i}", type="plain_text", text="on") for i in range(6))
+            self.worker["change"][side]["bindings"][-1] = dict(
+                name="STRIPE_TAX", type="plain_text", text="automatic")
+        old, new = (self.worker["change"][k] for k in ("before", "after"))
+        old["content_sha256"] = "73b1be93f0a8b4ef31140eb451bed6a4c76e340c2623cd6bb0d8357bfe976a33"
+        old["assets"]["asset_manifest_sha256"] = "c43b81057c21c7dadfd47105aff94dc78b2ac00ba93e96e85bfb6bf90a969873"
+        new["content_sha256"] = ra.CONSOLE_3045_WORKER
+        new["assets"]["asset_manifest_sha256"] = "448f5c258f43f9f001c8d95d6931e1f05159641abdc9603f70ea9174430e9b6c"
+
+    def test_only_exact_artifacts(self):
+        ra.console_3045_plan(self.plan)
+        with self.assertRaises(ra.Refused):
+            ra.console_2766_plan(self.plan)
+        for side in ("before", "after"):
+            worker = self.worker["change"][side]
+            for obj, key in ((worker, "content_sha256"), (worker["assets"], "asset_manifest_sha256")):
+                with patch.dict(obj, {key: "0" * 64}), self.assertRaises(ra.Refused):
+                    ra.console_3045_plan(self.plan)
+        self.db["change"]["actions"] = ["delete"]
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_plan(self.plan)
+
+    def test_live_metadata_comparison(self):
+        console = load("console_reader", FILES / "platform-console")
+        bindings = ra.console_3045_plan(self.plan)
+        versions = ["358015f8-7204-4e71-bf7e-59e0b6804c25", "0c698925-84d4-433b-97d6-9e7a883d4972"]
+        deployments = [dict(id=v, versions=[dict(version_id=v, percentage=100)]) for v in versions]
+        live = copy.deepcopy(bindings)
+        def get(account, token, path):
+            if path == "deployments":
+                return dict(deployments=deployments)
+            return dict(id=path.split("/")[-1], resources=dict(bindings=live))
+        fields = console.binding_summary(versions[0], get(None, None, "versions/" + versions[0]))["bindings"]
+        digest = hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        history = list(range(54))
+        console.history_manifest = lambda _: ("account", history)
+        console.console_plan_token = lambda: None
+        console.worker_get = get
+        console.read_d1_history = lambda account, database: history[:]
+        with patch.object(self.direct, "CONSOLE_3045_BINDINGS", digest):
+            def check():
+                self.direct.console_3045_evidence(console, ".", bindings)
+            check()
+            with patch.dict(live[0], namespace_id="changed"), self.assertRaises(ValueError):
+                check()
+            with patch.dict(deployments[0]["versions"][0], version_id=versions[1]), self.assertRaises(ValueError):
+                check()
+            history.pop()
+            with self.assertRaises(ValueError):
+                check()
+
+    def test_strict_full_plan(self):
+        for changed in (dict(checks=[]), dict(checks=[dict(status="unknown")]),
+                        dict(complete=False), dict(applyable=False), dict(resource_drift=[dict(address="x")])):
+            with self.assertRaises(ra.Refused):
+                ra.console_3045_plan(dict(self.plan, **changed))
+
+    def test_project_only_the_observed_omission(self):
+        var = self.plan["variables"]["console_listing_preserve"]
+        old, var["value"] = var["value"], []
+        body = self.kv["change"]
+        body["actions"] = ["update"]
+        body["after"]["value"] = json.dumps(old[:-1])
+        self.assertEqual(ra.console_3045_inventory(self.plan), old)
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_plan(self.plan)
+        for desired in (old, old[1:], old[:-2], [dict(old[0], account="other"), *old[1:-1]]):
+            body["after"]["value"] = json.dumps(desired)
+            with self.assertRaises(ra.Refused):
+                ra.console_3045_inventory(self.plan)
+
+    def test_preserves_inventory(self):
+        for side in ("before", "after"):
+            self.kv["change"][side]["value"] = json.dumps(self.old)
+            with self.assertRaises(ra.Refused):
+                ra.console_3045_plan(self.plan)
+
+    def test_no_billing_or_pilot(self):
+        for name in ("CREDITS_MODE", "METRONOME_CONFIG", "PAYG_TEST_MODE", "TARGET2", "DEV_CREDIT"):
+            for side in ("after", "before"):
+                self.worker["change"][side]["bindings"][-2]["name"] = name
+                with self.assertRaises(ra.Refused):
+                    ra.console_3045_plan(self.plan)
+
+    def test_no_activation_or_journal_write(self):
+        shell = (FILES / "platform-tofu").read_text()
+        branch = shell.split('  elif [ "$console_3045" = 1 ]; then', 1)[1].split("  elif ", 1)[0]
+        self.assertIn("console_3045_compare", branch)
+        self.assertTrue(branch.rstrip().endswith('die "Console #3045 comparison passed. Activation requires a separate native order."'))
+        self.assertNotIn("apply_saved_plan", branch)
+        entries = []
+        journals = types.SimpleNamespace(journal_file=lambda _: None, journal_entries=lambda *a, **kw: entries)
+        with patch.object(self.direct, "private_journal"):
+            def check():
+                self.direct.console_3045_prior(journals)
+            with self.assertRaises(ValueError):
+                check()
+            for event, job in (("open", None), ("start", "plan"), ("end", "plan"),
+                               ("start", "apply"), ("end", "apply")):
+                entries.append(dict(event=event, journal=self.direct.CONSOLE_ORDER,
+                                    job=f"console-2766-{job}", order=self.direct.CONSOLE_ISSUE, exit=0))
+            check()
+            self.assertEqual(len(entries), 5)
+            with patch.dict(entries[-1], exit=1), self.assertRaises(ValueError):
+                check()
+            entries.append(dict(event="start", journal="other", job="apply"))
+            with self.assertRaises(ValueError):
+                check()
+
+
 if __name__ == "__main__":
     unittest.main()
