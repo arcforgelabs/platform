@@ -2310,6 +2310,25 @@ class Console3045(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertFalse(Path(d, "console-listing.tfvars.json").exists())
 
+    def test_observation_scope(self):
+        root = Path("/private")
+        inputs = ["cac9c0a8ad33deddb6a87dcc2ca2f2970be07f9b60a55032be44146aabf2c185",
+                  "fdec11007c93a9b958bf7a348544a83167d981bb91e58ce9e4971406869bb97e"]
+        inventory = "4986b15a2a83599079a67f90a4048e448c2ec8b69581c86fa31f3ccb4b5156c3"
+        for stack, mode in ((self.direct.CONSOLE_3045_TREE, "comparison"), (inventory, "inventory-only")):
+            with patch.object(self.direct, "access_digest", side_effect=inputs + [stack]):
+                self.assertEqual(self.direct.console_observation_mode(root), mode)
+        for index in range(3):
+            changed = inputs + [inventory]
+            changed[index] = "0"*64
+            with patch.object(self.direct, "access_digest", side_effect=changed), self.assertRaises(ValueError):
+                self.direct.console_observation_mode(root)
+        shell = (FILES / "platform-tofu").read_text()
+        branch = shell.split('  elif [ "$console_3045" = 1 ]; then', 1)[1].split("  elif ", 1)[0]
+        stop = branch.index('[ "$observation" = comparison ] || die')
+        self.assertLess(branch.index("console_3045_inventory"), stop)
+        self.assertLess(stop, branch.index("tofu plan -input=false -var-file"))
+
     def test_no_activation_or_journal_write(self):
         shell = (FILES / "platform-tofu").read_text()
         branch = shell.split('  elif [ "$console_3045" = 1 ]; then', 1)[1].split("  elif ", 1)[0]

@@ -3659,9 +3659,9 @@ from pathlib import Path
 root, sha = sys.argv[1:]
 owner = runpy.run_path(root + "/sbin/platform-role-direct")
 installed = runpy.run_path(root + "/sbin/platform-role-self")["installed_source"]()
-if (installed.selected() != sha or installed.verify_install(installed.snapshot(sha), sha) != root
-        or owner["access_digest"](Path.cwd()) != owner["CONSOLE_3045_TREE"]):
+if (installed.selected() != sha or installed.verify_install(installed.snapshot(sha), sha) != root):
     sys.exit("Console release source differs")
+print(owner["console_observation_mode"](Path.cwd().parents[1]))
 PYTHON
 }
 
@@ -3897,8 +3897,12 @@ apply() {
     trusted "$TOOLS/sbin/platform-reviewed-apply"
     trusted "$TOOLS/sbin/platform-role-self"
     trusted "$TOOLS/sbin/platform-console"
-    console_3045_source "$sha" || die "Console source refused"
-    console_3045=1
+    local observation
+    observation="$(console_3045_source "$sha")" || die "Console source refused"
+    case "$observation" in
+      comparison|inventory-only) console_3045=1 ;;
+      *) die "Unknown Console observation mode" ;;
+    esac
   fi
   if [ "$name" = clawrouter-access ]; then
     [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
@@ -4050,6 +4054,7 @@ runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin))
     console_3045_prior || die "Reconcile the prior Console release"
     tofu plan -input=false -out="$tmp/observed" >/dev/null 2>&1 || die "Console full plan failed"
     tofu show -json "$tmp/observed" 2>/dev/null | console_3045_inventory || die "Inventory check failed"
+    [ "$observation" = comparison ] || die "Inventory observation complete. No release plan."
     tofu plan -input=false -var-file="$tmp/console-listing.tfvars.json" -out="$tmp/tfplan" >/dev/null 2>&1 ||
       die "Console preservation plan failed"
     tofu show -json "$tmp/tfplan" 2>/dev/null | console_3045_compare || die "Console comparison failed"

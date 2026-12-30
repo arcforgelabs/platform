@@ -2169,6 +2169,20 @@ def console_3045_prior(journals):
         raise ValueError("Console release needs reconciliation")
 
 
+def console_observation_mode(root):
+    """#3060 assets may diagnose inventory only. Never select a release here."""
+    for name, expected in (("customers", "cac9c0a8ad33deddb6a87dcc2ca2f2970be07f9b60a55032be44146aabf2c185"),
+                           ("catalogue", "fdec11007c93a9b958bf7a348544a83167d981bb91e58ce9e4971406869bb97e")):
+        if access_digest(root / name) != expected:
+            raise ValueError("Console observation inputs differ")
+    stack = access_digest(root / "tofu/console")
+    if stack == CONSOLE_3045_TREE:
+        return "comparison"
+    if stack == "4986b15a2a83599079a67f90a4048e448c2ec8b69581c86fa31f3ccb4b5156c3":
+        return "inventory-only"
+    raise ValueError("Console observation source differs")
+
+
 def access_digest(stack):
     digest = hashlib.sha256()
     if stack.is_symlink() or not stack.is_dir():
