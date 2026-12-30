@@ -185,6 +185,7 @@ class RemoteStore:
         self.endpoint, self.order, self.lease = endpoint, order, lease
         self.verify_start = None
         self.used = False
+        self.receipt = None
         self.prepare_once = endpoint.prepare_once
         self.bind_approval = endpoint.bind_approval
         self.approval_binding = endpoint.approval_binding
@@ -208,11 +209,13 @@ class RemoteStore:
                 and grant.state == order.state and grant.fence == self.lease.attempt.identity
                 and self.started(key) is True and self.approval_receipt(key) == grant.receipt
                 and self.lease.check() is True)
+        self.receipt = grant.receipt
         return True
 
 
 class Runner:
     def __init__(self, session, env):
+        self.remote_store = None
         self.session = session
         self.ticket = session.ticket
         self.job = dict(session.job)
@@ -227,8 +230,13 @@ class Runner:
                 and time.monotonic() < self.until and time.time() < self.ticket.expires)
 
     def store(self, order, lease):
-        require(self.current())
-        return RemoteStore(self.session.journal(order, lease.attempt), order, lease)
+        require(self.current() and self.remote_store is None)
+        self.remote_store = RemoteStore(self.session.journal(order, lease.attempt), order, lease)
+        return self.remote_store
+
+    @property
+    def start_receipt(self):
+        return None if self.remote_store is None else self.remote_store.receipt
 
     def verify_delivery(self, delivery):
         require(self.current() and delivery.run == self.job["run_id"]
@@ -236,6 +244,11 @@ class Runner:
 
 
 def execute(runtime, env):
+    from console_direct import Owner
+    return _execute(runtime, env, Owner)
+
+
+def _execute(runtime, env, owner_factory):
     """The installed owner checks provenance before any private input is released."""
     import console_executor
     with runtime.admit(env["CONSOLE_TICKET"]) as session:
@@ -249,7 +262,8 @@ def execute(runtime, env):
         if ticket.provider == "blacksmith":
             require(session.verify_blacksmith(ticket, session.job) is True)
         require(session.claim_once(ticket, session.job) is True and runner.current())
-        return console_executor.execute(session.owner, session.observer, session.approval,
+        owner = session.owner if owner_factory is None else owner_factory(runner)
+        return console_executor.execute(owner, session.observer, session.approval,
                                         session.authority, session.pin, session.request, runner=runner)
 
 

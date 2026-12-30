@@ -233,6 +233,8 @@ def _run(owner, observer, approval, authority, pin, request, runner):
     # The outer owner must also exclude the legacy writer before any plan.
     with owner.session(request):
         receipt = _read(request.run, request.workflow, TARGET, "dev", request.source)
+        if hasattr(type(owner), "check_confirmation"):
+            owner.check_confirmation(receipt)
         archive = owner.archive(request.source)
         desired = route.artifacts(archive, receipt)
         require(observer.backend() == BACKEND and owner.preflight(request, desired) is True,

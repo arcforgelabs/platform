@@ -116,7 +116,7 @@ class Executor(unittest.TestCase):
         return runner.execute(self.owner, self.observer, self.approval,
                               self.authority, "b"*64, self.request)
 
-    def remote(self, local):
+    def remote(self, local, direct=False):
         import console_compute as compute
         ticket, env, job = runpy.run_path(str(HERE / "test-console-compute.py"))["assignment"](local)
         runtime = Mock()
@@ -143,7 +143,119 @@ class Executor(unittest.TestCase):
         self.approval.console.Console.side_effect = lambda o, a, d, i, n: SimpleNamespace(
             order=o, fence=a, delivery=d)
         self.approval.console.verify_start.side_effect = verifier
-        return session, endpoint, lambda: compute.execute(runtime, env)
+        if direct:
+            return session, endpoint, lambda: compute.execute(runtime, env)
+        return session, endpoint, lambda: compute._execute(runtime, env, None)
+
+    def direct(self, local=False):
+        import console_direct as direct
+        session, endpoint, execute = self.remote(local, direct=True)
+        sample = self.sample.order
+        session.confirmed_cut = direct.Cut(42, self.request.workflow, sample.confirmation, route.Artifacts(**vars(sample.desired)))
+        parent = Path(self.temp) / "private"
+        parent.mkdir(mode=0o700)
+        self.owner.private_parent.return_value = parent
+        self.owner.retired.return_value = True
+        bundle = self.owner.archive.return_value
+        content = runner.io.BytesIO(bundle)
+        with runner.tarfile.open(fileobj=content, mode="a") as tree:
+            for file in ("customers/example", "catalogue/example"):
+                tree.addfile(runner.tarfile.TarInfo(file))
+        data = content.getvalue()
+        self.enterContext(patch.object(direct, "archive", side_effect=[bundle, data]))
+        runner.inputs.return_value = runner._manifest(data)
+        _, binary, home = self.owner.workspace.return_value
+
+        def mount(root):
+            self.owner.workspace.return_value = (root, binary, home)
+            return nullcontext()
+
+        self.owner.mount_readonly.side_effect = mount
+        session.broker.committed_start.return_value = "f"*64
+        session.broker.issue.side_effect = lambda scope: nullcontext(SimpleNamespace(
+            scope=scope, expires=int(time.time()) + 45, values=self.env))
+        session.broker.verify_scope.return_value = session.broker.denied.return_value = True
+        return session, endpoint, execute
+
+    def test_direct_hosted(self):
+        session, endpoint, execute = self.direct()
+        self.assertEqual(execute(), "verified")
+        endpoint.consume_and_commit.assert_called_once()
+        scopes = [call.args[0] for call in session.broker.issue.call_args_list]
+        self.assertEqual([s.purpose for s in scopes].count("apply"), 1)
+        self.assertEqual(scopes[-1].start, "f"*64)
+        self.assertEqual(len(scopes), session.broker.denied.call_count)
+        self.assertFalse(self.owner.workspace.return_value[0].exists())
+        self.owner.credentials.assert_not_called()
+
+    def test_direct_local(self):
+        session, endpoint, execute = self.direct(True)
+        self.assertEqual(execute(), "verified")
+        self.assertEqual(self.events[-3:], ["apply", "retire", "observe"])
+
+    def test_direct_reject_changed_cut(self):
+        session, endpoint, execute = self.direct()
+        session.confirmed_cut = replace(session.confirmed_cut, confirmation="0"*64)
+        with self.assertRaises(route.Refused):
+            execute()
+        session.broker.issue.assert_not_called()
+
+    def test_direct_reject_changed_artifact(self):
+        session, endpoint, execute = self.direct()
+        import console_direct as direct
+        direct.archive.side_effect = [b"other"]
+        with self.assertRaises(route.Refused):
+            execute()
+        session.broker.issue.assert_not_called()
+
+    def test_direct_expired(self):
+        session, endpoint, execute = self.direct()
+        session.broker.issue.side_effect = lambda scope: nullcontext(SimpleNamespace(
+            scope=scope, expires=int(time.time()) - 1, values=self.env))
+        with self.assertRaises(route.Refused):
+            execute()
+        self.assertNotIn("plan", self.events)
+
+    def test_direct_wrong_start(self):
+        session, endpoint, execute = self.direct()
+        session.broker.committed_start.return_value = "0"*64
+        with self.assertRaises(route.Refused):
+            execute()
+        self.assertNotIn("apply", self.events)
+        self.assertTrue(all(c.args[0].purpose == "plan" for c in session.broker.issue.call_args_list))
+
+    def test_direct_failed_apply(self):
+        session, endpoint, execute = self.direct()
+
+        def fail(argv, **kwargs):
+            result = self.tofu(argv, **kwargs)
+            if argv[1] == "apply":
+                result.returncode = 1
+            return result
+
+        runner.subprocess.run.side_effect = fail
+        with self.assertRaises(route.Refused):
+            execute()
+        self.assertEqual(self.events.count("apply"), 1)
+        self.assertEqual(session.broker.denied.call_args.args[0].purpose, "apply")
+        self.owner.retired.assert_called_once_with(session.ticket)
+        self.assertNotIn("observe", self.events)
+
+    def test_direct_failed_denial(self):
+        session, endpoint, execute = self.direct()
+        session.broker.denied.side_effect = lambda scope, grant: scope.purpose != "apply"
+        with self.assertRaises(route.Refused):
+            execute()
+        self.assertEqual(self.events.count("apply"), 1)
+        self.assertNotIn("observe", self.events)
+
+    def test_direct_missing_retirement(self):
+        session, endpoint, execute = self.direct()
+        self.owner.retired.return_value = False
+        with self.assertRaises(route.Refused):
+            execute()
+        self.assertEqual(self.events.count("apply"), 1)
+        self.assertNotIn("observe", self.events)
 
     def test_hosted_one_commit(self):
         session, endpoint, execute = self.remote(False)

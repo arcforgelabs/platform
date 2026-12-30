@@ -312,3 +312,31 @@ live checkout. All other changes must pass the original artifact policy.
 This check cannot authorize an apply. The artifact executor still rejects
 all binding changes. A live cut needs its own reviewed journal, verified
 prior hashes, exact approved archive and attended saved-plan approval.
+
+### Direct runner installation under #2059
+
+The V0 entry point requires a trusted installed transport. It stays disabled
+without that transport. Its authenticated session must bind the ticket to
+the request and confirmed_cut (Cut in console_direct.py), including the
+confirmation digest, run, workflow revision and desired artifacts. The
+runner revision can advance independently. Keep the reviewed release commit
+in the trusted repository and reject replacement objects. Never source
+execution code from the staged release.
+
+The supervisor holds writer exclusion across the legacy gateway and runners
+through retirement. It supplies a private parent directory, mounts the full
+staged input tree read-only for the process and supplies isolated writable
+scratch space. It must tear down on exceptions and process loss. Its retired
+check covers the mount, private data, session and temporary access.
+
+The authenticated broker must enforce exact scope, expiry and single issuance
+for a write against the matching committed start. Plan access permits reads
+and necessary state locking only. Enforce the Console target and backend
+outside the runner. Reject broader provider grants. Clean up even after a
+lost response and verify denial after each context exits. A failed check
+holds the order for read-only reconciliation against the original journal.
+Never retry the write or transfer a grant to the fallback runner.
+
+No transport, credential issuer, provider permissions or runtime enrollment
+are installed by this adapter. The protected plan, approval, current binding
+checks and postchecks above remain required.
