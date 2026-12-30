@@ -292,11 +292,16 @@ jobs:
               core.info('The PR closed or moved to another head; skipping the obsolete bootstrap failure.');
               return;
             }
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha,
-              context: 'platform/ci-gate',
-              state: 'failure',
-              description: `PR #${pull_number}: Security review setup failed; see workflow details`,
-              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-            });
+            const writes = await Promise.allSettled(
+              ['platform/ci-gate', 'platform/security-gate'].map(statusContext =>
+                github.rest.repos.createCommitStatus({
+                  ...context.repo,
+                  sha,
+                  context: statusContext,
+                  state: 'failure',
+                  description: `PR #${pull_number}: Security review setup failed; see workflow details`,
+                  target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+                })),
+            );
+            const failure = writes.find(result => result.status === 'rejected');
+            if (failure) throw failure.reason;

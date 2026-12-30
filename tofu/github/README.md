@@ -113,7 +113,8 @@ Ruleset `main` (id `24701994`, imported in `main.tf`) retains:
 Ruleset `ci-gate` (id `27005264`, imported in `main.tf`) holds only the check, as upstream keeps
 `openclaw/ci-gate` in a CI-only rule:
 
-- One GitHub Actions app 15368 check, `platform/ci-gate` from
+- Two GitHub Actions app 15368 requirements. Security Review publishes
+  `platform/security-gate` and CI reports `platform/ci-gate` from
   `.github/workflows/ci.yml`. No strict freshness: main moving on alone does
   not stale a pull request.
 - The same administrator bypass, pull requests only. It is the capability for
@@ -491,3 +492,20 @@ No token enters state. Do not apply this stack as part of manual token entry.
 Follow [manual setup](../../docs/operations/clawhub-release.md). The workflow
 requires live protection and secret metadata before and after approval.
 Shared names do not enable other plugins. Only Fergus has an upload path.
+
+
+### Separate the private CI and security results
+
+Deploy in order. First land the publisher that writes both status names.
+Confirm pending, failure and success on the same PR head from the trusted
+workflow, including failure on incomplete proof. Then apply only the reviewed
+private ruleset addition through the normal route. Verify both required names
+and app 15368 on main. Keep the public ruleset unchanged. Prove a missing
+security result blocks a green CI check and a failed lane blocks a green
+security result. Keep the single-context inherited-failure exception closed.
+
+Only then retire the old combined status in a separate reviewed change.
+Finish or refresh existing heads first. GitHub retains historical statuses,
+so an old failure under the CI name can still block the original commit.
+Rollback restores the two-name publisher first. Never remove a requirement
+to clear a failing head.
