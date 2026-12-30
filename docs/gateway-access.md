@@ -2562,8 +2562,8 @@ journals. The same named operator uses two separate attended Staff approvals.
 1. Run `sudo -n /usr/local/sbin/platform-role-direct stage-inspect FULL_SHA stage-2835-inspect`.
    Confirm the original service, isolation, protected socket and previous
    mask, both trees, empty schedules, no runs, and the specific difference
-   in grant column order. The service keeps running. Only temporary private
-   copies are opened by SQLite. Stop on missing evidence.
+   in grant column order. The service keeps running. Use read-only SQLite transactions on live
+   data and private copies checked for concurrent changes otherwise. Stop on missing evidence.
 2. After the successful inspection receipt on this exact release and a
    separate maintenance window, run `sudo -n /usr/local/sbin/platform-role-direct stage-relink FULL_SHA stage-2835-relink`.
    The job repeats the inspection before changes. It preserves both

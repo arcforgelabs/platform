@@ -268,6 +268,17 @@ class PrivateResumeAdmission(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     scope["guard_paths"](Mock(return_value=b""))
 
+    def test_history_detects_wal_change_during_copy(self):
+        helper=runpy.run_path(str(FILES/"stage-data.py"))
+        with tempfile.TemporaryDirectory() as root:
+            p=Path(root).resolve()/"sample.sqlite"
+            p.touch()
+            def write_wal(*args):
+                p.with_name(p.name+"-wal").touch()
+            with patch.object(helper["shutil"],"copyfile",side_effect=write_wal):
+                with self.assertRaises(ValueError):
+                    helper["stable_copy"](p,p.parent)
+
     def test_history_checks_semantics_not_ordinals(self):
         helper=runpy.run_path(str(FILES/"stage-data.py"))
         with closing(sqlite3.connect(":memory:")) as old, closing(sqlite3.connect(":memory:")) as live:

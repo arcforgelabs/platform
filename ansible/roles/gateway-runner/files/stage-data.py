@@ -142,17 +142,41 @@ def check_layout(old,live,spare):
     insist(one(old,"select count(*) from session_groups")==10)
 
 
+def stable_copy(path,tmp):
+    def stamps():
+        result={}
+        for suffix in ("","-wal","-journal"):
+            f=Path(str(path)+suffix)
+            if suffix and not os.path.lexists(f):
+                continue
+            insist(suffix!="-journal" and f.resolve(strict=True)==f and f.is_file())
+            st=f.stat()
+            result[f]=(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+        return result
+    before=stamps()
+    for f in before:
+        shutil.copyfile(f,tmp/f.name)
+    insist(stamps()==before)
+
+
 def inspect_copy():
     from contextlib import ExitStack
     with ExitStack() as stack:
         def snapshot(path):
+            if path.is_relative_to(STATE):
+                # SQLite obtains a consistent view across WAL checkpoints. The
+                # read-only mount also prevents creation of missing sidecars.
+                try:
+                    db=stack.enter_context(closing(connect(path)))
+                    db.execute("begin")
+                    one(db,"select count(*) from sqlite_schema")
+                    return db
+                except sqlite3.OperationalError:
+                    # Quiescent WAL database without a shared-memory file.
+                    # Require stable file identities and timestamps throughout.
+                    pass
             tmp=Path(stack.enter_context(tempfile.TemporaryDirectory()))
-            for suffix in ("","-wal"):
-                f=Path(str(path)+suffix)
-                if suffix and not os.path.lexists(f):
-                    continue
-                insist(f.resolve(strict=True)==f and f.is_file())
-                shutil.copyfile(f,tmp/f.name)
+            stable_copy(path,tmp)
             return stack.enter_context(closing(connect(tmp/path.name)))
         old=snapshot(OLD)
         live=snapshot(STATE/"state/openclaw.sqlite")
