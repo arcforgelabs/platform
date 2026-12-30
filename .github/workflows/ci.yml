@@ -54,6 +54,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   pr-local:
+    # A skipped ancestor suppresses implicit success() downstream. Each selected lane checks its direct prerequisites explicitly.
     if: >-
       github.event_name == 'pull_request' && !github.event.pull_request.draft &&
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
@@ -295,7 +296,7 @@ jobs:
         python3 -I .github/scripts/test-lines-budget.py "$BASE" "$HEAD"
   check-additional:
     needs: preflight
-    if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true') }}
     runs-on: >-
       ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
@@ -465,7 +466,7 @@ jobs:
         tofu -chdir=tofu/clawrouter-router validate
   checks-services:
     needs: preflight
-    if: needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_website == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_website == 'true') }}
     runs-on: >-
       ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
@@ -630,7 +631,7 @@ jobs:
         tofu -chdir=tofu/website test
   checks-edge:
     needs: preflight
-    if: needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true') }}
     runs-on: >-
       ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
@@ -770,7 +771,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-octopool.py
   checks-identity:
     needs: preflight
-    if: needs.preflight.outputs.checks_keycloak == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_keycloak == 'true') }}
     runs-on: >-
       ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
@@ -840,7 +841,7 @@ jobs:
         python3 scripts/keycloak/test-profile-provider.py
   checks-customer-stacks:
     needs: preflight
-    if: needs.preflight.outputs.checks_customers_tofu_test == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_customers_tofu_test == 'true') }}
     runs-on: >-
       ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
@@ -926,7 +927,7 @@ jobs:
           "$RUNNER_TEMP/customers-mock-plan.jsonl"
   checks-estate:
     needs: preflight
-    if: needs.preflight.outputs.checks_estate_tofu_test == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_estate_tofu_test == 'true') }}
     runs-on: >-
       ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
@@ -1173,7 +1174,7 @@ jobs:
   # job. Security Review independently stages its own trusted default branch.
   security-policy:
     needs: preflight
-    if: needs.preflight.outputs.security_fast == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.security_fast == 'true') }}
     permissions:
       contents: read
     runs-on: >-
@@ -1239,7 +1240,7 @@ jobs:
       matrix:
         copy: [a, b]
     needs: preflight
-    if: needs.preflight.outputs.checks_c0test_native == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_c0test_native == 'true') }}
     # Keep the gate and the artifact handoff on GitHub. The worker has no credentials injected
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -1301,7 +1302,7 @@ jobs:
         if-no-files-found: error
   checks-c0test-native:
     needs: [preflight, native-build]
-    if: needs.preflight.outputs.checks_c0test_native == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.native-build.result == 'success' && (needs.preflight.outputs.checks_c0test_native == 'true') }}
     # Existing GitHub-hosted fallback only: never route this secretless build
     # to the box, a production Gateway or another supplier. No shared cache.
     runs-on: ubuntu-latest
@@ -1334,7 +1335,7 @@ jobs:
         retention-days: 7
   checks-roles:
     needs: preflight
-    if: needs.preflight.outputs.checks_roles == 'true' || needs.preflight.outputs.roles_tool_shelf == 'true' || needs.preflight.outputs.roles_openbao == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_roles == 'true' || needs.preflight.outputs.roles_tool_shelf == 'true' || needs.preflight.outputs.roles_openbao == 'true') }}
     # A successful sibling is reusable only with an authenticated job record.
     strategy:
       fail-fast: false
@@ -1772,7 +1773,7 @@ jobs:
     # The Platform console front end (ui/, moved from arcforgelabs/console).
     # Steps copied from that repo's ci.yml, run in ui/.
     needs: preflight
-    if: needs.preflight.outputs.checks_ui == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_ui == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -1871,7 +1872,7 @@ jobs:
     # One job for all plugins: each plugin takes about 30 seconds, and GitHub
     # rounds each job up to a whole minute.
     needs: preflight
-    if: needs.preflight.outputs.checks_extensions == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_extensions == 'true') }}
     # A workstation gets only this read-only job on reviewed main. Its group
     # must independently restrict admission to this workflow on refs/heads/main.
     runs-on: >-
@@ -1955,7 +1956,7 @@ jobs:
     # No production box and no real account. Only when the plugin, its role task
     # or the role pins change. Needs Docker and Chrome.
     needs: preflight
-    if: needs.preflight.outputs.checks_bitwarden_e2e == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_bitwarden_e2e == 'true') }}
     runs-on: >-
       ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
@@ -2006,7 +2007,7 @@ jobs:
     # theme, the test or the Keycloak realm code changes. No secret: the
     # admin password is a throwaway value for this runner only.
     needs: preflight
-    if: needs.preflight.outputs.checks_ui_sign_in == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_ui_sign_in == 'true') }}
     # The two Playwright projects (desktop, phone) run side by side, each with
     # its own Keycloak, so the job takes about 3 minutes, not 4.7 (Samuel,
     # 27 Nov; measured on 49d1ef72: the tests 3.6 of it). Each project runs
@@ -2091,7 +2092,7 @@ jobs:
   # does not wait about 4 minutes for it. tofu/customers/** and the role still select it.
   checks-customers-recommended-setup:
     needs: preflight
-    if: needs.preflight.outputs.checks_customers_recommended_setup == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_customers_recommended_setup == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -2221,7 +2222,7 @@ jobs:
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
   checks-security-monitoring:
     needs: preflight
-    if: needs.preflight.outputs.checks_security_monitoring == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_security_monitoring == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -2396,7 +2397,7 @@ jobs:
       run: df -h /
   checks-workstation:
     needs: preflight
-    if: needs.preflight.outputs.checks_workstation == 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_workstation == 'true') }}
     # GitHub's runner only: this lane turns on a real ufw firewall, and
     # Blacksmith's VM kernel has no ip6tables rt module for ufw's IPv6 rules.
     runs-on: ubuntu-latest

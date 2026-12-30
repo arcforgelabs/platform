@@ -16,6 +16,27 @@ ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
 
 
+class HostedLanes(unittest.TestCase):
+    def test_skipped_local_ancestor_does_not_suppress_selected_jobs(self):
+        # GitHub evaluates implicit success() across the entire dependency chain.
+        import re
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        jobs = re.split(r"^  ([a-z0-9-]+):$", workflow, flags=re.M)
+        checked = set()
+        for name, body in zip(jobs[1::2], jobs[2::2]):
+            if not re.search(r"^    needs: (preflight|\[preflight, native-build\])$", body, re.M):
+                continue
+            checked.add(name)
+            guard = body.split("    if: ", 1)[1].splitlines()[0]
+            expected = "!cancelled() && needs.preflight.result == 'success' && "
+            if name == "checks-c0test-native":
+                expected += "needs.native-build.result == 'success' && "
+            self.assertIn(expected + "(", guard, name)
+            self.assertIn("needs.preflight.outputs.", guard)
+            self.assertTrue(guard.endswith(") }}"))
+        self.assertTrue({"security-policy", "native-build", "checks-c0test-native", "checks-roles"} <= checked)
+
+
 class Settings(unittest.TestCase):
     def test_repository_override_on_later_page(self):
         pages = ['[{"total_count":1,"variables":[{"name":"PLATFORM_CI_RUNNER","value":"boat"}]}]',
