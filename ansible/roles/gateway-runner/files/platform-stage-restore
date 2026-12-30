@@ -470,7 +470,7 @@ def check_browser_membership(customer):
     return members
 
 
-def prepare_identity(customer, meta, env, files, guard):
+def prepare_history(customer, meta, env, files, guard):
     base, setup = pinned_peer(customer, meta, env)
     guard()
     call, _ = customer.keycloak_org("c6xrrm")
@@ -484,14 +484,15 @@ def prepare_identity(customer, meta, env, files, guard):
     members = check_browser_membership(customer)
     if members != [person["email"].lower()]:
         raise ValueError("administrator mismatch")
-    print("Verified single active administrator. Checking identity connectivity.", flush=True)
+    print("Verified single active administrator. Preparing paused history restore.", flush=True)
     script = boot_script(files)
     entry = (script.removesuffix("main()\n") + (files/"stage-service.py").read_text()
              + "\n" + (files/"stage-web.py").read_text()
              + "\n" + (files/"stage-identity.py").read_text()
-             + "\nsetup_identity(" + ", ".join(map(repr,(script,members,
+             + "\n" + (files/"stage-history.py").read_text()
+             + "\nsetup_history(" + ", ".join(map(repr,(script,members,
                 (files/"stage-identity-request.py").read_text(),
-                (files/"stage-identity.mjs").read_text()))) + ")\n").encode()
+                (files/"stage-identity.mjs").read_text(),(files/"stage-data.py").read_text()))) + ")\n").encode()
     compile(entry, "<stage-identity>", "exec")
     loader = ("import sys,hashlib; data=sys.stdin.buffer.read(" + str(len(entry)) + "); "
               "digest=hashlib.sha256(data).hexdigest(); "
@@ -503,8 +504,8 @@ def prepare_identity(customer, meta, env, files, guard):
         try:
             peer.stdin.write(entry)
             peer.stdin.flush()
-            for expected, seconds in ((b"Isolated writer and external identity TLS verified.",120),
-                                      (b"History, isolation and browser health verified.",2800)):
+            for expected, seconds in ((b"Isolated browser and previous writer verified.",120),
+                                      (b"Session records, avatar and 14 paused schedules verified. No runs.",4500)):
                 if receive(peer,180,seconds) != expected:
                     raise ValueError("reconcile browser setup")
                 print(expected.decode(),flush=True)
@@ -524,7 +525,7 @@ def prepare_identity(customer, meta, env, files, guard):
 def execute(approval, launcher):
     role, sha = approval.role, approval.sha
     allowed = [["stage-restore", sha, order] for order in ORDERS] + [
-        ["stage-service", sha, BOOT], ["stage-identity", sha, "stage-2835-identity"]]
+        ["stage-service", sha, BOOT], ["stage-history", sha, "stage-2835-history"]]
     if (approval.argv not in allowed or approval.account != "samuel-direct-stage-2835"
             or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
@@ -561,9 +562,9 @@ def run_pinned(approval, launcher, setup):
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
     boot = approval.argv == ["stage-service", sha, BOOT]
-    browser = approval.argv == ["stage-identity", sha, "stage-2835-identity"]
+    browser = approval.argv == ["stage-history", sha, "stage-2835-history"]
     if browser:
-        print("Verify brtnrg isolation and enable only Cloudflare identity checks.",flush=True)
+        print("Restore brtnrg sessions and 14 paused automations on a copy.",flush=True)
     elif boot:
         print("Enable automatic private startup without replacing the live writer on",HOST,flush=True)
     else:
@@ -589,7 +590,7 @@ def run_pinned(approval, launcher, setup):
                     if approval.admitted_session(native) != approval.session or source.selected() != sha:
                         raise ValueError("lost admission")
 
-                prepare_identity(customer, meta, customer.ssh_env(meta,env),
+                prepare_history(customer, meta, customer.ssh_env(meta,env),
                             snapshot/"ansible/roles/gateway-runner/files", guard)
             elif boot:
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")

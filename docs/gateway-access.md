@@ -2552,6 +2552,26 @@ drain accepted instances, remove only the new identity files, reload systemd,
 start the previous browser service and verify isolation and socket health.
 Do not collect browser assertions or identity responses.
 
+### Reconnect the staged history once (#2835)
+
+The identity operation above is retired. Confirm the completed identity journal at
+b8a54e0b7c9fb05fd94d0c0f167d165ec1b92c14, current verified full activation,
+unchanged sole owner, unused stage-2835-history journal and maintenance window.
+Only the same named operator may request separate Staff approval for
+`sudo -n /usr/local/sbin/platform-role-direct stage-history FULL_SHA stage-2835-history`.
+
+The job stops the browser and writer while making an isolated working copy.
+Only session groups and paused automation definitions come from the retained
+machine store. No credentials, grants, profile assignments, pending runs or
+delivery receipts are imported. Session path changes affect the copy only.
+The old and new state directories exchange atomically. The previous tree
+remains hidden from the writer. The current login policy, private network,
+disabled scheduler and model restrictions remain. Check the journal and
+the signed-in agent, image, history and all 14 disabled jobs separately.
+Never replay. On failure check the original directory identity, service,
+drop-ins and socket before further work. Incomplete rollback needs the host
+owner. Keep both trees and reconcile any new writes before later withdrawal.
+
 ### Isolated browser origin (#2835, historical only)
 
 The previous browser check stopped at its start record on 7bf9db1d. That

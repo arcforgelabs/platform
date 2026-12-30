@@ -1,0 +1,131 @@
+"""One isolated roster and paused schedule restoration on a copy."""
+OTHER=HOME/"history-2835"
+WORKER=WEB.with_name("stage-2835-data.py")
+ROSTER=WEB.with_name("stage-2835-roster.py")
+HISTORY=DROP/"zzz-history.conf"
+HISTORY_DEF=f"""[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 -I -B {ROSTER} serve
+InaccessiblePaths=-{OTHER}
+"""
+
+
+def roster_script(signed,members):
+    marker="json.dump("+repr(web_config(members))+",stream)"
+    require(signed.count(marker)==1)
+    return signed.replace(marker,'''profile = {"default": True, "name": primary.capitalize(),
+                   "workspace": str(STATE/"workspace-main"),
+                   "agentDir": str(STATE/"agents"/primary/"agent"),
+                   "identity": {"name": primary.capitalize(), "avatar": "avatars/avatar.jpg"}}
+        settings = '''+repr(web_config(members))+'''
+        settings["agents"]={"entries":{primary:profile}}
+        json.dump(settings,stream)''')
+
+
+def worker(action):
+    args=("User="+USER,"PrivateNetwork=yes","PrivateTmp=yes","ProtectSystem=strict",
+          "ReadWritePaths="+str(HOME),"ReadOnlyPaths="+str(HOME/"retained-machine"),
+          "NoNewPrivileges=yes","PrivateDevices=yes","ProtectHome=yes","UMask=0077",
+          "InaccessiblePaths=-/run/user -/run/dbus -/run/docker.sock -/run/systemd/private",
+          "RuntimeMaxSec=1200","StandardOutput=null","StandardError=null")
+    checked("/usr/bin/systemd-run","--quiet","--wait","--collect","--unit=stage-2835-data.service",
+            "--setenv=HOME="+str(HOME),*("--property="+p for p in args),
+            "/usr/bin/python3","-I","-B",str(WORKER),action,timeout=1260)
+
+
+def identity_of(path):
+    require(path.resolve(strict=True)==path and path.is_dir())
+    info=path.stat()
+    return info.st_dev,info.st_ino
+
+
+def stop_writer(ctl):
+    ctl("stop",LISTEN.name,PROXY.name)
+    ctl("stop",DURABLE)
+    for unit in (DURABLE,LISTEN.name,PROXY.name):
+        require(ctl("show",unit,"-p","ActiveState","--value") in (b"inactive",b"failed"))
+    require(ctl("show",DURABLE,"-p","MainPID","--value")==b"0")
+
+
+def recover_history(ctl,before,created):
+    stop_writer(ctl)
+    require(ctl("show","stage-2835-data.service","-p","ActiveState","--value") in (b"inactive",b"failed"))
+    if identity_of(STATE)!=before:
+        require(identity_of(OTHER)==before)
+        worker("exchange")
+    require(identity_of(STATE)==before)
+    if HISTORY in created:
+        HISTORY.unlink()
+    ctl("daemon-reload")
+    require(ctl("show",DURABLE,"-p","DropInPaths","--value")==b" ".join(map(bytes,(RESET,OVERRIDE,SIGNED))))
+    ctl("reset-failed",DURABLE)
+    ctl("start",DURABLE)
+    isolated(ctl)
+    ctl("start",LISTEN.name)
+    probe_socket()
+
+
+def setup_history(script,members,client,fetch,data):
+    require(os.geteuid()==0 and socket.gethostname()=="prod-gw-brtnrg-01")
+    ctl=lambda *args: checked("systemctl",*args,timeout=2460).strip()
+    preflight()
+    pid=isolated(ctl)
+    probe_socket()
+    require(ctl("show",DURABLE,"-p","DropInPaths","--value")==b" ".join(map(bytes,(RESET,OVERRIDE,SIGNED))))
+    prior=browser_script(script,members)
+    marker='subprocess.Popen(CLI+["gateway","--port",PORT]'
+    signed=prior.replace(marker,'subprocess.Popen([CLI[0],"--import","'+FETCH.as_uri()+'",*CLI[1:],"gateway","--port",PORT]')
+    for path,expected in ((WEB,prior),(FRAGMENT,DEFINITION),(RESET,RESET_UNIT),
+                          (OVERRIDE,OVERRIDE_UNIT),(LISTEN,SOCKET_UNIT),(PROXY,PROXY_UNIT),
+                          (CLIENT,client),(FETCH,fetch),(UPDATED,signed),(SIGNED,SIGNED_DEF),
+                          (IDENTITY,IDENTITY_DEF),(REQUEST,REQUEST_DEF)):
+        require(path.resolve(strict=True)==path and path.stat().st_uid==0
+                and not path.stat().st_mode & 0o022 and path.read_text()==expected)
+    for p in (WORKER,ROSTER,HISTORY,OTHER):
+        require(not os.path.lexists(p))
+    require(ctl("is-active",IDENTITY.name)==b"active")
+    require(ctl("show","stage-2835-data.service","-p","LoadState","--value")==b"not-found")
+    before=identity_of(STATE)
+    require(shutil.disk_usage(HOME).free>20*1024**3)
+    roster=roster_script(signed,members)
+    compile(roster,"<roster>","exec")
+    compile(data,"<data>","exec")
+    print("Isolated browser and previous writer verified.",flush=True)
+    created=[]
+    def write(path,value):
+        with path.open("x") as stream:
+            created.append(path)
+            stream.write(value)
+            os.fchown(stream.fileno(),0,pwd.getpwnam(USER).pw_gid)
+            os.fchmod(stream.fileno(),0o644 if path==HISTORY else 0o640)
+    write(ROSTER,roster)
+    write(WORKER,data)
+    require(isolated(ctl)==pid)
+    # Defer cancellation through each atomic exchange and reconcile by inode.
+    signal.signal(signal.SIGHUP,signal.SIG_IGN)
+    try:
+        stop_writer(ctl)
+        worker("prepare")
+        candidate=identity_of(OTHER)
+        require(candidate!=before and identity_of(STATE)==before)
+        worker("exchange")
+        require(identity_of(STATE)==candidate and identity_of(OTHER)==before)
+        write(HISTORY,HISTORY_DEF)
+        checked("systemd-analyze","verify",str(FRAGMENT))
+        ctl("daemon-reload")
+        require(ctl("show",DURABLE,"-p","DropInPaths","--value")==
+                b" ".join(map(bytes,(RESET,OVERRIDE,SIGNED,HISTORY))))
+        ctl("start",DURABLE)
+        require(isolated(ctl)!=pid)
+        worker("check")
+        print("Session records, avatar and 14 paused schedules verified. No runs.",flush=True)
+        require(select.select([sys.stdin.buffer],[],[],120)[0])
+        require(sys.stdin.buffer.readline(32)==b"confirmed\n")
+        ctl("start",LISTEN.name)
+        probe_socket()
+    except BaseException:
+        try:
+            recover_history(ctl,before,created)
+        except BaseException:
+            raise ValueError("manual history reconciliation required") from None
+        raise

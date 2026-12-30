@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -75,7 +75,7 @@ class PrivateResumeAdmission(unittest.TestCase):
                              dict(identity, event="end", exit=0, result="done")])
 
     def test_browser_requires_exact_service_receipt(self):
-        self.argv = ["stage-identity", "a"*40, "stage-2835-identity"]
+        self.argv = ["stage-history", "a"*40, "stage-2835-history"]
         sha = self.direct["STAGE_SERVICE_SOURCE"]
         identity = dict(journal="stage-2835-service", job="service", operation="stage-service",
                         source=sha, target="prod-forge-gateway", staff_subject="fixture", proof_sha256="f"*64)
@@ -96,6 +96,15 @@ class PrivateResumeAdmission(unittest.TestCase):
                  proof_sha256="7"*64,operation="stage-web")
         rows.extend([dict(web,event="start",command="stage-web "+sha),
                      dict(web,event="end",result="done",exit=0)])
+        with self.assertRaises(ValueError):
+            self.qualify(rows)
+        sha=self.direct["STAGE_IDENTITY_SOURCE"]
+        before=dict(identity,journal="stage-2835-identity",job="identity",source=sha,
+                    proof_sha256="6"*64,operation="stage-identity")
+        rows.extend([dict(before,event="start",command="stage-identity "+sha),
+                     dict(before,event="end",result="done",exit=0)])
+        with self.assertRaises(ValueError):
+            self.direct["parse_request"](["stage-identity",sha,"stage-2835-identity"])
         self.qualify(rows)
         with self.assertRaises(ValueError):
             self.direct["parse_request"](["stage-web",sha,"stage-2835-web"])
@@ -189,6 +198,45 @@ class PrivateResumeAdmission(unittest.TestCase):
                 response.status, response.read.return_value = code,body
                 with self.assertRaises(ValueError):
                     helper["identity"](b"fixture.only.example\n")
+
+    def test_history_profile_preserves_protection(self):
+        scope={}
+        script=stage["boot_script"](FILES)
+        exec(script.removesuffix("main()\n")+"\n".join((FILES/name).read_text() for name in
+            ("stage-service.py","stage-web.py","stage-identity.py","stage-history.py")),scope)
+        members=["admin@example.invalid"]
+        original=scope["browser_script"](script,members)
+        new=scope["roster_script"](original,members)
+        compile(new,"<test>","exec")
+        self.assertIn("avatars/avatar.jpg",new)
+        self.assertIn("OPENCLAW_SKIP_CRON",new)
+        self.assertIn(repr(scope["web_config"](members)),new)
+        with self.assertRaises(ValueError):
+            scope["roster_script"](original,["other@example.invalid"])
+
+    def test_history_rollback_after_exchange(self):
+        scope={}
+        script=stage["boot_script"](FILES)
+        exec(script.removesuffix("main()\n")+"\n".join((FILES/name).read_text() for name in
+            ("stage-service.py","stage-web.py","stage-identity.py","stage-history.py")),scope)
+        for moved in (False,True):
+            scope.update(stop_writer=Mock(),isolated=Mock(),probe_socket=Mock(),worker=Mock(),
+                         identity_of=Mock(side_effect=[2,1,1] if moved else [1,1]))
+            ctl=Mock(side_effect=lambda *args: b"inactive" if "ActiveState" in args else
+                     b" ".join(bytes(scope[k]) for k in ("RESET","OVERRIDE","SIGNED")))
+            scope["recover_history"](ctl,1,[])
+            self.assertEqual(scope["worker"].call_count,int(moved))
+            scope["probe_socket"].assert_called_once()
+
+    def test_history_refuses_existing_jobs(self):
+        helper=runpy.run_path(str(FILES/"stage-data.py"))
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("create table cron_jobs(store_key text)")
+            db.execute("insert into cron_jobs values('/home/fixture/cron/jobs.json')")
+            db.execute("create table session_groups(name text)")
+            with self.assertRaises(ValueError):
+                helper["copy_jobs"](db,db,"fixture")
+            self.assertEqual(db.execute("select count(*) from cron_jobs").fetchone(),(1,))
 
     def test_identity_rollback(self):
         scope = {}
@@ -324,7 +372,7 @@ class PrivateResumeAdmission(unittest.TestCase):
         job = job_type.__new__(job_type)
         job.owner, job.sha = "/installed/platform-role-direct", self.argv[1]
         job.authority = {"kind": "installed"}
-        job.owner_args = ["stage-identity", job.sha, "stage-2835-identity"]
+        job.owner_args = ["stage-history", job.sha, "stage-2835-history"]
         job._policy(["staff-stage-inputs"], {})
         for args in (["staff-stage-check"], ["staff-stage-check", "extra"]):
             with self.assertRaises(ValueError):
