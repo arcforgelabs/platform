@@ -21,7 +21,7 @@ def example(reverse=False):
     base = copy.deepcopy(state)
     prior = copy.deepcopy(config)
     config["config"]["ingress"].insert(1, dict(
-        hostname=inventory["hostname"], service="http://127.0.0.1:19379",
+        hostname=inventory["hostname"], service="unix:/run/stage-2835-web.sock",
         origin_request=dict(access=dict(required=True, team_name="arcforgelabs",
                                         aud_tag=[inventory["audience"]]))))
     inventory["access_readback"] = dict(

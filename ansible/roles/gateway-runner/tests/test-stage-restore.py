@@ -75,13 +75,24 @@ class PrivateResumeAdmission(unittest.TestCase):
                              dict(identity, event="end", exit=0, result="done")])
 
     def test_browser_requires_exact_service_receipt(self):
-        self.argv = ["stage-browser-check", "a"*40, "stage-2835-browser-check"]
+        self.argv = ["stage-web", "a"*40, "stage-2835-web"]
         sha = self.direct["STAGE_SERVICE_SOURCE"]
         identity = dict(journal="stage-2835-service", job="service", operation="stage-service",
                         source=sha, target="prod-forge-gateway", staff_subject="fixture", proof_sha256="f"*64)
         rows = self.entries + [dict(identity, event="start", command="stage-service "+sha),
                                dict(identity, event="end", result="done", exit=0)]
+        self.direct["stage_service_receipt"](rows)
+        check = self.direct["STAGE_CHECK_SOURCE"]
+        prior = dict(event="start", journal="stage-2835-browser-check", operation="stage-browser-check",
+                     command="stage-browser-check "+check, job="check", source=check,
+                     target="prod-forge-gateway", staff_subject="fixture", proof_sha256="9"*64)
+        with self.assertRaises(ValueError):
+            self.qualify(rows)
+        rows.append(prior)
         self.qualify(rows)
+        for key in prior:
+            with self.assertRaises(ValueError):
+                self.qualify(rows[:-1]+[dict(prior, **{key: ""})])
         for bad in (self.entries, rows[:-1], rows+rows[-2:], rows[:-1]+[dict(rows[-1],exit=1)],
                     rows[:-1]+[dict(rows[-1],staff_subject="other")]):
             with self.assertRaises(ValueError):
@@ -89,6 +100,82 @@ class PrivateResumeAdmission(unittest.TestCase):
         for wrong in (self.argv+["extra"], self.argv[:2]+["stage-2835-service"]):
             with self.assertRaises(ValueError):
                 self.direct["parse_request"](wrong)
+
+    def test_transition_stop_and_socket_failures(self):
+        script = stage["boot_script"](FILES)
+        for fault in ("stop","status","override","health","disable"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                scope = {}
+                exec(script.removesuffix("main()\n") + (FILES/"stage-service.py").read_text()
+                     + "\n" + (FILES/"stage-web.py").read_text(),scope)
+                for name in ("OVERRIDE","RESET","PROXY","LISTEN","SOCK"):
+                    scope[name] = Path(tmp)/scope[name].name
+                if fault=="override":
+                    scope["OVERRIDE"].mkdir()
+                scope["signal"]=Mock()
+                scope["probe_socket"]=Mock(side_effect=ConnectionError)
+                old,new=scope["UNIT"],scope["DURABLE"]
+                listen=scope["LISTEN"].name
+                states={old:b"active",new:b"inactive",listen:b"inactive"}
+                first=True
+                def ctl(command,*args):
+                    nonlocal first
+                    unit=args[-1] if command in ("enable","disable") else args[0] if args else None
+                    if command=="stop":
+                        states[unit]=b"inactive"
+                        if unit==old and fault=="stop":
+                            raise TimeoutError
+                    if command=="show":
+                        if unit==old and first and fault=="status":
+                            first=False
+                            raise ConnectionError
+                        if args[2]=="DropInPaths":
+                            if unit!=new:
+                                return b""
+                            return bytes(scope["RESET"])+(b" "+bytes(scope["OVERRIDE"]) if scope["OVERRIDE"].is_file() else b"")
+                        if args[2]=="FragmentPath":
+                            return bytes(Path(tmp)/unit)
+                        return {"MainPID":b"0" if unit==old else b"32","ActiveState":states.get(unit,b"inactive"),
+                                "LoadState":b"loaded","PrivateNetwork":b"yes","SubState":b"running"}[args[2]]
+                    if command=="disable":
+                        if fault=="disable":
+                            raise RuntimeError("disable failed")
+                        states[unit]=b"inactive"
+                    if command in ("start","enable"):
+                        if command=="start":
+                            self.assertEqual(states[old],b"inactive")
+                        states[unit]=b"active"
+                    if command=="is-active":
+                        return states[unit]
+                    return b"enabled"
+                if fault=="disable":
+                    with self.assertRaisesRegex(RuntimeError,"disable failed"):
+                        scope["transition"](ctl,[])
+                    continue
+                with self.assertRaises(OSError):
+                    scope["transition"](ctl,[])
+                self.assertEqual(states,{old:b"inactive",new:b"active",listen:b"inactive"})
+                self.assertFalse(scope["OVERRIDE"].is_file())
+
+    def test_web_script_isolated(self):
+        script = stage["boot_script"](FILES)
+        scope = {}
+        exec(script.removesuffix("main()\n") + (FILES/"stage-service.py").read_text()
+             + "\n" + (FILES/"stage-web.py").read_text(),scope)
+        with self.assertRaises(ValueError):
+            scope["web_config"]([])
+        members = ["admin@example.invalid"]
+        auth = scope["web_config"](members)["gateway"]["auth"]
+        self.assertEqual(auth["trustedProxy"]["allowUsers"],members)
+        self.assertEqual(auth["trustedProxy"]["requiredHeaders"],["cf-access-jwt-assertion"])
+        body = scope["browser_script"](script,members)
+        self.assertIn('verify_history(STATE, primary)',body)
+        self.assertIn('"OPENCLAW_CONFIG_PATH": str(config)',body)
+        self.assertIn("PrivateNetwork=yes",scope["PROXY_UNIT"])
+        self.assertIn("SocketMode=0600",scope["SOCKET_UNIT"])
+        self.assertNotIn("127.0.0.1",scope["SOCKET_UNIT"])
+        with self.assertRaises(ValueError):
+            self.direct["parse_request"](["stage-browser-check", "a"*40, "stage-2835-browser-check"])
 
     def test_browser_membership_silent(self):
         import re
@@ -100,6 +187,7 @@ class PrivateResumeAdmission(unittest.TestCase):
         self.assertNotIn("@",stream.getvalue())
         customer.keycloak_box_users.assert_called_once_with("c6xrrm","brtnrg")
         for bad in ({}, dict(users=[],administrators=[]), dict(users=[],administrators=["invalid"]),
+                    dict(users=["extra@example.invalid"],administrators=["admin@example.invalid"]),
                     dict(users=["admin@example.invalid"],administrators=["admin@example.invalid"])):
             customer.keycloak_box_users.return_value = bad
             with self.assertRaises(ValueError):
@@ -149,14 +237,14 @@ class PrivateResumeAdmission(unittest.TestCase):
             self.qualify(self.entries+[self.entries[-1]])
         self.github.assert_not_called()
 
-    def test_browser_never_requests_build_token(self):
+    def test_web_requires_installed_inputs(self):
         job_type = runpy.run_path(str(FILES / "platform-job-context"))["Job"]
         job = job_type.__new__(job_type)
         job.owner, job.sha = "/installed/platform-role-direct", self.argv[1]
         job.authority = {"kind": "installed"}
-        job.owner_args = ["stage-browser-check", job.sha, "stage-2835-browser-check"]
-        job._policy(["staff-stage-check"], {})
-        for args in (["staff-stage-inputs"], ["staff-stage-check", "extra"]):
+        job.owner_args = ["stage-web", job.sha, "stage-2835-web"]
+        job._policy(["staff-stage-inputs"], {})
+        for args in (["staff-stage-check"], ["staff-stage-check", "extra"]):
             with self.assertRaises(ValueError):
                 job._policy(args, {})
         job.owner_args = self.argv
