@@ -409,6 +409,27 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertEqual(rs.not_older.call_args.args[-1], SHA)
         self.assertEqual(run.call_args.kwargs["pass_fds"], (10,))
 
+    def test_console_approval_requires_samuel_private_pipe_and_current_main(self):
+        rs, work = self.fake_role_self()
+        rs.host_lock = mock.Mock(side_effect=[10, 11])
+        rs.resolve = mock.Mock(return_value=SHA)
+        rs.not_older = mock.Mock()
+        with self.patched(rs, work), mock.patch.object(po.subprocess, "run") as run:
+            with mock.patch.dict(os.environ, SUDO_USER="other"), self.assertRaises(SystemExit):
+                po.main(["console-3045", SHA])
+            with mock.patch.dict(os.environ, SUDO_USER="samuel"), mock.patch.object(os, "isatty") as tty:
+                tty.return_value = True
+                with self.assertRaises(SystemExit):
+                    po.main(["console-3045", SHA])
+                tty.return_value = False
+                run.assert_not_called()
+                run.return_value.returncode = 0
+                self.assertEqual(po.main(["console-3045", SHA]), 0)
+        self.assertEqual(rs.resolve.call_args.args[-1], "main")
+        self.assertIs(rs.resolve.call_args.kwargs["trains"], False)
+        self.assertEqual(rs.not_older.call_args.args[-1], SHA)
+        self.assertEqual(run.call_args.kwargs["pass_fds"], (10,))
+
     def test_the_step_gets_the_gateways_sops_key(self):
         # The playbook reads the seal key id with sops on the gateway
         # (Deploy #407): without SOPS_AGE_KEY_FILE, sops exits 128.
