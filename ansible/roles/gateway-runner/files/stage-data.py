@@ -159,7 +159,7 @@ def stable_copy(path,tmp):
     insist(stamps()==before)
 
 
-def inspect_copy():
+def inspect_copy(standard=False):
     from contextlib import ExitStack
     with ExitStack() as stack:
         def snapshot(path):
@@ -178,6 +178,11 @@ def inspect_copy():
             tmp=Path(stack.enter_context(tempfile.TemporaryDirectory()))
             stable_copy(path,tmp)
             return stack.enter_context(closing(connect(tmp/path.name)))
+        if standard:
+            primary=profile(STATE)
+            check_jobs(snapshot(STATE/"state/openclaw.sqlite"))
+            check_sessions(snapshot(STATE/"agents"/primary/"agent/openclaw-agent.sqlite"))
+            return
         old=snapshot(OLD)
         live=snapshot(STATE/"state/openclaw.sqlite")
         spare=snapshot(PREVIOUS/"state/openclaw.sqlite")
@@ -189,7 +194,9 @@ def inspect_copy():
 
 if __name__=="__main__":
     insist(os.getuid()!=0 and os.environ["HOME"]==str(HOME))
-    if sys.argv[1]=="inspect":
+    if sys.argv[1]=="standard-check":
+        inspect_copy(standard=True)
+    elif sys.argv[1]=="inspect":
         inspect_copy()
     elif sys.argv[1]=="prepare":
         insist(not os.path.lexists(OTHER))
