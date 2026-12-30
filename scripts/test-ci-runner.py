@@ -17,6 +17,29 @@ spec.loader.exec_module(ci)
 
 
 class HostedLanes(unittest.TestCase):
+    def test_runner_labels_stay_in_unprivileged_routes(self):
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        target = """fromJSON('["self-hosted","linux","x64","platform-gce-main"]')"""
+        for name, count in (("ci", 22), ("workflow-sanity", 1), ("native-boat", 1)):
+            text = (root / (name + ".yml")).read_text()
+            self.assertEqual(text.count(target), count)
+            for route in text.split("    runs-on: >-")[1:]:
+                if target in route:
+                    guard = route.split(target)[0]
+                    for term in ("github.ref_protected", "github.event_name == 'push'",
+                                 "github.event.before == vars.PLATFORM_CI_GCE_BASE",
+                                 "github.run_attempt == 1"):
+                        self.assertIn(term, guard)
+        trial = (root / "ci-security-canary.yml").read_text()
+        self.assertIn("runs-on: [self-hosted, linux, x64, platform-security]", trial)
+        self.assertIn("permissions: {}", trial)
+        self.assertNotIn("secrets.", trial)
+        self.assertNotIn("uses:", trial)
+        for name in ("security-review", "leak-guard-private", "labeler"):
+            flow = (root / (name + ".yml")).read_text()
+            self.assertIn("platform-security-trusted", flow)
+            self.assertNotIn(target, flow)
+
     def test_disposable_verdict_requires_graph_and_lane_gate(self):
         import re
         root = Path(__file__).resolve().parents[1] / ".github/workflows"

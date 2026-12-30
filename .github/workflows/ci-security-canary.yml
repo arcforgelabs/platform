@@ -8,9 +8,8 @@ jobs:
       github.ref == 'refs/heads/main' && github.ref_protected &&
       github.actor_id == '7961255' && github.actor == 'IAMSamuelRodda' &&
       github.triggering_actor == github.actor && github.run_attempt == 1
-    runs-on:
-      group: platform-security-trusted
-      labels: platform-security
+    # Diagnostic only. The runner group still admits just this workflow.
+    runs-on: [self-hosted, linux, x64, platform-security]
     timeout-minutes: 3
     steps:
       - name: Verify disposable guest without checking out code
