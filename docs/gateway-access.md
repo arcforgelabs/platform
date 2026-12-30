@@ -2554,11 +2554,21 @@ Do not collect browser assertions or identity responses.
 
 ### Reconnect the staged history once (#2835)
 
-The identity operation above is retired. Confirm the completed identity journal at
-b8a54e0b7c9fb05fd94d0c0f167d165ec1b92c14, current verified full activation,
-unchanged sole owner, unused stage-2835-history journal and maintenance window.
-Only the same named operator may request separate Staff approval for
-`sudo -n /usr/local/sbin/platform-role-direct stage-history FULL_SHA stage-2835-history`.
+The previous history job is spent. Its journal has only the start event
+on 0e1a27e35c92a7e913d372b4270b6888e66e1a6b. Never replay it.
+Confirm the exact active release, unchanged sole owner and unused new
+journals. The same named operator uses two separate attended Staff approvals.
+
+1. Run `sudo -n /usr/local/sbin/platform-role-direct stage-inspect FULL_SHA stage-2835-inspect`.
+   Confirm the original service, isolation, protected socket and previous
+   mask, both trees, empty schedules, no runs, and the specific difference
+   in grant column order. The service keeps running. Use read-only SQLite transactions on live
+   data and private copies checked for concurrent changes otherwise. Stop on missing evidence.
+2. After the successful inspection receipt on this exact release and a
+   separate maintenance window, run `sudo -n /usr/local/sbin/platform-role-direct stage-relink FULL_SHA stage-2835-relink`.
+   The job repeats the inspection before changes. It preserves both
+   existing trees and uses a third copy. Compare named columns including
+   types, nullability, default, key position and generated column metadata.
 
 The job stops the browser and writer while making an isolated working copy.
 Only session groups and paused automation definitions come from the retained
