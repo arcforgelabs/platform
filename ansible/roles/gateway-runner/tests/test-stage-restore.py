@@ -141,6 +141,94 @@ class PrivateResumeAdmission(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.direct["parse_request"](wrong)
 
+        source=self.direct["RESTORED_SOURCE"]
+        journal="stage-2835-standard"
+        check=dict(check, source=source)
+        restored=dict(identity,journal="stage-2835-relink",job="relinked",source=source,
+                      proof_sha256="3"*64,operation="stage-relink")
+        prior=rows[:16]+[dict(check,event="start",command="stage-inspect "+source),
+                         dict(check,event="end",result="done",exit=0),
+                         dict(restored,event="start",command="stage-relink "+source),
+                         dict(restored,event="end",result="done",exit=0)]
+        cmd=["stage-standard","a"*40,journal]
+        approval=self.direct["Approval"](None,None,None,cmd)
+        self.assertEqual(approval.account, "samuel-direct-standard")
+        self.assertEqual(self.direct["Approval"](None,None,None,["status",journal]).account,approval.account)
+        ledger=Mock()
+        def check_prior(records, current):
+            ledger.journal_entries.side_effect=[current,records]
+            with patch.object(self.direct["JournalOwner"],"journal_owner",return_value=ledger):
+                approval.qualify(self.github,"example","mock")
+        check_prior(prior,[])
+        for bad in (prior[:-1],prior+prior[-1:],prior[:-1]+[dict(prior[-1], exit=False)],
+                    prior[:-1]+[dict(prior[-1], source="d"*40)],prior[:-1]+[dict(prior[-1], result="failed")]):
+            with self.assertRaises(ValueError):
+                check_prior(bad,[])
+        with self.assertRaises(ValueError):
+            check_prior(prior,[dict(prior[-1], journal=journal)])
+        for wrong in (cmd+["apply"],cmd[:2]+["stage-2835-relink"]):
+            with self.assertRaises(ValueError):
+                self.direct["parse_request"](wrong)
+
+    def test_engine_requires_completed_standard_check(self):
+        source=self.direct["STANDARD_SOURCE"]
+        identity=dict(journal="stage-2835-standard", operation="stage-standard", source=source,
+                      job="test", target="prod-forge-gateway", staff_subject="fixture", proof_sha256="e"*64)
+        start=dict(identity, event="start", command="stage-standard "+source)
+        end=dict(identity, event="end", result="done", exit=0)
+        check=self.direct["standard_receipt"]
+        check([start,end], identity)
+        for rows in ([], [start], [start,end,end], [start,dict(end,exit=False)],
+                     [dict(start, retry_of="old"),end],[start,dict(end,source="a"*40)],
+                     [start,dict(end,staff_subject="different")],[start,dict(end,result="failed")]):
+            with self.assertRaises(ValueError):
+                check(rows,identity)
+        cmd=["stage-engine","d"*40,"stage-2835-engine"]
+        self.assertEqual(self.direct["Approval"](None,None,None,cmd).account,"samuel-direct-standard")
+        with self.assertRaises(ValueError):
+            self.direct["parse_request"](cmd[:2]+["stage-2835-standard"])
+
+    def test_engine_single_host_play(self):
+        customer=Mock(ROBOFORGE_SSH_ARGS="pinned", DEPLOY_KEY="fixture")
+        server=fixture()[1]["vultr_instance"]["id"]
+        def run(args,**opts):
+            self.assertEqual(args[0:2],["ansible-playbook","-i"])
+            self.assertEqual(args[3:],["playbooks/stage-runtime.yml"])
+            hosts=json.loads(Path(args[2]).read_text())["all"]["hosts"]
+            self.assertEqual(list(hosts),[stage["HOST"]])
+            self.assertEqual(hosts[stage["HOST"]]["ansible_host"],stage["BUILD"])
+            self.assertEqual(hosts[stage["HOST"]]["stage_expected_instance"],server)
+            self.assertEqual(opts["pass_fds"],(12,15))
+            self.assertEqual(opts["env"]["ANSIBLE_SSH_ARGS"],"pinned")
+            self.assertEqual(opts["env"]["ANSIBLE_HOST_KEY_CHECKING"],"true")
+            self.assertEqual(opts["stdout"],subprocess.DEVNULL)
+            return Mock(returncode=0)
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            guard=Mock()
+            with patch("subprocess.run",side_effect=run):
+                stage["install_engine"](customer,dict(server=server),{},tmp,(12,15),guard)
+                self.assertEqual(guard.call_count,2)
+            with patch("subprocess.run",return_value=Mock(returncode=1)),self.assertRaises(ValueError):
+                stage["install_engine"](customer,dict(server=server),{},tmp,(12,15),guard)
+
+    def test_standard_read_only(self):
+        script = stage["boot_script"](FILES).removesuffix("main()\n")
+        scope={}
+        exec(script+"\n".join((FILES/("stage-"+name+".py")).read_text()
+                              for name in ("service","web","identity","history","standard")),scope)
+        import grp
+        with patch("pwd.getpwnam",side_effect=KeyError), patch.object(grp,"getgrnam",side_effect=KeyError), \
+             patch("os.path.lexists",return_value=False) as exists:
+            self.assertTrue(scope["fresh_customer"]())
+            for path in ("/home/openclaw","/etc/arcforge-isolated-v1"):
+                exists.side_effect=lambda p: p==path
+                self.assertFalse(scope["fresh_customer"]())
+        with patch("pwd.getpwnam",return_value=object()):
+            self.assertFalse(scope["fresh_customer"]())
+        with self.assertRaises(ValueError):
+            stage["execute"](Mock(argv=["stage-standard","a"*40,"stage-2835-standard"],
+                                  sha="a"*40,account="samuel-direct-stage-2835"),None)
+
     def test_transition_stop_and_socket_failures(self):
         script = stage["boot_script"](FILES)
         for fault in ("stop","status","override","health","disable"):
@@ -433,6 +521,10 @@ class PrivateResumeAdmission(unittest.TestCase):
         job = job_type.__new__(job_type)
         job.owner, job.sha = "/installed/platform-role-direct", self.argv[1]
         job.authority = {"kind": "installed"}
+        job.owner_args = ["stage-standard", job.sha, "stage-2835-standard"]
+        job._policy(["staff-stage-inputs"], {})
+        with self.assertRaises(ValueError):
+            job._policy(["apply","tofu/customers"], {})
         job.owner_args = ["stage-inspect", job.sha, "stage-2835-inspect"]
         job._policy(["staff-stage-inputs"], {})
         for args in (["staff-stage-check"], ["staff-stage-check", "extra"]):

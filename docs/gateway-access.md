@@ -2586,6 +2586,44 @@ Never replay. On failure check the original directory identity, service,
 drop-ins and socket before further work. Incomplete rollback needs the host
 owner. Keep both trees and reconcile any new writes before later withdrawal.
 
+### Standard customer readiness after the verified handoff
+
+The named operator only, after the completed inspection and relink at c3883844. Use the
+active full release, check its receipt and the unused stage-2835-standard
+journal, then obtain an attended Staff decision through
+`sudo -n /usr/local/sbin/platform-role-direct stage-standard FULL_SHA stage-2835-standard`.
+Use the same launcher's `status stage-2835-standard` for reconciliation.
+The separate journal preserves the existing 20 migration events.
+
+The four progress messages check the protected writer and three trees,
+read-only session and pause evidence, absence of the standard account,
+group, home and profile marker, then minimum storage and kernel prerequisites.
+Require the completed exit-zero receipt. There is no enrollment, package
+installation, restart, tool enablement, login change or sandbox acceptance
+under this job. On failure preserve the running service and all trees.
+Do not replay. A separate reviewed adoption must repeat these checks, use
+the customer role's isolation profile, validate the sandbox and permissions
+and preserve all 14 disabled jobs before publishing a new writer.
+
+### Prepare the isolated customer runtime beside the restored service
+
+After a successful stage-2835-standard receipt at 3e26d864 and a fresh
+reviewed full installation, the named operator may run
+`sudo -n /usr/local/sbin/platform-role-direct stage-engine FULL_SHA stage-2835-engine`
+once with separate Staff approval. Check the prior release and unused job
+first. Require the end receipt with exit 0 and the same installed source.
+
+This repeats the data and host checks, keeps both box locks and uses the pinned
+build connection for a one-host play. It installs the customer prerequisites,
+metadata filter, standard service account, rootless engine, filtered web
+network, browser image and isolated loopback desktop. It does not move data,
+start a new Gateway, install provider credentials or switch traffic.
+No command here grants a shell. An interrupted installation may leave a
+partial account or running desktop. Preserve the isolation marker, existing
+service, SSH policy, all state and schedules. Reconcile before a separately
+reviewed continuation. Never repeat the fresh install or remove an existing
+home. Acceptance of actual chats and the later writer switch are separate.
+
 ### Isolated browser origin (#2835, historical only)
 
 The previous browser check stopped at its start record on 7bf9db1d. That

@@ -2216,6 +2216,14 @@ class Console3045(unittest.TestCase):
             def check():
                 self.direct.console_3045_evidence(console, ".", bindings)
             check()
+            rows = self.plan["variables"]["console_listing_preserve"]["value"]
+            report = self.direct.console_3045_review_evidence(
+                ra, console, ".", self.plan, rows, "a"*64, "b"*64)
+            self.assertEqual(report["unchanged_bindings"], 45)
+            self.assertEqual(report["unchanged_registrations"], 4)
+            self.assertEqual(report["after"]["worker"], ra.CONSOLE_3045_WORKER)
+            for private in ("STRIPE_SECRET_KEY", "brtnrg", "CHECKOUT_DB", "namespace_id"):
+                self.assertNotIn(private, json.dumps(report))
             with patch.dict(live[0], namespace_id="changed"), self.assertRaises(ValueError):
                 check()
             with patch.dict(deployments[0]["versions"][0], version_id=versions[1]), self.assertRaises(ValueError):
@@ -2326,6 +2334,16 @@ class Console3045(unittest.TestCase):
         self.plan["resource_changes"].append(planned)
         self.plan["resource_drift"] = [listing, row]
         ra.console_3045_refresh_evidence(self.plan, registrations)
+        original = copy.deepcopy(self.plan)
+        self.assertEqual(len(ra.console_3045_review(self.plan, registrations)), 45)
+        self.assertEqual(original, self.plan)
+        for obj, change in ((listing["change"]["before"], dict(id="changed")),
+                            (self.plan, dict(resource_drift=[listing, row, row])),
+                            (self.worker["change"]["after"], dict(content_sha256="0"*64)),
+                            (self.db["change"], dict(actions=["delete"])),
+                            (row, dict(previous_address="moved"))):
+            with patch.dict(obj, change), self.assertRaises(ra.Refused):
+                ra.console_3045_review(self.plan, registrations)
         with self.assertRaises(ra.Refused):
             ra.console_3045_plan(self.plan)
         for obj, change in ((old, dict(id="other")), (old, dict(config_src="other")),

@@ -2,6 +2,7 @@
 """Attended gateway jobs through Samuel's native SSH session."""
 
 import base64
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
@@ -253,7 +254,12 @@ STAGE_IDENTITY_JOB = "stage-2835-identity"
 STAGE_PROFILE_SOURCE = "0e1a27e35c92a7e913d372b4270b6888e66e1a6b"
 INSPECT = "stage-inspect"
 RELINK = "stage-relink"
-PROFILE_JOBS = {INSPECT:"stage-2835-inspect",RELINK:"stage-2835-relink"}
+STANDARD = "stage-standard"
+STANDARD_ACCOUNT = "samuel-direct-standard"
+RESTORED_SOURCE = "c38838443fec05658adfcc1793c9dcd9c13a2451"
+STAGE_ENGINE = "stage-engine"
+STANDARD_SOURCE = "3e26d86446247ac15c2fced4801f32cd7602b59a"
+PROFILE_JOBS = {STAGE_ENGINE:"stage-2835-engine",STANDARD:"stage-2835-standard",INSPECT:"stage-2835-inspect",RELINK:"stage-2835-relink"}
 STAGE_BROWSER_JOB = "stage-2835-browser-check"
 STAGE_PROFILE_JOB = "stage-2835-history"
 STAGE_WEB_JOB = "stage-2835-web"
@@ -306,6 +312,8 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    STAGE_ENGINE: ("Prepare isolated customer engine and desktop beside brtnrg. No writer switch", STAGE_ENGINE),
+    STANDARD: ("Read-only brtnrg customer eligibility and paused data. No install", STANDARD),
     INSPECT: ("Read-only brtnrg history and rollback checks. No restart", INSPECT),
     RELINK: ("Restore brtnrg sessions, image and 14 paused schedules on a copy. No model or routing changes", RELINK),
     STAGE_SERVICE: ("Enable automatic private startup on prod-gw-brtnrg-01. Preserve history. No routing", STAGE_SERVICE),
@@ -896,8 +904,29 @@ def stage_web_receipt(entries, pending):
         raise ValueError("unexpected browser receipt")
 
 
+def standard_receipt(entries, restored):
+    if len(entries) != 2:
+        raise ValueError("require the single successful customer check")
+    start, end = entries
+    expected = dict(journal=PROFILE_JOBS[STANDARD], operation=STANDARD, source=STANDARD_SOURCE,
+                    staff_subject=restored["staff_subject"], target=TARGET)
+    if (any(row.get(k) != v for row in entries for k,v in expected.items())
+            or start.get("event") != "start" or start.get("command") != STANDARD+" "+STANDARD_SOURCE
+            or not isinstance(start.get("job"), str) or not start["job"] or start["job"] != end.get("job")
+            or not isinstance(start.get("proof_sha256"), str) or not PLAN_SHA.fullmatch(start["proof_sha256"])
+            or start["proof_sha256"] != end.get("proof_sha256")
+            or any(k in row for row in entries for k in ("retry_of","recovery_of"))
+            or any(k in start for k in ("exit","result")) or end.get("event") != "end"
+            or end.get("result") != "done" or type(end.get("exit")) is not int or end["exit"] != 0):
+        raise ValueError("wrong customer readiness evidence")
+
+
 def history_admission(entries,pending,mode,sha):
-    if len(entries)!=(16 if mode==INSPECT else 18):
+    if mode == STANDARD:
+        if len(entries) != 20 or pending is not None or sha != RESTORED_SOURCE:
+            raise ValueError("expected completed migration")
+        history_admission(entries[:18], None, RELINK, sha)
+    elif len(entries)!=(16 if mode==INSPECT else 18):
         raise ValueError("unexpected history length")
     stage_identity_receipt(entries[:15],None)
     def matches(i,operation,journal,source):
@@ -916,11 +945,13 @@ def history_admission(entries,pending,mode,sha):
     if mode==INSPECT and pending is entries[15]:
         return
     end=entries[-1]
-    if (mode!=RELINK or pending is not None or not matches(16,INSPECT,PROFILE_JOBS[INSPECT],sha)
+    index, operation = (18, RELINK) if mode == STANDARD else (16, INSPECT)
+    if (mode not in (RELINK, STANDARD) or pending is not None
+            or not matches(index,operation,PROFILE_JOBS[operation],sha)
             or end.get("event")!="end" or end.get("result")!="done"
             or type(end.get("exit")) is not int or end.get("exit")!=0
             or any(k in end for k in ("retry_of","recovery_of"))
-            or any(end.get(k)!=entries[16][k] for k in
+            or any(end.get(k)!=entries[index][k] for k in
                    ("source","target","operation","job","journal","proof_sha256","staff_subject"))):
         raise ValueError("need same-release successful history inspection")
 
@@ -1039,6 +1070,9 @@ class Approval(JournalOwner):
         if self.mode in (STAGE_RESTORE, STAGE_SERVICE, *PROFILE_JOBS) or (
                 argv[0] == "status" and self.journal in (*STAGE_HISTORY, *STAGE_PARTS, STAGE_BOOT_JOB, STAGE_RESUME_JOB, STAGE_LAUNCH_JOB, STAGE_SERVICE_JOB, STAGE_BROWSER_JOB, STAGE_WEB_JOB, STAGE_IDENTITY_JOB, STAGE_PROFILE_JOB, *PROFILE_JOBS.values())):
             self.account = "samuel-direct-stage-2835"
+        if self.mode in (STANDARD, STAGE_ENGINE) or (
+                argv[0] == "status" and self.journal in (PROFILE_JOBS[STANDARD], PROFILE_JOBS[STAGE_ENGINE])):
+            self.account = STANDARD_ACCOUNT
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
         if self.mode == HARBOR_HANDOFF or (argv[0] == "status" and self.journal == HARBOR_JOURNAL):
@@ -1176,7 +1210,21 @@ class Approval(JournalOwner):
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
-        if self.mode in PROFILE_JOBS:
+        if self.mode in (STANDARD, STAGE_ENGINE):
+            if (self.account != STANDARD_ACCOUNT or self.recovery_of is not None
+                    or self.journal != PROFILE_JOBS[self.mode] or (self.mode == STANDARD and entries)):
+                raise ValueError("wrong standard check")
+            owner = JournalOwner(self.role, self.trusted, "samuel-direct-stage-2835")
+            prior = owner.journal_owner().journal_entries(owner.account, strict=True)
+            history_admission(prior, None, STANDARD, RESTORED_SOURCE)
+            baseline = RESTORED_SOURCE
+            if self.mode == STAGE_ENGINE:
+                standard_receipt(entries, prior[-1])
+                baseline = STANDARD_SOURCE
+            comparison = github("GET", f"/repos/{repo}/compare/{baseline}...{self.sha}?per_page=1", token)
+            if comparison.get("status") != "ahead":
+                raise ValueError("standard check requires reviewed descendant")
+        elif self.mode in PROFILE_JOBS:
             if (self.account != "samuel-direct-stage-2835" or self.recovery_of is not None
                     or self.journal != PROFILE_JOBS[self.mode]):
                 raise ValueError("wrong browser transition account or journal")
@@ -2260,6 +2308,28 @@ def console_3045_evidence(console, source, bindings):
         raise ValueError("Console migration or deployment changed")
 
 
+def console_3045_review_evidence(rules, console, source, plan, registrations, target, saved_digest):
+    """Inspect the entire private plan locally. Only return bounded review data."""
+    if not PLAN_SHA.fullmatch(target) or not PLAN_SHA.fullmatch(saved_digest):
+        raise ValueError("Invalid Console review target")
+    bindings = rules.console_3045_review(plan, registrations)
+    console_3045_evidence(console, source, bindings)
+    worker = next(row["change"] for row in plan["resource_changes"]
+                  if row["address"] == 'cloudflare_workers_script.console["console"]')
+    def artifacts(side):
+        return {"worker": worker[side]["content_sha256"],
+                "assets": worker[side]["assets"]["asset_manifest_sha256"]}
+    # Neither the provider records nor arbitrary labels from the plan may leave
+    # the private checker. All artifact fields above match fixed release pins.
+    return dict(target=target, plan=saved_digest, source=CONSOLE_3045_SOURCE,
+                confirmation=CONSOLE_3045_CONFIRMATION, stack=CONSOLE_3045_TREE,
+                before=artifacts("before"), after=artifacts("after"),
+                changes={"cloudflare_workers_script.console": "update"},
+                unchanged_resources=len(plan["resource_changes"]) - 1,
+                unchanged_bindings=len(bindings), unchanged_registrations=len(registrations),
+                refresh_records=len(plan.get("resource_drift", [])))
+
+
 def console_3045_prior(journals):
     """Require completed history. Never open or consume an order during inspection."""
     rows = console_order(journals)
@@ -2358,6 +2428,42 @@ def console_3045_transition(entries, action, *, source, plan, state, generation,
     return row
 
 
+@contextmanager
+def console_3045_session(role, journals, sha):
+    """Reserve the installed gateway for one attended operation. Never queue a sign-in."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("invalid Console installation")
+    pid = os.getpid()
+    with ExitStack() as locks:
+        for name in (role.TOOLS_LOCK, "console", "order-runner-console", role.ROLE_LOCK):
+            fd = role.host_lock(name, shared=name == role.ROLE_LOCK, wait=0)
+            locks.callback(os.close, fd)
+
+        def check():
+            if os.getpid() != pid or role.installed_source().selected() != sha:
+                raise ValueError("Console installation changed")
+            status = role.installed_status(sha)
+            if (status["source"] != sha or status["activation"] != "verified"
+                    or status["installed_floor"] != sha or status["full_role_success"] != sha
+                    or status["dependencies"] != dict.fromkeys(
+                        ("source-owner", "github-reader", "source-reader", "role-target", "runner-config"),
+                        "present")):
+                raise ValueError("Console requires a verified full installation")
+            console_idle()
+
+        check()
+        console_3045_prior(journals)
+        yield check
+
+
+def console_idle():
+    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend",
+                            "--type=service", "--state=active,activating,deactivating,reloading",
+                            "platform-apply-console-*"], check=True, capture_output=True)
+    if units.stdout.strip():
+        raise ValueError("an active Console apply needs reconciliation")
+
+
 class Console3045Approval:
     """Only used inside the installed owner's exclusive session, under its locks."""
 
@@ -2408,6 +2514,7 @@ class Console3045Approval:
             raise ValueError("Console approval differs")
         self._check(scope)
         def validate(entries):
+            self._check(scope)
             now = time.time()
             if (entries[-1].get("context") != bound or entries[-2].get("context") != dict(
                     scope_sha256=scope.binding, session=self.session, boot=self.boot, review_sha256=scope.review)
@@ -2424,6 +2531,17 @@ class Console3045Approval:
         if scope != self.reviewed:
             raise ValueError("Console result differs")
         self._record(scope, "end", result=result)
+        return True
+
+    def close_verified(self, scope, observation):
+        # State and plan have transitioned. Check custody, not the pre-write state.
+        if (scope != self.reviewed or self.pid != os.getpid()
+                or self.boot != Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+                or type(observation) is not str or not PLAN_SHA.fullmatch(observation)
+                or observation == "0"*64):
+            raise ValueError("Console verification differs")
+        self._record(scope, "verify", result=0, observation=observation)
+        self._record(scope, "close")
         return True
 
 
@@ -2578,11 +2696,7 @@ def console_plan(approval, launcher):
         raise ValueError("Console 0055 migration receipt required")
     if console_order(journals):
         raise ValueError("Console plan already opened; reconcile the original journal")
-    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend",
-                            "--type=service", "--state=active,activating,deactivating,reloading",
-                            "platform-apply-console-*"], check=True, capture_output=True)
-    if units.stdout.strip():
-        raise ValueError("an active Console apply needs reconciliation")
+    console_idle()
     repo = "arcforgelabs/platform"
     if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
         raise ValueError("unexpected Console repository")

@@ -1,0 +1,70 @@
+---
+- name: Prepare only the isolated customer runtime beside the private writer
+  hosts: prod-gw-brtnrg-01
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Require the exact staged instance and private writer before package changes
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -I
+          - -c
+          - |
+            import socket, subprocess, sys, uuid
+            value = subprocess.check_output(["cloud-init", "query", "instance_id"], text=True).strip()
+            if (socket.gethostname() != "prod-gw-brtnrg-01" or str(uuid.UUID(value)) != sys.argv[1]
+                    or value != sys.argv[1]):
+                raise SystemExit(1)
+            subprocess.run(["systemctl", "is-active", "--quiet", "stage-2835-persistent.service"], check=True)
+          - "{{ stage_expected_instance | mandatory }}"
+      changed_when: false
+    - name: Record the running writer identity
+      ansible.builtin.command: systemctl show stage-2835-persistent.service -p MainPID -p InvocationID
+      changed_when: false
+      register: stage_original
+      failed_when: "'MainPID=0' in stage_original.stdout or 'InvocationID=' not in stage_original.stdout"
+    - name: Collect architecture for the standard desktop role
+      ansible.builtin.setup:
+        gather_subset: [min]
+  tasks:
+    - name: Prepare the standard customer sandbox only
+      ansible.builtin.import_role:
+        name: openclaw-gateway
+        tasks_from: adopt-runtime.yml
+
+  post_tasks:
+    - name: Verify the same writer, protected browser socket and read-only paused data
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -I
+          - -c
+          - |
+            import socket, subprocess, sys
+            def verify():
+                stamp = subprocess.check_output(["systemctl", "show", "stage-2835-persistent.service",
+                                                 "-p", "MainPID", "-p", "InvocationID"], text=True)
+                if stamp.strip() != sys.argv[1].strip():
+                    raise SystemExit(1)
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(20)
+                    client.connect("/run/stage-2835-web.sock")
+                    client.sendall(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    if not client.makefile("rb").readline(128).startswith(b"HTTP/1.1 200 "):
+                        raise SystemExit(1)
+            verify()
+            home = "/var/lib/launch-2835"
+            args = ("User=launch2835", "PrivateNetwork=yes", "PrivateTmp=yes", "ProtectSystem=strict",
+                    "ReadOnlyPaths="+home, "NoNewPrivileges=yes", "PrivateDevices=yes", "ProtectHome=yes",
+                    "InaccessiblePaths=-/run/user -/run/dbus -/run/docker.sock -/run/systemd/private",
+                    "UMask=0077", "RuntimeMaxSec=450", "StandardOutput=null", "StandardError=null")
+            subprocess.run(["/usr/bin/systemd-run", "--quiet", "--wait", "--collect", "--setenv=HOME="+home,
+                            *("--property="+p for p in args), "/usr/bin/python3", "-I", "-B", "-c",
+                            sys.stdin.read(), "standard-check"], check=True, timeout=480)
+            verify()
+          - "{{ stage_original.stdout }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../roles/gateway-runner/files/stage-data.py') }}"
+      changed_when: false
+      no_log: true

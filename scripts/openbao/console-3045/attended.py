@@ -1,6 +1,6 @@
 """Private command for the reviewed #3045 owner. No CLI or live registration."""
 import base64
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import re
@@ -48,10 +48,32 @@ class Scope:
                 and UUID.fullmatch(self.pause) and self.pause.replace("-", "") != "0"*32)
 
     @property
+    def review_target(self):
+        # The pre-decision target cannot depend on its eventual decision.
+        return replace(self, review="0"*64).binding
+
+    @property
     def binding(self):
         order = dict(action=ACTION, journal=JOURNAL, caller="samuel", release=SOURCE,
                      stack=STACK, confirmation=CONFIRMATION, run=52663354499, **asdict(self))
         return digest(json.dumps(order, sort_keys=True, separators=(",", ":")).encode())
+
+
+def review_request(report, scope):
+    """Only send the gateway's fixed evidence, never arbitrary plan keys or values."""
+    counts = ("unchanged_resources", "refresh_records")
+    require(type(report) is dict and all(type(report[k]) is int and 0 <= report[k] <= 100000 for k in counts))
+    expected = dict(
+        target=scope.review_target, plan=scope.plan, source=SOURCE, confirmation=CONFIRMATION, stack=STACK,
+        before=dict(worker="73b1be93f0a8b4ef31140eb451bed6a4c76e340c2623cd6bb0d8357bfe976a33",
+                    assets="c43b81057c21c7dadfd47105aff94dc78b2ac00ba93e96e85bfb6bf90a969873"),
+        after=dict(worker="75b417f154c814eff55eeb95f9a605374d2c49d38629be1505b65b68d16b98dc",
+                   assets="448f5c258f43f9f001c8d95d6931e1f05159641abdc9603f70ea9174430e9b6c"),
+        changes={"cloudflare_workers_script.console": "update"},
+        unchanged_bindings=45, unchanged_registrations=4, **{k: report[k] for k in counts})
+    require(report == expected and report["unchanged_resources"] >= 2
+            and report["refresh_records"] <= report["unchanged_resources"] + 1)
+    return json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
 
 
 def _validated(reply, jwt, requested, holder):
@@ -76,7 +98,7 @@ def _validated(reply, jwt, requested, holder):
     return digest(jwt.encode("ascii")), min(claims["exp"], claims["auth_time"] + 300)
 
 
-def _device(staff, job, scope):
+def _device(staff, job, scope, approval):
     """Only the waiting process exchanges the device request. No receipt import."""
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "BAO_ADDR": job.openbao_address()}
     require(re.fullmatch(r"https://prod-forge-openbao(?:-[2-5])?\.tail652898\.ts\.net:8200", env["BAO_ADDR"]))
@@ -95,7 +117,7 @@ def _device(staff, job, scope):
             and re.fullmatch("[A-Z0-9]{4}-[A-Z0-9]{4}", dev["user_code"])
             and link == ISSUER + "/device?user_code=" + dev["user_code"] and dev["device_code"])
     challenge = digest(dev["device_code"].encode())
-    require(job.bind_once(scope.binding, challenge, deadline) is True)
+    require(approval.bind_once(scope.binding, challenge, deadline) is True)
     job.display(scope, link, deadline)
     while time.monotonic() + interval < deadline:
         time.sleep(interval)
@@ -124,24 +146,48 @@ def _device(staff, job, scope):
 
 def _execute(owner, staff, argv):
     require(argv == ["console-3045-apply", SOURCE, JOURNAL])
-    with owner.exclusive_session(SOURCE, CONFIRMATION, STACK) as job:
+    installed = owner.installed()
+    with (owner.direct.console_3045_session(owner.role, owner.journals, installed) as check,
+          owner.private_job(SOURCE, CONFIRMATION, STACK) as job):
+        check()
+        require(job.installed() == installed)
         with job.sealed_plan() as plan:
             saved = plan.read()
             require(type(saved) is bytes and saved)
-            review = job.independent_review(plan.show(saved))
-            scope = Scope(job.installed(), job.engine(), job.configuration(), job.state(),
-                          digest(saved), review, job.generation(), job.pause())
-            require(job.record_review(scope) is True)
-            challenge, proof, request, until, expires = _device(staff, job, scope)
+            rendered = plan.show(saved)
+            scope = Scope(installed, job.engine(), job.configuration(), job.state(),
+                          digest(saved), "0"*64, job.generation(), job.pause())
+            target = scope.review_target
+            # The private owner must validate the complete plan locally. Only
+            # its fixed, non-secret evidence may cross the reviewer boundary.
+            report = job.review_evidence(rendered, target, scope.plan)
+            request_bytes = review_request(report, scope)
+            request_hash = digest(request_bytes)
+            decision = job.independent_review(request_bytes, target, scope.plan)
+            require(decision.target == target and decision.approved is True and decision.request_hash == request_hash
+                    and decision.receipt != "0"*64 and HASH.fullmatch(decision.receipt))
+            scope = replace(scope, review=decision.receipt)
+
+            def reviewed():
+                check()
+                return (decision.target == target and decision.approved is True
+                        and decision.receipt == scope.review and decision.request_hash == request_hash
+                        and job.current(scope) is True and plan.read() == saved
+                        and job.verify_independent_review(target, request_hash, decision) is True)
+
+            require(reviewed())
+            approval = owner.direct.Console3045Approval(
+                owner.journals, lambda candidate: candidate == scope and reviewed())
+            require(approval.record_review(scope) is True)
+            challenge, proof, request, until, expires = _device(staff, job, scope, approval)
 
             def current():
-                return (job.current(scope) is True and plan.read() == saved
-                        and time.monotonic() < until and time.time() < expires)
+                return (reviewed() and time.monotonic() < until and time.time() < expires)
 
             require(current())
             # Recheck freshness inside the durable native transaction. The start
             # receipt consumes the challenge and proof and fences other writers.
-            require(job.consume_and_start(scope, challenge, proof, request, until, expires) is True)
+            require(approval.consume_and_start(scope, challenge, proof, request, until, expires) is True)
             plan.guard = current
             result = 1
             try:
@@ -150,10 +196,13 @@ def _execute(owner, staff, argv):
                 if type(status) is int and status == 0:
                     result = 0
             finally:
-                require(job.record_exit(scope, result) is True)
+                require(approval.record_exit(scope, result) is True)
             require(result == 0)
-        require(job.verify_and_retire(scope) is True)
-        require(job.close_verified(scope) is True)
+        check()
+        observation = job.verify_and_retire(scope)
+        check()
+        require(type(observation) is str and HASH.fullmatch(observation) and observation != "0"*64)
+        require(approval.close_verified(scope, observation) is True)
 
 
 def execute(owner, staff, argv):

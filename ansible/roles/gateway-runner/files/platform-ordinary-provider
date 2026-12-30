@@ -236,6 +236,8 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("stage-service", digest, "stage-2835-service"),
                           ("stage-inspect", digest, "stage-2835-inspect"),
                           ("stage-relink", digest, "stage-2835-relink"),
+                          ("stage-standard", digest, "stage-2835-standard"),
+                          ("stage-engine", digest, "stage-2835-engine"),
                           ("reef-preserve", digest, "reef-2779-preserve"),
                           ("reef-inspect", digest, "reef-2779-state"),
                           ("reef-compare", digest, "reef-2779-compare"),

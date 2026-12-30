@@ -55,3 +55,40 @@ provided here. Verify these requirements before enabling the client.
 
 Run the isolated tests with `python3 -I -B scripts/openbao/console-3045/test_attended.py`.
 The fixture owner exercises the contract only. It provides no production evidence.
+
+## Independent review boundary
+
+Run the full plan checks inside the private owner. Use the four independently
+read registrations when calling `console_3045_review_evidence`. This compares
+the saved plan against the fixed artifact pins and current provider metadata.
+The original comparison command remains read-only and cannot supply a plan.
+
+Only the canonical bytes returned by `review_request` may go to the separate
+reviewer. Their digest identifies the report. The target identifies this
+order, sealed plan and execution context before the decision. Recheck both
+against the authenticated reviewer decision before Staff sign-in and again
+at start. Do not pass raw provider output, credential values or the saved
+plan to a chat or Git checkout.
+
+A source-only autoreview report cannot serve as a plan decision. The private
+owner must verify the reviewer's identity, independence, result and freshness.
+The authenticated reviewer transport and production command are still absent.
+Keep activation off while either is missing.
+
+## Gateway exclusion and closure
+
+The attended command now enters the native Console session before opening
+the private job. It takes the gateway tools, Console, order runner and shared
+role locks without waiting. It checks the prior journal, active apply units
+and full installation before accepting private work. Keep the same process
+and installation through verification and cleanup. The private job must
+use the held locks and must never start another lock-taking launcher.
+
+The native approval journal rechecks the review at the durable start.
+After the write, the private job must return the SHA-256 digest of the
+verified private observation record from verify_and_retire. A success flag
+alone cannot close the journal. A missing receipt or interrupted job requires
+reconciliation. The locks alone do not provide crash recovery.
+
+This session does not supply the private job, independent reviewer transport,
+provider credentials or a privileged command. Keep the client disabled.

@@ -1,0 +1,160 @@
+---
+# Side-by-side preparation only. Never invoke the regular fresh-box writer here.
+- name: Require a new isolated customer identity
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_profile == 'customer'
+      - openclaw_gateway_user == 'openclaw'
+      - openclaw_gateway_home == '/home/openclaw'
+      - openclaw_gateway_isolation_rollout | bool
+      - not ansible_check_mode
+      - ansible_facts.architecture == 'x86_64'
+
+- name: Reject reuse of the standard identity or isolation marker
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - -c
+      - |
+        import os, pwd, grp
+        for lookup in (pwd.getpwnam, grp.getgrnam):
+            try:
+                lookup("openclaw")
+            except KeyError:
+                continue
+            raise SystemExit(1)
+        if any(os.path.lexists(path) for path in (
+            "/home/openclaw", "/etc/arcforge-isolated-v1", "/etc/systemd/system/openclaw-gateway.service"
+        )):
+            raise SystemExit(1)
+  changed_when: false
+
+- name: Require no existing system Docker installation or socket
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - -c
+      - |
+        import os, subprocess
+        for unit in ("docker.socket", "docker.service"):
+            if subprocess.check_output(["systemctl", "show", unit, "-p", "LoadState", "--value"]).strip() != b"not-found":
+                raise SystemExit(1)
+        if any(os.path.lexists(p) for p in ("/run/docker.sock", "/var/lib/docker", "/etc/docker")):
+            raise SystemExit(1)
+  changed_when: false
+
+- name: Keep the system Docker service and socket masked across package install and reboot
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    masked: true
+  loop: [docker.socket, docker.service]
+
+- name: Install customer engine prerequisites
+  ansible.builtin.apt:
+    name: [acl, bubblewrap, ca-certificates, curl, gnupg, jq, docker.io, docker-buildx, python3-debian, uidmap, slirp4netns, rootlesskit, dbus-user-session, nftables]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    policy_rc_d: 101
+
+- name: Apply and verify the standard metadata guard
+  ansible.builtin.import_tasks: metadata-guard.yml
+
+- name: Prepare the same service identity and rootless engine as a fresh box
+  ansible.builtin.import_tasks: service-account.yml
+  vars:
+    openclaw_gateway_require_fresh_isolation: true
+
+- name: Require isolation before building anything
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_isolated | bool
+      - openclaw_gateway_account.uid | int > 0
+      - openclaw_gateway_env.DOCKER_HOST == 'unix:///run/user/' ~ openclaw_gateway_account.uid ~ '/docker.sock'
+
+- name: Select the standard filtered bridge and attached desktop
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want:
+      agents:
+        defaults:
+          sandbox:
+            docker:
+              image: "{{ openclaw_gateway_sandbox_image }}"
+              network: arc-sandbox-web
+      desktop:
+        host:
+          enabled: true
+          port: "{{ openclaw_gateway_desktop_port | int }}"
+          passwordFile: "{{ openclaw_gateway_desktop_dir }}/password"
+
+- name: Build the customer shell image
+  ansible.builtin.import_tasks: sandbox-image.yml
+  environment: "{{ openclaw_gateway_env }}"
+  vars:
+    shell_image: "{{ openclaw_gateway_sandbox_image }}"
+
+- name: Install and verify filtered web access
+  ansible.builtin.import_tasks: sandbox-web.yml
+  environment: "{{ openclaw_gateway_env }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+
+- name: Prepare the sandboxed browser
+  ansible.builtin.import_tasks: sandbox-browser.yml
+  environment: "{{ openclaw_gateway_env }}"
+
+- name: Prepare the isolated desktop
+  ansible.builtin.import_tasks: isolated-desktop.yml
+
+- name: Verify rootless ownership and the effective desktop restrictions
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - -c
+      - |
+        import json, os, pathlib, subprocess
+        def require(value):
+            if not value:
+                raise SystemExit(1)
+        def docker(*args):
+            return json.loads(subprocess.check_output(["docker", *args]))
+        require(os.getuid() != 0 and set(os.getgroups()) <= {os.getgid()})
+        require("name=rootless" in docker("info", "--format", "{{ '{{json .SecurityOptions}}' }}"))
+        item, = docker("inspect", "openclaw-desktop")
+        host = item["HostConfig"]
+        require(item["State"]["Running"] and not host["Privileged"] and host["ReadonlyRootfs"])
+        require(item["Config"]["User"] == "1000:1000" and not host["CapAdd"])
+        require("ALL" in host["CapDrop"] and host["NetworkMode"] == "arc-sandbox-web")
+        require(any(x in ("no-new-privileges", "no-new-privileges=true") for x in host["SecurityOpt"]))
+        require(host["PortBindings"] == {"5901/tcp": [{"HostIp": "127.0.0.1", "HostPort": "5900"}]})
+        require(len(item["Mounts"]) == 2)
+        mounts = {m["Destination"]:m for m in item["Mounts"]}
+        user = mounts["/home/sandbox"]
+        require(user["Type"] == "volume" and user["Name"] == "openclaw-desktop-home")
+        secret = mounts["/run/vnc-passwd"]
+        require(secret["Type"] == "bind" and not secret["RW"])
+        require(secret["Source"] == str(pathlib.Path.home()/".arcforge/desktop/passwd"))
+        require(not os.access("/run/docker.sock", os.W_OK))
+  environment: "{{ openclaw_gateway_env }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  changed_when: false
+
+- name: Verify only the rootless engine can be used
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - -c
+      - |
+        import os, subprocess
+        for unit in ("docker.socket", "docker.service"):
+            for prop, expected in (("LoadState", b"masked"), ("ActiveState", b"inactive")):
+                if subprocess.check_output(["systemctl", "show", unit, "-p", prop, "--value"]).strip() != expected:
+                    raise SystemExit(1)
+        if os.path.lexists("/run/docker.sock"):
+            raise SystemExit(1)
+  changed_when: false
