@@ -63,8 +63,8 @@ read registrations when calling `console_3045_review_evidence`. This compares
 the saved plan against the fixed artifact pins and current provider metadata.
 The original comparison command remains read-only and cannot supply a plan.
 
-Only the canonical bytes returned by `review_request` may go to the separate
-reviewer. Their digest identifies the report. The target identifies this
+Only the canonical report from `review_request` and its bounded
+`review_statement` may go to the separate reviewer. Their digest identifies the report. The target identifies this
 order, sealed plan and execution context before the decision. Recheck both
 against the authenticated reviewer decision before Staff sign-in and again
 at start. Do not pass raw provider output, credential values or the saved
@@ -92,3 +92,32 @@ reconciliation. The locks alone do not provide crash recovery.
 
 This session does not supply the private job, independent reviewer transport,
 provider credentials or a privileged command. Keep the client disabled.
+
+## One-release review identity
+
+The proposed principal is `console-3045-independent-review`. Enrollment
+is off. An absent public key stops the command before it opens the private
+job. Tests use temporary in-memory keys with no production authority.
+
+1. A separate reviewer must control an isolated signer. Keep the Ed25519
+   private key inaccessible to the release operator, gateway writer and
+   other sessions. An agent sharing their filesystem cannot hold this key.
+   Verify custody, signer policy and the public key through independent
+   review before pinning the 32 public bytes in a reviewed installation.
+   Do not take a key from the report, a command argument or the environment.
+2. The reviewer must check the actual private plan through the approved
+   private checker and review its bounded evidence. Reconstruct the exact
+   statement from the report, trusted target, challenge and issue time.
+   Require the fixed purpose, principal, approval decision, source, confirmation,
+   plan, target and report digest. Check freshness and refuse repeat challenges.
+   Sign only after the separate review passes. Return only the 64 signature
+   bytes. A denial or incomplete review returns no approval.
+3. The gateway verifies the signature and both clocks. A new 32-byte
+   challenge binds each attempt. The approval expires in five minutes.
+   The digest of the statement followed by the signature binds the review
+   to the separate Staff decision and journal. Keep supporting records
+   private. Retire the signer and public pin after verified closure.
+
+The verifier cannot establish isolation by itself. Provisioning, private
+transport, signing and activation are outside this preparation. No general
+signing endpoint or permission to apply is created.

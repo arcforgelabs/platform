@@ -16,6 +16,8 @@ from unittest.mock import Mock, patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import attended as cmd
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 
 class Approval(unittest.TestCase):
@@ -69,9 +71,10 @@ class Approval(unittest.TestCase):
                        assets="448f5c258f43f9f001c8d95d6931e1f05159641abdc9603f70ea9174430e9b6c"),
             changes={"cloudflare_workers_script.console": "update"}, unchanged_resources=8,
             unchanged_bindings=45, unchanged_registrations=4, refresh_records=3)
-        j.independent_review.side_effect = lambda report, target, plan: Mock(
-            approved=True, receipt="5"*64, target=target, request_hash=cmd.digest(report))
-        j.verify_independent_review.return_value = True
+        self.reviewer = Ed25519PrivateKey.generate()
+        public = self.reviewer.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        self.enterContext(patch.object(cmd, "REVIEW_PUBLIC_KEY", public))
+        j.independent_review.side_effect = lambda report, statement: self.reviewer.sign(statement)
         j.pause.return_value = "733341ec-98c9-4c36-ac79-4647cdc659ef"
         j.generation.return_value = 2
         self.plan = Mock()
@@ -179,9 +182,15 @@ class Approval(unittest.TestCase):
         self.plan.apply.assert_called_once_with(self.plan.read.return_value)
         self.job.review_evidence.assert_called_once_with(
             self.plan.show.return_value, scope.review_target, scope.plan)
-        self.job.independent_review.assert_called_once_with(
-            cmd.review_request(self.job.review_evidence.side_effect(None, scope.review_target, scope.plan), scope),
-            scope.review_target, scope.plan)
+        self.job.independent_review.assert_called_once()
+        report, statement = self.job.independent_review.call_args.args
+        self.assertEqual(report, cmd.review_request(
+            self.job.review_evidence.side_effect(None, scope.review_target, scope.plan), scope))
+        values = json.loads(statement)
+        self.assertEqual(values["report"], cmd.digest(report))
+        self.assertEqual(values["target"], scope.review_target)
+        self.assertEqual(values["plan"], scope.plan)
+        self.assertEqual(scope.review, cmd.digest(statement + self.reviewer.sign(statement)))
         for field in fields(scope):
             value = getattr(scope, field.name)
             other = 3 if type(value) is int else "a" + value[1:] if value[0] != "a" else "b" + value[1:]
@@ -254,16 +263,45 @@ class Approval(unittest.TestCase):
         self.job.independent_review.assert_not_called()
         self.staff.post.assert_not_called()
 
+    def test_no_enrollment_stops_before_access(self):
+        for pin in (None, bytes(32), b"wrong"):
+            with patch.object(cmd, "REVIEW_PUBLIC_KEY", pin):
+                self.held()
+        self.job.private_job.assert_not_called()
+        self.staff.post.assert_not_called()
+
     def test_private_review_bound_to_plan_before_device(self):
-        for change in (dict(target="0"*64), dict(approved=False), dict(receipt="0"*64), dict(request_hash="0"*64)):
-            def invalid(rendered, target, digest):
-                return Mock(**(dict(approved=True, target=target, receipt="5"*64, request_hash=cmd.digest(rendered)) | change))
+        for key in ("target", "decision", "report", "reviewer", "purpose", "nonce", "source",
+                    "issued", "expires", "confirmation", "plan"):
+            def invalid(report, statement):
+                values = json.loads(statement)
+                values[key] = "different"
+                return self.reviewer.sign(json.dumps(values, sort_keys=True, separators=(",", ":")).encode())
             self.job.independent_review.side_effect = invalid
             self.held()
+        self.job.independent_review.side_effect = lambda _, s: Ed25519PrivateKey.generate().sign(s)
+        self.held()
+        self.staff.post.assert_not_called()
+
+    def test_no_replay_even_with_same_plan_and_clock(self):
+        captured = []
+        def repeat(_, statement):
+            captured.append(self.reviewer.sign(statement))
+            return captured[0]
+        self.job.independent_review.side_effect = repeat
+        self.job.record_review.return_value = False
+        self.held()
+        self.job.record_review.return_value = True
+        self.held()
+        self.assertNotEqual(*captured)
         self.staff.post.assert_not_called()
 
     def test_expired_review_stops_before_start(self):
-        self.job.verify_independent_review.side_effect = [True, False]
+        def slow(_, statement):
+            self.tick(296)
+            return self.reviewer.sign(statement)
+        self.job.independent_review.side_effect = slow
+        self.claims.update(auth_time=397, iat=401, exp=600)
         self.held()
         self.job.consume_and_start.assert_not_called()
         self.plan.apply.assert_not_called()
