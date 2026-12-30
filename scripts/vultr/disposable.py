@@ -114,26 +114,41 @@ def setup(core, db, batch, version, slots, get, post, approve):
     return "created"
 
 
-def check_firewall(get, fw, name, count, allow_empty=False, *, rule=RULE):
+def check_firewall(get, fw, name, count, allow_empty=False, *, rule=RULE, listed=None):
     result = get("firewalls/" + fw)
     require(result is not None, "missing trial firewall")
     group = result.get("firewall_group")
     require(isinstance(group, dict) and group.get("id") == fw and group.get("description") == name,
             "firewall: expected registered id and description")
-    require(type(group.get("instance_count")) is int and group["instance_count"] == count,
-            "firewall: missing or changed instance_count")
-    require(type(group.get("rule_count")) is int, "firewall: missing rule_count")
-    if allow_empty and count == 0 and group["rule_count"] == 0:
-        return 0
+    if listed is None:
+        require(type(group.get("instance_count")) is int and group["instance_count"] == count,
+                "firewall: missing or changed instance_count")
+        require(type(group.get("rule_count")) is int, "firewall: missing rule_count")
+        if allow_empty and count == 0 and group["rule_count"] == 0:
+            return 0
+    else:
+        # Only the no-VM recovery path supplies a group from the complete list.
+        require(allow_empty and count == 0, "firewall: expected isolated recovery")
+        for record in (group, listed):
+            if "instance_count" in record:
+                value = record["instance_count"]
+                require((type(value) is int and value == 0) or value == "0",
+                        "firewall: conflicting instance_count")
     rules = get("firewalls/" + fw + "/rules?per_page=500")
     rows = rules.get("firewall_rules")
-    require(isinstance(rows, list) and group["rule_count"] == len(rows) == 1,
-            "firewall: expected one registered rule, check firewall_rules and rule_count")
-    # The independent group count proves completeness even without pagination metadata.
+    require(isinstance(rows, list) and len(rows) in ((0, 1) if listed is not None else (1,)),
+            "firewall: unexpected firewall_rules")
+    total = len(rows)
     meta = rules.get("meta", {})
-    require(isinstance(meta, dict) and type(meta.get("total", 1)) is int and meta.get("total", 1) == 1
-            and isinstance(meta.get("links", {}), dict) and meta.get("links", {}).get("next") in ("", None),
-            "firewall: inconsistent total or next page")
+    require(isinstance(meta, dict) and isinstance(meta.get("links", {}), dict)
+            and meta.get("links", {}).get("next") in ("", None), "firewall: unexpected next page")
+    counts = [r["rule_count"] for r in (group, listed or {}) if "rule_count" in r]
+    if "total" in meta:
+        counts.append(meta["total"])
+    require(counts and all((type(n) is int and n == total) or n == str(total) for n in counts),
+            "firewall: missing or conflicting rules total")
+    if not total:
+        return 0
     require(isinstance(rows[0], dict)
             and all(rows[0].get(k) == v for k, v in rule.items())
             and rows[0].get("action", "accept") == "accept"
@@ -192,7 +207,7 @@ def firewall_only(db, batch, ids):
 
 def isolated_firewall(get, name, fw):
     for row in collection(get, "instances"):
-        require("firewall_group_id" in row and row["firewall_group_id"] != fw
+        require(isinstance(row.get("firewall_group_id"), str) and row["firewall_group_id"] != fw
                 and name not in (row.get("tags") or []) and not row["label"].startswith(name + "-"),
                 "firewall: expected no attached or matching instances")
     groups = [g for g in collection(get, "firewalls") if g["id"] == fw or g["description"] == name]
@@ -201,7 +216,7 @@ def isolated_firewall(get, name, fw):
         return None
     require(len(groups) == 1 and groups[0]["id"] == fw and groups[0]["description"] == name,
             "firewall: changed or ambiguous allocation")
-    return check_firewall(get, fw, name, 0, allow_empty=True)
+    return check_firewall(get, fw, name, 0, allow_empty=True, listed=groups[0])
 
 
 def inspect(db, batch, get, reconcile):

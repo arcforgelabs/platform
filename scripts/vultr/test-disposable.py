@@ -142,6 +142,31 @@ class Disposable(unittest.TestCase):
         self.assertEqual(self.client.writes, [("DELETE", "firewalls/" + fw)])
         self.assertIsNone(self.client.group)
 
+    def test_no_vm_recovery_uses_complete_membership_when_counts_omitted(self):
+        self.firewall_only()
+        del self.client.group["rule_count"]
+        real = self.client.request
+        def request(key, method, path, body=None):
+            response = real(key, method, path, body)
+            if response and "firewall_group" in response:
+                del response["firewall_group"]["instance_count"]
+            return response
+        with patch.dict(gateway.execute.__globals__, request=request):
+            self.assertEqual(self.invoke("check"), 0)
+            self.assertEqual(self.invoke("abort"), 0)
+        self.assertIsNone(self.client.group)
+
+    def test_no_vm_recovery_rejects_conflicting_membership(self):
+        self.firewall_only()
+        for count in (1, "1", None, False):
+            with patch.dict(self.client.group, instance_count=count), self.assertRaisesRegex(
+                    trial.Hold, "instance_count"):
+                self.invoke("abort")
+        self.client.instances[self.peer] = dict(id=self.peer, firewall_group_id=self.client.group["id"])
+        with self.assertRaisesRegex(trial.Hold, "attached"):
+            self.invoke("abort")
+        self.assertFalse(self.client.writes)
+
     def test_firewall_only_drift_blocks_removal(self):
         self.firewall_only()
         self.change = lambda: self.client.rule.update(subnet_size=0)
