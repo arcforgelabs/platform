@@ -7,8 +7,18 @@ variable "support_deep_identity_enabled" {
   description = "Stage the single-host Staff support identity after release review."
 }
 
+variable "support_request_client_enabled" {
+  type        = bool
+  default     = false
+  nullable    = false
+  description = "Stage one Staff request audience independent of customer provisioning."
+}
+
 locals {
-  support_deep = var.support_deep_identity_enabled ? toset(["brtnrg"]) : toset([])
+  support_deep = toset(concat(
+    var.support_deep_identity_enabled ? ["brtnrg"] : [],
+    var.support_request_client_enabled ? ["request"] : [],
+  ))
 }
 
 resource "keycloak_openid_client" "support_deep" {
@@ -36,6 +46,12 @@ resource "keycloak_openid_client" "support_deep" {
     "access.token.signed.response.alg" = "ES256"
     "id.token.signed.response.alg"     = "ES256"
   }
+  lifecycle {
+    precondition {
+      condition     = length(local.support_deep) == 1
+      error_message = "Do not combine the pilot and shared Staff request clients."
+    }
+  }
   depends_on = [
     keycloak_authentication_execution.openbao_passkey,
     keycloak_realm_keystore_ecdsa_generated.openbao_2026,
@@ -47,7 +63,7 @@ resource "keycloak_role" "support_deep" {
   realm_id    = keycloak_realm.staff.id
   client_id   = each.value.id
   name        = "support-deep"
-  description = "Eligible to request attended support on ${each.key} only."
+  description = each.key == "request" ? "Request eligibility only. No box authority." : "Eligible to request attended support on ${each.key} only."
 }
 
 # Add just this client role. Never replace the operator's other assignments.
