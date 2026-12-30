@@ -86,9 +86,15 @@ class FleetSnapshot(unittest.TestCase):
                                    self.live, dict(dashboard=self.expected, folderUid=m["FOLDER"], overwrite=False)])]
 
     def test_attended_handoff(self):
+        self.attended_handoff("tofu/grafana", "--fleet-retire-snapshot")
+
+    def test_security_gate_handoff(self):
+        self.attended_handoff("tofu/github", "--security-gate-only")
+
+    def attended_handoff(self, stack, flag):
         main = runpy.run_path(str(SCRIPT.with_name("platform-ordinary-provider")))["main"]
         owner = main.__globals__
-        command = ["apply", "tofu/grafana", SHA, "--fleet-retire-snapshot"]
+        command = ["apply", stack, SHA, flag]
         role, context = mock.Mock(PATH="/usr/bin:/bin", LIBEXEC="/fixture"), mock.MagicMock()
         job = context.start.return_value.__enter__.return_value
         job.run.return_value.returncode = 0
@@ -109,7 +115,7 @@ class FleetSnapshot(unittest.TestCase):
             args = ["bash", "-c", shell + 'source "$0"' + '\napply "$@"', str(script), *command[1:]]
             master, slave = pty.openpty()
             try:
-                self.assertEqual(subprocess.run(args, env=env, stdin=slave, stdout=slave).returncode, 42)
+                self.assertEqual(subprocess.run(args, env=env, stdin=slave, stdout=slave, stderr=slave).returncode, 42)
                 self.assertEqual(subprocess.run(args, env=env, stdin=subprocess.DEVNULL, stdout=slave).returncode, 7)
                 clean = {k: v for k, v in env.items() if k != "SUDO_USER"}
                 self.assertEqual(subprocess.run(args, env=clean, stdin=slave, stdout=slave).returncode, 7)
@@ -235,8 +241,91 @@ class FleetSnapshot(unittest.TestCase):
         self.assertFalse(self.writes)
 
 
+class SecurityGate(unittest.TestCase):
+    def setUp(self):
+        condition = dict(ref_name=[dict(include=["~DEFAULT_BRANCH"], exclude=[])])
+        status = dict(strict_required_status_checks_policy=False, do_not_enforce_on_create=False,
+                      required_check=[dict(context="platform/ci-gate", integration_id=15368)])
+        actors = [dict(actor_type="OrganizationAdmin", actor_id=0, bypass_mode="pull_request"),
+                  dict(actor_type="RepositoryRole", actor_id=5, bypass_mode="pull_request")]
+        before = dict(id="27005264", name="ci-gate", repository="platform", target="branch",
+                      conditions=[condition], enforcement="active", bypass_actors=actors,
+                      rules=[dict(required_status_checks=[status])])
+        after = copy.deepcopy(before)
+        self.status(after)["required_check"].append(dict(context="platform/security-gate", integration_id=15368))
+        row = dict(mode="managed", address="github_repository_ruleset.ci_gate",
+                   provider_name="registry.opentofu.org/integrations/github",
+                   change=dict(actions=["update"], before=before, after=after, after_unknown={"rules": [{}]}))
+        self.plan = dict(resource_changes=[row])
+
+    @staticmethod
+    def status(state):
+        return state["rules"][0]["required_status_checks"][0]
+
+    def check(self, plan, ok=False):
+        code = FUNCTIONS[FUNCTIONS.index("check_security_gate_plan()"):FUNCTIONS.index("check_leak_guard_plan()")]
+        result = subprocess.run(["bash", "-euc", code + "\ncheck_security_gate_plan"],
+                                input=json.dumps(plan), text=True, capture_output=True)
+        self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+    def test_exact_addition(self):
+        self.check(self.plan, True)
+        self.status(self.plan["resource_changes"][0]["change"]["after"])["required_check"].reverse()
+        self.check(self.plan, True)
+
+    def test_wrong_target_or_extra_effect(self):
+        for mutate in (
+            lambda p, r, c, s: r.update(address="github_repository_ruleset.main"),
+            lambda p, r, c, s: r.update(previous_address=r["address"]),
+            lambda p, r, c, s: r.update(provider_name="other"),
+            lambda p, r, c, s: c.update(actions=["delete", "create"]),
+            lambda p, r, c, s: c.update(importing={"id": "27005264"}),
+            lambda p, r, c, s: c.update(after_unknown={"rules": [{"unknown": True}]}),
+            lambda p, r, c, s: c["after"].update(bypass_actors=[]),
+            lambda p, r, c, s: c["before"].update(repository="other"),
+            lambda p, r, c, s: c["after"].update(enforcement="disabled"),
+            lambda p, r, c, s: s.update(do_not_enforce_on_create=True),
+            lambda p, r, c, s: s["required_check"].pop(0),
+            lambda p, r, c, s: s["required_check"][1].update(integration_id=0),
+            lambda p, r, c, s: s["required_check"][1].update(context="other"),
+            lambda p, r, c, s: p["resource_changes"].append(r),
+            lambda p, r, c, s: p.update(resource_drift=[r]),
+            lambda p, r, c, s: p.update(output_changes={"x": {"actions": ["update"]}}),
+        ):
+            plan = copy.deepcopy(self.plan)
+            row = plan["resource_changes"][0]
+            change = row["change"]
+            mutate(plan, row, change, self.status(change["after"]))
+            self.check(plan)
+
+    def test_attended_refresh(self):
+        cut = TargetedCuts()
+        changed = copy.deepcopy(self.plan)
+        row = changed["resource_changes"][0]
+        for key in ("before", "after"):
+            row["change"][key]["node_id"] = "unexpected"
+        for refresh, success in ((self.plan, True), (changed, False), ({}, False)):
+            result = cut.run_apply(self.plan, "tofu/github", SHA, "--security-gate-only",
+                                   attended=True, replanned=refresh)
+            self.assertEqual(result.returncode == 0, success, result.stdout)
+            self.assertEqual(result.stdout.count("tofu apply"), int(success))
+            self.assertEqual("-detailed-exitcode" in result.stdout, success)
+            self.assertIn("security-gate from Actions", result.stdout)
+
+    def test_no_unattended_or_generic_write(self):
+        cut = TargetedCuts()
+        for args in ((), ("--security-gate-only",)):
+            result = cut.run_apply(self.plan, "tofu/github", SHA, *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu apply", result.stdout)
+            if args:
+                self.assertNotIn("provider apply", result.stdout)
+            else:
+                self.assertIn("ordinary GitHub plan refused", result.stderr)
+
+
 class TargetedCuts(unittest.TestCase):
-    def run_apply(self, data, *args, answer="yes\n", replanned=None, hosts=None, public=None):
+    def run_apply(self, data, *args, answer="yes\n", replanned=None, hosts=None, public=None, attended=False):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / args[0]).mkdir(parents=True)
@@ -246,7 +335,7 @@ class TargetedCuts(unittest.TestCase):
             (root / "functions.sh").write_text(FUNCTIONS)
             for key, value in (public or {}).items():
                 (root / key).write_text(json.dumps(value))
-            return subprocess.run([
+            command = [
                 "bash", "-c", '''set -euo pipefail
 tmp=$PWD
 die() { echo "$*" >&2; exit 1; }
@@ -272,7 +361,7 @@ tofu() {
   elif [[ "$*" = "output -json saml_"* ]]; then
     cat "$tmp/$3"
   elif [ "$1" = show ]; then
-    if [ -f "$tmp/reissued" ]; then cat "$tmp/replanned.json"; else cat "$tmp/plan.json"; fi
+    if [ -f "$tmp/reissued" ] || [[ "$*" = *gate-fresh ]]; then cat "$tmp/replanned.json"; else cat "$tmp/plan.json"; fi
   elif [ "$*" = 'output -json sure_finance_activation' ] || [ "$*" = 'output -json sure_personal_activation' ]; then
     printf '%s\n' '{"owner_email":"owner@example.invalid","client_secret":"synthetic","owner_subject":"subject"}'
   else
@@ -284,7 +373,27 @@ workspace=''
 source "$tmp/functions.sh"
 apply "$@"
 ''', "test", *args,
-            ], cwd=root, input=answer, text=True, capture_output=True, check=False)
+            ]
+            if attended:
+                import shlex
+                for file in (".github/scripts/stage-security-review.sh", ".github/workflows/security-review.yml"):
+                    (root / file).parent.mkdir(parents=True, exist_ok=True)
+                    (root / file).touch()
+                # Isolate the admission path from future publisher revisions.
+                pins = re.findall(r'"([a-f0-9]{64})  -"', FUNCTIONS.split("main_source \"$sha\" \"$stack\" strict-main")[-1])
+                self.assertGreaterEqual(len(pins), 2)
+                command[2] = command[2].replace("main_source() { :; }", """
+main_source() { [[ "$3" = strict-main ]]; }
+sha256sum() {
+  case "$(readlink /proc/self/fd/0)" in
+    */stage-security-review.sh) echo "%s  -" ;;
+    */security-review.yml) echo "%s  -" ;;
+    *) exit 1 ;;
+  esac
+}
+""" % tuple(pins[:2]))
+                command = ["script", "-qec", "SUDO_USER=samuel " + shlex.join(command), "/dev/null"]
+            return subprocess.run(command, cwd=root, input=answer, text=True, capture_output=True, check=False, timeout=15)
 
     def test_ordinary_apply_cannot_update_fleet(self):
         row = dict(address="grafana_dashboard.fleet", change=dict(actions=["update"]))

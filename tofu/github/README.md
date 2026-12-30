@@ -509,3 +509,29 @@ Finish or refresh existing heads first. GitHub retains historical statuses,
 so an old failure under the CI name can still block the original commit.
 Rollback restores the two-name publisher first. Never remove a requirement
 to clear a failing head.
+
+## Add the private security check
+
+First verify that the latest Security Review on a real PR published both
+`platform/ci-gate` and `platform/security-gate` for the same head and CI
+attempt. Check older open heads for missing evidence. Reconcile only missing
+reviews against their completed CI runs. Stop on stale or ambiguous results.
+
+Follow [manual deployment cuts](../../docs/gateway-access.md#manual-deployment-cuts).
+Record the approved main commit, target and journal. After the reviewed
+tools and source are active, Samuel runs this in a hardware SSH terminal.
+
+```sh
+sudo -n /usr/local/sbin/platform-tofu apply tofu/github <full-main-sha> --security-gate-only
+```
+
+Before typing yes, compare the live main publisher and staging script with
+the pinned files at the approved commit. Stop on any difference.
+Confirm only one in-place update of rule 27005264. Both checks must use
+GitHub Actions (15368). Keep the existing actors and branch scope. The
+command refreshes and compares the changes, applies the saved plan and requires an empty targeted plan afterward.
+If verification fails, inspect state and the live rule before any retry.
+Record the receipt and independently check the effective rules on main.
+Verify that each missing or failing result blocks landing and that a passing
+pair clears the requirement before retiring the old status publisher.
+Any rollback needs its own reviewed cut.
