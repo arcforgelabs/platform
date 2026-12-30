@@ -3599,6 +3599,22 @@ if (installed.selected() != sha or installed.verify_install(installed.snapshot(s
 PYTHON
 }
 
+# Private diagnostic only. Neither plan can reach apply. Only the refreshed
+# existing records may enter the preservation variable, never operator input.
+console_3045_inventory() {
+  python3 -I -c '
+import json, os, runpy, sys
+try:
+    rules = runpy.run_path(sys.argv[1])
+    rows = rules["console_3045_inventory"](rules["console_listing_json"](sys.stdin.read()))
+    fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as out:
+        json.dump({"console_listing_preserve": rows}, out, allow_nan=False)
+except Exception:
+    sys.exit("Unexpected Console inventory delta")
+' "$TOOLS/sbin/platform-reviewed-apply" "$tmp/console-listing.tfvars.json"
+}
+
 console_3045_compare() {
   python3 -I -c '
 import runpy, sys
@@ -3614,14 +3630,14 @@ except Exception:
 ' "$TOOLS/sbin/platform-reviewed-apply" "$TOOLS/sbin/platform-role-direct" "$TOOLS/sbin/platform-console"
 }
 
-console_3045_receipt() {
-  python3 -I - "$TOOLS" "$@" <<'PYTHON'
+console_3045_prior() {
+  python3 -I - "$TOOLS" <<'PYTHON'
 import runpy, sys, types
-root, action, digest, status, sha = sys.argv[1:]
+root = sys.argv[1]
 owner = runpy.run_path(root + "/sbin/platform-role-direct")
 role = types.SimpleNamespace(load=runpy.run_path(root + "/sbin/platform-role-self")["load"])
 journals = owner["JournalOwner"](role, owner["trusted_file"], owner["CONSOLE_ACCOUNT"]).journal_owner()
-owner["console_3045_receipt"](journals, action, digest, status, sha)
+owner["console_3045_prior"](journals)
 PYTHON
 }
 
@@ -3945,13 +3961,15 @@ runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin))
     link_record review "$sha" "$link_digest" 0 || die "network order held"
     echo "#2059 recovery-2059-retire-2981 $sha 0/1/0 policy only. SHA256 $link_digest"
   elif [ "$console_3045" = 1 ]; then
-    tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Console saved plan unavailable"
+    console_3045_prior || die "Reconcile the prior Console release"
+    tofu plan -input=false -out="$tmp/observed" >/dev/null 2>&1 || die "Console full plan failed"
+    tofu show -json "$tmp/observed" 2>/dev/null | console_3045_inventory || die "Inventory check failed"
+    tofu plan -input=false -var-file="$tmp/console-listing.tfvars.json" -out="$tmp/tfplan" >/dev/null 2>&1 ||
+      die "Console preservation plan failed"
     tofu show -json "$tmp/tfplan" 2>/dev/null | console_3045_compare || die "Console comparison failed"
-    console_digest="$(sha256sum <"$tmp/tfplan")"
-    console_digest="${console_digest%% *}"
-    console_3045_receipt review "$console_digest" 0 "$sha" || die "Console order is not ready"
-    echo "Console #3045: 0 add, 1 update, 0 destroy. Worker and assets only."
-    echo "Four listings and bindings unchanged. Review saved plan SHA256 $console_digest"
+    # A successful comparison is not an activation grant. Never fall through
+    # to the ordinary yes prompt, including after a future plan is clean.
+    die "Console #3045 comparison passed. Activation requires a separate native order."
   elif [ "$stack" = tofu/console ] &&
       [ "$(sha256sum <bundle/dist-worker/index.js)" = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61  -" ]; then
     [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
@@ -4124,17 +4142,12 @@ for row in json.load(sys.stdin)["resource_changes"]:
   fi
   if [ -n "$console_digest" ]; then
     [ "$(sha256sum <"$tmp/tfplan")" = "$console_digest  -" ] || die "Console plan changed"
-    local receipt=console_2766_receipt
-    if [ "$console_3045" = 1 ]; then
-      tofu show -json "$tmp/tfplan" 2>/dev/null | console_3045_compare || die "Console evidence changed"
-      receipt=console_3045_receipt
-    fi
-    "$receipt" start "$console_digest" 0 "$sha" || die "Console start refused"
+    console_2766_receipt start "$console_digest" 0 "$sha" || die "Console start refused"
     set +e
     ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >/dev/null 2>&1
     console_exit=$?
     set -e
-    "$receipt" end "$console_digest" "$console_exit" "$sha" || die "Console end missing; reconcile"
+    console_2766_receipt end "$console_digest" "$console_exit" "$sha" || die "Console end missing; reconcile"
     [ "$console_exit" = 0 ] || die "Console apply failed; reconcile the receipt"
     echo "Console saved plan applied. Verify the live release."
     return

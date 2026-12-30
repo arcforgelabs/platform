@@ -759,6 +759,19 @@ def console_2766_plan(plan):
     return _console_artifacts(plan, release_3045=False)
 
 
+def console_3045_inventory(plan):
+    """Only project the known source omission. Never accept new or edited records."""
+    (old, desired, before, after, actions), _ = console_listing_plan(plan)
+    if (plan.get("resource_drift") or not plan.get("checks") or plan.get("applyable", True) is not True
+            or plan.get("complete", True) is not True
+            or plan.get("variables", {}).get("console_listing_preserve", {}).get("value") != []
+            or actions != ["update"] or len(old) != 4
+            or {row["name"] for row in old} != {"b2ka0z", "cw42km", "bvmb6e", "brtnrg"}
+            or desired != [row for row in old if row["name"] != "brtnrg"]):
+        raise Refused("unexpected refreshed listing")
+    return old
+
+
 def console_3045_plan(plan):
     return _console_artifacts(plan, release_3045=True)
 
@@ -775,9 +788,10 @@ def _console_artifacts(plan, *, release_3045):
     # This cut changes the Worker script only. Every listing record stays.
     if actions != ["no-op"] or before != after or old != new:
         raise Refused("unexpected listing scope")
-    if release_3045 and (len(old) != 4 or not {"brtnrg", "b2ka0z"} <= {r["name"] for r in old}
+    if release_3045 and ({r["name"] for r in old} != {"b2ka0z", "cw42km", "bvmb6e", "brtnrg"}
+                         or plan["variables"].get("console_listing_preserve", {}).get("value") != old
                          or not plan.get("checks") or plan.get("resource_drift")
-                         or plan.get("complete") is not True or plan.get("applyable") is not True):
+                         or plan.get("complete", True) is not True or plan.get("applyable", True) is not True):
         raise Refused("Console inventory changed")
     worker = None
     database = None

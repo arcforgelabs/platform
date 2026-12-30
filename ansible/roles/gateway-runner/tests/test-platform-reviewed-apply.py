@@ -2165,8 +2165,11 @@ class installed_source:
 class Console3045(unittest.TestCase):
     def setUp(self):
         Console2766.setUp(self)
-        self.plan.update(complete=True, applyable=True, checks=[dict(status="pass")])
-        inventory = json.dumps(self.old + [dict(name="brtnrg"), dict(name="b45678")])
+        self.plan.update(checks=[dict(status="pass")])
+        self.old[1]["name"] = "cw42km"
+        rows = self.old + [dict(name="bvmb6e"), dict(name="brtnrg")]
+        self.plan["variables"]["console_listing_preserve"] = dict(value=rows)
+        inventory = json.dumps(rows)
         for side in ("before", "after"):
             self.kv["change"][side]["value"] = inventory
             self.worker["change"][side]["bindings"].extend(
@@ -2192,11 +2195,54 @@ class Console3045(unittest.TestCase):
         with self.assertRaises(ra.Refused):
             ra.console_3045_plan(self.plan)
 
+    def test_live_metadata_comparison(self):
+        console = load("console_reader", FILES / "platform-console")
+        bindings = ra.console_3045_plan(self.plan)
+        versions = ["358015f8-7204-4e71-bf7e-59e0b6804c25", "0c698925-84d4-433b-97d6-9e7a883d4972"]
+        deployments = [dict(id=v, versions=[dict(version_id=v, percentage=100)]) for v in versions]
+        live = copy.deepcopy(bindings)
+        def get(account, token, path):
+            if path == "deployments":
+                return dict(deployments=deployments)
+            return dict(id=path.split("/")[-1], resources=dict(bindings=live))
+        fields = console.binding_summary(versions[0], get(None, None, "versions/" + versions[0]))["bindings"]
+        digest = hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        history = list(range(54))
+        console.history_manifest = lambda _: ("account", history)
+        console.console_plan_token = lambda: None
+        console.worker_get = get
+        console.read_d1_history = lambda account, database: history[:]
+        with patch.object(self.direct, "CONSOLE_3045_BINDINGS", digest):
+            def check():
+                self.direct.console_3045_evidence(console, ".", bindings)
+            check()
+            with patch.dict(live[0], namespace_id="changed"), self.assertRaises(ValueError):
+                check()
+            with patch.dict(deployments[0]["versions"][0], version_id=versions[1]), self.assertRaises(ValueError):
+                check()
+            history.pop()
+            with self.assertRaises(ValueError):
+                check()
+
     def test_strict_full_plan(self):
         for changed in (dict(checks=[]), dict(checks=[dict(status="unknown")]),
                         dict(complete=False), dict(applyable=False), dict(resource_drift=[dict(address="x")])):
             with self.assertRaises(ra.Refused):
                 ra.console_3045_plan(dict(self.plan, **changed))
+
+    def test_project_only_the_observed_omission(self):
+        var = self.plan["variables"]["console_listing_preserve"]
+        old, var["value"] = var["value"], []
+        body = self.kv["change"]
+        body["actions"] = ["update"]
+        body["after"]["value"] = json.dumps(old[:-1])
+        self.assertEqual(ra.console_3045_inventory(self.plan), old)
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_plan(self.plan)
+        for desired in (old, old[1:], old[:-2], [dict(old[0], account="other"), *old[1:-1]]):
+            body["after"]["value"] = json.dumps(desired)
+            with self.assertRaises(ra.Refused):
+                ra.console_3045_inventory(self.plan)
 
     def test_preserves_inventory(self):
         for side in ("before", "after"):
@@ -2211,41 +2257,30 @@ class Console3045(unittest.TestCase):
                 with self.assertRaises(ra.Refused):
                     ra.console_3045_plan(self.plan)
 
-    def test_journal_binds_source_and_reviewed_bytes_once(self):
+    def test_no_activation_or_journal_write(self):
+        shell = (FILES / "platform-tofu").read_text()
+        branch = shell.split('  elif [ "$console_3045" = 1 ]; then', 1)[1].split("  elif ", 1)[0]
+        self.assertIn("console_3045_compare", branch)
+        self.assertTrue(branch.rstrip().endswith('die "Console #3045 comparison passed. Activation requires a separate native order."'))
+        self.assertNotIn("apply_saved_plan", branch)
         entries = []
-        journals = types.SimpleNamespace(journal_file=lambda _: None,
-            journal_entries=lambda *a, **kw: entries, journal_append=lambda _, row, durable: entries.append(row))
-        def record(action, digest="a"*64, sha=SHA):
-            self.direct.console_3045_receipt(journals, action, digest, "0", sha)
+        journals = types.SimpleNamespace(journal_file=lambda _: None, journal_entries=lambda *a, **kw: entries)
         with patch.object(self.direct, "private_journal"):
+            def check():
+                self.direct.console_3045_prior(journals)
             with self.assertRaises(ValueError):
-                record("review")
+                check()
             for event, job in (("open", None), ("start", "plan"), ("end", "plan"),
                                ("start", "apply"), ("end", "apply")):
                 entries.append(dict(event=event, journal=self.direct.CONSOLE_ORDER,
-                                    job=f"console-2766-{job}", exit=0))
-            entries[-1]["exit"] = 1
-            with self.assertRaises(ValueError):
-                record("review")
-            entries[-1]["exit"] = 0
+                                    job=f"console-2766-{job}", order=self.direct.CONSOLE_ISSUE, exit=0))
+            check()
+            self.assertEqual(len(entries), 5)
+            with patch.dict(entries[-1], exit=1), self.assertRaises(ValueError):
+                check()
             entries.append(dict(event="start", journal="other", job="apply"))
             with self.assertRaises(ValueError):
-                record("start")
-            entries.pop()
-            record("review")
-            self.assertEqual(len(entries), 5)
-            record("start")
-            for kwargs in (dict(digest="b"*64), dict(sha="c"*40)):
-                with self.assertRaises(ValueError):
-                    record("end", **kwargs)
-            for action in ("review", "start"):
-                with self.assertRaises(ValueError):
-                    record(action)
-            record("end")
-            self.assertEqual(entries[-1]["exit"], 0)
-            for action in ("review", "start", "end"):
-                with self.assertRaises(ValueError):
-                    record(action)
+                check()
 
 
 if __name__ == "__main__":
