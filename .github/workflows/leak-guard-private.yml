@@ -1,0 +1,55 @@
+name: Private Leak guard
+on: workflow_call
+permissions: {}
+
+jobs:
+  check:
+    if: >-
+      ${{ (vars.LEAK_GUARD == 'on' &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      (github.event.action != 'edited' || github.event.changes.title || github.event.changes.body)) &&
+          github.workflow_ref == 'arcforgelabs/platform/.github/workflows/leak-guard.yml@refs/heads/main' &&
+          (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.run_attempt == 1 &&
+          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          github.ref == 'refs/heads/main' && github.ref_protected &&
+          (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
+    runs-on:
+      group: platform-security-trusted
+      labels: platform-security
+    timeout-minutes: 10
+    environment: leak-guard
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Check out the trusted checker from the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/leak-guard/leak-guard.py
+            /scripts/leak-guard/rules.toml
+            /scripts/public-guard/denylist.py
+            /scripts/public-guard/deny-hashes.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Check the pull request as data
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLATFORM_DENY_KEY: ${{ secrets.PLATFORM_DENY_KEY }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          ACTOR: ${{ github.triggering_actor }}
+          LIMIT: ${{ vars.LEAK_GUARD_DAILY_LIMIT || '12' }}
+          PUBLIC: ${{ github.event.repository.private == false && '--public-runners' || '' }}
+        run: |
+          # shellcheck disable=SC2086 # PUBLIC is one fixed flag or empty
+          python3 -I scripts/leak-guard/leak-guard.py github-guard \
+            --repo "$REPO" --pr "$PR" --actor "$ACTOR" --workflow leak-guard.yml \
+            --limit "$LIMIT" $PUBLIC

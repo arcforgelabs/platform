@@ -20,9 +20,9 @@ class HostedLanes(unittest.TestCase):
     def test_disposable_route_is_separate_and_pinned(self):
         import re
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
-        for name in ("ci", "native-boat", "workflow-sanity", "security-review", "leak-guard", "labeler"):
+        for name in ("ci", "native-boat", "workflow-sanity", "security-review", "leak-guard-private", "labeler"):
             workflow = (root / (name + ".yml")).read_text()
-            security = name in ("security-review", "leak-guard", "labeler")
+            security = name in ("security-review", "leak-guard-private", "labeler")
             group = "platform-security-trusted" if security else "platform-disposable-build"
             self.assertIn(group, workflow)
             self.assertNotIn("platform-disposable-build" if security else "platform-security-trusted", workflow)
@@ -43,6 +43,16 @@ class HostedLanes(unittest.TestCase):
                     self.assertIn(rule, guard, name)
                 if security:
                     self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", guard)
+        public = (root / "leak-guard.yml").read_text()
+        private = (root / "leak-guard-private.yml").read_text()
+        self.assertIn("runs-on: ubuntu-slim", public)
+        self.assertIn("uses: $/.github/workflows/leak-guard-private.yml", public)
+        self.assertIn("github.workflow_ref == 'arcforgelabs/platform/.github/workflows/leak-guard.yml@refs/heads/main'", private)
+        self.assertEqual(public.split("    timeout-minutes:", 1)[1].split("\n  private:", 1)[0].strip(),
+                         private.split("    timeout-minutes:", 1)[1].strip())
+        hosted, local = public.split("\n  private:", 1)
+        self.assertEqual(hosted.split("    if: >-", 1)[1].split(" }}", 1)[0].replace("!(", "("),
+                         local.split("    if: >-", 1)[1].split(" }}", 1)[0])
         review = (root / "security-review.yml").read_text()
         for rule in ("matrix.head == vars.PLATFORM_CI_DISPOSABLE_SHA", "matrix.ciRunAttempt == 1",
                      "matrix.ciRunId == github.event.workflow_run.id", "workflow_run.workflow_id == 413289633"):

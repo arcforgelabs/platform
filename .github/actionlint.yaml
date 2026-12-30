@@ -17,3 +17,6 @@ paths:
   .github/workflows/platform-release.yml:
     ignore:
       - 'reusable workflow call "\$/.github/workflows/console-release-staging\.yml".*not following the format'
+  .github/workflows/leak-guard.yml:
+    ignore:
+      - 'reusable workflow call "\$/.github/workflows/leak-guard-private\.yml".*not following the format'
