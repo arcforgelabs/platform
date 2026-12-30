@@ -77,6 +77,56 @@ class ConsoleTests(unittest.TestCase):
                                                        "credential-retirement", "cleanup")},
             artifacts=new, version=version, traffic={version: 100}, checks=dict.fromkeys(r.POSTCHECKS, True))
 
+    def test_prepaid_comparison_is_separate_and_exact(self):
+        packs = [dict(sku="credits-50", label="Credits", price_cents=5000, commit_cents=4545, price_id="price_fixture")]
+        catalogue = {key: "00000000-0000-0000-0000-000000000001"
+                     for key in ("rate_card_id", "credit_product_id", "credit_type_id", "usage_product_id")}
+        catalogue["usage_product_id"] = "00000000-0000-0000-0000-000000000002"
+        body = self.plan["resource_changes"][0]["change"]
+        for side in ("before", "after"):
+            bindings = body[side]["bindings"]
+            bindings[2]["text"] = "rk_live_fixture"
+            bindings.append(dict(name="CHECKOUT_ORIGIN", type="plain_text", text="https://platform.arcforge.au"))
+            bindings.append(dict(name="STRIPE_TAX", type="plain_text", text="automatic"))
+        for name, value in (("CREDITS_MODE", "live"), ("CREDIT_PACKS", json.dumps(packs)),
+                            ("METRONOME_CONFIG", json.dumps(catalogue)), ("METRONOME_API_KEY", "private-fixture")):
+            bindings.append(dict(name=name, text=value,
+                                 type="secret_text" if name == "METRONOME_API_KEY" else "plain_text"))
+
+        def check(plan):
+            r.compare_prepaid(plan, self.order.prior, self.order.desired, stripe_packs=packs,
+                              catalogue=catalogue, writer="private-fixture")
+
+        original = deepcopy(self.plan)
+        check(self.plan)
+        self.assertEqual(original, self.plan)
+        with self.assertRaises(r.Refused):
+            r.compare(self.plan, self.order.prior, self.order.desired)
+        for mutate in (lambda b: b.pop(), lambda b: b.append(b[-1]), lambda b: b[-1].update(type="plain_text"),
+                       lambda b: b[-1].update(text="other"), lambda b: b[-2].update(text="{}"),
+                       lambda b: b[-3].update(text="[]"), lambda b: b[-4].update(text="sandbox"),
+                       lambda b: b[0].update(id="other"), lambda b: b.append(dict(name="PAYG_TEST_DB"))):
+            changed = deepcopy(self.plan)
+            mutate(changed["resource_changes"][0]["change"]["after"]["bindings"])
+            with self.assertRaisesRegex(r.Refused, "^prepaid plan comparison failed$"):
+                check(changed)
+        for side in ("before", "after"):
+            body[side]["bindings"][-6 if side == "after" else -2]["text"] = "http://platform.arcforge.au"
+        with self.assertRaises(r.Refused):
+            check(self.plan)
+        self.plan = original
+        catalogue["usage_product_id"] = catalogue["credit_product_id"]
+        bindings = original["resource_changes"][0]["change"]["after"]["bindings"]
+        bindings[-2]["text"] = json.dumps(catalogue)
+        with self.assertRaises(r.Refused):
+            check(original)
+        catalogue["usage_product_id"] = "00000000-0000-0000-0000-000000000002"
+        bindings[-2]["text"] = json.dumps(catalogue)
+        packs[0].pop("label")
+        bindings[-3]["text"] = json.dumps(packs)
+        with self.assertRaises(r.Refused):
+            check(original)
+
     def test_artifact_only(self):
         self.assertEqual(r.prepare(self.engine, self.order), self.order.scope)
         self.assertEqual(r.apply(self.engine, self.order), "verified")

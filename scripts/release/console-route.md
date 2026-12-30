@@ -299,3 +299,16 @@ Neither scheduler nor authenticated transport is provisioned here. A timeout,
 lost response, expired ticket or interrupted job holds the original reservation
 for reconciliation. Never retry on another machine. A later attempt needs a new
 reservation, new protected run and fresh approvals. Status cannot restart work.
+
+## Prepaid comparison
+
+The offline `compare_prepaid` check covers the first live prepaid release.
+It requires an independently verified Stripe pack list, shared Metronome
+catalogue and private Writer value. Never derive those references from
+the plan under review. Keep the plan, values and comparison inside the
+private runner. Only the four credit bindings may be added to the existing
+live checkout. All other changes must pass the original artifact policy.
+
+This check cannot authorize an apply. The artifact executor still rejects
+all binding changes. A live cut needs its own reviewed journal, verified
+prior hashes, exact approved archive and attended saved-plan approval.
