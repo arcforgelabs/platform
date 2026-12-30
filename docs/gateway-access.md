@@ -327,11 +327,12 @@ route in a reviewed release. Retain both private journals.
 ### Reef Home sandbox requirement #2779
 
 The one-use Staff command
-`platform-role-direct reef-home <installed-sha> reef-2779-home-terminal` requires the
+`platform-role-direct reef-home <installed-sha> reef-2779-home-record` requires the
 successful runtime receipt, retained hold and the original Home start-only
 record from 16:11:15 UTC the SDK start at 22:49:38 UTC and the verification start at 23:52:54 UTC on 29 December
 2026. Also require the policy start at 00:51:41 UTC on 30 December 2026.
-Keep all four attempts closed to replay. Preserve a transcript writer claim
+Require the terminal check start at 01:35:34 UTC on 30 December 2026.
+Keep all five attempts closed to replay. Preserve a transcript writer claim
 only when it matches the completed run ID, the lifecycle has ended with a
 terminal status at least five minutes ago and no delivery or restart is pending.
 An old timestamp alone cannot establish completion. Never clear a writer claim. Hold shared tools and role locks
@@ -351,7 +352,9 @@ Test offline with `node tests/reef-home-fixture.mjs <installed-package-directory
 from the gateway-runner role using an isolated OpenClaw 2026.12.23 install.
 
 Only the existing Home entry is eligible. The pinned OpenClaw host reader and patch callback must expose
-the entire stored entry without omissions. Do not retry an incomplete receipt.
+the entire stored entry without omissions. Compare the primary row plus the
+three supported snapshot fields and ordered participant identities. Require
+the linked records (including contribution counts) to stay unchanged. Do not retry an incomplete receipt.
 Reconcile metadata, transcript continuity and the active writer before planning
 further work. Never roll back by dropping sandbox requirements. After success,
 reopen Home through its button, check earlier messages and get a fresh reply
