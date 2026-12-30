@@ -1,0 +1,34 @@
+name: Disposable verdict
+on:
+  workflow_call:
+    inputs:
+      graph:
+        required: true
+        type: string
+      gate:
+        required: true
+        type: string
+permissions: {}
+jobs:
+  verdict:
+    if: >-
+      ${{ always() && github.event_name == 'pull_request' && github.run_attempt == 1 &&
+      !github.event.pull_request.draft && github.actor_id == '7961255' &&
+      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 2
+    steps:
+    - name: Require successful CI and the selected-lane gate
+      env:
+        GRAPH: ${{ inputs.graph }}
+        GATE: ${{ inputs.gate }}
+      run: |
+        test "$GRAPH" = success && test "$GATE" = success

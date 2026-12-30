@@ -1,6 +1,9 @@
 name: Disposable ci
 on:
   workflow_call:
+    outputs:
+      gate:
+        value: ${{ jobs.ci-gate.outputs.gate }}
     inputs:
       fallback_sha:
         type: string
@@ -14,6 +17,15 @@ jobs:
   pr-local:
     # A skipped ancestor suppresses implicit success() downstream. Each selected lane checks its direct prerequisites explicitly.
     if: >-
+      github.event_name == 'pull_request' && github.run_attempt == 1 &&
+      !github.event.pull_request.draft && github.actor_id == '7961255' &&
+      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       github.event_name == 'pull_request' && !github.event.pull_request.draft &&
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
       github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
@@ -29,7 +41,16 @@ jobs:
     needs: pr-local
     # A draft pull request starts no lane: each lane needs preflight.
     if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      ${{ github.event_name == 'pull_request' && github.run_attempt == 1 &&
+      !github.event.pull_request.draft && github.actor_id == '7961255' &&
+      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
+      !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       (needs.pr-local.result == 'skipped' ||
        (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha)) }}
     # Recovery has to start before any hosted job can run. Only the
@@ -2266,7 +2287,17 @@ jobs:
     # on every runner: those lanes run in parts, and only the one result of all
     # its parts says the lane passed.
     needs: [preflight, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
-    if: ${{ always() && needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success') || (needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
+    if: >-
+      ${{ github.event_name == 'pull_request' && github.run_attempt == 1 &&
+      !github.event.pull_request.draft && github.actor_id == '7961255' &&
+      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
+      always() && needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success') || (needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
     runs-on:
       group: platform-disposable-build
       labels: [self-hosted, linux, x64, platform-build]
@@ -2324,7 +2355,17 @@ jobs:
     - checks-customers-recommended-setup
     - checks-security-monitoring
     - checks-workstation
-    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    if: >-
+      ${{ github.event_name == 'pull_request' && github.run_attempt == 1 &&
+      !github.event.pull_request.draft && github.actor_id == '7961255' &&
+      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
+      always() && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on:
       group: platform-disposable-build
       labels: [self-hosted, linux, x64, platform-build]
@@ -2359,6 +2400,8 @@ jobs:
         OPENCLAW_CI_PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
       run: node scripts/ci-pr-failure-report.mjs
   ci-gate:
+    outputs:
+      gate: ${{ steps.lanes.outcome }}
     name: platform/ci-gate
     needs:
     - preflight
@@ -2381,7 +2424,17 @@ jobs:
     - checks-security-monitoring
     - checks-workstation
     - pr-failure-report
-    if: ${{ always() }}
+    if: >-
+      ${{ github.event_name == 'pull_request' && github.run_attempt == 1 &&
+      !github.event.pull_request.draft && github.actor_id == '7961255' &&
+      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
+      always() }}
     runs-on:
       group: platform-disposable-build
       labels: [self-hosted, linux, x64, platform-build]
@@ -2401,6 +2454,7 @@ jobs:
         console.log(`Failure classification JSON: ${process.env.FAILURES_JSON}`);
         EOF
     - name: Every selected lane passed
+      id: lanes
       if: ${{ always() && !(github.event_name == 'pull_request' && github.event.pull_request.draft) }}
       env:
         NEEDS: ${{ toJSON(needs) }}
