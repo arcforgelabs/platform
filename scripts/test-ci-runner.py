@@ -103,13 +103,15 @@ class HostedLanes(unittest.TestCase):
         public = (root / "leak-guard.yml").read_text()
         private = (root / "leak-guard-private.yml").read_text()
         self.assertIn("runs-on: ubuntu-slim", public)
-        self.assertIn("uses: $/.github/workflows/leak-guard-private.yml", public)
-        self.assertIn("github.workflow_ref == 'arcforgelabs/platform/.github/workflows/leak-guard.yml@refs/heads/main'", private)
-        self.assertEqual(public.split("    timeout-minutes:", 1)[1].split("\n  private:", 1)[0].strip(),
+        self.assertNotIn("workflow_call", private)
+        self.assertIn("environment: leak-guard", private)
+        self.assertIn("github.workflow_ref == 'arcforgelabs/platform/.github/workflows/leak-guard-private.yml@refs/heads/main'", private)
+        self.assertEqual(public.split("    timeout-minutes:", 1)[1].strip(),
                          private.split("    timeout-minutes:", 1)[1].strip())
-        hosted, local = public.split("\n  private:", 1)
-        self.assertEqual(hosted.split("    if: >-", 1)[1].split(" }}", 1)[0].replace("!(", "("),
-                         local.split("    if: >-", 1)[1].split(" }}", 1)[0])
+        self.assertEqual(public.split("  pull_request_target:", 1)[1].split("permissions:", 1)[0],
+                         private.split("  pull_request_target:", 1)[1].split("permissions:", 1)[0])
+        self.assertEqual(public.split("    if: >-", 1)[1].split(" }}", 1)[0].replace("!(", "("),
+                         private.split("    if: >-", 1)[1].split(" }}", 1)[0].replace("leak-guard-private.yml@", "leak-guard.yml@"))
         review = (root / "security-review.yml").read_text()
         for rule in ("matrix.head == vars.PLATFORM_CI_DISPOSABLE_SHA", "matrix.ciRunAttempt == 1",
                      "matrix.ciRunId == github.event.workflow_run.id", "workflow_run.workflow_id == 413289633"):
