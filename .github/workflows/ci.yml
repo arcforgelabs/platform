@@ -63,7 +63,7 @@ jobs:
       vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on'
     permissions:
       contents: read
-    uses: arcforgelabs/platform/.github/workflows/ci-pr-local.yml@main
+    uses: arcforgelabs/platform/.github/workflows/ci-pr-local.yml@3779601e4a70458913d2ca6e8aaa36a308b43d35
   preflight:
     needs: pr-local
     # A draft pull request starts no lane: each lane needs preflight.

@@ -254,7 +254,7 @@ when the Blacksmith Actions hard stop is exhausted. Only ready, same-repository
 PRs targeting main in private Platform qualify. The existing protected-main
 group is unchanged. Restrict the separate platform-workstation-pr group to
 this private repository and exactly
-`arcforgelabs/platform/.github/workflows/ci-pr-local.yml@refs/heads/main`.
+`arcforgelabs/platform/.github/workflows/ci-pr-local.yml@3779601e4a70458913d2ca6e8aaa36a308b43d35`.
 Serve one job at a time in a fresh isolated guest with the platform-pr label.
 Do not share a guest, controller credentials or writable storage with main.
 
