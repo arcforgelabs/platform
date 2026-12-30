@@ -17,6 +17,16 @@ spec.loader.exec_module(ci)
 
 
 class HostedLanes(unittest.TestCase):
+    def test_auxiliary_jobs_avoid_a_paused_blacksmith(self):
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        for name in ("workflow-sanity.yml", "native-boat.yml"):
+            with self.subTest(workflow=name):
+                text = (root / name).read_text()
+                route = text.split("    runs-on: >-", 1)[1].split("    timeout-minutes:", 1)[0]
+                self.assertIn("vars.PLATFORM_CI_PR_LOCAL != 'on' &&", route)
+                self.assertIn("github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith'", route)
+                self.assertIn("'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-slim'", route)
+
     def test_skipped_local_ancestor_does_not_suppress_selected_jobs(self):
         # GitHub evaluates implicit success() across the entire dependency chain.
         import re
