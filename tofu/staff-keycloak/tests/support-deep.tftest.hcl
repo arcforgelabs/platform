@@ -61,3 +61,38 @@ run "one_person_one_client" {
     error_message = "Only one additive client role may be assigned to the named Staff account."
   }
 }
+
+
+run "shared_request_only" {
+  command = plan
+  variables { support_request_client_enabled = true }
+  plan_options {
+    target = [
+      keycloak_user_roles.support_deep,
+      keycloak_openid_audience_protocol_mapper.support_deep,
+      keycloak_openid_user_client_role_protocol_mapper.support_deep,
+    ]
+  }
+  assert {
+    condition = (
+      one(keys(keycloak_openid_client.support_deep)) == "request" &&
+      keycloak_openid_client.support_deep["request"].client_id == "staff-support-deep-request" &&
+      !keycloak_openid_client.support_deep["request"].full_scope_allowed &&
+      !keycloak_openid_client.support_deep["request"].use_refresh_tokens &&
+      !keycloak_user_roles.support_deep["request"].exhaustive &&
+      keycloak_openid_user_client_role_protocol_mapper.support_deep["request"].client_id_for_role_mappings == "staff-support-deep-request" &&
+      keycloak_openid_audience_protocol_mapper.support_deep["request"].included_custom_audience == "staff-support-deep-request"
+    )
+    error_message = "Use a single request audience with no customer identifier."
+  }
+}
+
+run "reject_parallel_clients" {
+  command = plan
+  variables {
+    support_request_client_enabled = true
+    support_deep_identity_enabled  = true
+  }
+  plan_options { target = [keycloak_openid_client.support_deep] }
+  expect_failures = [keycloak_openid_client.support_deep]
+}
