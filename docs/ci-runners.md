@@ -303,17 +303,30 @@ full PR head before opening. A PR may not authorize its own runner.
 Check the PR number, current head, base, synthetic merge and job against
 the queue immediately before registration. Use dedicated build labels on direct, one-job Platform
 registrations. The operator must verify the pinned workflow and caller. Reject changes to their
-source relative to protected main. Use a fresh isolated guest per job,
-with no operator keys, production access or persistence. Require the same
-two native builds, comparison and test selection. Turn off lane reuse and
-Boat acceleration for that run. Keep hosted defaults for other runs.
+source relative to protected main. Use one pool of up to 16 Google
+workers for an attended run. Keep
+two slots available for the native builds until both have started or the
+graph skips them. Keep both builds, comparison and test selection. Turn
+off lane reuse and Boat acceleration for that run. Keep hosted defaults
+for other runs.
 
-Keep the security guests separate. Only after the security trial, operator
+A build machine may take more jobs on the same reviewed revision. Issue a
+new one-job registration each time. Check the instance ID and job history
+outside the guest. Stop job processes, remove Docker resources and restore
+the runner home and tool cache from the clean image. Require a fresh
+recipient and the next sequence number before assignment. A build can
+change system files. Never use cleanup as proof that a machine can take
+keys or move from a PR to main. Replace the machine and disk on a change
+of revision, a failed reset or an uncertain assignment.
+
+Any unused slot can take a security job on a fresh machine. Destroy that
+machine and disk after the job before filling the slot again. Only after the security
+trial, operator
 approval and independent admission review may they serve Labeler, Leak guard
 and Security Review from reviewed protected main. Verify the trusted
 revision, pinned upstream, single matching PR and originating CI attempt.
 Use dedicated one-job guests, no shared package cache and only required
-external network destinations. Never run PR code on this pool. No secret
+external network destinations. Never run PR code on a security guest. No secret
 from those workflows belongs in a build guest or controller log.
 
 Verify actual assignments for each job including related workflows and
