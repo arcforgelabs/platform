@@ -36,9 +36,15 @@ class HostedLanes(unittest.TestCase):
 
     def test_runner_labels_stay_in_unprivileged_routes(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
-        target = """fromJSON('["self-hosted","linux","x64","platform-gce-main"]')"""
+        target = """fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id))"""
         for name, count in (("ci", 22), ("workflow-sanity", 1), ("native-boat", 1)):
             text = (root / (name + ".yml")).read_text()
+            native = target.replace("google-", "google-native-")
+            self.assertEqual(text.count(native), int(name == "ci"))
+            if name == "ci":
+                native_job = text.split("\n  native-build:", 1)[1].split("\n    steps:", 1)[0]
+                self.assertIn(native, native_job)
+            text = text.replace(native, target)
             self.assertEqual(text.count(target), count)
             for route in text.split("    runs-on: >-")[1:]:
                 if target in route:
@@ -91,8 +97,8 @@ class HostedLanes(unittest.TestCase):
         for name in ("ci", "native-boat", "workflow-sanity", "security-review", "leak-guard-private", "labeler"):
             workflow = (root / (name + ".yml")).read_text()
             security = name in ("security-review", "leak-guard-private", "labeler")
-            group = ('[self-hosted, linux, x64, platform-security]' if name == 'leak-guard-private'
-                     else '["self-hosted","linux","x64","platform-security"]')
+            group = ('[self-hosted, linux, x64, platform-security, "google-${{ github.run_id }}"]' if name == 'leak-guard-private'
+                     else '["self-hosted","linux","x64","platform-security","google-{0}"]')
             if security:
                 self.assertIn(group, workflow)
             else:
@@ -130,10 +136,40 @@ class HostedLanes(unittest.TestCase):
         self.assertEqual(public.split("    if: >-", 1)[1].split(" }}", 1)[0].replace("!(", "("),
                          private.split("    if: >-", 1)[1].split(" }}", 1)[0].replace("leak-guard-private.yml@", "leak-guard.yml@"))
         review = (root / "security-review.yml").read_text()
-        for rule in ("matrix.head == vars.PLATFORM_CI_DISPOSABLE_SHA", "matrix.ciRunAttempt == 1",
+        for rule in ("matrix.head == (github.event.pull_request.head.sha || github.event.workflow_run.head_sha)", "matrix.ciRunAttempt == 1",
                      "matrix.ciRunId == github.event.workflow_run.id", "workflow_run.workflow_id == 413289633"):
             self.assertIn(rule, review)
         self.assertEqual(review.count("!startsWith(runner.name, 'security-slot-')"), 2)
+
+    def test_google_default_is_scoped_to_the_reviewed_jobs(self):
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        private = "vars.PLATFORM_CI_GOOGLE == 'on'"
+        extra = {"console-release-staging", "cato-runtime"}
+        selected = {f.stem for f in root.glob("*.yml") if private in f.read_text()}
+        self.assertEqual(selected, extra | {"ci", "labeler", "leak-guard", "leak-guard-private",
+                                           "native-boat", "workflow-sanity", "security-review"})
+        for name in extra:
+            text = (root / (name + ".yml")).read_text()
+            self.assertEqual(text.count("platform-google-extra"), 1)
+            self.assertNotIn("secrets.", text)
+            self.assertNotIn(": write", text)
+            guard = text.split(private, 1)[1].split("platform-google-extra", 1)[0]
+            for term in ("github.event.repository.private", "github.actor_id == '7961255'",
+                         "github.run_attempt == 1", "github.ref_protected",
+                         "github.event.pull_request.head.repo.id == github.event.repository.id"):
+                self.assertIn(term, guard, name)
+            self.assertIn("github.workflow_ref == 'arcforgelabs/platform/.github/workflows/" + name + ".yml@refs/heads/main'", guard)
+            self.assertNotIn("platform-release.yml", guard)
+        trusted = {f.stem for f in root.glob("*.yml") if "vars.PLATFORM_CI_GOOGLE_SECURITY" in f.read_text()}
+        self.assertEqual(trusted, {"labeler", "leak-guard", "leak-guard-private", "security-review"})
+        for name in trusted:
+            text = (root / (name + ".yml")).read_text()
+            self.assertEqual(text.count(private), text.count("vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && " + private))
+            for term in ("!github.event.pull_request.draft", "github.event.pull_request.user.id == 7961255",
+                         "github.event.pull_request.head.repo.id == github.event.repository.id"):
+                self.assertIn(term, text, name)
+        review = (root / "security-review.yml").read_text()
+        self.assertEqual(review.count("github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha"), 2)
 
     def test_auxiliary_jobs_avoid_a_paused_blacksmith(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
