@@ -1,1 +1,0 @@
-import{t as ee}from"./forbidden-CTnfME4d.js";var te=ee;export{te as component};

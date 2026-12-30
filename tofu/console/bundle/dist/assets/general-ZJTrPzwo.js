@@ -1,0 +1,1 @@
+import{r as ee}from"./general-Bq8sBa2O.js";var te=ee;export{te as component};
