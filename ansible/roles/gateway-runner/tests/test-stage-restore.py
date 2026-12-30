@@ -188,6 +188,51 @@ class PrivateResumeAdmission(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.direct["parse_request"](cmd[:2]+["stage-2835-standard"])
 
+    def test_runtime_check_requires_exact_interruption(self):
+        src=self.direct["STANDARD_SOURCE"]
+        old=dict(journal="stage-2835-standard", operation="stage-standard", source=src,
+                 job="first", target="prod-forge-gateway", staff_subject="fixture", proof_sha256="e"*64)
+        pair=[dict(old,event="start",command="stage-standard "+src),dict(old,event="end",result="done",exit=0)]
+        sha=self.direct["ENGINE_SOURCE"]
+        pending=dict(old,event="start",operation="stage-engine",journal="stage-2835-engine",
+                     source=sha,job="second",command="stage-engine "+sha)
+        check=self.direct["interrupted_engine"]
+        check(pair+[pending],pending,old)
+        for change in (dict(source="f"*40),dict(event="end"),dict(staff_subject="other"),
+                       dict(job="first"),dict(result="done"),dict(operation="stage-standard")):
+            wrong=dict(pending,**change)
+            with self.assertRaises(ValueError):
+                check(pair+[wrong],wrong,old)
+        for rows,latest in ((pair,None),(pair+[pending],None),(pair+[pending,pending],pending)):
+            with self.assertRaises(ValueError):
+                check(rows,latest,old)
+        cmd=["stage-runtime-check","d"*40,"stage-2835-runtime-check"]
+        self.assertEqual(self.direct["Approval"](None,None,None,cmd).account,"samuel-direct-standard")
+        with self.assertRaises(ValueError):
+            self.direct["parse_request"](cmd[:2]+["stage-2835-engine"])
+
+    def test_runtime_status_restricts_output(self):
+        with redirect_stdout(io.StringIO()) as out:
+            stage["report_runtime"](b"runtime="+b"1"*17)
+            self.assertIn("other-5900=1",out.getvalue())
+            for bad in (b"runtime=1",b"runtime="+b"0"*17+b" ",b"runtime="+b"X"*17):
+                with self.assertRaises(ValueError):
+                    stage["report_runtime"](bad)
+        with self.assertRaises(ValueError):
+            stage["prepare_history"](None, None, None, None, None, False, True, True)
+
+    def test_runtime_missing_account_no_docker_commands(self):
+        funcs=runpy.run_path(str(FILES/"stage-runtime-check.py"), init_globals={
+            "os":__import__("os"),"pwd":__import__("pwd"),"subprocess":subprocess,
+            "Path":Path,"isolated":lambda ctl:123,"require":self.assertTrue,"probe_socket":Mock()})
+        with patch.object(Path,"exists",return_value=False), patch("pwd.getpwnam",side_effect=KeyError), patch("grp.getgrnam",side_effect=KeyError), \
+                patch("os.path.lexists",return_value=False), patch("subprocess.run",return_value=Mock(returncode=1)) as run, \
+                redirect_stdout(io.StringIO()) as out:
+            funcs["runtime_check"](lambda *args:b"not-found",123)
+            self.assertEqual(out.getvalue().strip(),"runtime=00100000000001000")
+            self.assertEqual(run.call_count,3)
+            stage["report_runtime"](out.getvalue().strip().encode())
+
     def test_engine_single_host_play(self):
         customer=Mock(ROBOFORGE_SSH_ARGS="pinned", DEPLOY_KEY="fixture")
         server=fixture()[1]["vultr_instance"]["id"]

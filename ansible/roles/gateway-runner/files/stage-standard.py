@@ -20,7 +20,7 @@ def fresh_customer():
         "/etc/systemd/system/openclaw-gateway.service"))
 
 
-def standard_check(data):
+def standard_check(data, *, reconcile=False):
     require(os.geteuid() == 0 and socket.gethostname() == "prod-gw-brtnrg-01")
     ctl = lambda *args: checked("systemctl", *args, timeout=60).strip()
     preflight()
@@ -48,6 +48,8 @@ def standard_check(data):
             "standard-check", timeout=480)
     require(isolated(ctl) == pid)
     print("History and 14 paused jobs verified. No runs.", flush=True)
+    if reconcile:
+        return runtime_check(ctl, pid)
     require(fresh_customer())
     print("Fresh customer account and home eligible.", flush=True)
     require(Path("/sys/fs/cgroup/cgroup.controllers").is_file())

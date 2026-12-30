@@ -304,7 +304,7 @@ if __name__ == "__main__":
     restore()
 '''
 
-def pinned_peer(customer, meta, env):
+def pinned_peer(customer, meta, env, *, reconcile=False):
     if not UUID.fullmatch(meta["server"]):
         raise ValueError("invalid instance")
     opts = shlex.split(customer.ROBOFORGE_SSH_ARGS)
@@ -322,8 +322,7 @@ test "$(/usr/bin/hostnamectl --static)" = prod-gw-brtnrg-01
 test "$(/usr/bin/cloud-init query instance_id)" = """ + shlex.quote(meta["server"]) + """
 /usr/bin/cloud-init status --wait >/dev/null
 test ! -e /home/deploy
-test ! -e /home/openclaw
-test "$(sudo -n /usr/bin/passwd -S stage2835 | /usr/bin/cut -d ' ' -f 2)" = L
+""" + ("" if reconcile else "test ! -e /home/openclaw\n") + """test "$(sudo -n /usr/bin/passwd -S stage2835 | /usr/bin/cut -d ' ' -f 2)" = L
 if /usr/bin/pgrep -u stage2835 >/dev/null; then exit 1; else test "$?" = 1; fi
 """
     return base, setup
@@ -478,8 +477,19 @@ STANDARD_LINES = (
 )
 
 
-def prepare_history(customer, meta, env, files, guard, inspect_only, standard=False):
-    base, setup = pinned_peer(customer, meta, env)
+def report_runtime(line):
+    names = ("socket-masked", "daemon-masked", "no-system-socket", "docker", "buildx",
+             "rootlesskit", "user", "group", "home", "account-restricted", "home-owner",
+             "marker-present", "marker-protected", "unit-file-absent", "user-dockerd", "user-loopback-5900", "other-5900")
+    if not re.fullmatch(rb"runtime=[01]{17}", line):
+        raise ValueError("invalid runtime summary")
+    print("Observed: " + " ".join(name + "=" + bit for name,bit in zip(names,line.decode()[8:])), flush=True)
+
+
+def prepare_history(customer, meta, env, files, guard, inspect_only, standard=False, reconcile=False):
+    if reconcile and not (standard and inspect_only):
+        raise ValueError("runtime check is read only")
+    base, setup = pinned_peer(customer, meta, env, reconcile=True) if reconcile else pinned_peer(customer, meta, env)
     guard()
     call, _ = customer.keycloak_org("c6xrrm")
     person, = call("GET","/members?first=0&max=100&briefRepresentation=true")
@@ -503,7 +513,9 @@ def prepare_history(customer, meta, env, files, guard, inspect_only, standard=Fa
         if not inspect_only:
             raise ValueError("standard is read only")
         entry += "\n" + (files/"stage-standard.py").read_text()
-        entry += "\nstandard_check(" + repr((files/"stage-data.py").read_text()) + ")\n"
+        if reconcile:
+            entry += "\n" + (files/"stage-runtime-check.py").read_text()
+        entry += "\nstandard_check(" + repr((files/"stage-data.py").read_text()) + ", reconcile=" + repr(reconcile) + ")\n"
     else:
         entry += ("\nsetup_history(" + ", ".join(map(repr,(script,members,
                 (files/"stage-identity-request.py").read_text(),
@@ -520,12 +532,14 @@ def prepare_history(customer, meta, env, files, guard, inspect_only, standard=Fa
         try:
             peer.stdin.write(entry)
             peer.stdin.flush()
-            lines = STANDARD_LINES if standard else (
+            lines = STANDARD_LINES[:2] if reconcile else STANDARD_LINES if standard else (
                 b"Prior writer verified. Both trees retained. Column order differs. No runs.",)
             for expected in lines:
                 if receive(peer,180,540)!=expected:
                     raise ValueError("prior state not established")
                 print(expected.decode(),flush=True)
+            if reconcile:
+                report_runtime(receive(peer, 80, 120))
             if not inspect_only:
                 expected=b"Session records, avatar and 14 paused schedules verified. No runs."
                 if receive(peer,180,4500)!=expected:
@@ -552,6 +566,7 @@ def execute(approval, launcher):
         ["stage-service", sha, BOOT], ["stage-inspect", sha, "stage-2835-inspect"], ["stage-relink", sha, "stage-2835-relink"]]
     account = "samuel-direct-stage-2835"
     if approval.argv in (["stage-standard", sha, "stage-2835-standard"],
+                          ["stage-runtime-check", sha, "stage-2835-runtime-check"],
                           ["stage-engine", sha, "stage-2835-engine"]):
         allowed = [approval.argv]
         account = "samuel-direct-standard"
@@ -619,9 +634,12 @@ def run_pinned(approval, launcher, setup, host_fds):
     approval.qualify(github.github,repo,token)
     boot = approval.argv == ["stage-service", sha, BOOT]
     engine = approval.argv[0] == "stage-engine"
-    standard = engine or approval.argv[0] == "stage-standard"
+    reconcile = approval.argv[0] == "stage-runtime-check"
+    standard = reconcile or engine or approval.argv[0] == "stage-standard"
     browser = standard or approval.argv[0] in ("stage-inspect","stage-relink")
-    if engine:
+    if reconcile:
+        print("Check interrupted runtime and existing writer. No installation.", flush=True)
+    elif engine:
         print("Install isolated customer engine and desktop without moving data or switching the browser.", flush=True)
     elif standard:
         print("Check brtnrg customer setup prerequisites. No restart or enrollment.", flush=True)
@@ -656,7 +674,7 @@ def run_pinned(approval, launcher, setup, host_fds):
 
                 members = prepare_history(customer, meta, customer.ssh_env(meta,env),
                             snapshot/"ansible/roles/gateway-runner/files", guard,
-                            standard or approval.argv[0]=="stage-inspect", standard)
+                            standard or approval.argv[0]=="stage-inspect", standard, reconcile)
                 if engine:
                     guard()
                     if check_browser_membership(customer) != members:

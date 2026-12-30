@@ -2624,6 +2624,24 @@ service, SSH policy, all state and schedules. Reconcile before a separately
 reviewed continuation. Never repeat the fresh install or remove an existing
 home. Acceptance of actual chats and the later writer switch are separate.
 
+### Check the interrupted customer engine preparation
+
+After the one unfinished engine start at 6efbe9cf, verify the original
+standard receipt, the new full installation and the unused check journal.
+With separate Staff approval the same named operator runs
+`sudo -n /usr/local/sbin/platform-role-direct stage-runtime-check FULL_SHA stage-2835-runtime-check`.
+Check `status stage-2835-runtime-check` for completion. Do not replay any job.
+
+The host check repeats writer, browser, retained history and paused schedule
+checks. It reports fixed yes/no observations of package, account, home,
+marker, daemon masks, the customer daemon process and host port 5900.
+The probe never connects to Docker or the desktop. A zero can mean unavailable.
+The unit-file flag checks only the named system file. The listener flags
+cannot establish container ownership or isolation. Investigate other-5900=1. A successful inspection does not certify the sandbox or authorize
+a switch. The original unfinished receipt remains intact. Reconcile any
+missing result before planning a continuation. Do not remove the home,
+start services, change routing or enable schedules under this action.
+
 ### Isolated browser origin (#2835, historical only)
 
 The previous browser check stopped at its start record on 7bf9db1d. That

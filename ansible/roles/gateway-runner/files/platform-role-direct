@@ -257,9 +257,11 @@ RELINK = "stage-relink"
 STANDARD = "stage-standard"
 STANDARD_ACCOUNT = "samuel-direct-standard"
 RESTORED_SOURCE = "c38838443fec05658adfcc1793c9dcd9c13a2451"
+RUNTIME_CHECK = "stage-runtime-check"
+ENGINE_SOURCE = "6efbe9cfe455f92fd9d44acc238f00c0d875cccc"
 STAGE_ENGINE = "stage-engine"
 STANDARD_SOURCE = "3e26d86446247ac15c2fced4801f32cd7602b59a"
-PROFILE_JOBS = {STAGE_ENGINE:"stage-2835-engine",STANDARD:"stage-2835-standard",INSPECT:"stage-2835-inspect",RELINK:"stage-2835-relink"}
+PROFILE_JOBS = {RUNTIME_CHECK:"stage-2835-runtime-check",STAGE_ENGINE:"stage-2835-engine",STANDARD:"stage-2835-standard",INSPECT:"stage-2835-inspect",RELINK:"stage-2835-relink"}
 STAGE_BROWSER_JOB = "stage-2835-browser-check"
 STAGE_PROFILE_JOB = "stage-2835-history"
 STAGE_WEB_JOB = "stage-2835-web"
@@ -312,6 +314,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    RUNTIME_CHECK: ("Check isolated runtime and prior writer on brtnrg. Read only", RUNTIME_CHECK),
     STAGE_ENGINE: ("Prepare isolated customer engine and desktop beside brtnrg. No writer switch", STAGE_ENGINE),
     STANDARD: ("Read-only brtnrg customer eligibility and paused data. No install", STANDARD),
     INSPECT: ("Read-only brtnrg history and rollback checks. No restart", INSPECT),
@@ -929,6 +932,22 @@ def standard_receipt(entries, restored):
         raise ValueError("wrong customer readiness evidence")
 
 
+def interrupted_engine(entries, pending, restored):
+    if len(entries) != 3 or pending is not entries[-1]:
+        raise ValueError("expected interrupted runtime preparation")
+    standard_receipt(entries[:2], restored)
+    expected = dict(operation=STAGE_ENGINE, journal=PROFILE_JOBS[STAGE_ENGINE],
+                    target=TARGET, source=ENGINE_SOURCE, event="start",
+                    command=STAGE_ENGINE+" "+ENGINE_SOURCE, staff_subject=restored["staff_subject"])
+    if (any(pending.get(k) != v for k,v in expected.items())
+            or any(k in pending for k in ("exit","result","recovery_of","retry_of"))
+            or not isinstance(pending.get("job"),str) or not pending["job"]
+            or pending["job"] == entries[0]["job"]
+            or not isinstance(pending.get("proof_sha256"),str)
+            or not PLAN_SHA.fullmatch(pending["proof_sha256"])):
+        raise ValueError("wrong runtime evidence")
+
+
 def history_admission(entries,pending,mode,sha):
     if mode == STANDARD:
         if len(entries) != 20 or pending is not None or sha != RESTORED_SOURCE:
@@ -1078,8 +1097,8 @@ class Approval(JournalOwner):
         if self.mode in (STAGE_RESTORE, STAGE_SERVICE, *PROFILE_JOBS) or (
                 argv[0] == "status" and self.journal in (*STAGE_HISTORY, *STAGE_PARTS, STAGE_BOOT_JOB, STAGE_RESUME_JOB, STAGE_LAUNCH_JOB, STAGE_SERVICE_JOB, STAGE_BROWSER_JOB, STAGE_WEB_JOB, STAGE_IDENTITY_JOB, STAGE_PROFILE_JOB, *PROFILE_JOBS.values())):
             self.account = "samuel-direct-stage-2835"
-        if self.mode in (STANDARD, STAGE_ENGINE) or (
-                argv[0] == "status" and self.journal in (PROFILE_JOBS[STANDARD], PROFILE_JOBS[STAGE_ENGINE])):
+        if self.mode in (STANDARD, STAGE_ENGINE, RUNTIME_CHECK) or (
+                argv[0] == "status" and self.journal in (PROFILE_JOBS[STANDARD], PROFILE_JOBS[STAGE_ENGINE], PROFILE_JOBS[RUNTIME_CHECK])):
             self.account = STANDARD_ACCOUNT
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
@@ -1218,7 +1237,7 @@ class Approval(JournalOwner):
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
-        if self.mode in (STANDARD, STAGE_ENGINE):
+        if self.mode in (STANDARD, STAGE_ENGINE, RUNTIME_CHECK):
             if (self.account != STANDARD_ACCOUNT or self.recovery_of is not None
                     or self.journal != PROFILE_JOBS[self.mode] or (self.mode == STANDARD and entries)):
                 raise ValueError("wrong standard check")
@@ -1229,6 +1248,9 @@ class Approval(JournalOwner):
             if self.mode == STAGE_ENGINE:
                 standard_receipt(entries, prior[-1])
                 baseline = STANDARD_SOURCE
+            elif self.mode == RUNTIME_CHECK:
+                interrupted_engine(entries, pending, prior[-1])
+                baseline = ENGINE_SOURCE
             comparison = github("GET", f"/repos/{repo}/compare/{baseline}...{self.sha}?per_page=1", token)
             if comparison.get("status") != "ahead":
                 raise ValueError("standard check requires reviewed descendant")
