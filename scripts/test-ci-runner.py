@@ -37,7 +37,8 @@ class HostedLanes(unittest.TestCase):
         self.assertNotIn("uses:", trial)
         for name in ("security-review", "leak-guard-private", "labeler"):
             flow = (root / (name + ".yml")).read_text()
-            self.assertIn("platform-security-trusted", flow)
+            self.assertIn("platform-security", flow)
+            self.assertNotIn("platform-security-trusted", flow)
             self.assertNotIn(target, flow)
 
     def test_disposable_verdict_requires_graph_and_lane_gate(self):
@@ -73,13 +74,15 @@ class HostedLanes(unittest.TestCase):
         for name in ("ci", "native-boat", "workflow-sanity", "security-review", "leak-guard-private", "labeler"):
             workflow = (root / (name + ".yml")).read_text()
             security = name in ("security-review", "leak-guard-private", "labeler")
-            group = "platform-security-trusted" if security else "platform-disposable-build"
+            group = ('[self-hosted, linux, x64, platform-security]' if name == 'leak-guard-private'
+                     else '["self-hosted","linux","x64","platform-security"]')
             if security:
                 self.assertIn(group, workflow)
             else:
                 self.assertNotIn(group, workflow)
                 self.assertIn("uses: arcforgelabs/platform/.github/workflows/disposable-" + name + ".yml@", workflow)
-            self.assertNotIn("platform-disposable-build" if security else "platform-security-trusted", workflow)
+            self.assertNotIn("platform-disposable-build", workflow)
+            self.assertNotIn("platform-security-trusted", workflow)
             if not security:
                 self.assertNotRegex(workflow, r"\bsecrets(?:\.|\[)[A-Z_]+")
             for route in re.findall(r"^    runs-on: >-\n((?:      .*\n)+)", workflow, re.M):
