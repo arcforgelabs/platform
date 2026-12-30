@@ -42,7 +42,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
           vars.PLATFORM_CI_PR_LOCAL != 'on' &&
           github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on' &&

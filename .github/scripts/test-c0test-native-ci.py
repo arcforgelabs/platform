@@ -148,7 +148,7 @@ class ScopeAndProof(unittest.TestCase):
    route=job.split('    runs-on: >-',1)[1].split('    timeout-minutes:',1)[0]
    self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected",route)
    self.assertIn("github.event.before == vars.PLATFORM_CI_GCE_BASE",route)
-   self.assertIn('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}',route)
+   self.assertIn('["self-hosted","linux","x64","platform-gce-main"]',route)
    self.assertTrue(route.strip().endswith("'ubuntu-latest' }}"))
    job=job.replace(route,'')
    self.assertNotIn("platform-disposable-build",job)

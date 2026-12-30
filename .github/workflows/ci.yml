@@ -114,7 +114,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha) &&
           'ubuntu-slim' ||
           (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
@@ -345,7 +345,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -520,7 +520,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -690,7 +690,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -835,7 +835,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -910,7 +910,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1001,7 +1001,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1185,7 +1185,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1260,7 +1260,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1330,7 +1330,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           'ubuntu-latest' }}
     timeout-minutes: 90
     permissions:
@@ -1399,7 +1399,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           'ubuntu-latest' }}
     timeout-minutes: 90
     permissions:
@@ -1441,7 +1441,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1883,7 +1883,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1985,7 +1985,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2072,7 +2072,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2137,7 +2137,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2222,7 +2222,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2357,7 +2357,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2535,7 +2535,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -2637,7 +2637,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2704,7 +2704,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2771,7 +2771,7 @@ jobs:
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
           vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          fromJSON('["self-hosted","linux","x64","platform-gce-main"]') ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
