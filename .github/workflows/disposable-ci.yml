@@ -1,0 +1,2428 @@
+name: Disposable ci
+on:
+  workflow_call:
+    inputs:
+      fallback_sha:
+        type: string
+      recovery_provider:
+        type: string
+      hybrid_slots:
+        type: number
+permissions:
+  contents: read
+jobs:
+  pr-local:
+    # A skipped ancestor suppresses implicit success() downstream. Each selected lane checks its direct prerequisites explicitly.
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      (github.event.pull_request.head.sha != vars.PLATFORM_CI_DISPOSABLE_SHA ||
+       github.event.pull_request.head.ref != vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
+      github.run_attempt == 1 && vars.PLATFORM_CI_PR_LOCAL == 'on' &&
+      vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on'
+    permissions:
+      contents: read
+    uses: arcforgelabs/platform/.github/workflows/ci-pr-local.yml@6f40e664decdffa1005522b10893aa67a9a9a774
+  preflight:
+    needs: pr-local
+    # A draft pull request starts no lane: each lane needs preflight.
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.pr-local.result == 'skipped' ||
+       (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha)) }}
+    # Recovery has to start before any hosted job can run. Only the
+    # operator can request it, on this exact main revision. No writes.
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # list lane-pass cache entries (unchanged-input reuse)
+      pull-requests: read  # a main push finds the pull request it merged (reuse of its passes)
+    outputs:
+      # Failed-only retries can reuse a successful preflight. Keep the run and
+      # attempt check in runs-on, where it sees the operator's current pin.
+      retry_eligible: >-
+        ${{ github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+           github.event.repository.private &&
+           ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected) ||
+            (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+             github.event.pull_request.head.repo.full_name == github.repository)) && steps.runner.outputs.box != 'true' }}
+      disposable: ${{ steps.runner.outputs.disposable }}
+      recovery: ${{ steps.runner.outputs.recovery }}
+      box: ${{ steps.runner.outputs.box }}
+      blacksmith: ${{ steps.runner.outputs.blacksmith }}
+      boat: ${{ steps.runner.outputs.boat }}
+      boat_all: ${{ steps.runner.outputs.blacksmith == 'true' && steps.runner.outputs.boat || '' }}
+      fingerprints: ${{ steps.scope.outputs.fingerprints }}
+      reused: ${{ steps.scope.outputs.reused }}
+      selected_jobs: ${{ steps.scope.outputs.selected_jobs }}
+      check_shard: ${{ steps.scope.outputs.check_shard }}
+      security_fast: ${{ steps.scope.outputs.security_fast }}
+      checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
+      ui_parts: ${{ steps.scope.outputs.ui_parts }}
+      ui_full: ${{ steps.scope.outputs.ui_full }}
+      customer_parts: ${{ steps.scope.outputs.customer_parts }}
+      customer_full: ${{ steps.scope.outputs.customer_full }}
+      role_parts: ${{ steps.scope.outputs.role_parts }}
+      role_keys: ${{ steps.scope.outputs.role_keys }}
+      checks_roles: ${{ steps.scope.outputs.checks_roles }}
+      native_key: ${{ steps.scope.outputs.native_key }}
+      checks_c0test_native: ${{ steps.scope.outputs.checks_c0test_native }}
+      roles_openbao: ${{ steps.scope.outputs.roles_openbao }}
+      roles_tool_shelf: ${{ steps.scope.outputs.roles_tool_shelf }}
+      check_docs: ${{ steps.scope.outputs.check_docs }}
+      checks_arc_a2a: ${{ steps.scope.outputs.checks_arc_a2a }}
+      checks_clawrouter_access: ${{ steps.scope.outputs.checks_clawrouter_access }}
+      checks_clawrouter_router: ${{ steps.scope.outputs.checks_clawrouter_router }}
+      checks_console: ${{ steps.scope.outputs.checks_console }}
+      checks_ui: ${{ steps.scope.outputs.checks_ui }}
+      checks_extensions: ${{ steps.scope.outputs.checks_extensions }}
+      checks_bitwarden_e2e: ${{ steps.scope.outputs.checks_bitwarden_e2e }}
+      checks_ui_sign_in: ${{ steps.scope.outputs.checks_ui_sign_in }}
+      checks_clawsweeper_worker: ${{ steps.scope.outputs.checks_clawsweeper_worker }}
+      checks_crabbox_coordinator: ${{ steps.scope.outputs.checks_crabbox_coordinator }}
+      checks_customers_tofu_test: ${{ steps.scope.outputs.checks_customers_tofu_test }}
+      checks_customers_recommended_setup: ${{ steps.scope.outputs.checks_customers_recommended_setup }}
+      checks_docs_site: ${{ steps.scope.outputs.checks_docs_site }}
+      checks_edge_logs: ${{ steps.scope.outputs.checks_edge_logs }}
+      checks_edge_rules: ${{ steps.scope.outputs.checks_edge_rules }}
+      checks_estate_tofu_test: ${{ steps.scope.outputs.checks_estate_tofu_test }}
+      checks_keycloak: ${{ steps.scope.outputs.checks_keycloak }}
+      checks_octopool: ${{ steps.scope.outputs.checks_octopool }}
+      checks_security_monitoring: ${{ steps.scope.outputs.checks_security_monitoring }}
+      checks_workstation: ${{ steps.scope.outputs.checks_workstation }}
+      checks_zone_security: ${{ steps.scope.outputs.checks_zone_security }}
+      checks_website: ${{ steps.scope.outputs.checks_website }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    # A changed release workflow without its reviewed source pin cannot
+    # pass the guard suite. Reject it before starting the PR matrix.
+    - name: Check the ClawHub release source pin before starting PR tests
+      if: github.event_name == 'pull_request'
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        if ! git diff --quiet "$BASE...$HEAD" -- .github/workflows/plugin-clawhub-release.yml; then
+          python3 -I ansible/roles/gateway-runner/tests/test-platform-public-guard.py ReleaseSource
+        fi
+    - name: Pick the runner of the heavy lanes
+      id: runner
+      # The own box ci-runner-1 (tofu/ci-runner) when the repository variable
+      # PLATFORM_CI_BOX is on, for the first attempt of a run from this
+      # repository. A re-run (attempt 2 or more) and a fork pull request go to
+      # GitHub's runners: a stuck or broken box never blocks a merge, as in
+      # upstream's hybrid mode. This is routing, not a wall: a fork pull
+      # request runs its own ci.yml. The fork wall is on the box (ci-slot
+      # starts no runner while the repository allows forks).
+      #
+      # Bridge to go-public: when the repository variable PLATFORM_CI_RUNNER is
+      # blacksmith, preflight checks the allowance before routing downstream jobs.
+      # Without fresh Boat credit, each Blacksmith lane takes the
+      # Ubuntu release of its GitHub fallback (ubuntu-latest is 26.04: 2604;
+      # ubuntu-24.04: 2404), so tool versions match on both. Unpinned retries and fork pull requests stay on GitHub,
+      # independent of any Blacksmith pause. The own box wins when both
+      # are on. Turn the variable off on go-public day.
+      #
+      # PLATFORM_CI_RUNNER can instead name a Boat VM size, boat-small or boat.
+      # Only the lanes with a big setup (sign-in and security monitoring) move
+      # there, on first attempts; every other lane stays on GitHub
+      # (docs/ci-runners.md). Boat runs Ubuntu 24.04. If Boat refuses a job it
+      # stays queued. Check provider admission before taking recovery action.
+      env:
+        RECOVERY: ${{ inputs.fallback_sha == github.sha && inputs.hybrid_slots == 0 && github.event_name == 'workflow_dispatch' && runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-slot-') }}
+        SKIP_BOAT: ${{ github.event_name == 'workflow_dispatch' && inputs.fallback_sha == github.sha && inputs.recovery_provider == 'blacksmith' }}
+        BOAT_UNTIL: ${{ vars.PLATFORM_CI_BOAT_UNTIL }}
+        BOX: ${{ vars.PLATFORM_CI_BOX }}
+        RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
+        ATTEMPT: ${{ github.run_attempt }}
+        # Bind role reuse to the actual preflight host, never a stale Boat lease.
+        DISPOSABLE: ${{ runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-build-') && github.event_name == 'pull_request' && github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA }}
+        PR_LOCAL: ${{ needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha }}
+        RETRY_BLACKSMITH: ${{ github.run_attempt > 1 && startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2604-') }}
+        EVENT: ${{ github.event_name }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        REPO: ${{ github.repository }}
+      run: |
+        first=false
+        if [ "$ATTEMPT" = 1 ]; then
+          case "$EVENT" in
+            push | workflow_dispatch) first=true ;;
+            pull_request) [ "$HEAD_REPO" = "$REPO" ] && first=true ;;
+          esac
+        fi
+        box=false; blacksmith=false; boat=
+        if [ "$PR_LOCAL" = true ] || [ "${DISPOSABLE:-false}" = true ]; then first=false
+        elif [ "$RETRY_BLACKSMITH" = true ]; then blacksmith=true
+        elif [ "$first" = true ] && [ "$BOX" = on ]; then box=true
+        elif [ "$first" = true ] && [ "$RUNNER" = blacksmith ]; then
+          # A verified local preflight must never send work back to a blocked provider.
+          if [ "$RECOVERY" != true ]; then blacksmith=true; fi
+          # A fresh allowance gives Boat priority over Blacksmith after preflight.
+          now=$(date +%s)
+          if [[ "$SKIP_BOAT" != true && "$BOAT_UNTIL" =~ ^[1-9][0-9]{9}$ ]] && (( BOAT_UNTIL > now && BOAT_UNTIL <= now + 600 )); then
+            boat=boat
+          fi
+        elif [ "$first" = true ] && { [ "$RUNNER" = boat-small ] || [ "$RUNNER" = boat ]; }; then boat=$RUNNER
+        fi
+        {
+          echo "disposable=${DISPOSABLE:-false}"
+          echo "recovery=$RECOVERY"
+          echo "box=$box"
+          echo "blacksmith=$blacksmith"
+          echo "boat=$boat"
+        } >> "$GITHUB_OUTPUT"
+        echo "heavy lanes on the own box: $box; on Blacksmith: $blacksmith; Boat preference: ${boat:-false}"
+    - name: Select lanes from changed paths
+      id: scope
+      env:
+        ROLE_RUNNER: ${{ steps.runner.outputs.disposable == 'true' && 'platform-build' || steps.runner.outputs.box == 'true' && 'box' || steps.runner.outputs.blacksmith == 'true' && steps.runner.outputs.boat || steps.runner.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+        REUSE_LANES: checks-ui,checks-extensions,checks-ui-sign-in,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
+        REUSE: ${{ steps.runner.outputs.disposable == 'true' && 'off' || vars.PLATFORM_CI_REUSE }}
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
+        SCOPES: '{"checks-c0test-native": ["scripts/c0test-package/**", "scripts/c0test-native/**", ".github/scripts/c0test-native-ci.py", ".github/scripts/test-c0test-native-ci.py", ".github/scripts/c0test-parallel.py", ".github/scripts/c0test-route.py", ".github/workflows/native-boat.yml"], "check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": ["scripts/billing/daily_fx.py", "scripts/billing/target2_pair.py", "scripts/billing/target2_day.py", "ansible/files/c235hc-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
+          ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**", "scripts/public-guard/**", "scripts/support-lab/**"], "checks-bitwarden-e2e": ["extensions/bitwarden/**", "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "ansible/roles/openclaw-gateway/defaults/main.yml"], "checks-ui-sign-in": ["ui/theme/**", "ui/src/styles/**", "ui/public/themes/knot.css", "ui/e2e/**", "ui/worker/keycloak.ts", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
+          "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
+          "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
+          "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**",
+          "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
+          "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml", "ansible/playbooks/openclaw-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
+          "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/chatwoot-host/**", "tofu/sure-host/**", "tofu/box-images/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/writer-restore/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
+          "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/twilio/**", "scripts/cloudflare/**", "scripts/aws/**", "scripts/gateway/**", "scripts/release/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
+          "scripts/test-yubikey-pin-window"], "checks-keycloak": ["tofu/keycloak/**", "tofu/keycloak-host/**", "tofu/keycloak-rehearsal/**", "scripts/keycloak/**", "ansible/roles/gateway-runner/files/platform-keycloak*", "ansible/roles/gateway-runner/tests/test-platform-keycloak.py"],
+          "checks-octopool": ["tofu/octopool/**", "scripts/octopool/**", "scripts/gateway/place-key", "ansible/roles/gateway-runner/files/platform-octopool"], "checks-security-monitoring": ["versions.yaml",
+          "scripts/install-ansible", "ansible/roles/security-agent/**", "ansible/roles/wazuh-manager/**", "ansible/playbooks/security-monitoring.yml", "ansible/inventory/hosts.yml", "tofu/wazuh-host/**",
+          "tofu/grafana/**"], "checks-workstation": ["versions.yaml", "scripts/install-ansible", "tofu/tailscale/devices.*", "tofu/tailscale/policy.hujson", "tofu/tailscale/test-devices.py", "ansible/inventory/hosts.yml",
+          "ansible/playbooks/workstation.yml", "ansible/roles/workstation/**", "ansible/playbooks/workstation-audit.yml", "scripts/workstation/**", "workstations/**"], "checks-zone-security": ["tofu/zone-security/**"], "checks-website": ["tofu/website/**"]}'
+      run: |
+        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I scripts/test-ci-runner.py >&2; fi
+        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I .github/scripts/test-ci-scope.py >&2; fi
+        python3 -I .github/scripts/ci-scope.py >> "$GITHUB_OUTPUT"
+    - name: An order runner pull request changes only one customer file
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+        HEAD_REF: ${{ github.head_ref }}
+      run: |
+        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I .github/scripts/test-order-runner-scope.py; fi
+        python3 -I .github/scripts/order-runner-scope.py
+    - name: Test-line budget, 400 net test lines a change (a warning, upstream's ratchet)
+      if: github.event_name == 'pull_request'
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I .github/scripts/test-test-lines-budget.py; fi
+        python3 -I .github/scripts/test-lines-budget.py "$BASE" "$HEAD"
+  check-additional:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true') }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 30
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    # check-shard (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      env:
+        STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      env:
+        STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      env:
+        STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+      name: Format
+      run: tofu fmt -check -recursive -diff tofu/
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      env:
+        STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+      name: Tailscale policy checks
+      run: python3 -I tofu/tailscale/test-policy.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      env:
+        STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+      name: Validate each stack
+      run: |
+        for stack in $STACKS; do
+          echo "::group::$stack"
+          tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+          tofu -chdir="$stack" validate
+          echo "::endgroup::"
+        done
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      name: GitHub stack tests (organization baseline, leak guard, security team, new public repo)
+      run: tofu -chdir=tofu/github test
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      name: Public repo import manifest and settings check tests
+      run: |
+        python3 -I scripts/public-repo/test-import-manifest.py
+        python3 -I scripts/public-repo/test-settings-check.py
+        python3 -I scripts/public-repo/import-manifest check
+    # checks-box-policy (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
+      name: The gate stops each kind of bad box
+      run: python3 -I scripts/policy/test-box-policy.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
+      name: Every box in this branch passes the gate
+      run: python3 -I scripts/policy/box-policy.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
+      name: No retired prod-forge-gateway public IPv4
+      run: python3 -I scripts/policy/test-retired-gateway-ip.py
+    # check-docs (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_docs == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_docs == 'true' }}
+      name: Committed map HTML matches a fresh build
+      run: node docs/architecture/maps/build.js --check
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_docs == 'true' }}
+      name: Secret register rows are complete, names and dates only
+      run: python3 -I scripts/secrets/expiry-watch --check
+    # checks-arc-a2a (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_arc_a2a == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_arc_a2a == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_arc_a2a == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/arc-a2a init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/arc-a2a validate
+        tofu -chdir=tofu/arc-a2a test
+    # checks-clawrouter-access (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_access == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_access == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_access == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/clawrouter-access init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/clawrouter-access validate
+        tofu -chdir=tofu/clawrouter-access test
+    # checks-clawrouter-router (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_router == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_router == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_router == 'true' }}
+      name: Validate (an import block cannot run under tofu test's mock provider)
+      run: |
+        tofu -chdir=tofu/clawrouter-router init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/clawrouter-router validate
+  checks-services:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_website == 'true') }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 30
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    # checks-console (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/console init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/console validate
+        tofu -chdir=tofu/console test
+        tofu -chdir=tofu/stripe init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/stripe validate
+        tofu -chdir=tofu/stripe test
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
+      name: The order database migrations apply in their pinned order, and only from main
+      run: |
+        python3 -I scripts/console/test-migrations.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-console.py
+    # checks-clawsweeper-worker (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      run: corepack enable
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
+        node-version: 24
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      name: The bundle is the fork build that RELEASE names
+      run: scripts/clawsweeper/check-bundle.sh tofu/clawsweeper-worker/bundle
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      name: Validate
+      run: |
+        tofu -chdir=tofu/clawsweeper-worker init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/clawsweeper-worker validate
+    # checks-crabbox-coordinator (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_crabbox_coordinator == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_crabbox_coordinator == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_crabbox_coordinator == 'true' }}
+      name: The bundle is the upstream build that RELEASE names
+      run: scripts/crabbox/check-bundle.sh tofu/crabbox-coordinator/bundle
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_crabbox_coordinator == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/crabbox-coordinator init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/crabbox-coordinator validate
+        tofu -chdir=tofu/crabbox-coordinator test
+    # checks-docs-site (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_docs_site == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_docs_site == 'true' }}
+      name: Worker tests
+      run: node --test tofu/docs-site/worker/router.test.mjs
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_docs_site == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_docs_site == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/docs-site init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/docs-site validate
+        tofu -chdir=tofu/docs-site test
+    # checks-website (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_website == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_website == 'true' }}
+      name: Worker tests
+      run: node --test tofu/website/worker/site.test.mjs
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_website == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_website == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/website init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/website validate
+        tofu -chdir=tofu/website test
+  checks-edge:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true') }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 30
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    # checks-edge-logs (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/edge-logs init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/edge-logs validate
+        tofu -chdir=tofu/edge-logs fmt -check
+        tofu -chdir=tofu/edge-logs test
+    # checks-edge-rules (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_rules == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_rules == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_rules == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/edge-rules init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/edge-rules validate
+        tofu -chdir=tofu/edge-rules fmt -check
+        tofu -chdir=tofu/edge-rules test
+    # checks-zone-security (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_zone_security == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_zone_security == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_zone_security == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/zone-security init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/zone-security validate
+        tofu -chdir=tofu/zone-security fmt -check
+        tofu -chdir=tofu/zone-security test
+  # Upstream pr-failure-report: classify each failed PR job against the newest
+  # main run. Informational; platform/ci-gate stays the only merge gate.
+    # checks-octopool (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
+      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+      with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
+        node-version: '24'
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
+      name: Install pinned build tools
+      run: |
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/pnpm.tgz" https://registry.npmjs.org/pnpm/-/pnpm-11.28.2.tgz
+        echo "30d4099fa03b9ba1124d81527808b1e4d8e719aeb0ddfe169426df3c4a038a5f  $RUNNER_TEMP/pnpm.tgz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/pnpm"
+        tar -xzf "$RUNNER_TEMP/pnpm.tgz" -C "$RUNNER_TEMP/pnpm" --strip-components=1
+        ln -s pnpm.cjs "$RUNNER_TEMP/pnpm/bin/pnpm"
+        echo "$RUNNER_TEMP/pnpm/bin" >> "$GITHUB_PATH"
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
+      name: Reproduce unchanged upstream bundle and migrations
+      run: scripts/octopool/check-bundle.sh
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
+      name: Deployment and real schema behavior
+      run: |
+        tofu -chdir=tofu/octopool init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/octopool validate
+        tofu -chdir=tofu/octopool test
+        python3 -I scripts/octopool/test-migrations.py
+        python3 -I scripts/gateway/test-place-key
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-octopool.py
+  checks-identity:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_keycloak == 'true') }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 30
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    # checks-keycloak (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
+      name: Fixed Keycloak operations
+      run: |
+        python3 scripts/keycloak/test-store-profile-schema.py
+        python3 scripts/keycloak/test-adopt-profile-schema.py
+        python3 scripts/keycloak/test-fetch-theme.py
+        python3 ansible/roles/gateway-runner/tests/test-platform-keycloak.py
+        bash scripts/keycloak/test-gateway-deploy.sh
+        python3 scripts/keycloak/test-staff-enrollment.py
+        python3 -I scripts/keycloak/test-rehearsal-runner.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
+      name: Validate and test
+      run: |
+        for stack in tofu/keycloak-host tofu/keycloak tofu/keycloak-rehearsal; do
+          echo "::group::$stack"
+          tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+          tofu -chdir="$stack" validate
+          tofu -chdir="$stack" test
+          echo "::endgroup::"
+        done
+        python3 scripts/keycloak/test-profile-provider.py
+  checks-customer-stacks:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_customers_tofu_test == 'true') }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 30
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    # checks-customers-tofu-test (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Client IDs
+      run: python3 -I scripts/customers/test-client-id
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Every customer file has a form this code accepts (docs/code-data-contract.md)
+      run: |
+        python3 -I scripts/customers/test-forms
+        python3 -I scripts/customers/forms.py check customers
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Restore gate cleans up and points the throwaway Gateway only at restored data
+      run: python3 -I ansible/roles/openclaw-gateway/tests/test-restore-test.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Isolation gate refuses other customers' buckets and doors, and never prints a key
+      run: python3 -I ansible/roles/openclaw-gateway/tests/test-isolation-test.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Validate and test
+      run: |
+        for stack in tofu/bootstrap tofu/modules/gateway-host tofu/modules/gateway-edge tofu/maintenance-gateway tofu/customers; do
+          tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+          tofu -chdir="$stack" validate
+          if ! tofu -chdir="$stack" test -json -verbose > "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"; then
+            cat "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"
+            exit 1
+          fi
+        done
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: One state for each box (tofu/customers in the workspace of each tests/state folder)
+      run: |
+        for dir in tofu/customers/tests/state/*/; do
+          TF_WORKSPACE="$(basename "$dir")" tofu -chdir=tofu/customers test -test-directory="tests/state/$(basename "$dir")"
+        done
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Internal edge assembly and retained customer state moves
+      run: |
+        python3 -I tofu/maintenance-gateway/tests/edge-contract.py \
+          "$RUNNER_TEMP/maintenance-gateway-mock-plan.jsonl" \
+          "$RUNNER_TEMP/customers-mock-plan.jsonl"
+  checks-estate:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_estate_tofu_test == 'true') }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 30
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    # checks-estate-tofu-test (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the classify module
+      run: |
+        tofu -chdir=tofu/estate/classify init -backend=false -input=false
+        tofu -chdir=tofu/estate/classify test
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Validate the stack
+      run: |
+        tofu -chdir=tofu/estate init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/estate validate
+        tofu fmt -check -recursive tofu/estate
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the prod-forge-gateway host stack
+      run: |
+        tofu -chdir=tofu/prod-forge-gateway init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/prod-forge-gateway validate
+        tofu -chdir=tofu/prod-forge-gateway test
+        tofu -chdir=tofu/prod-forge-gateway/replacement init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/prod-forge-gateway/replacement validate
+        tofu -chdir=tofu/prod-forge-gateway/replacement test -json -verbose > "$RUNNER_TEMP/gateway-replacement-plan.jsonl"
+        python3 tofu/prod-forge-gateway/replacement/tests/plan-contract.py "$RUNNER_TEMP/gateway-replacement-plan.jsonl"
+        python3 -I scripts/gateway/test-replacement-plan-projections.py "$(command -v tofu)"
+        python3 -I scripts/gateway/test-replacement-build-owner.py IsolatedHome
+        tofu fmt -check -recursive tofu/prod-forge-gateway
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Validate the writer restore host
+      run: |
+        tofu -chdir=tofu/writer-restore init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/writer-restore validate
+        tofu fmt -check -recursive tofu/writer-restore
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the prod-forge-openbao host stack
+      run: |
+        tofu -chdir=tofu/prod-forge-openbao init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/prod-forge-openbao validate
+        tofu -chdir=tofu/prod-forge-openbao test
+        tofu fmt -check -recursive tofu/prod-forge-openbao
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the work Gateway scaffold
+      run: |
+        tofu -chdir=tofu/work-gateway init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/work-gateway validate
+        if ! tofu -chdir=tofu/work-gateway test -json -verbose > "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"; then
+          cat "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
+          exit 1
+        fi
+        python3 -I tofu/work-gateway/tests/edge-contract.py "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
+        tofu fmt -check -recursive tofu/work-gateway
+        python3 -I tofu/work-gateway/tests/test-collect-layout.py
+        python3 -I tofu/work-gateway/tests/test-vultr-credentials.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the Vultr identities stack and place-keys
+      run: |
+        tofu -chdir=tofu/vultr-identities init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/vultr-identities validate
+        tofu -chdir=tofu/vultr-identities test
+        tofu fmt -check -recursive tofu/vultr-identities
+        python3 scripts/vultr/test-place-keys
+        python3 -I scripts/vultr/test-retirement.py
+        python3 -I scripts/vultr/test-disposable.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the CI runner box stack
+      run: |
+        tofu -chdir=tofu/ci-runner init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/ci-runner validate
+        tofu -chdir=tofu/ci-runner test
+        tofu fmt -check -recursive tofu/ci-runner
+        python3 -I tofu/ci-runner/tests/test-ci-slot.py
+        bash -n tofu/ci-runner/files/entrypoint.sh
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the Chatwoot support box stack
+      run: |
+        tofu -chdir=tofu/chatwoot-host init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/chatwoot-host validate
+        tofu -chdir=tofu/chatwoot-host test
+        tofu fmt -check -recursive tofu/chatwoot-host
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the Sure finance host stack
+      run: |
+        tofu -chdir=tofu/sure-host init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/sure-host validate
+        tofu -chdir=tofu/sure-host test
+        tofu fmt -check -recursive tofu/sure-host
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the box images stack
+      run: |
+        tofu -chdir=tofu/box-images init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/box-images validate
+        tofu -chdir=tofu/box-images test
+        tofu fmt -check -recursive tofu/box-images
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Validate the retire stack
+      run: |
+        tofu -chdir=tofu/retire init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/retire validate
+        tofu fmt -check -recursive tofu/retire
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the token mint scripts
+      run: |
+        python3 scripts/cloudflare/test-mint-token
+        python3 scripts/cloudflare/test-c0test-backup-purge.py
+        python3 scripts/linode/test-mint-token
+        python3 scripts/twilio/test-twilio-box
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the Amazon Bedrock Australia scripts
+      run: |
+        shellcheck scripts/aws/bedrock-au-account scripts/aws/bedrock-au-key scripts/aws/bedrock-au-check
+        python3 scripts/aws/test-bedrock-au
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the Amazon SES sign-in mail script
+      run: |
+        shellcheck scripts/aws/ses-mail
+        python3 scripts/aws/test-ses-mail
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the SOPS recipient checks of the clipboard scripts
+      run: |
+        bash scripts/test-yubikey-roundtrip
+        bash scripts/wazuh/test-encrypt-tailscale-audit-client
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the gateway key placement, queue check and release tag scripts
+      run: |
+        python3 scripts/gateway/test-place-key
+        python3 scripts/gateway/test-queue-check
+        python3 scripts/release/test-next-tag
+        python3 -I scripts/release/test-resolve-platform-deploy.py
+        bash scripts/gateway/test-place-copied
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the YubiKey PIN window
+      run: bash scripts/test-yubikey-pin-window
+  security-fast:
+    needs: [preflight, security-policy]
+    # Run the other scans even when the separate policy proof fails.
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.security_fast == 'true' }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 10
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Install Trivy from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.trivy.url' versions.yaml)"
+        sum="$(yq -r '.tools.trivy.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/trivy.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/bin" trivy
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - name: No secret in plain text
+      run: |
+        trivy fs --scanners secret --exit-code 1 --no-progress \
+          --cache-dir "$RUNNER_TEMP/trivy-cache" --skip-dirs .git .
+    - name: Leak guard finds each kind of leak and fails closed (#1306 step 6)
+      run: python3 -I scripts/leak-guard/test-leak-guard.py
+    # Upstream security-fast also audits workflows with zizmor, using the
+    # zizmor policy from the exact base commit so a pull request cannot
+    # weaken its own audit. workflow-sanity.yml keeps its own run.
+    - name: Audit workflows with zizmor and the trusted base policy
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/z"
+        "$RUNNER_TEMP/z/bin/pip" install -q --require-hashes -r .github/workflow-lint-requirements.txt
+        policy="$RUNNER_TEMP/zizmor.yml"
+        if [ -n "$BASE_SHA" ]; then
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/zizmor.yml?ref=$BASE_SHA" > "$policy"
+        else
+          cp .github/zizmor.yml "$policy"
+        fi
+        "$RUNNER_TEMP/z/bin/zizmor" --offline --config "$policy" .github/workflows
+    # Prior-CI attribution requires security-fast itself to pass independently.
+    - name: Require a passing policy proof
+      env:
+        POLICY_RESULT: ${{ needs.security-policy.result }}
+      run: test "$POLICY_RESULT" = success
+  # This PR-side proof has no authority to set statuses or feed a privileged
+  # job. Security Review independently stages its own trusted default branch.
+  security-policy:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.security_fast == 'true') }}
+    permissions:
+      contents: read
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # security-review.yml runs upstream scripts from the vendor/openclaw
+    # commit on main. Prove here, on the pull request, that this commit still
+    # stages with Platform status names and loads this policy.
+    - name: Read the vendor/openclaw commit
+      id: upstream
+      run: echo "sha=$(git ls-tree HEAD vendor/openclaw | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: openclaw/openclaw
+        ref: ${{ steps.upstream.outputs.sha }}
+        path: .security-review-upstream
+        persist-credentials: false
+        sparse-checkout: |
+          /scripts/github/
+          /scripts/lib/bounded-response.mjs
+          /.github/actions/setup-security-review/
+        sparse-checkout-cone-mode: false
+    - name: Security review scripts stage and load this policy
+      run: |
+        work="$RUNNER_TEMP/security-review-stage"
+        mkdir -p "$work/.github"
+        cp .github/security-review-policy.yml "$work/.github/"
+        upstream="$PWD/.security-review-upstream"
+        stage="$PWD/.github/scripts/stage-security-review.sh"
+        test_gates="$PWD/.github/scripts/test-security-gates.mjs"
+        cd "$work"
+        bash "$stage" "$upstream" --with-runtime
+        node "$test_gates"
+        runtime="$(mktemp -d)"
+        cp .github/actions/setup-security-review/package.json .github/actions/setup-security-review/package-lock.json "$runtime/"
+        (cd "$runtime" && npm ci --ignore-scripts --no-audit --no-fund)
+        mkdir -p scripts/github/node_modules
+        for dependency in yaml minimatch; do ln -s "$runtime/node_modules/$dependency" "scripts/github/node_modules/$dependency"; done
+        for f in scripts/github/security-review*.mjs; do node --check "$f"; done
+        node --input-type=module -e '
+          import { loadSecurityReviewPolicy } from "./scripts/github/security-review-policy.mjs";
+          const p = loadSecurityReviewPolicy();
+          for (const f of ["vendor/openclaw", "secrets/openbao/x.sops.yaml", ".github/workflows/ci.yml"]) {
+            if (p.collectSecuritySensitiveChanges([f]).length === 0) throw new Error(`policy misses ${f}`);
+          }
+          if (p.collectSecuritySensitiveChanges(["docs/handover/README.md"]).length !== 0) throw new Error("policy flags docs");
+          console.log("Security review policy loads and matches.");
+        '
+  native-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b]
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_c0test_native == 'true') }}
+    # Keep the gate and the artifact handoff on GitHub. The worker has no credentials injected
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Native inputs v1 ${{ github.ref }} ${{ needs.preflight.outputs.native_key }}
+      run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+    - name: Test CI owner at its source boundaries
+      run: python3 -I .github/scripts/test-c0test-native-ci.py
+    - name: Test binary-safe package verification
+      run: python3 -B -I scripts/c0test-package/test-verify.py
+    - name: Wait for this copy on Boat or use GitHub
+      id: route
+      env:
+        READ_ACTIONS: ${{ github.token }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        DISABLED: ${{ startsWith(runner.name, 'platform-build-') && 'off' || vars.PLATFORM_NATIVE_BOAT }}
+        COPY: ${{ matrix.copy }}
+      run: python3 -I .github/scripts/c0test-route.py receive
+    - name: Fetch this run's verified Boat copy
+      if: steps.route.outputs.peer != ''
+      id: fetch
+      continue-on-error: true
+      timeout-minutes: 1
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        github-token: ${{ github.token }}
+        run-id: ${{ steps.route.outputs.peer }}
+        name: boat-${{ github.run_id }}-${{ matrix.copy }}
+        path: ${{ runner.temp }}/boat
+    - name: Build and test offline with freshly verified inputs
+      env:
+        FETCH: ${{ steps.fetch.outcome }}
+      run: |
+        if [ "$FETCH" = success ]; then
+          mkdir "$RUNNER_TEMP/native"
+          mv "$RUNNER_TEMP/boat" "$RUNNER_TEMP/native/build"
+        else
+          echo "Building independently on GitHub"
+          python3 -I .github/scripts/c0test-native-ci.py --mode build --work "$RUNNER_TEMP/native"
+        fi
+    - name: Verify this package against source pins
+      run: python3 -B -I scripts/c0test-package/verify.py "$RUNNER_TEMP/native/build/platform-c0test-inspect-linux-amd64.tar.gz"
+    - name: Stage verified bytes for comparison
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: build-${{ matrix.copy }}
+        path: |
+          ${{ runner.temp }}/native/build/platform-c0test-inspect-linux-amd64.tar.gz
+          ${{ runner.temp }}/native/build/artifact/
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error
+  checks-c0test-native:
+    needs: [preflight, native-build]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.native-build.result == 'success' && (needs.preflight.outputs.checks_c0test_native == 'true') }}
+    # GitHub or isolated build VMs only. Never route this secretless build
+    # to the box, a production Gateway or another supplier. No shared cache.
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Native inputs v1 ${{ github.ref }} ${{ needs.preflight.outputs.native_key }}
+      run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+    - name: Download both verified builds from this run
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: build-*
+        path: ${{ runner.temp }}/c0test-native-proof
+    - name: Compare every file and the complete packages
+      run: python3 -I .github/scripts/c0test-native-ci.py --mode compare --work "$RUNNER_TEMP/c0test-native-proof"
+    - name: Verify reproduced package against source pins
+      run: python3 -B -I scripts/c0test-package/verify.py "${{ runner.temp }}/c0test-native-proof/build-a/platform-c0test-inspect-linux-amd64.tar.gz"
+    - name: Retain the verified native package and proof
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: c0test-native-${{ github.sha }}
+        path: |
+          ${{ runner.temp }}/c0test-native-proof/build-a/platform-c0test-inspect-linux-amd64.tar.gz
+          ${{ runner.temp }}/c0test-native-proof/proof.json
+        if-no-files-found: error
+        retention-days: 7
+  checks-roles:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_roles == 'true' || needs.preflight.outputs.roles_tool_shelf == 'true' || needs.preflight.outputs.roles_openbao == 'true') }}
+    # A successful sibling is reusable only with an authenticated job record.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.preflight.outputs.role_parts) }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    # 30: on a slow runner the apt step (7 min) and the tool shelf test
+    # (12 min, "about 5" normally) alone passed 20 (PR #1699, 23 Nov 2026).
+    timeout-minutes: 30
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Role inputs v1 ${{ github.ref }} ${{ fromJSON(needs.preflight.outputs.role_keys)[matrix.part] }} ${{ matrix.part }}
+      run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+    - name: Test PR failure classification against main
+      if: matrix.part == 'contracts'
+      run: node --test scripts/ci-known-main-red.test.mjs
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      if: matrix.part == 'contracts'
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - name: Install frozen PR tool dependencies without lifecycle scripts
+      if: matrix.part == 'contracts'
+      run: |
+        corepack enable
+        corepack pnpm install --frozen-lockfile --ignore-scripts
+    - name: Native PR workflow and Platform service contracts
+      if: matrix.part == 'contracts'
+      run: |
+        python3 -I scripts/github-alignment/test-pr-workflow.py
+        node --test --test-concurrency=1 test/scripts/pr-review-artifacts.node.mjs test/scripts/pr-cache-deferral.node.mjs scripts/github-alignment/test-pr-transport.mjs scripts/github-alignment/test-pr-provision.mjs scripts/github-alignment/test-pr-hosted-gates.mjs scripts/github-alignment/test-pr-watcher.mjs
+        python3 -I test/scripts/pr-cache-lifetime-process.test.py
+        python3 -I test/scripts/pr-darwin-process-identity.test.py
+    # Only pip HTTP downloads. Always create a fresh venv and verify the wheel
+    # against versions.yaml, including on a hit. Only main seeds the cache.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: role-downloads
+      if: needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/role-downloads/pip/http-v2
+        key: role-pip-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('versions.yaml', 'scripts/install-ansible') }}
+    - name: Install the versions.yaml Ansible core by checksum
+      env:
+        MATRIX_PART: ${{ matrix.part }}
+      run: |
+        # The runner's Ubuntu mirror can be very slow (about 100 kB/s on
+        # archive.ubuntu.com; checks-roles hit the 20 minute job limit inside
+        # apt-get update, PR #1699). Skip apt when the image already has every
+        # package; otherwise fetch only the Packages indexes (no translations,
+        # icons or command-not-found data), bounded, at most twice.
+        pkgs=(python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib)
+        if [ "$MATRIX_PART" = gateway ]; then pkgs+=(openssh-server); fi
+        if [[ "$MATRIX_PART" != tool-shelf-* && "$MATRIX_PART" != openbao-* ]]; then pkgs+=(openssh-client python3-apt); fi
+        if dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -qvx installed ||
+           [ "$(dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | wc -l)" -ne "${#pkgs[@]}" ]; then
+          apt_opts=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Acquire::http::Timeout=60
+                    -o Acquire::Languages=none
+                    -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::DEP-11-icons::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::DEP-11-icons-hidpi::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false)
+          for try in 1 2; do
+            if sudo timeout 420 apt-get "${apt_opts[@]}" update -q &&
+               sudo timeout 240 apt-get "${apt_opts[@]}" install -y -qq "${pkgs[@]}"; then
+              break
+            fi
+            [ "$try" -lt 2 ] || { echo "::error::apt failed or timed out twice"; exit 1; }
+            echo "apt try $try failed or timed out; trying again"
+          done
+        else
+          echo "all apt packages already installed; skipping apt"
+        fi
+        XDG_CACHE_HOME="$RUNNER_TEMP/role-downloads" python3 scripts/install-ansible "$RUNNER_TEMP/venv"
+        echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: needs.preflight.outputs.disposable != 'true' && (github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'snapshots' && steps.role-downloads.outputs.cache-hit != 'true' && steps.role-downloads.outputs.cache-primary-key != '')
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/role-downloads/pip/http-v2
+        key: ${{ steps.role-downloads.outputs.cache-primary-key }}
+    - name: platform-role-self takes one commit on main and runs a fixed command
+      if: matrix.part == 'gateway'
+      run: |
+        python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+        python3 -I ansible/roles/gateway-runner/tests/test-stage-restore.py
+        python3 -I ansible/roles/gateway-runner/tests/test-tool-preview.py
+        sudo install -d -m 0755 /run/sshd
+        python3 -I ansible/roles/openclaw-gateway/tests/test-support-withdrawal.py
+        python3 -I ansible/roles/gateway-runner/tests/test-native-operator-policy.py
+        python3 -I ansible/roles/openbao/tests/test-recovery2059-status.py
+        python3 -I ansible/roles/openbao/tests/test-needrestart.py
+        python3 -I ansible/roles/gateway-runner/tests/test-approved-source.py
+        python3 -I ansible/roles/gateway-runner/tests/test-console-release-source.py
+        python3 -I scripts/gateway/test-replacement-build.py
+        python3 -I scripts/gateway/test-replacement-setup.py
+        python3 -I scripts/gateway/test-replacement-build-owner.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-job-context.py
+        python3 -I ansible/roles/gateway-runner/tests/test-privileged-candidate-holds.py
+    - name: Check real tool sources and callers on implementation-only edits
+      if: matrix.part == 'tool-shelf-list'
+      run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py ShelfList
+    - name: Each role run fills its own tool shelf before it moves current
+      # Root, because the shelf tasks make root-owned files; only in a temporary folder.
+      # Each runner takes a disjoint slice of every unittest class.
+      if: startsWith(matrix.part, 'tool-shelf-') && matrix.part != 'tool-shelf-list'
+      env:
+        SHELF_PART: ${{ matrix.part }}
+      run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 "SHELF_PART=$SHELF_PART" python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
+    - name: platform-plan-source follows only GitHub's redirect for this repo and commit
+      if: matrix.part == 'guards'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
+    - name: platform-tofu apply and destroy-target fetch a named commit of main first (#1306 step 1b)
+      if: matrix.part == 'guards'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-tofu-source.py
+    - name: Gateway state receipt transaction
+      if: matrix.part == 'guards'
+      run: python3 -BI ansible/roles/gateway-runner/tests/test-gateway-state-receipt.py
+    - name: ClawHub allowlist apply rejects changes outside the workflow pin
+      if: matrix.part == 'guards'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-clawhub-allowlist-cut.py
+    - name: Leak-guard saved-plan and HTTP preflight boundaries
+      if: matrix.part == 'guards'
+      run: |
+        python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-cut.py
+        python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-environment-route.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-public-guard.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-fergus-release-token.py
+        python3 -I scripts/plugin-release/test-release.py
+        python3 -I scripts/plugin-release/test-managed.py
+        python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-preflight.py
+        python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-http.py
+    - name: Org Actions pin writes only the ClawHub entry (#1644)
+      if: matrix.part == 'guards'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-org-actions-pin.py
+    - name: Offline C0test reset boundaries
+      if: matrix.part == 'reset'
+      run: |
+        python3 -I ansible/roles/gateway-runner/tests/test-c0test-reset.py
+    - name: Install pinned OpenTofu for the reset proof
+      if: matrix.part == 'plans'
+      run: |
+        readarray -t tofu_pin < <(python3 -c 'import yaml; p=yaml.safe_load(open("versions.yaml"))["tools"]["tofu"]; print(p["url"]); print(p["sha256"])')
+        curl -fsSL --proto '=https' --connect-timeout 20 --max-time 120 -o "$RUNNER_TEMP/reset-tofu.tar.gz" "${tofu_pin[0]}"
+        echo "${tofu_pin[1]}  $RUNNER_TEMP/reset-tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/reset-tofu"
+        tar -xzf "$RUNNER_TEMP/reset-tofu.tar.gz" -C "$RUNNER_TEMP/reset-tofu" tofu
+        echo "PLATFORM_TEST_TOFU=$RUNNER_TEMP/reset-tofu/tofu" >> "$GITHUB_ENV"
+    - name: Bounded reviewed-main plan route (offline)
+      if: matrix.part == 'plans'
+      run: |
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
+        python3 -I ansible/roles/gateway-runner/tests/test-retire-state.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-reef-plan.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-console-listing.py
+        python3 -I ansible/roles/gateway-runner/tests/test-c0test-check-proof.py
+        python3 -I ansible/roles/gateway-runner/tests/test-c0test-purge-caller.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-warp-profile.py
+        python3 -I scripts/gateway/test-operator-client.py
+        python3 -I scripts/gateway/test-workstation-independent.py
+        python3 -I scripts/gateway/test-operator-jobs.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-batch.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-stripe-cleanup.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-retire-worker.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-gateway-widgets.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-order-setup.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-stack-setup.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-key-window.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-go-claim.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
+        PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-platform-stack-keys.py
+        PLATFORM_TEST_NO_SKIP=1 python3 -I scripts/gateway/test-arc-operator-config.py
+        python3 -I scripts/gateway/test-arc-operator-deliver.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-github-token.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-billing-watch.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-backup-runner.py
+        python3 -I ansible/roles/gateway-runner/tests/test-reef-diagnostics.py
+    - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
+      if: matrix.part == 'snapshots'
+      run: |
+        python3 -I scripts/secrets/test-expiry-watch
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-secret-register.py
+    - name: platform-openbao takes one known step and one commit on main
+      if: matrix.part == 'snapshots'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
+    - name: OpenBao public recovery preparation rejects unsafe scope and signatures
+      if: matrix.part == 'snapshots'
+      run: python3 -I scripts/openbao/test-recovery-request2059.py
+    - name: OpenBao transit check rejects missing renewal evidence and redacts token fields
+      if: matrix.part == 'snapshots'
+      run: python3 -I scripts/openbao/test-transit-check.py
+    - name: OpenBao unseal ceremony opens the kit before the gateway sign-in
+      if: matrix.part == 'snapshots'
+      run: python3 -I scripts/openbao/test-unseal-ceremony.py
+    - name: OpenBao audit upload uses its own R2 credentials
+      if: matrix.part == 'snapshots'
+      run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
+    - name: Pinned Jinja and PyYAML environment (OpenBao Agent and customer gateway tests)
+      if: matrix.part == 'deployment' || matrix.part == 'openbao-server'
+      run: |
+        # Fixed Git metadata proof uses Ubuntu’s stock apt_pkg extension.
+        /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/agent-venv"
+        "$RUNNER_TEMP/agent-venv/bin/pip" install -q jinja2==3.1.6 pyyaml==6.0.2
+    - name: Get the pinned bao, SOPS and age
+      if: startsWith(matrix.part, 'openbao-')
+      run: |
+        read -r url sha < <(awk '/^  bao:/{f=1;next} f&&/url:/{u=$2} f&&/sha256:/{print u, $2; exit}' versions.yaml)
+        curl -fsSLo "$RUNNER_TEMP/bao.tgz" "$url"
+        echo "$sha  $RUNNER_TEMP/bao.tgz" | sha256sum -c -
+        tar -xzf "$RUNNER_TEMP/bao.tgz" -C "$RUNNER_TEMP" bao
+        # The drill lifecycle needs the same checksum-pinned SOPS and age as the gateway.
+        read -r url sha < <(awk '/^  sops:/{f=1;next} f&&/url:/{u=$2} f&&/sha256:/{print u, $2; exit}' versions.yaml)
+        curl -fsSLo "$RUNNER_TEMP/sops" "$url"
+        echo "$sha  $RUNNER_TEMP/sops" | sha256sum -c -
+        chmod +x "$RUNNER_TEMP/sops"
+        read -r url sha < <(awk '/^  age:/{f=1;next} f&&/url:/{u=$2} f&&/sha256:/{print u, $2; exit}' versions.yaml)
+        curl -fsSLo "$RUNNER_TEMP/age.tgz" "$url"
+        echo "$sha  $RUNNER_TEMP/age.tgz" | sha256sum -c -
+        tar -xzf "$RUNNER_TEMP/age.tgz" -C "$RUNNER_TEMP" age/age age/age-keygen
+    - name: OpenBao policies and staff sign-in, on a throwaway loopback server
+      # About 2.7 minutes. Runs only when its own inputs change (upstream declared inputs).
+      if: matrix.part == 'openbao-server'
+      run: |
+        PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/openbao/test-recovery2059-policy.py
+        python3 -I scripts/openbao/test-reef-support-approval.py "$RUNNER_TEMP/bao"
+    - name: Runner enrollment and service policies on a temporary OpenBao server
+      if: matrix.part == 'openbao-runner'
+      run: |
+        python3 -I -B scripts/runner-canary/test-install-service.py "$RUNNER_TEMP/bao"
+        python3 -I -B scripts/runner-canary/test-enroll.py "$RUNNER_TEMP/bao"
+        python3 -I -B scripts/runner-canary/test-supervised-install.py "$RUNNER_TEMP/bao"
+        python3 -I -B scripts/runner-canary/test-openbao-policy.py "$RUNNER_TEMP/bao"
+    - name: OpenBao drill tokens, local sign-in and stack keys
+      if: matrix.part == 'openbao-server'
+      run: |
+        PATH="$RUNNER_TEMP:$RUNNER_TEMP/age:$PATH" python3 -I scripts/openbao/test-drill-token.py
+        PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
+        # Stack keys (#756): the pinned bao CLI makes one CAS write, with no
+        # retry and no redirect replay, against a throwaway TLS server.
+        PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/cloudflare/test-bao-cas-cli
+    - name: OpenBao machine sign-in (Agent), unseal and Raft repair, on throwaway loopback servers
+      # About 2.4 minutes. Runs only when its own inputs change (upstream declared inputs).
+      if: matrix.part == 'openbao-agent'
+      run: |
+        # The Agent role admits only its enrolled machines, each with its own
+        # policy set: Haven, Aegis and the gateway's stack-key reader (#756).
+        PATH="$RUNNER_TEMP:$RUNNER_TEMP/venv/bin:$PATH" python3 scripts/openbao/test-agent-admission.py
+        # The transit unseal box seals a second throwaway server (#675).
+        PATH="$RUNNER_TEMP:$PATH" scripts/openbao/test-unseal-local.sh
+        # #1216: peers.json outage repair of a leaderless cluster, then the stray root token revoke.
+        PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/openbao/test-raft-recover.py
+    - name: platform-wazuh takes only its fixed steps
+      if: matrix.part == 'contracts'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-wazuh.py
+    - name: staff-keycloak-fetch-client trusts a rebuilt host once
+      if: matrix.part == 'contracts'
+      run: bash scripts/staff-keycloak/test-fetch-admin-client
+    - name: platform-workstation runs one joined device's own jobs from a commit on main
+      if: matrix.part == 'contracts'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-workstation.py
+    - name: platform-customer-gateway runs one customer's playbook from a commit on main
+      if: matrix.part == 'deployment'
+      run: |
+        # Reuse the pinned Jinja/PyYAML environment for operator admission rendering.
+        "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
+        "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-c235hc-bwrap-profile.py
+        python3 -I ansible/roles/gateway-runner/tests/test-internal-backup-custody.py
+        python3 -I scripts/cloudflare/test-team-tunnel-proof.py
+    - name: platform-testbox runs one test-box sweep from a commit on main
+      if: matrix.part == 'contracts'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-testbox.py
+    - name: The test-box sweep refuses a bad plan, a paid run with no record, and a key in argv
+      if: matrix.part == 'contracts'
+      run: |
+        python3 -I scripts/testbox/testbox check
+        python3 -I scripts/testbox/test-testbox
+    - name: The staging island checks its settings, caps Boat spend and deletes every sandbox it starts
+      if: matrix.part == 'contracts'
+      run: |
+        python3 -I scripts/island/island check
+        python3 -I scripts/island/test-island
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-island.py
+    - name: platform-staff-keycloak runs the staff Keycloak playbook from a commit on main
+      if: matrix.part == 'contracts'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-staff-keycloak.py
+    - name: platform-keycloak takes one known step and one commit on main
+      if: matrix.part == 'contracts'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-keycloak.py
+    - name: The Keycloak deploy steps read keys from OpenBao and never print or pass them in argv
+      if: matrix.part == 'contracts'
+      run: bash scripts/keycloak/test-gateway-deploy.sh
+    - name: Deploy keys are made once, and only their public half reaches the stacks
+      if: matrix.part == 'deployment'
+      run: |
+        PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
+    - name: Connector package lifecycle in a throwaway Ubuntu container
+      if: matrix.part == 'deployment'
+      run: |
+        docker run --rm --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE \
+          --cap-add=FOWNER --cap-add=SETUID --cap-add=SETGID \
+          --security-opt=no-new-privileges --pids-limit=128 \
+          -v "$PWD:/repo:ro" \
+          ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
+          bash /repo/ansible/roles/gateway-runner/tests/cloudflared-package-test.sh
+    - name: Gateway package pin and nonactivation configuration contract
+      if: matrix.part == 'deployment'
+      run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-cloudflared-package.py'
+    - name: Workspace ownership, installation and withdrawal (offline)
+      if: matrix.part == 'snapshots'
+      run: |
+        test -f scripts/openbao/workspace/test_workspace_owner.py
+        test -f scripts/openbao/workspace/test_withdraw2847.py
+        python3 -I -B -m unittest discover -s scripts/openbao/workspace -p 'test_*.py'
+    - name: OpenBao three-voter check (offline)
+      if: matrix.part == 'snapshots'
+      run: python3 -I scripts/openbao/test-raft-check.py
+    - name: OpenBao isolated restore admission and readback (offline)
+      if: matrix.part == 'snapshots'
+      run: python3 -I scripts/openbao/test-restore-drill.py
+    - name: Vault clients pick a healthy voter (Agent picker and bao_any_addr, offline)
+      if: matrix.part == 'snapshots'
+      run: '"$RUNNER_TEMP/venv/bin/python3" -I scripts/openbao/test-agent-pick.py'
+    - name: OpenBao Raft TLS and leader-only snapshot jobs (offline)
+      if: matrix.part == 'snapshots'
+      run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-raft.py'
+    - name: Read promtool digest from Ubuntu's signed package index
+      if: matrix.part == 'snapshots'
+      id: promtool
+      run: |
+        # Ubuntu 24.04 ships promtool inside prometheus. Newer images split it out.
+        package=promtool
+        if ! apt-cache show promtool >/dev/null 2>&1; then package=prometheus; fi
+        version="$(apt-cache policy "$package" | awk '/Candidate:/ {print $2}')"
+        digest="$(apt-cache show "$package=$version" | awk '/^SHA256:/ {print $2; exit}')"
+        [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+        {
+          echo "package=$package"
+          echo "digest=$digest"
+          echo "version=$version"
+        } >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: needs.preflight.outputs.disposable != 'true' && (matrix.part == 'snapshots')
+      id: promtool-cache
+      with:
+        path: ${{ runner.temp }}/promtool.deb
+        key: ci-promtool-v1-${{ steps.promtool.outputs.digest }}
+    - name: OpenBao snapshot freshness after leader failover (native PromQL)
+      if: matrix.part == 'snapshots'
+      env:
+        PROMTOOL_PACKAGE: ${{ steps.promtool.outputs.package }}
+        PROMTOOL_DIGEST: ${{ steps.promtool.outputs.digest }}
+        PROMTOOL_VERSION: ${{ steps.promtool.outputs.version }}
+      run: |
+        # Extract only the test tool: no package install or daemon start.
+        promtool_dir="$(mktemp -d "$RUNNER_TEMP/promtool.XXXXXX")"
+        deb="$RUNNER_TEMP/promtool.deb"
+        verify() { echo "$PROMTOOL_DIGEST  $deb" | sha256sum -c --quiet; }
+        if ! test -f "$deb" || ! verify; then
+          (cd "$promtool_dir" && apt-get download "$PROMTOOL_PACKAGE=$PROMTOOL_VERSION" && mv ./*.deb "$deb")
+          verify
+        fi
+        dpkg-deb -x "$deb" "$promtool_dir"
+        test -x "$promtool_dir/usr/bin/promtool"
+        PATH="$promtool_dir/usr/bin:$PATH" python3 -I scripts/openbao/test-snapshot-alert.py
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: needs.preflight.outputs.disposable != 'true' && (matrix.part == 'snapshots' && steps.promtool-cache.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main'))
+      with:
+        path: ${{ runner.temp }}/promtool.deb
+        key: ${{ steps.promtool-cache.outputs.cache-primary-key }}
+    - name: Failed container setup stops before attack verdicts
+      if: matrix.part == 'guards'
+      run: python3 -I ansible/roles/gateway-runner/tests/test-container-dependencies.py
+    - name: Attacks on platform-tofu and the operator sudo rule
+      if: matrix.part == 'guards'
+      run: |
+        # /run is noexec, like the host's: a provider must never start from it.
+        docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \
+          -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+          -v "$PWD/ansible/roles/gateway-runner:/workspace/ansible/roles/gateway-runner:ro" \
+          -v "$PWD/scripts:/workspace/scripts:ro" \
+          --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
+          ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
+          /role/tests/symlink-attack.sh
+  checks-ui:
+    # The Platform console front end (ui/, moved from arcforgelabs/console).
+    # Steps copied from that repo's ci.yml, run in ui/.
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_ui == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.preflight.outputs.ui_parts) }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - run: corepack enable
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
+        node-version: 22
+    - run: pnpm install --frozen-lockfile
+    - run: pnpm lint
+      if: matrix.part == 'build'
+    - run: pnpm format:check
+      if: matrix.part == 'build'
+    - name: A disposable Postgres for the real-driver test (ui/worker/pg/hyperdrive.test.ts)
+      if: startsWith(matrix.part, 'worker-')
+      working-directory: .
+      run: |
+        docker rm -f console-ci-pg >/dev/null 2>&1 || true
+        docker run -d --rm --name console-ci-pg -e POSTGRES_PASSWORD=ci-disposable-db \
+          -p 127.0.0.1:55432:5432 \
+          postgres:16.11-bookworm@sha256:a2420e9555e2224583fe84d0bb3f0b967e69354ae3a0be55a9c14e251388c4eb
+        # The image's first start runs on a socket only; TCP answers when it is ready.
+        for _ in $(seq 1 60); do
+          docker exec console-ci-pg pg_isready -q -h 127.0.0.1 -U postgres && exit 0
+          sleep 1
+        done
+        docker logs console-ci-pg | tail -20; exit 1
+    - name: Run both Worker database projects
+      if: startsWith(matrix.part, 'worker-')
+      run: pnpm test:worker --shard="${PART#worker-}/3"
+      env:
+        PART: ${{ matrix.part }}
+        CONSOLE_PG_TEST_URL: postgres://postgres:ci-disposable-db@127.0.0.1:55432/postgres
+    - name: Stop the disposable Postgres
+      if: always() && startsWith(matrix.part, 'worker-')
+      working-directory: .
+      run: docker rm -f console-ci-pg >/dev/null 2>&1 || true
+    - run: pnpm test:browser:install
+      if: matrix.part == 'browser'
+    - run: pnpm test:ui
+      if: matrix.part == 'browser'
+    - run: pnpm test:demo-state
+      if: matrix.part == 'browser'
+    - run: pnpm build
+      if: matrix.part == 'build'
+    - run: pnpm build:worker
+      if: matrix.part == 'build'
+    - name: Keycloak sign-in theme JAR (Java and Maven are on the runner)
+      if: matrix.part == 'build'
+      run: pnpm --filter @arcforgelabs/accounts-theme build:jar
+    - name: The tofu/console bundle is a build of ui/
+      if: matrix.part == 'build'
+      working-directory: .
+      run: scripts/console/check-bundle.sh tofu/console/bundle
+  checks-extensions:
+    # Arc Forge OpenClaw plugins (extensions/<name>, moved from arcforgelabs/tools).
+    # One job for all plugins: each plugin takes about 30 seconds, and GitHub
+    # rounds each job up to a whole minute.
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_extensions == 'true') }}
+    # A workstation gets only this read-only job on reviewed main. Its group
+    # must independently restrict admission to this workflow on refs/heads/main.
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 20
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
+        node-version: 24
+    - name: Check synthetic Support Lab runner safeguards
+      run: python3 -B -I scripts/support-lab/ci_test.py
+    - name: npm ci, test and build each plugin
+      run: |
+        failed=
+        for plugin in artifact-review bitwarden chatwoot connector coordinator deputy fergus field flow hubspot local-browser maintenance model-instructions xero; do
+          echo "::group::$plugin"
+          (cd "extensions/$plugin" && npm ci --no-audit --no-fund && npm test && npm run build --if-present) || failed="$failed $plugin"
+          echo "::endgroup::"
+        done
+        [ -z "$failed" ] || { echo "::error::plugins failed:$failed"; exit 1; }
+    - name: Deny list and release stage leak checks (made-up names, test key)
+      if: ${{ !cancelled() }}
+      run: |
+        python3 -I scripts/public-guard/test-denylist.py
+        for plugin in deputy fergus hubspot; do
+          (cd "extensions/$plugin" && python3 -I scripts/test-stage.py)
+        done
+    - name: Xero connector tests
+      if: ${{ !cancelled() }}
+      working-directory: extensions/xero
+      run: |
+        python3 -m venv "$RUNNER_TEMP/venv"
+        "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography==46.0.3
+        for test in connector/tests/test_*.py; do
+          "$RUNNER_TEMP/venv/bin/python" "$test"
+        done
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: needs.preflight.outputs.disposable != 'true' && (success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main'))
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-extensions-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-extensions'] }}
+  checks-bitwarden-e2e:
+    # Real-flow proof of the Bitwarden autofill plugin (extensions/bitwarden/e2e):
+    # a throwaway Vaultwarden, the role's OpenClaw and Bitwarden CLI pins, the
+    # role's install steps, a stand-in model, one Allow once and one Deny card.
+    # No production box and no real account. Only when the plugin, its role task
+    # or the role pins change. Needs Docker and Chrome.
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_bitwarden_e2e == 'true') }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 10
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
+        node-version: 24
+    - name: Supply Chromium from the locked UI toolchain if Boat lacks Chrome
+      if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != ''
+      working-directory: ui
+      run: |
+        if command -v google-chrome || command -v chromium || command -v chromium-browser; then exit 0; fi
+        corepack enable
+        pnpm install --frozen-lockfile
+        pnpm test:browser:install
+        echo "CHROME=$(node -p "require('@playwright/test').chromium.executablePath()")" >> "$GITHUB_ENV"
+    - name: Allow once fills and signs in, Deny does not run, no value leaks
+      run: |
+        CHROME=${CHROME:-$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)}
+        [ -n "$CHROME" ] || { echo "::error::no Chrome on the runner"; exit 1; }
+        CHROME="$CHROME" extensions/bitwarden/e2e/run.sh
+  checks-ui-sign-in:
+    # The real sign-in test (moved from arcforgelabs/console sign-in-test.yml):
+    # Keycloak with the arcforge theme built from this commit, the realm in
+    # ui/e2e/realm-arcforge.json and the console demo build. It runs when the
+    # theme, the test or the Keycloak realm code changes. No secret: the
+    # admin password is a throwaway value for this runner only.
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_ui_sign_in == 'true') }}
+    # The two Playwright projects (desktop, phone) run side by side, each with
+    # its own Keycloak, so the job takes about 3 minutes, not 4.7 (Samuel,
+    # 27 Nov; measured on 49d1ef72: the tests 3.6 of it). Each project runs
+    # every spec in the same order as before. The gate and lane-pass-markers
+    # read the one result of both parts.
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop, phone]
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ui
+    env:
+      KC_URL: http://localhost:8089
+      KC_ADMIN_PASSWORD: local-test-only
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat != ''
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - run: corepack enable
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
+        node-version: 22
+    - run: pnpm install --frozen-lockfile
+    - run: pnpm --filter @arcforgelabs/accounts-theme build:jar
+    - name: Start Keycloak (the ansible/roles/keycloak image) with the theme, the test realm and a mail catcher
+      run: |
+        image="$(yq -r '.keycloak_image' ../ansible/roles/keycloak/defaults/main.yml)"
+        # Mailpit catches the sign-in emails (password reset) on its own
+        # network with Keycloak; the test reads them on port 8025.
+        docker network create kc
+        docker run -d --name mailpit --network kc -p 8025:8025 \
+          axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68
+        docker run -d --name keycloak --network kc -p 8089:8080 -p 9000:9000 \
+          -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+          -e KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_ADMIN_PASSWORD" \
+          -v "$PWD/theme/dist_keycloak/arcforge-keycloak-theme.jar:/opt/keycloak/providers/arcforge-keycloak-theme.jar:ro" \
+          -v "$PWD/e2e/realm-arcforge.json:/opt/keycloak/data/import/realm-arcforge.json:ro" \
+          "$image" start-dev --import-realm --health-enabled=true
+        for _ in $(seq 1 90); do
+          curl -fsS http://localhost:9000/health/ready >/dev/null 2>&1 && exit 0
+          sleep 2
+        done
+        docker logs keycloak
+        exit 1
+    # Browser only, as upstream ensure-playwright-chromium does first: the
+    # runner image already has Chromium's system libraries, and an apt refresh
+    # fails the job whenever the Ubuntu mirrors do not resolve.
+    - run: pnpm test:browser:install
+    - run: pnpm test:sign-in --project="$PROJECT"
+      env:
+        PROJECT: ${{ matrix.project }}
+        # Keycloak's own address inside its container, for the provider
+        # test's token and userinfo calls (e2e/identity-providers.spec.ts).
+        KC_BACKCHANNEL_URL: http://localhost:8080
+    - if: failure()
+      run: docker logs keycloak
+  # Its tests use synthetic customers only, so customers/** is not in its path
+  # list: the order runner's one-file pull request (customers/<account>.yaml)
+  # does not wait about 4 minutes for it. tofu/customers/** and the role still select it.
+  checks-customers-recommended-setup:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_customers_recommended_setup == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.preflight.outputs.customer_parts) }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    # 20: the apt step alone passed 10 on a slow runner mirror (PR #1697).
+    timeout-minutes: 20
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+      with:
+        package-manager-cache: false  # a release-branch push must write no cache that main restores
+        node-version: '24'
+    - name: Pinned Ansible, and the apt packages it needs
+      run: |
+        # The runner's Ubuntu mirror can be very slow (about 100 kB/s on
+        # archive.ubuntu.com; checks-roles hit the 20 minute job limit inside
+        # apt-get update, PR #1699). Skip apt when the image already has every
+        # package; otherwise fetch only the Packages indexes (no translations,
+        # icons or command-not-found data), bounded, at most twice.
+        pkgs=(python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib)
+        if dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -qvx installed ||
+           [ "$(dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | wc -l)" -ne "${#pkgs[@]}" ]; then
+          apt_opts=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Acquire::http::Timeout=60
+                    -o Acquire::Languages=none
+                    -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::DEP-11-icons::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::DEP-11-icons-hidpi::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false)
+          for try in 1 2; do
+            if sudo timeout 420 apt-get "${apt_opts[@]}" update -q &&
+               sudo timeout 240 apt-get "${apt_opts[@]}" install -y -qq "${pkgs[@]}"; then
+              break
+            fi
+            [ "$try" -lt 2 ] || { echo "::error::apt failed or timed out twice"; exit 1; }
+            echo "apt try $try failed or timed out; trying again"
+          done
+        else
+          echo "all apt packages already installed; skipping apt"
+        fi
+        python3 scripts/install-ansible "$RUNNER_TEMP/venv"
+    - name: Recommended setup passes the pinned OpenClaw release
+      if: matrix.part == 'setup'
+      run: PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-recommended-setup.sh
+    # This fixture uses sudo to create a root-owned directory. Keep it off the workstation.
+    - name: Octopool first-install check predicts release, link and instructions without installing
+      if: matrix.part == 'octopool'
+      run: PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-octopool-check.sh
+    - name: Customer checks for profiles
+      if: matrix.part == 'profiles'
+      run: |
+        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+        python3 -I ansible/roles/openclaw-gateway/tests/test-merge-secrets.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-meeting-capture.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-desktop.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-google-ipv4.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-deploy-lane.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-hubspot.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-bitwarden.py
+    - name: Customer checks for config
+      if: matrix.part == 'config'
+      run: |
+        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+        python3 -I ansible/roles/openclaw-gateway/tests/test-config-candidate.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-team-layout.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
+    - name: Customer checks for settings
+      if: matrix.part == 'settings'
+      run: |
+        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+        python3 -I ansible/roles/openclaw-gateway/tests/test-box-settings.py
+        node --test ansible/roles/openclaw-gateway/tests/agent-maintenance.test.mjs
+        python3 -I ansible/roles/openclaw-gateway/tests/test-plugin-drift.py
+    - name: Customer checks for internal
+      if: matrix.part == 'internal'
+      run: |
+        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+        python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-audit-repair.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-default-model.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-first-setup.py
+    - name: Customer checks for sandbox
+      if: matrix.part == 'sandbox'
+      run: |
+        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+        python3 -I ansible/roles/openclaw-gateway/tests/test-sandbox-choice.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-box-stats.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-memory-scope.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py
+    - name: Customer checks for beta
+      if: matrix.part == 'beta'
+      run: |
+        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+        bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
+  checks-security-monitoring:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_security_monitoring == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [events, infrastructure]
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 20
+    env:
+      WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145
+      GRAFANA_KEY_FPR: B53AE77BADB630A683046005963FA27710458545
+    steps:
+    # Boat's image lacks yq and shellcheck, which GitHub's images include.
+    - if: github.run_attempt == 1 && needs.preflight.outputs.boat != ''
+      name: Add yq and shellcheck on Boat, by checksum
+      working-directory: /tmp
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
+        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
+        command -v shellcheck && exit 0
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Free runner disk, only when it is low
+      # Event replay also needs headroom on GitHub-hosted fallback runners.
+      run: |
+        df -h /
+        minimum=16
+        if [ "$(df -B1 --output=avail / | tail -n 1 | tr -dc 0-9)" -lt "$((minimum * 1024 * 1024 * 1024))" ]; then
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+        fi
+    - name: Add the Wazuh and Grafana apt sources (keys checked by fingerprint)
+      if: matrix.part == 'events'
+      run: |
+        add() {
+          curl -fsSL "$2" | gpg --dearmor > "/tmp/$1.gpg"
+          got="$(gpg --show-keys --with-colons "/tmp/$1.gpg" | awk -F: '/^fpr:/ {print $10; exit}')"
+          [ "$got" = "$3" ] || { echo "$1 key fingerprint $got, want $3"; exit 1; }
+          sudo install -m 0644 "/tmp/$1.gpg" "/usr/share/keyrings/$1.gpg"
+          echo "deb [signed-by=/usr/share/keyrings/$1.gpg] $4" | sudo tee "/etc/apt/sources.list.d/$1.list"
+        }
+        add wazuh https://packages.wazuh.com/key/GPG-KEY-WAZUH "$WAZUH_KEY_FPR" "https://packages.wazuh.com/4.x/apt/ stable main"
+        add grafana https://apt.grafana.com/gpg.key "$GRAFANA_KEY_FPR" "https://apt.grafana.com stable main"
+        sudo apt-get update -qq
+    # The package files are cached. apt checks each cached file against the
+    # signed package index before it uses it, and downloads it again on a mismatch.
+    - id: debs
+      if: needs.preflight.outputs.disposable != 'true' && (matrix.part == 'events')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ci-apt-archives
+        key: ci-apt-wazuh-alloy-v1-${{ hashFiles('ansible/roles/security-agent/defaults/main.yml') }}
+    - name: Install the pinned Wazuh manager and Alloy
+      if: matrix.part == 'events'
+      run: |
+        wazuh="$(yq -r '.security_agent_wazuh_package' ansible/roles/security-agent/defaults/main.yml)"
+        alloy="$(yq -r '.security_agent_alloy_package' ansible/roles/security-agent/defaults/main.yml)"
+        archives="$HOME/.cache/ci-apt-archives"
+        sudo mkdir -p "$archives/partial"
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o "Dir::Cache::Archives=$archives" "wazuh-manager=$wazuh" "alloy=$alloy"
+        sudo rm -rf "$archives/partial" "$archives/lock"
+        sudo chown -R "$(id -u):$(id -g)" "$archives"
+    - if: needs.preflight.outputs.disposable != 'true' && (matrix.part == 'events' && steps.debs.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main'))
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ci-apt-archives
+        key: ${{ steps.debs.outputs.cache-primary-key }}
+    - name: Load the Arc Forge rules and start the manager
+      if: matrix.part == 'events'
+      run: |
+        set -euo pipefail
+        o=/var/ossec
+        for f in ansible/roles/wazuh-manager/files/rules/*.xml; do
+          sudo install -o wazuh -g wazuh -m 0660 "$f" "$o/etc/rules/"
+        done
+        for f in ansible/roles/wazuh-manager/files/decoders/*.xml; do
+          sudo install -o wazuh -g wazuh -m 0660 "$f" "$o/etc/decoders/"
+        done
+        echo '100.64.0.10:gateway' | sudo tee $o/etc/lists/arcforge-deploy-sources >/dev/null
+        echo '100.70.1.1:samuel-laptop' | sudo tee $o/etc/lists/arcforge-person-devices >/dev/null
+        printf '100.70.1.1:samuel-laptop\n100.70.1.2:workstation-01\n' | sudo tee $o/etc/lists/arcforge-operator-devices >/dev/null
+        sudo sed -i '0,/<list>etc\/lists\/audit-keys<\/list>/s##<list>etc/lists/audit-keys</list>\n    <list>etc/lists/arcforge-deploy-sources</list>\n    <list>etc/lists/arcforge-person-devices</list>\n    <list>etc/lists/arcforge-operator-devices</list>#' $o/etc/ossec.conf
+        sudo $o/bin/wazuh-analysisd -t
+        # The API line that wazuh-1's first boot and the wazuh-manager role
+        # write: wazuh-apid must accept it, or the manager does not start.
+        api="host: ['127.0.0.1']"
+        grep -qF "$api" tofu/wazuh-host/cloud-init.yaml.tftpl
+        grep -qF "$api" ansible/roles/wazuh-manager/tasks/main.yml
+        echo "$api" | sudo tee -a $o/api/configuration/api.yaml >/dev/null
+        sudo $o/bin/wazuh-control start
+        # status exits non-zero when any daemon is off; the apid line decides.
+        state="$(sudo $o/bin/wazuh-control status || true)"
+        echo "$state"
+        grep -q 'wazuh-apid is running' <<<"$state"
+        sleep 10
+    - name: Replay sample events through the rules
+      if: matrix.part == 'events'
+      run: sudo python3 -I ansible/roles/wazuh-manager/tests/test-rules.py
+    - name: Stop the manager and drop the package cache
+      if: matrix.part == 'events'
+      run: |
+        sudo /var/ossec/bin/wazuh-control stop || true
+        sudo apt-get clean
+    - name: Cloud audit poller unit tests
+      if: matrix.part == 'infrastructure'
+      run: python3 -I ansible/roles/wazuh-manager/tests/test-cloud-audit.py
+    - name: Validate each Alloy config set
+      if: matrix.part == 'events'
+      run: |
+        set -euo pipefail
+        a=ansible/roles/security-agent/files/alloy
+        for f in "$a"/*.alloy; do alloy fmt "$f" | diff -u "$f" -; done
+        export ARCFORGE_HOST=t ARCFORGE_PROVIDER=vultr ARCFORGE_ROLE=t GRAFANA_TOKEN=t \
+          GRAFANA_PROM_URL=https://x/api/prom/push GRAFANA_PROM_USER=1 \
+          GRAFANA_LOKI_URL=https://x/loki/api/v1/push GRAFANA_LOKI_USER=2 \
+          KEYCLOAK_MANAGEMENT=127.0.0.1:9000 KEYCLOAK_MANAGEMENT_SCHEME=http KEYCLOAK_CERT_URL=https://kc.example/
+        for set in "" wazuh-manager openbao keycloak; do
+          d="$(mktemp -d)"; cp "$a/base.alloy" "$d/"
+          [ -z "$set" ] || cp "$a/$set.alloy" "$d/"
+          alloy validate "$d"
+        done
+        # A managed customer box: status only, and status with box stats.
+        export ARCFORGE_BOX=t
+        for set in "" box-stats; do
+          d="$(mktemp -d)"; cp "$a/status.alloy" "$d/"
+          [ -z "$set" ] || cp "$a/$set.alloy" "$d/"
+          alloy validate "$d"
+        done
+    - name: Install OpenTofu from versions.yaml, by checksum
+      if: matrix.part == 'infrastructure'
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - name: Validate the two stacks (no backend, no credential)
+      if: matrix.part == 'infrastructure'
+      run: |
+        for stack in tofu/wazuh-host tofu/grafana; do
+          tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+          tofu -chdir="$stack" validate
+        done
+        tofu -chdir=tofu/grafana test
+    - name: Lint the Ansible roles
+      if: matrix.part == 'infrastructure'
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
+        python3 scripts/install-ansible "$RUNNER_TEMP/venv"
+        lint="$(python3 -c "import yaml; print(yaml.safe_load(open('versions.yaml'))['python']['ansible-lint']['version'])")"
+        "$RUNNER_TEMP/venv/bin/pip" install -q "ansible-lint==$lint"
+        python3 scripts/install-ansible "$RUNNER_TEMP/venv"
+        cd ansible
+        PATH="$RUNNER_TEMP/venv/bin:$PATH" "$RUNNER_TEMP/venv/bin/python3" -I roles/security-agent/tests/test-check.py
+        PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-playbook --syntax-check playbooks/security-monitoring.yml
+        PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-lint roles/security-agent roles/wazuh-manager playbooks/security-monitoring.yml
+    - name: Space left at the end
+      if: always()
+      run: df -h /
+  checks-workstation:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_workstation == 'true') }}
+    # Only GitHub or a dedicated isolated guest with a real IPv6 firewall.
+    # Blacksmith's VM kernel has no ip6tables rt module for ufw's IPv6 rules.
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Device list, inventory and policy agree
+      run: python3 -I tofu/tailscale/test-devices.py
+    - name: Recommended setup, check and autoinstall files
+      env:
+        SUBIQUITY_SCHEMA: ${{ runner.temp }}/autoinstall-schema.json
+      run: |
+        curl -fsSL -o "$SUBIQUITY_SCHEMA" \
+          https://raw.githubusercontent.com/canonical/subiquity/5aad030a6727ebf173093ef2af4132e8dd074b4c/autoinstall-schema.json
+        sudo apt-get install -y -qq python3-jsonschema >/dev/null
+        python3 -I scripts/workstation/test-recommended-setup.py
+    - name: Disk key script against a LUKS2 image file
+      run: |
+        sudo apt-get install -y -qq cryptsetup-bin >/dev/null
+        img="$RUNNER_TEMP/disk.img"; truncate -s 40M "$img"
+        printf 'install-pass' | sudo cryptsetup luksFormat --type luks2 --batch-mode --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "$img" -
+        e=scripts/workstation/enrol-disk-keys
+        # No recovery codes (Samuel's rule): enrol refuses one, status shows one.
+        if sudo PASSWORD=install-pass "$e" enrol "$img" --only recovery; then exit 1; fi
+        sudo PASSWORD=install-pass systemd-cryptenroll --recovery-key "$img" > /dev/null 2>&1
+        sudo "$e" status "$img" | grep -qx 'recovery codes:   1 (recommended: 0)'
+        # finish must refuse while the chip and YubiKeys are missing.
+        if sudo PASSWORD=install-pass "$e" finish "$img"; then exit 1; fi
+        sudo "$e" status "$img" | grep -qx 'passphrase slots: 1 (recommended: 0 after finish)'
+    - name: Recommended setup jobs applied to the runner, twice, then audited
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
+        python3 scripts/install-ansible "$RUNNER_TEMP/venv"
+        sudo env PATH="$RUNNER_TEMP/venv/bin:$PATH" WORKSTATION_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh
+        echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+    - name: Playbooks parse
+      working-directory: ansible
+      run: |
+        ansible-playbook playbooks/workstation.yml --syntax-check
+        ansible-playbook playbooks/workstation-audit.yml --syntax-check
+        # --syntax-check does not load include_tasks files; a YAML error
+        # there shows only on a live run (#517, 2 Nov 2026).
+        python3 -I -c 'import sys, yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]' roles/*/tasks/*.yml roles/*/handlers/*.yml
+    - name: Scripts parse
+      run: |
+        bash -n scripts/workstation/bootstrap-linux
+        bash -n scripts/workstation/clear-clipboard
+        bash -n ansible/roles/workstation/files/rustdesk-options.sh
+        shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys scripts/workstation/clear-clipboard \
+          ansible/roles/workstation/files/rustdesk-options.sh ansible/roles/workstation/tests/test-local.sh \
+          scripts/staff-keycloak/restore-drill-r2
+        python3 -I -m py_compile scripts/workstation/audit-linux scripts/workstation/make-autoinstall
+        pwsh -NoProfile -Command '
+          foreach ($f in "scripts/workstation/bootstrap-windows.ps1", "scripts/workstation/audit-windows.ps1", "ansible/roles/workstation/files/rustdesk-options.ps1") {
+            $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e)
+            if ($e) { $e; exit 1 }
+          }'
+    - name: RustDesk options script against a stub
+      run: |
+        stub="$RUNNER_TEMP/stub"; mkdir -p "$stub"
+        cat > "$stub/rustdesk" <<'STUB'
+        #!/usr/bin/env bash
+        f="$(dirname "$0")/opts"; touch "$f"
+        if [ $# -eq 2 ]; then grep "^$2=" "$f" | cut -d= -f2-; fi
+        if [ $# -eq 3 ]; then grep -v "^$2=" "$f" > "$f.n" || true; echo "$2=$3" >> "$f.n"; mv "$f.n" "$f"; fi
+        STUB
+        printf '#!/bin/sh\necho "$@" >> "%s/restarts"\n' "$stub" > "$stub/systemctl"
+        chmod +x "$stub/rustdesk" "$stub/systemctl"
+        s=ansible/roles/workstation/files/rustdesk-options.sh
+        run() { sudo env PATH="$stub:$PATH" bash "$s" "$@"; }
+        run --check a=1 b=2 | grep -qx 'CHANGED a'
+        [ ! -s "$stub/opts" ]
+        [ "$(run --apply a=1 b=2 | wc -l)" -eq 2 ]
+        [ "$(wc -l < "$stub/restarts")" -eq 1 ]
+        [ -z "$(run --apply a=1 b=2)" ]
+        [ "$(wc -l < "$stub/restarts")" -eq 1 ]
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: needs.preflight.outputs.disposable != 'true' && (success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main'))
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-workstation-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-workstation'] }}
+  lane-pass-markers:
+    # On a Blacksmith runner, actions/cache writes to Blacksmith's own cache,
+    # which preflight cannot see (it asks GitHub's caches API). This small
+    # GitHub job saves the markers of the lanes that passed there, so
+    # unchanged-input reuse keeps working while PLATFORM_CI_RUNNER is on. It
+    # saves UI, sign-in, monitoring and customer setup results
+    # on every runner: those lanes run in parts, and only the one result of all
+    # its parts says the lane passed.
+    needs: [preflight, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
+    if: ${{ always() && needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success') || (needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 5
+    steps:
+    - name: Marker file
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-ui-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui'] }}
+    - if: needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-extensions-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-extensions'] }}
+    - if: needs.checks-ui-sign-in.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-ui-sign-in-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui-sign-in'] }}
+    - if: needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-customers-recommended-setup-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-customers-recommended-setup'] }}
+    - if: needs.checks-security-monitoring.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-security-monitoring-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-security-monitoring'] }}
+  pr-failure-report:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    needs:
+    - preflight
+    - check-additional
+    - checks-services
+    - checks-edge
+    - checks-identity
+    - checks-customer-stacks
+    - checks-estate
+    - security-fast
+    - security-policy
+    - checks-roles
+    - native-build
+    - checks-c0test-native
+    - checks-ui
+    - checks-extensions
+    - checks-bitwarden-e2e
+    - checks-ui-sign-in
+    - checks-customers-recommended-setup
+    - checks-security-monitoring
+    - checks-workstation
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 15
+    outputs:
+      failure_job_id: ${{ steps.report.outputs.failure_job_id }}
+      known_main_red_attempt: ${{ steps.report.outputs.known_main_red_attempt }}
+      summary_json: ${{ steps.report.outputs.summary_json }}
+      failures_json: ${{ steps.report.outputs.failures_json }}
+    steps:
+    - name: Checkout CI failure reporter
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        # Fork event snapshots can predate the reporter; use the current trusted base.
+        ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.sha || github.event.pull_request.base.ref }}
+        persist-credentials: false
+        sparse-checkout: |
+          scripts/ci-pr-failure-report.mjs
+          scripts/ci-known-main-red.mjs
+          scripts/lib/ci-node-test-evidence.mjs
+          scripts/lib/ci-static-check-evidence.mjs
+        sparse-checkout-cone-mode: false
+    - name: Classify completed PR failures
+      id: report
+      env:
+        OPENCLAW_CI_JOB_RESULTS_JSON: ${{ toJSON(needs.*.result) }}
+        OPENCLAW_CI_PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+        OPENCLAW_CI_SECURITY_FAST_RESULT: ${{ needs.security-fast.result }}
+        GITHUB_TOKEN: ${{ github.token }}
+        OPENCLAW_CI_PR_NUMBER: ${{ github.event.pull_request.number }}
+        OPENCLAW_CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        OPENCLAW_CI_PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+      run: node scripts/ci-pr-failure-report.mjs
+  ci-gate:
+    name: platform/ci-gate
+    needs:
+    - preflight
+    - check-additional
+    - checks-services
+    - checks-edge
+    - checks-identity
+    - checks-customer-stacks
+    - checks-estate
+    - security-fast
+    - security-policy
+    - checks-roles
+    - native-build
+    - checks-c0test-native
+    - checks-ui
+    - checks-extensions
+    - checks-bitwarden-e2e
+    - checks-ui-sign-in
+    - checks-customers-recommended-setup
+    - checks-security-monitoring
+    - checks-workstation
+    - pr-failure-report
+    if: ${{ always() }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 5
+    steps:
+    - name: Report PR failure classification
+      if: always() && needs.pr-failure-report.outputs.summary_json != ''
+      env:
+        SUMMARY_JSON: ${{ needs.pr-failure-report.outputs.summary_json }}
+        FAILURES_JSON: ${{ needs.pr-failure-report.outputs.failures_json }}
+      run: |
+        node --input-type=module <<'EOF'
+        import { appendFileSync } from "node:fs";
+        const summary = JSON.parse(process.env.SUMMARY_JSON);
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+        console.log(summary);
+        console.log(`Failure classification JSON: ${process.env.FAILURES_JSON}`);
+        EOF
+    - name: Every selected lane passed
+      if: ${{ always() && !(github.event_name == 'pull_request' && github.event.pull_request.draft) }}
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: |
+        python3 -I -c '
+        import json, os, sys
+        needs = json.loads(os.environ["NEEDS"])
+        needs.pop("pr-failure-report", None)  # informational, as upstream
+        bad = {k: v["result"] for k, v in needs.items() if v["result"] not in ("success", "skipped")}
+        if needs["preflight"]["result"] != "success": bad["preflight"] = needs["preflight"]["result"]
+        # A job that reads a selected lane must run: skipped is not passed here.
+        jobs = json.loads(needs["preflight"]["outputs"].get("selected_jobs") or "null")
+        if jobs is None: bad["selected_jobs"] = "ci.yml did not read"
+        for j in jobs or []:
+            if needs.get(j, {}).get("result") != "success": bad[j] = needs.get(j, {}).get("result", "not in the gate needs")
+        for k, v in sorted(needs.items()): print(k, v["result"])
+        sys.exit("lanes not passed: " + ", ".join(sorted(bad)) if bad else 0)
+        '
+    - name: A draft pull request starts its test run when it is marked ready
+      # The gate runs and fails on a draft, because GitHub counts a skipped
+      # required check as passed. Marking the pull request ready runs it again.
+      if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.draft }}
+      run: |
+        echo "::error::Draft pull request: the test run starts when it is marked ready for review."
+        exit 1

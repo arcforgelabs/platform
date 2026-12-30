@@ -1,0 +1,30 @@
+name: Disposable workflow-sanity
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  actionlint:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on:
+      group: platform-disposable-build
+      labels: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: |
+          # sha256 from the release's actionlint_1.7.12_checksums.txt
+          url=https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          sum=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/actionlint.tar.gz" "$url"
+          echo "$sum  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c --quiet -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+      - name: zizmor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/z"
+          "$RUNNER_TEMP/z/bin/pip" install -q --require-hashes -r .github/workflow-lint-requirements.txt
+          "$RUNNER_TEMP/z/bin/zizmor" --offline --config .github/zizmor.yml .github/workflows
