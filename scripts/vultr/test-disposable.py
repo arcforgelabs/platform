@@ -211,6 +211,14 @@ class Disposable(unittest.TestCase):
         self.assertEqual(len(self.receipts), 1)
         self.assertFalse(self.client.writes)
 
+    def test_replacing_equivalent_rule_invalidates_cleanup_approval(self):
+        self.firewall_only()
+        self.client.rule.update(id=1, source="192.0.2.1/32")
+        self.change = lambda: self.client.rule.update(id=2)
+        with self.assertRaisesRegex(trial.Hold, "changed during approval"):
+            self.invoke("abort")
+        self.assertFalse(self.client.writes)
+
     def test_firewall_only_already_absent(self):
         self.firewall_only()
         self.client.group = None

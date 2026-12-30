@@ -4,6 +4,8 @@ No CLI or caller-supplied URL, resource ID, body, price, region or credential.
 Never log provider bodies (even a list response can contain credentials).
 """
 import concurrent.futures
+import hashlib
+import json
 import time
 from uuid import UUID, uuid4
 
@@ -147,15 +149,17 @@ def check_firewall(get, fw, name, count, allow_empty=False, *, rule=RULE, listed
         counts.append(meta["total"])
     require(counts and all((type(n) is int and n == total) or n == str(total) for n in counts),
             "firewall: missing or conflicting rules total")
-    if not total:
-        return 0
-    if listed is None:
-        require(isinstance(rows[0], dict)
-                and all(rows[0].get(k) == v for k, v in rule.items())
-                and rows[0].get("action", "accept") == "accept"
-                and not rows[0].get("source"), "unexpected firewall rules")
-    else:
-        verify_isolated_rule(rows[0])
+    if listed is not None:
+        if total:
+            verify_isolated_rule(rows[0])
+        # Bind even an equivalent replacement rule to a new approval. Keep
+        # the provider identity and raw rule out of terminal and journal.
+        data = json.dumps([fw, name, rows], sort_keys=True, allow_nan=False)
+        return total, hashlib.sha256(data.encode()).hexdigest()
+    require(isinstance(rows[0], dict)
+            and all(rows[0].get(k) == v for k, v in rule.items())
+            and rows[0].get("action", "accept") == "accept"
+            and not rows[0].get("source"), "unexpected firewall rules")
     return 1
 
 
@@ -262,8 +266,8 @@ def inspect(db, batch, get, reconcile):
     name, slots, ids = bindings(db, batch, partial=True)
     if firewall_only(db, batch, ids):
         print("No VM allocation attempted")
-        count = isolated_firewall(get, name, ids["fw"])
-        print("No matching instances. Firewall", "absent" if count is None else f"present, rules={count}")
+        observed = isolated_firewall(get, name, ids["fw"])
+        print("No matching instances. Firewall", "absent" if observed is None else f"present, rules={observed[0]}")
         return
     unknown = {r[0] for r in db.execute("SELECT slot FROM resources WHERE batch=? AND id IS NULL", (batch,))}
     if unknown:
@@ -335,15 +339,16 @@ def cleanup(core, db, batch, get, delete, approve, *, abort=False, interrupted=F
 
     if abort and firewall_only(db, batch, ids):
         fw = ids["fw"]
-        count = isolated_firewall(get, name, fw)
-        if count is None:
+        observed = isolated_firewall(get, name, fw)
+        if observed is None:
             receipt = approve(f"Close {name} after verified absence. No provider writes.")
         else:
             require(not db.execute("SELECT 1 FROM cleanup_intent WHERE id=?", (fw,)).fetchone(),
                     "firewall: unresolved prior delete")
-            receipt = approve(f"Remove only empty firewall {name} and {count} rule(s). No servers.")
-        require(isolated_firewall(get, name, fw) == count, "firewall changed during approval")
-        if count is not None:
+            count, binding = observed
+            receipt = approve(f"Remove only empty firewall {name} and {count} rule(s). No servers.", binding)
+        require(isolated_firewall(get, name, fw) == observed, "firewall changed during approval")
+        if observed is not None:
             remove("firewalls", "fw")
             require(isolated_firewall(get, name, fw) is None, "firewall still listed")
         db.execute("UPDATE trial SET closed=1 WHERE batch=?", (batch,))
