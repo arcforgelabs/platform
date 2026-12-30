@@ -27,7 +27,7 @@ class Approval(unittest.TestCase):
         self.holder = "12e0ff31-2a01-46c2-9f5c-8221339f568a"
         self.claims = dict(sub=self.holder, console_3045_holder=self.holder, azp=cmd.CLIENT,
                            console_3045_action=cmd.ACTION, console_3045_release=cmd.SOURCE,
-                           iss=cmd.ISSUER, exp=401, auth_time=101)
+                           iss=cmd.ISSUER, exp=405, iat=105, auth_time=101)
         self.meta = dict(private_subject=self.holder, configured_holder=self.holder,
                          action=cmd.ACTION, release=cmd.SOURCE)
         self.job = j = Mock()
@@ -84,6 +84,7 @@ class Approval(unittest.TestCase):
         scope = self.job.record_review.call_args.args[0]
         self.assertEqual(self.job.bind_once.call_args.args[0], scope.binding)
         self.assertEqual(self.job.consume_and_start.call_args.args[0], scope)
+        self.assertEqual(self.job.consume_and_start.call_args.args[-1], 401)
         self.plan.apply.assert_called_once_with(self.plan.read.return_value)
         for field in fields(scope):
             value = getattr(scope, field.name)
@@ -97,6 +98,7 @@ class Approval(unittest.TestCase):
 
     def test_old_role_and_stale_or_unrelated_proofs_denied(self):
         for bad in (dict(azp="openbao-gateway-role"), dict(console_3045_release="a"*40),
+                    dict(iat=100), dict(iat=106), dict(exp=406),
                     dict(auth_time=100), dict(exp=104), dict(sub="other"), dict(auth_time=True)):
             with self.subTest(bad=bad), patch.dict(self.claims, bad):
                 self.now = 100

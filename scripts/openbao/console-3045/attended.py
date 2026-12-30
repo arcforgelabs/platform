@@ -70,8 +70,10 @@ def _validated(reply, jwt, requested, holder):
             and claims["iss"] == ISSUER and claims["azp"] == CLIENT
             and claims["console_3045_action"] == ACTION and claims["console_3045_release"] == SOURCE
             and type(claims["auth_time"]) is int and requested < claims["auth_time"] <= now
-            and type(claims["exp"]) is int and now < claims["exp"] <= claims["auth_time"] + 300)
-    return digest(jwt.encode("ascii")), claims["exp"]
+            and type(claims["iat"]) is int and claims["auth_time"] <= claims["iat"] <= now
+            and now < claims["auth_time"] + 300
+            and type(claims["exp"]) is int and now < claims["exp"] <= claims["iat"] + 300)
+    return digest(jwt.encode("ascii")), min(claims["exp"], claims["auth_time"] + 300)
 
 
 def _device(staff, job, scope):
