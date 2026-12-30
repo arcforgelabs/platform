@@ -2329,6 +2329,51 @@ class Console3045(unittest.TestCase):
         self.assertLess(branch.index("console_3045_inventory"), stop)
         self.assertLess(stop, branch.index("tofu plan -input=false -var-file"))
 
+    def test_attended_input_binding(self):
+        state = dict(serial=55, lineage="733341ec-98c9-4c36-ac79-4647cdc659ef", resources=[dict(value=1)])
+        original = self.direct.console_3045_state(state)
+        self.assertNotEqual(original, self.direct.console_3045_state(dict(state, resources=[dict(value=2)])))
+        for bad in (dict(serial=56), dict(lineage=""), dict(resources=[]), dict(resources="invalid")):
+            with self.assertRaises(ValueError):
+                self.direct.console_3045_state(state | bad)
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
+            self.direct.console_3045_inputs(Path(directory))
+
+    def test_attended_receipt_consumption_and_hold(self):
+        history = []
+        identity = dict(source=SHA, plan="a"*64, state="b"*64, generation=7,
+                        pause="733341ec-98c9-4c36-ac79-4647cdc659ef")
+        def step(action, **fields):
+            return self.direct.console_3045_transition(history, action, **(identity | fields))
+        for event in ("open", "review"):
+            history.append(step(event))
+        for change in (dict(source="e"*40), dict(generation=8), dict(state="c"*64), dict(plan="d"*64)):
+            with self.assertRaises(ValueError):
+                step("start", approval="f"*64, **change)
+        with self.assertRaises(ValueError):
+            step("start")
+        history.insert(0, dict(journal="prior", proof_sha256="f"*64))
+        with self.assertRaises(ValueError):
+            step("start", approval="f"*64)
+        history.append(step("start", approval="e"*64))
+        with self.assertRaises(ValueError):
+            step("start", approval="a"*64)
+        history.append(step("end", result=1))
+        with self.assertRaises(ValueError):
+            step("verify", result=0, observation="a"*64)
+        history.pop()
+        history.append(step("end", result=0))
+        with self.assertRaises(ValueError):
+            step("close")
+        history.append(step("verify", result=1, observation="a"*64))
+        with self.assertRaises(ValueError):
+            step("close")
+        history.pop()
+        history.append(step("verify", result=0, observation="a"*64))
+        history.append(step("close"))
+        with self.assertRaises(ValueError):
+            step("open")
+
     def test_no_activation_or_journal_write(self):
         shell = (FILES / "platform-tofu").read_text()
         branch = shell.split('  elif [ "$console_3045" = 1 ]; then', 1)[1].split("  elif ", 1)[0]

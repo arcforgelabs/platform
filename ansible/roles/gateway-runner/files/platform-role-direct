@@ -2208,6 +2208,76 @@ def console_observation_mode(root):
     raise ValueError("Console observation source differs")
 
 
+def console_3045_inputs(root):
+    if console_observation_mode(root) != "comparison":
+        raise ValueError("Console input tree differs")
+
+
+def console_3045_state(state):
+    """Hash the complete prior snapshot. Never return a state value or diagnostic."""
+    if (type(state.get("serial")) is not int or state["serial"] != 55
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", state["lineage"])
+            or not isinstance(state.get("resources"), list) or not state["resources"]):
+        raise ValueError("Console state baseline differs")
+    return hashlib.sha256(json.dumps(state, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode()).hexdigest()
+
+
+CONSOLE_3045_ORDER = "console-3045-release"
+CONSOLE_3045_SEQUENCE = ("open", "review", "start", "end", "verify", "close")
+
+
+def console_3045_transition(entries, action, *, source, plan, state, generation, pause,
+                            approval=None, result=None, observation=None):
+    """Validate the next private receipt. No command, grant, or provider access.
+
+    The installed caller must hold both locks, check the prior release on open,
+    authenticate the inputs, and append durably before returning to its caller.
+    """
+    uuid = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    if (not SHA.fullmatch(source) or not PLAN_SHA.fullmatch(plan)
+            or not PLAN_SHA.fullmatch(state) or type(generation) is not int or generation < 1
+            or not re.fullmatch(uuid, pause) or pause == "00000000-0000-0000-0000-000000000000"):
+        raise ValueError("invalid Console order identity")
+    base = dict(journal=CONSOLE_3045_ORDER, target="tofu/console", source=source,
+                release=CONSOLE_3045_SOURCE, run=52663354499, confirmation=CONSOLE_3045_CONFIRMATION,
+                stack=CONSOLE_3045_TREE, plan_sha256=plan, state_sha256=state, generation=generation,
+                pause=pause, caller="samuel", job="console-3045-apply")
+    rows = [e for e in entries if e.get("journal") == CONSOLE_3045_ORDER]
+    if (tuple(r["event"] for r in rows) + (action,) != CONSOLE_3045_SEQUENCE[:len(rows)+1]
+            or any(any(r.get(k) != v for k, v in base.items()) for r in rows)
+            or (rows and entries[-len(rows):] != rows)
+            or any(e.get("journal") != CONSOLE_3045_ORDER and (
+                e.get("run") == base["run"] or e.get("confirmation") == base["confirmation"]
+                or e.get("plan_sha256") == plan or e.get("pause") == pause) for e in entries)):
+        raise ValueError("Console order needs reconciliation")
+    if (action in ("end", "verify")) != (result is not None) or (
+            result is not None and (type(result) is not int or not 0 <= result <= 255)):
+        raise ValueError("invalid Console result")
+    if (approval is not None) != (action == "start") or (observation is not None) != (action == "verify"):
+        raise ValueError("misplaced Console evidence")
+    row = dict(base, event=action)
+    if action == "start":
+        if (not PLAN_SHA.fullmatch(approval)
+                or any(r.get("proof_sha256") == approval for r in entries)):
+            raise ValueError("Console approval already used or invalid")
+        row["proof_sha256"] = approval
+    if len(rows) > 2 and not PLAN_SHA.fullmatch(rows[2].get("proof_sha256", "")):
+        raise ValueError("missing Console approval")
+    if action in ("verify", "close") and (type(rows[3].get("exit")) is not int or rows[3]["exit"] != 0):
+        raise ValueError("Console apply needs reconciliation")
+    if action == "verify":
+        if not PLAN_SHA.fullmatch(observation):
+            raise ValueError("missing attended Console evidence")
+        row["observation_sha256"] = observation
+    if action == "close" and (type(rows[4].get("exit")) is not int or rows[4]["exit"] != 0
+                             or not PLAN_SHA.fullmatch(rows[4].get("observation_sha256", ""))):
+        raise ValueError("Console verification needs reconciliation")
+    if result is not None:
+        row["exit"] = result
+    return row
+
+
 def access_digest(stack):
     digest = hashlib.sha256()
     if stack.is_symlink() or not stack.is_dir():

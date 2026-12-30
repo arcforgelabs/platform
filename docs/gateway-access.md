@@ -2666,11 +2666,24 @@ preservation input. The only allowed discrepancy in the first listing is
 the missing registration. The second listing must be unchanged. Neither
 plan is eligible for application. No new release receipt is opened.
 
-Before activation, reconcile plan inputs and the live inventory, then
-review the exact protected plan independently. The installed release owner
-must bind fresh hardware approval to the order, saved plan, state and runner
-generation and prevent another write through independent verification.
-Keep the original confirmation and the closed #2766 history intact.
+The approved application source stays at the exact #3045 commit in the
+[attended release record](deploy-drafts/console-3045/record.md). The installed
+revision identifies the tools. Match the complete stack, customer and
+catalogue trees to the approved source before initialisation. A matching
+Worker alone cannot establish those inputs.
+
+Prepare a fresh order only when the inventory discrepancy is understood.
+Under the Console and publication locks, compare a new saved plan with
+the reviewed source, current state, configuration and rollback target.
+Keep both diagnostic plans out of the release. Require independent review
+of the new plan and fresh hardware approval bound to that order. A prior
+SSH login or a typed plan hash cannot supply a fresh hardware decision.
+
+Record one durable start before the effect. A missing exit or a failed
+verification holds the original order for reconciliation. The attended
+operator verifies all postchecks in the release record before closure.
+A separate post-deployment checker is tracked in #3055. The receipt
+validator alone has no approval or deployment authority.
 
 The #3060 asset refresh has a separate inventory-only stop. Only its
 exact installed stack with unchanged customer and catalogue trees may
