@@ -2278,6 +2278,20 @@ def console_3045_transition(entries, action, *, source, plan, state, generation,
     return row
 
 
+def console_3045_record(journals, action, **evidence):
+    """Internal only. Caller holds the exclusive locks and authenticates evidence."""
+    private_journal(journals.journal_file(CONSOLE_ACCOUNT), trusted_file)
+    if action == "open":
+        console_3045_prior(journals)
+    entries = journals.journal_entries(CONSOLE_ACCOUNT, strict=True)
+    row = console_3045_transition(entries, action, **evidence)
+    journals.journal_append(CONSOLE_ACCOUNT, row, durable=True)
+    saved = journals.journal_entries(CONSOLE_ACCOUNT, strict=True)
+    if (len(saved) != len(entries) + 1 or saved[:-1] != entries
+            or not saved[-1].get("at") or {k: v for k, v in saved[-1].items() if k != "at"} != row):
+        raise ValueError("Console journal needs reconciliation")
+
+
 def access_digest(stack):
     digest = hashlib.sha256()
     if stack.is_symlink() or not stack.is_dir():

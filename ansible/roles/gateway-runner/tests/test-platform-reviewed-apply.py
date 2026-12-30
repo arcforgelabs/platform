@@ -2339,6 +2339,25 @@ class Console3045(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
             self.direct.console_3045_inputs(Path(directory))
 
+    def test_attended_record_requires_durable_readback(self):
+        history = []
+        def append(account, row, *, durable):
+            self.assertTrue(durable)
+            history.append(dict(row, at="2026-12-30T00:00:00Z"))
+        journals = types.SimpleNamespace(journal_file=lambda account: None,
+                                         journal_entries=lambda account, strict: list(history),
+                                         journal_append=append)
+        identity = dict(source=SHA, plan="a"*64, state="b"*64, generation=7,
+                        pause="733341ec-98c9-4c36-ac79-4647cdc659ef")
+        with patch.object(self.direct, "private_journal"), patch.object(self.direct, "console_3045_prior") as prior:
+            self.direct.console_3045_record(journals, "open", **identity)
+            prior.assert_called_once_with(journals)
+            self.direct.console_3045_record(journals, "review", **identity)
+            journals.journal_append = lambda *args, **kwargs: None
+            with self.assertRaises(ValueError):
+                self.direct.console_3045_record(journals, "start", approval="e"*64, **identity)
+            self.assertEqual([r["event"] for r in history], ["open", "review"])
+
     def test_attended_receipt_consumption_and_hold(self):
         history = []
         identity = dict(source=SHA, plan="a"*64, state="b"*64, generation=7,
