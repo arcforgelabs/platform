@@ -2588,7 +2588,7 @@ owner. Keep both trees and reconcile any new writes before later withdrawal.
 
 ### Standard customer readiness after the verified handoff
 
-Samuel only, after the completed inspection and relink at c3883844. Use the
+The named operator only, after the completed inspection and relink at c3883844. Use the
 active full release, check its receipt and the unused stage-2835-standard
 journal, then obtain an attended Staff decision through
 `sudo -n /usr/local/sbin/platform-role-direct stage-standard FULL_SHA stage-2835-standard`.
