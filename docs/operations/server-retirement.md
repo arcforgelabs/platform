@@ -39,7 +39,9 @@ Keep approval links and private inventory out of issues.
 
 When setup stops before the first VM allocation, run `check`. It verifies the
 firewall receipt, complete instance and firewall lists, and direct provider
-readback. With no VM attempt, `abort` can remove only the matching unused
+readback. If the provider omits the group instance count, only this recovery
+path can use the complete instance list to prove zero attachments. A conflicting
+count, incomplete list or unverifiable rule total blocks removal. With no VM attempt, `abort` can remove only the matching unused
 firewall and its verified rule, or close an already absent allocation without
 a provider write. Check the journal and the final absence report. A missing
 VM receipt after an attempted allocation still requires reconciliation.
