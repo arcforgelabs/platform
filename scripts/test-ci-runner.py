@@ -17,6 +17,33 @@ spec.loader.exec_module(ci)
 
 
 class HostedLanes(unittest.TestCase):
+    def test_disposable_verdict_requires_graph_and_lane_gate(self):
+        import re
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        pins = set()
+        for flow in ("ci", "native-boat", "workflow-sanity"):
+            workflow = (root / (flow + ".yml")).read_text()
+            wrapper = workflow.split("  disposable:\n", 1)[1].split("    uses:", 1)[0]
+            for clause in ("github.event_name == 'pull_request'", "github.run_attempt == 1",
+                           "!github.event.pull_request.draft", "github.actor_id == '7961255'",
+                           "github.event.repository.private", "head.repo.id == github.event.repository.id",
+                           "head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA",
+                           "head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH", "base.ref == 'main'"):
+                self.assertIn(clause, wrapper)
+            self.assertNotIn(": write", wrapper)
+            matches = re.findall(r"uses: arcforgelabs/platform/.github/workflows/disposable-[a-z-]+\.yml@([a-f0-9]{40})\n", workflow)
+            self.assertEqual(len(matches), 2 if flow == "ci" else 1)
+            pins.update(matches)
+        self.assertEqual(len(pins), 1)
+        ci = (root / "ci.yml").read_text()
+        verdict = ci.split("  disposable-verdict:\n")[1].split("  pr-local:\n")[0]
+        self.assertIn("always() &&", verdict)
+        self.assertIn("permissions: {}", verdict)
+        self.assertIn("graph: ${{ needs.disposable.result }}", verdict)
+        self.assertIn("gate: ${{ needs.disposable.outputs.gate }}", verdict)
+        self.assertIn("needs.disposable.result == 'skipped' && 'platform/ci-gate'", ci)
+        self.assertIn("always() && needs.disposable.result == 'skipped'", ci)
+
     def test_disposable_route_is_separate_and_pinned(self):
         import re
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
@@ -24,7 +51,11 @@ class HostedLanes(unittest.TestCase):
             workflow = (root / (name + ".yml")).read_text()
             security = name in ("security-review", "leak-guard-private", "labeler")
             group = "platform-security-trusted" if security else "platform-disposable-build"
-            self.assertIn(group, workflow)
+            if security:
+                self.assertIn(group, workflow)
+            else:
+                self.assertNotIn(group, workflow)
+                self.assertIn("uses: arcforgelabs/platform/.github/workflows/disposable-" + name + ".yml@", workflow)
             self.assertNotIn("platform-disposable-build" if security else "platform-security-trusted", workflow)
             if not security:
                 self.assertNotRegex(workflow, r"\bsecrets(?:\.|\[)[A-Z_]+")

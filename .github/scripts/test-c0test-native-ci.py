@@ -133,9 +133,8 @@ class ScopeAndProof(unittest.TestCase):
    with self.assertRaises(c.Refused):c.hosted(env|other)
  def test_job_is_hosted_or_restricted_readonly_no_shared_cache_or_secrets(self):
   for job in (self.parts[1][self.lane],self.parts[1]['native-build']):
-   self.assertIn("needs.preflight.outputs.disposable == 'true'",job)
-   self.assertIn('{"group":"platform-disposable-build","labels":"platform-build"}',job)
-   self.assertIn("'ubuntu-latest' }}",job)
+   self.assertIn("runs-on: ubuntu-latest",job)
+   self.assertNotIn("platform-disposable-build",job)
    self.assertIn('persist-credentials: false',job);self.assertIn('contents: read',job)
    for forbidden in ['secrets.','self-hosted\",','actions/cache','GH_TOKEN:','GITHUB_TOKEN:','id-token:']:self.assertNotIn(forbidden,job)
  def test_upload_retains_only_successful_verified_package_and_proof(self):
