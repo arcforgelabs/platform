@@ -117,17 +117,28 @@ def setup(core, db, batch, version, slots, get, post, approve):
 def check_firewall(get, fw, name, count, allow_empty=False, *, rule=RULE):
     result = get("firewalls/" + fw)
     require(result is not None, "missing trial firewall")
-    group = result["firewall_group"]
-    require(group["id"] == fw and group["description"] == name
-            and group["instance_count"] == count, "firewall membership, identity or rules")
+    group = result.get("firewall_group")
+    require(isinstance(group, dict) and group.get("id") == fw and group.get("description") == name,
+            "firewall: expected registered id and description")
+    require(type(group.get("instance_count")) is int and group["instance_count"] == count,
+            "firewall: missing or changed instance_count")
+    require(type(group.get("rule_count")) is int, "firewall: missing rule_count")
     if allow_empty and count == 0 and group["rule_count"] == 0:
-        return
+        return 0
     rules = get("firewalls/" + fw + "/rules?per_page=500")
-    rows = rules["firewall_rules"]
-    require(group["rule_count"] == rules["meta"]["total"] == len(rows) == 1
-            and not rules["meta"]["links"]["next"]
+    rows = rules.get("firewall_rules")
+    require(isinstance(rows, list) and group["rule_count"] == len(rows) == 1,
+            "firewall: expected one registered rule, check firewall_rules and rule_count")
+    # The independent group count proves completeness even without pagination metadata.
+    meta = rules.get("meta", {})
+    require(isinstance(meta, dict) and type(meta.get("total", 1)) is int and meta.get("total", 1) == 1
+            and isinstance(meta.get("links", {}), dict) and meta.get("links", {}).get("next") in ("", None),
+            "firewall: inconsistent total or next page")
+    require(isinstance(rows[0], dict)
             and all(rows[0].get(k) == v for k, v in rule.items())
+            and rows[0].get("action", "accept") == "accept"
             and not rows[0].get("source"), "unexpected firewall rules")
+    return 1
 
 
 def bindings(db, batch, *, partial=False):
@@ -173,8 +184,33 @@ def ready(row):
             and row["server_status"] == "ok")
 
 
+def firewall_only(db, batch, ids):
+    # A null VM receipt still means creation may have happened. Never drop it.
+    return set(ids) == {"fw"} and db.execute(
+        "SELECT slot FROM resources WHERE batch=?", (batch,)).fetchall() == [("fw",)]
+
+
+def isolated_firewall(get, name, fw):
+    for row in collection(get, "instances"):
+        require("firewall_group_id" in row and row["firewall_group_id"] != fw
+                and name not in (row.get("tags") or []) and not row["label"].startswith(name + "-"),
+                "firewall: expected no attached or matching instances")
+    groups = [g for g in collection(get, "firewalls") if g["id"] == fw or g["description"] == name]
+    if not groups:
+        require(get("firewalls/" + fw) is None, "firewall absence unconfirmed")
+        return None
+    require(len(groups) == 1 and groups[0]["id"] == fw and groups[0]["description"] == name,
+            "firewall: changed or ambiguous allocation")
+    return check_firewall(get, fw, name, 0, allow_empty=True)
+
+
 def inspect(db, batch, get, reconcile):
     name, slots, ids = bindings(db, batch, partial=True)
+    if firewall_only(db, batch, ids):
+        print("No VM allocation attempted")
+        count = isolated_firewall(get, name, ids["fw"])
+        print("No matching instances. Firewall", "absent" if count is None else f"present, rules={count}")
+        return
     unknown = {r[0] for r in db.execute("SELECT slot FROM resources WHERE batch=? AND id IS NULL", (batch,))}
     if unknown:
         print("Allocation uncertain", *sorted(unknown), "check provider for", name)
@@ -242,6 +278,23 @@ def cleanup(core, db, batch, get, delete, approve, *, abort=False, interrupted=F
                 return
             time.sleep(1)
         raise Hold("cleanup unconfirmed")
+
+    if abort and firewall_only(db, batch, ids):
+        fw = ids["fw"]
+        count = isolated_firewall(get, name, fw)
+        if count is None:
+            receipt = approve(f"Close {name} after verified absence. No provider writes.")
+        else:
+            require(not db.execute("SELECT 1 FROM cleanup_intent WHERE id=?", (fw,)).fetchone(),
+                    "firewall: unresolved prior delete")
+            receipt = approve(f"Remove only empty firewall {name} and {count} rule(s). No servers.")
+        require(isolated_firewall(get, name, fw) == count, "firewall changed during approval")
+        if count is not None:
+            remove("firewalls", "fw")
+            require(isolated_firewall(get, name, fw) is None, "firewall still listed")
+        db.execute("UPDATE trial SET closed=1 WHERE batch=?", (batch,))
+        print("Verified no matching instances or firewall")
+        return "closed"
 
     live = check()
     labels = ", ".join(name + "-" + k for k in sorted(live)) or "none"

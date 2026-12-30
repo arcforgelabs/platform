@@ -37,6 +37,13 @@ Keep approval links and private inventory out of issues.
 | `close` | After both targets are confirmed absent, approve removal of the remaining peer and the exclusive firewall with its rule. Verify a closed result and the journal. |
 | `abort` | Only for incomplete setup, failed readiness, an interrupted or failed trial or a version change. Separately approve removal of known, unchanged test resources. Unrecognized members or unresolved deletes block removal. Never count cleanup as a timed run. |
 
+When setup stops before the first VM allocation, run `check`. It verifies the
+firewall receipt, complete instance and firewall lists, and direct provider
+readback. With no VM attempt, `abort` can remove only the matching unused
+firewall and its verified rule, or close an already absent allocation without
+a provider write. Check the journal and the final absence report. A missing
+VM receipt after an attempted allocation still requires reconciliation.
+
 The gateway records provider IDs from creation responses in a private
 SQLite registry. Use the 32-character selection from `check` as STEP. No operator-supplied provider IDs or name-based adoption. An
 interrupted start spends that journal. Inspect status and run `check`

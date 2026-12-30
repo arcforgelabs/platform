@@ -68,9 +68,9 @@ class Provider:
         if path == "regions/syd/availability":
             return {"available_plans": [trial.PLAN]}
         kind = path.split("?")[0]
-        rows = {"instances": list(self.instances.values()), "blocks": self.blocks,
+        rows = {"firewalls": [self.group] if self.group else [], "instances": list(self.instances.values()), "blocks": self.blocks,
                 "plans": [dict(id=trial.PLAN, locations=["syd"], monthly_cost=5)]}[kind]
-        return {kind: rows, "meta": dict(total=len(rows), links={"next": ""})}
+        return {"firewall_groups" if kind == "firewalls" else kind: rows, "meta": dict(total=len(rows), links={"next": ""})}
 
 
 class Disposable(unittest.TestCase):
@@ -117,6 +117,43 @@ class Disposable(unittest.TestCase):
         self.assertEqual(direct.parse_request(["vultr-retire", SHA, self.journal]),
                          (SHA, self.journal, None))
         return gateway.execute(core, trial, self, time.monotonic())
+
+    def firewall_only(self):
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(self.shelf / "trials.sqlite")) as db:
+            db.execute("DELETE FROM resources WHERE slot!='fw'")
+            db.execute("DELETE FROM eligible")
+            db.commit()
+        self.client.instances.clear()
+        self.client.writes.clear()
+        self.sha = "b" * 40
+
+    def test_firewall_only_cleanup_after_interrupted_setup(self):
+        self.firewall_only()
+        fw = self.client.group["id"]
+        def request(key, method, path, body=None):
+            if "/rules?" in path:
+                return dict(firewall_rules=[self.client.rule])
+            return self.client.request(key, method, path, body)
+        with patch.dict(gateway.execute.__globals__, request=request):
+            self.invoke("check")
+            self.assertIn("No VM allocation attempted", self.capture.getvalue())
+            self.assertEqual(self.invoke("abort"), 0)
+        self.assertEqual(self.client.writes, [("DELETE", "firewalls/" + fw)])
+        self.assertIsNone(self.client.group)
+
+    def test_firewall_only_drift_blocks_removal(self):
+        self.firewall_only()
+        self.change = lambda: self.client.rule.update(subnet_size=0)
+        with self.assertRaisesRegex(trial.Hold, "rules"):
+            self.invoke("abort")
+        self.assertFalse(self.client.writes)
+
+    def test_firewall_only_already_absent(self):
+        self.firewall_only()
+        self.client.group = None
+        self.assertEqual(self.invoke("abort"), 0)
+        self.assertFalse(self.client.writes)
 
     def test_same_install_two_deletes_and_cleanup(self):
         for slot, uid in (("a", self.a), ("b", self.b)):
