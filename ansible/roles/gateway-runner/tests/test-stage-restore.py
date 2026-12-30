@@ -222,11 +222,32 @@ class PrivateResumeAdmission(unittest.TestCase):
         for moved in (False,True):
             scope.update(stop_writer=Mock(),isolated=Mock(),probe_socket=Mock(),worker=Mock(),
                          identity_of=Mock(side_effect=[2,1,1] if moved else [1,1]))
-            ctl=Mock(side_effect=lambda *args: b"inactive" if "ActiveState" in args else
-                     b" ".join(bytes(scope[k]) for k in ("RESET","OVERRIDE","SIGNED")))
-            scope["recover_history"](ctl,1,[])
-            self.assertEqual(scope["worker"].call_count,int(moved))
-            scope["probe_socket"].assert_called_once()
+            with tempfile.TemporaryDirectory() as tmp:
+                for name in ("MASK","HISTORY","HOLD","PERMIT"):
+                    scope[name]=Path(tmp)/scope[name].name
+                    scope[name].touch()
+                def ctl(*args):
+                    if "ActiveState" in args:
+                        return b"inactive"
+                    if "InaccessiblePaths" in args:
+                        return b"-"+bytes(scope["OTHER"])
+                    if "DropInPaths" in args:
+                        keys=["RESET","OVERRIDE","SIGNED","MASK"]
+                        if scope["HOLD"].exists():
+                            keys.append("HOLD")
+                        return b" ".join(bytes(scope[k]) for k in keys)
+                    if args[0]=="start":
+                        self.assertTrue(scope["MASK"].exists())
+                        self.assertFalse(scope["HOLD"].exists())
+                scope["recover_history"](ctl,1,[scope["HISTORY"]])
+                self.assertEqual(scope["worker"].call_count,int(moved))
+                scope["probe_socket"].assert_called_once()
+                self.assertTrue(scope["MASK"].exists())
+                self.assertFalse(scope["HISTORY"].exists())
+                self.assertFalse(scope["PERMIT"].exists())
+                self.assertIn("ConditionPathExists=/run/",scope["HOLD_DEF"])
+                with self.assertRaises(ValueError):
+                    scope["guard_paths"](Mock(return_value=b""))
 
     def test_history_refuses_existing_jobs(self):
         helper=runpy.run_path(str(FILES/"stage-data.py"))

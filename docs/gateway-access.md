@@ -2565,7 +2565,11 @@ Only session groups and paused automation definitions come from the retained
 machine store. No credentials, grants, profile assignments, pending runs or
 delivery receipts are imported. Session path changes affect the copy only.
 The old and new state directories exchange atomically. The previous tree
-remains hidden from the writer. The current login policy, private network,
+remains hidden from the writer by an independent persistent drop-in on both
+success and rollback. A separate startup condition requires the volatile
+attended marker during the exchange. On an interrupted reboot the host owner
+must reconcile both directories and the service before clearing the condition.
+The current login policy, private network,
 disabled scheduler and model restrictions remain. Check the journal and
 the signed-in agent, image, history and all 14 disabled jobs separately.
 Never replay. On failure check the original directory identity, service,

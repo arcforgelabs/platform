@@ -2,11 +2,15 @@
 OTHER=HOME/"history-2835"
 WORKER=WEB.with_name("stage-2835-data.py")
 ROSTER=WEB.with_name("stage-2835-roster.py")
+MASK=DROP/"zz-mask.conf"
+HOLD=DROP/"zz-pending.conf"
+PERMIT=Path("/run/stage-2835-attended")
+MASK_DEF=f"[Service]\nInaccessiblePaths=-{OTHER}\n"
+HOLD_DEF=f"[Unit]\nConditionPathExists={PERMIT}\n"
 HISTORY=DROP/"zzz-history.conf"
 HISTORY_DEF=f"""[Service]
 ExecStart=
 ExecStart=/usr/bin/python3 -I -B {ROSTER} serve
-InaccessiblePaths=-{OTHER}
 """
 
 
@@ -47,6 +51,24 @@ def stop_writer(ctl):
     require(ctl("show",DURABLE,"-p","MainPID","--value")==b"0")
 
 
+def guard_paths(ctl,roster=False,pending=True):
+    paths=[RESET,OVERRIDE,SIGNED,MASK]
+    if pending:
+        paths.append(HOLD)
+    if roster:
+        paths.append(HISTORY)
+    require(ctl("show",DURABLE,"-p","DropInPaths","--value")==b" ".join(map(bytes,paths)))
+    require(str(OTHER).encode() in ctl("show",DURABLE,"-p","InaccessiblePaths","--value").split()
+            or ("-"+str(OTHER)).encode() in ctl("show",DURABLE,"-p","InaccessiblePaths","--value").split())
+
+
+def finish_guard(ctl,roster):
+    HOLD.unlink()
+    ctl("daemon-reload")
+    guard_paths(ctl,roster,False)
+    PERMIT.unlink()
+
+
 def recover_history(ctl,before,created):
     stop_writer(ctl)
     require(ctl("show","stage-2835-data.service","-p","ActiveState","--value") in (b"inactive",b"failed"))
@@ -57,7 +79,9 @@ def recover_history(ctl,before,created):
     if HISTORY in created:
         HISTORY.unlink()
     ctl("daemon-reload")
-    require(ctl("show",DURABLE,"-p","DropInPaths","--value")==b" ".join(map(bytes,(RESET,OVERRIDE,SIGNED))))
+    guard_paths(ctl,False,HOLD.exists())
+    if HOLD.exists():
+        finish_guard(ctl,False)
     ctl("reset-failed",DURABLE)
     ctl("start",DURABLE)
     isolated(ctl)
@@ -81,7 +105,7 @@ def setup_history(script,members,client,fetch,data):
                           (IDENTITY,IDENTITY_DEF),(REQUEST,REQUEST_DEF)):
         require(path.resolve(strict=True)==path and path.stat().st_uid==0
                 and not path.stat().st_mode & 0o022 and path.read_text()==expected)
-    for p in (WORKER,ROSTER,HISTORY,OTHER):
+    for p in (WORKER,ROSTER,HISTORY,OTHER,MASK,HOLD,PERMIT):
         require(not os.path.lexists(p))
     require(ctl("is-active",IDENTITY.name)==b"active")
     require(ctl("show","stage-2835-data.service","-p","LoadState","--value")==b"not-found")
@@ -96,10 +120,19 @@ def setup_history(script,members,client,fetch,data):
         with path.open("x") as stream:
             created.append(path)
             stream.write(value)
+            stream.flush()
+            os.fsync(stream.fileno())
             os.fchown(stream.fileno(),0,pwd.getpwnam(USER).pw_gid)
             os.fchmod(stream.fileno(),0o644 if path==HISTORY else 0o640)
     write(ROSTER,roster)
     write(WORKER,data)
+    # Keep both trees separated across rollback. A reboot loses the /run
+    # permit and blocks automatic startup until the host owner reconciles.
+    write(MASK,MASK_DEF)
+    write(PERMIT,"pending")
+    write(HOLD,HOLD_DEF)
+    ctl("daemon-reload")
+    guard_paths(ctl)
     require(isolated(ctl)==pid)
     # Defer cancellation through each atomic exchange and reconcile by inode.
     signal.signal(signal.SIGHUP,signal.SIG_IGN)
@@ -113,8 +146,7 @@ def setup_history(script,members,client,fetch,data):
         write(HISTORY,HISTORY_DEF)
         checked("systemd-analyze","verify",str(FRAGMENT))
         ctl("daemon-reload")
-        require(ctl("show",DURABLE,"-p","DropInPaths","--value")==
-                b" ".join(map(bytes,(RESET,OVERRIDE,SIGNED,HISTORY))))
+        guard_paths(ctl,True)
         ctl("start",DURABLE)
         require(isolated(ctl)!=pid)
         worker("check")
@@ -123,6 +155,7 @@ def setup_history(script,members,client,fetch,data):
         require(sys.stdin.buffer.readline(32)==b"confirmed\n")
         ctl("start",LISTEN.name)
         probe_socket()
+        finish_guard(ctl,True)
     except BaseException:
         try:
             recover_history(ctl,before,created)
