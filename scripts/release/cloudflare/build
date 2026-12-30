@@ -1,0 +1,17 @@
+#!/bin/bash
+# No account, deploy, registry push or automatic pulls.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+ctx=$(mktemp -d)
+trap 'rm -rf -- "$ctx"' EXIT
+install -m 755 /usr/bin/tofu "$ctx/tofu"
+install -m 644 scripts/release/cloudflare/Dockerfile "$ctx/Dockerfile"
+for path in scripts/release/{console_executor,console_journal,console_route,read-confirmation,resolve-platform-deploy,cloudflare/check}.py ansible/roles/gateway-runner/files/platform-reviewed-apply; do
+    test -f "$path" && test ! -L "$path" || exit 1
+    install -Dm644 "$path" "$ctx/$path"
+done
+podman build --pull=never --network=none --iidfile "$ctx/id" "$ctx"
+podman run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+    --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m "$(cat "$ctx/id")" \
+    /usr/local/bin/python -IB /app/scripts/release/cloudflare/check.py
+printf 'Local image only: %s\n' "$(cat "$ctx/id")"
