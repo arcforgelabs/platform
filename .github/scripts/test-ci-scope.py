@@ -96,7 +96,7 @@ class Reuse(Repo):
                "EVENT": event, "BASE": self.two, "HEAD": git("rev-parse", "HEAD"),
                "GH_TOKEN": "t", "REPO": repo, "PR_REF": "refs/pull/7/merge", "HEAD_REPO": head_repo, "REUSE": reuse}
         out = io.StringIO()
-        with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: refs), \
+        with mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), mock.patch.object(s, "cache_refs", lambda *a: refs), \
                 contextlib.redirect_stdout(out):
             s.main()
         return out.getvalue()
@@ -118,13 +118,13 @@ class Reuse(Repo):
         # The kill switch wins over a good entry.
         self.assertIn("checks_roles=true\n", self.run_main("o/r", own, reuse="off"))
 
-    def run_push(self, refs, pr_ref, reuse="", green=None, before=None, ref="refs/heads/main"):
+    def run_push(self, refs, pr_ref, reuse="", green=None, before=None, ref="refs/heads/main", runner=""):
         env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-docs": ["docs/**"]}', "REUSE_LANES": "checks-roles",
-               "EVENT": "push", "REF": ref, "BASE": before or self.two, "HEAD": git("rev-parse", "HEAD"),
+               "RUNNER_NAME": runner, "EVENT": "push", "REF": ref, "BASE": before or self.two, "HEAD": git("rev-parse", "HEAD"),
                "GH_TOKEN": "t", "REPO": "o/r", "PR_REF": "", "HEAD_REPO": "", "REUSE": reuse}
         prs = pr_ref if callable(pr_ref) else (lambda repo, token, sha: pr_ref)
         out = io.StringIO()
-        with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: refs), \
+        with mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), mock.patch.object(s, "cache_refs", lambda *a: refs), \
                 mock.patch.object(s, "last_green", lambda *a: self.two if green is None else green), \
                 mock.patch.object(s, "merged_pr_ref", prs), contextlib.redirect_stdout(out):
             s.main()
@@ -151,6 +151,16 @@ class Reuse(Repo):
         out = self.run_push(set(), "", green=four, before=three)
         self.assertIn("checks_roles=false\n", out)
         self.assertIn("check_docs=true\n", out)
+
+    def test_google_main_runs_all_lanes_without_reuse(self):
+        self.commit("docs/c.md")
+        refs = {"refs/heads/main"}
+        hosted = self.run_push(refs, "", green=self.two)
+        self.assertIn("checks_roles=false\n", hosted)
+        out = self.run_push(refs, "", green=self.two, runner="platform-gce-main-" + "a" * 32)
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("check_docs=true\n", out)
+        self.assertIn("reused=\n", out)
 
     def test_a_release_branch_push_runs_every_lane_and_reuses_nothing(self):
         self.commit("docs/c.md")
@@ -392,7 +402,7 @@ class WorkflowRun(Repo):
                "EVENT": "pull_request", "BASE": base, "HEAD": git("rev-parse", "HEAD"), "GH_TOKEN": "", "REPO": "o/r",
                "PR_REF": "refs/pull/7/merge", "HEAD_REPO": "o/r", "REUSE": ""}
         out = io.StringIO()
-        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+        with mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), contextlib.redirect_stdout(out):
             s.main()
         return out.getvalue()
 
@@ -429,7 +439,7 @@ class ReuseAcrossJobs(Repo):
                "EVENT": "pull_request", "BASE": base, "HEAD": git("rev-parse", "HEAD"), "GH_TOKEN": "t", "REPO": "o/r",
                "PR_REF": "refs/pull/7/merge", "HEAD_REPO": "o/r", "REUSE": ""}
         out = io.StringIO()
-        with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: {"refs/heads/main"}), \
+        with mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), mock.patch.object(s, "cache_refs", lambda *a: {"refs/heads/main"}), \
                 contextlib.redirect_stdout(out):
             s.main()
         return out.getvalue()
@@ -528,7 +538,7 @@ class RealWorkflow(unittest.TestCase):
             ([".github/scripts/ci-scope.py"], base + shelf + bao),
             (None, base + shelf + bao),
         ]:
-            with self.subTest(paths=paths), mock.patch.dict(os.environ, env), \
+            with self.subTest(paths=paths), mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), \
                     mock.patch.object(s, "changed", return_value=paths), \
                     mock.patch.object(s, "merge_base", return_value="before"), \
                     mock.patch.object(s, "show", return_value=self.text), \
@@ -565,7 +575,7 @@ class RealWorkflow(unittest.TestCase):
             ([css, ".github/scripts/ci-scope.py"], "ui", ui, ui),
             (None, "customer", setup, setup),
         ]:
-            with self.subTest(paths=paths), mock.patch.dict(os.environ, env), \
+            with self.subTest(paths=paths), mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), \
                     mock.patch.object(s, "changed", return_value=paths), \
                     mock.patch.object(s, "tracked", return_value=[]), \
                     contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
@@ -623,7 +633,7 @@ class RealWorkflow(unittest.TestCase):
         env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
         for path in ("tofu/prod-forge-gateway/replacement/main.tf",
                      "tofu/prod-forge-gateway/replacement/state-backend.tf.example"):
-            with self.subTest(selection=path), mock.patch.dict(os.environ, env), \
+            with self.subTest(selection=path), mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), \
                     mock.patch.object(s, "changed", return_value=[path]), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 s.main()
