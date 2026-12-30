@@ -671,6 +671,31 @@ def superseded(ref, head, get):
     return isinstance(current, str) and bool(SHA.fullmatch(current)) and current != head
 
 
+def longest_first(lane, parts):
+    """Advisory order only. Unknown jobs go first and ties keep declaration order."""
+    try:
+        seconds = json.loads(read(".github/scripts/matrix-times.json"))["seconds"]
+        return sorted(parts, key=lambda part: -int(seconds.get(f"{lane} ({part})", 86400)))
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, OverflowError):
+        return parts
+
+
+def worker_changes(diff, base, head):
+    # Narrow only existing modules modified in place. Moves, additions, shared
+    # setup and non-worker changes require both complete database projects.
+    if not diff or len(diff) > 32 or not all(
+        re.fullmatch(r"ui/worker/(?!pg/)[a-zA-Z0-9_/-]+(?:[.][a-zA-Z0-9_-]+)*[.]ts", f)
+        and not f.endswith(".d.ts") for f in diff
+    ):
+        return []
+    modified = subprocess.run(
+        ["git", "diff", "--diff-filter=M", "--no-renames", "--name-only", "-z", f"{base}...{head}"],
+        capture_output=True, text=True)
+    if modified.returncode or set(modified.stdout.split("\0")[:-1]) != set(diff):
+        return []
+    return [f[3:] for f in diff]
+
+
 def main():
     scopes = json.loads(os.environ["SCOPES"])
     event = os.environ.get("EVENT")
@@ -700,9 +725,6 @@ def main():
     files = tracked() if reuse_lanes else []
     parts = lane_parts(read(WORKFLOW), reuse_lanes) if reuse_lanes else None
     prints = {lane: fingerprint(scopes[lane], files, parts[lane] if parts else None) for lane in reuse_lanes}
-    if os.environ.get("RUNNER_NAME", "").startswith("platform-gce-main-"):
-        every = True
-        os.environ["REUSE"] = "off"
     reuse_on = (event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
                 and not release_push)
     if event == "push":
@@ -773,12 +795,17 @@ def main():
         else:
             selected -= ROLE_LANES
         print("role_keys=" + json.dumps(keys, separators=(",", ":")))
-        print("role_parts=" + json.dumps(pending, separators=(",", ":")))
+        print("role_parts=" + json.dumps(longest_first("checks-roles", pending), separators=(",", ":")))
+    for output, lane, parts in (("signin", "checks-ui-sign-in", ["desktop", "phone"]),
+                                ("monitoring", "checks-security-monitoring", ["events", "infrastructure"])):
+        print(output + "_parts=" + json.dumps(longest_first(lane, parts), separators=(",", ":")))
+    inputs = worker_changes(None if every else diff, base, head)
+    print("worker_inputs=" + json.dumps(inputs, separators=(",", ":")))
     for key, lane, full in (("ui", "checks-ui", UI_PARTS),
                             ("customer", "checks-customers-recommended-setup", CUSTOMER_PARTS)):
         subset = matrix_parts(lane, scopes.get(lane, []), None if every else diff, full)
-        print(key + "_parts=" + json.dumps(subset, separators=(",", ":")))
-        print(key + "_full=" + str(subset == full).lower())
+        print(key + "_parts=" + json.dumps(longest_first(lane, subset), separators=(",", ":")))
+        print(key + "_full=" + str(subset == full and not (key == "ui" and inputs)).lower())
     for lane in scopes:
         print(f"{lane.replace('-', '_')}={'true' if lane in selected else 'false'}")
     # platform/ci-gate fails when one of these jobs is skipped: a broken

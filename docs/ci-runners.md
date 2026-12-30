@@ -394,3 +394,27 @@ Keep the same role labels. Never put both run labels on a worker.
 Issue both native workers as soon as preflight selects the builds.
 Return unused capacity to the general queue when native work is skipped.
 Both builds and the package comparison still have to pass.
+
+### Adaptive test selection
+
+All providers use the same path rules in `.github/scripts/ci-scope.py`.
+Main compares with the last green main push. Missing history, selector
+changes and release pushes keep broad coverage. The Google switch allows
+reads of existing eligible pass records. Disposable jobs still cannot
+publish cache markers. Keep reuse off during the attended single-head trial.
+
+For edits confined to existing Worker TypeScript modules, the three UI
+workers follow reverse imports to affected tests. They include tests that
+load the Worker indirectly. Changes to shared setup, additions, removals,
+unresolved imports or missing owners keep both complete database projects.
+A narrowed result never earns a full UI pass marker. Other suites retain
+their path and ownership rules.
+
+The matrix order uses recorded durations. GitHub controls actual pickup.
+The OpenClaw sharder balances test files by total recorded time across the
+two database projects. Neither timing file grants permission to skip work.
+Refresh the snapshots from the repository root after a complete successful
+original CI run using `python3 -I .github/scripts/refresh-ci-times.py RUN_ID HEAD_SHA`.
+Review the two JSON files before committing. Run
+`node --experimental-strip-types --test scripts/ci-worker.test.mjs` from
+`ui` to compare the full split with Vitest discovery in both projects.

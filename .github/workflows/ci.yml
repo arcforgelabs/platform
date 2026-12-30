@@ -68,7 +68,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@032c04418322896ae68ace6f162468204cb4529f
+    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@ac94d17e3da060f389713124e815fd964a0ac391
   disposable-verdict:
     needs: disposable
     if: >-
@@ -81,7 +81,7 @@ jobs:
           ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
           ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
     permissions: {}
-    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@032c04418322896ae68ace6f162468204cb4529f
+    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@ac94d17e3da060f389713124e815fd964a0ac391
     with:
       graph: ${{ needs.disposable.result }}
       gate: ${{ needs.disposable.outputs.gate }}
@@ -196,6 +196,9 @@ jobs:
       check_shard: ${{ steps.scope.outputs.check_shard }}
       security_fast: ${{ steps.scope.outputs.security_fast }}
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
+      signin_parts: ${{ steps.scope.outputs.signin_parts }}
+      monitoring_parts: ${{ steps.scope.outputs.monitoring_parts }}
+      worker_inputs: ${{ steps.scope.outputs.worker_inputs }}
       ui_parts: ${{ steps.scope.outputs.ui_parts }}
       ui_full: ${{ steps.scope.outputs.ui_full }}
       customer_parts: ${{ steps.scope.outputs.customer_parts }}
@@ -318,7 +321,7 @@ jobs:
       env:
         ROLE_RUNNER: ${{ steps.runner.outputs.disposable == 'true' && 'platform-build' || steps.runner.outputs.box == 'true' && 'box' || steps.runner.outputs.blacksmith == 'true' && steps.runner.outputs.boat || steps.runner.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
         REUSE_LANES: checks-ui,checks-extensions,checks-ui-sign-in,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
-        REUSE: ${{ steps.runner.outputs.disposable == 'true' && 'off' || vars.PLATFORM_CI_REUSE }}
+        REUSE: ${{ steps.runner.outputs.disposable == 'true' && vars.PLATFORM_CI_GOOGLE != 'on' && 'off' || vars.PLATFORM_CI_REUSE }}
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         PR_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
@@ -1953,6 +1956,8 @@ jobs:
         package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 22
     - run: pnpm install --frozen-lockfile
+    - run: node --experimental-strip-types --test scripts/ci-worker.test.mjs
+      if: matrix.part == 'build'
     - run: pnpm lint
       if: matrix.part == 'build'
     - run: pnpm format:check
@@ -1973,8 +1978,9 @@ jobs:
         docker logs console-ci-pg | tail -20; exit 1
     - name: Run both Worker database projects
       if: startsWith(matrix.part, 'worker-')
-      run: pnpm test:worker --shard="${PART#worker-}/3"
+      run: node --experimental-strip-types scripts/ci-worker.mjs
       env:
+        WORKER_INPUTS: ${{ needs.preflight.outputs.worker_inputs }}
         PART: ${{ matrix.part }}
         CONSOLE_PG_TEST_URL: postgres://postgres:ci-disposable-db@127.0.0.1:55432/postgres
     - name: Stop the disposable Postgres
@@ -2157,7 +2163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [desktop, phone]
+        project: ${{ fromJSON(needs.preflight.outputs.signin_parts) }}
     runs-on: >-
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
@@ -2377,7 +2383,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [events, infrastructure]
+        part: ${{ fromJSON(needs.preflight.outputs.monitoring_parts) }}
     runs-on: >-
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&

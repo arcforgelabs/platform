@@ -173,15 +173,28 @@ class Reuse(Repo):
         self.assertIn("checks_c0test_native=true\n", out)
         self.assertIn("reused=\n", out)
 
-    def test_google_main_runs_all_lanes_without_reuse(self):
+    def test_google_main_uses_same_selector_as_hosted(self):
         self.commit("docs/c.md")
         refs = {"refs/heads/main"}
         hosted = self.run_push(refs, "", green=self.two)
         self.assertIn("checks_roles=false\n", hosted)
         out = self.run_push(refs, "", green=self.two, runner="platform-gce-main-" + "a" * 32)
-        self.assertIn("checks_roles=true\n", out)
+        self.assertEqual(out, hosted)
         self.assertIn("check_docs=true\n", out)
-        self.assertIn("reused=\n", out)
+
+    def test_worker_inputs_only_for_modifications(self):
+        path = "ui/worker/example.ts"
+        self.commit(path)
+        self.assertEqual(s.worker_changes([path], self.two, "HEAD"), [])
+        Path(path).write_text("export const changed = true")
+        git("commit", "-qam", "modify")
+        self.assertEqual(s.worker_changes([path], "HEAD^", "HEAD"), ["worker/example.ts"])
+        self.assertEqual(s.worker_changes(["ui/worker/pg/setup.ts"], self.two, "HEAD"), [])
+        self.assertEqual(s.worker_changes(["ui/vite.config.ts"], self.two, "HEAD"), [])
+
+    def test_timing_order_preserves_unknown_and_tied_parts(self):
+        with mock.patch.object(s, "read", return_value='{"seconds":{"x (a)":3,"x (b)":9,"x (c)":9}}'):
+            self.assertEqual(s.longest_first("x", "abcd"), list("dbca"))
 
     def test_a_release_branch_push_runs_every_lane_and_reuses_nothing(self):
         self.commit("docs/c.md")
@@ -567,11 +580,26 @@ class RealWorkflow(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
                 s.main()
                 outputs = dict(line.split("=", 1) for line in out.getvalue().splitlines())
-                self.assertEqual(json.loads(outputs["role_parts"]), expected)
+                self.assertCountEqual(json.loads(outputs["role_parts"]), expected)
                 jobs = json.loads(outputs["selected_jobs"])
                 self.assertEqual("checks-roles" in jobs, bool(expected))
                 if paths == ["scripts/support-lab/lab"]:
                     self.assertIn("checks-extensions", jobs)
+
+    def test_partial_worker_selection_never_proves_the_full_lane(self):
+        _, _, scopes, _ = s.split_workflow(self.text)
+        env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
+        with (mock.patch.dict(os.environ, env),
+              mock.patch.object(s, "changed", return_value=["ui/worker/access.ts"]),
+              mock.patch.object(s, "worker_changes", return_value=["worker/access.ts"]),
+              mock.patch.object(s, "tracked", return_value=[]),
+              contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO())):
+            s.main()
+        outputs = dict(line.split("=", 1) for line in out.getvalue().splitlines())
+        self.assertCountEqual(json.loads(outputs["ui_parts"]), s.UI_PARTS)
+        self.assertEqual(json.loads(outputs["worker_inputs"]), ["worker/access.ts"])
+        self.assertEqual(outputs["ui_full"], "false")
+        self.assertIn("needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true'", self.text)
 
     def test_matrix_leaf_inputs_and_marker_safety(self):
         _, jobs, scopes, _ = s.split_workflow(self.text)
@@ -602,7 +630,7 @@ class RealWorkflow(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
                 s.main()
                 outputs = dict(line.split("=", 1) for line in out.getvalue().splitlines())
-                self.assertEqual(json.loads(outputs[key + "_parts"]), expected)
+                self.assertCountEqual(json.loads(outputs[key + "_parts"]), expected)
                 self.assertEqual(outputs[key + "_full"], str(expected == full).lower())
                 lane = "checks-ui" if key == "ui" else "checks-customers-recommended-setup"
                 self.assertIn(lane, json.loads(outputs["selected_jobs"]))
