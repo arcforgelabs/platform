@@ -2,6 +2,7 @@
 self-hosted-runner:
   labels:
     - platform-pr
+    - platform-security
     - blacksmith-2vcpu-ubuntu-2404
     - boat-large
     - boat-small

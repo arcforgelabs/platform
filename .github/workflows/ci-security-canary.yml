@@ -1,0 +1,27 @@
+name: Security runner isolation
+on: workflow_dispatch
+permissions: {}
+jobs:
+  isolation:
+    if: >-
+      github.repository_id == '1409878220' && github.event.repository.private &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor_id == '7961255' && github.actor == 'IAMSamuelRodda' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on:
+      group: platform-security-trusted
+      labels: platform-security
+    timeout-minutes: 3
+    steps:
+      - name: Verify disposable guest without checking out code
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_NAME" =~ ^security-slot-[0-9a-f]{32}$ ]]
+          [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ "$(id -u)" != 0 && ! -S /var/run/docker.sock ]]
+          listing=$(ls -A -- "$GITHUB_WORKSPACE")
+          [[ -z "$listing" ]]
+          [[ "$(ls /sys/class/net)" == lo ]]
+          for tool in git jq node python3; do command -v "$tool" >/dev/null; done
+          echo "Guest checks passed. Verify host isolation and disposal separately."
