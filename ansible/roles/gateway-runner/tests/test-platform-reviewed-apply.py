@@ -2257,6 +2257,30 @@ class Console3045(unittest.TestCase):
                 with self.assertRaises(ra.Refused):
                     ra.console_3045_plan(self.plan)
 
+    def test_inventory_diagnostics_never_render_private_data(self):
+        rows = self.plan["variables"]["console_listing_preserve"].pop("value")
+        self.plan["variables"]["console_listing_preserve"]["value"] = []
+        body = self.kv["change"]
+        body["actions"] = ["update"]
+        body["after"]["value"] = json.dumps([rows[1], dict(rows[0], label="private"), rows[2]])
+        self.plan["resource_drift"] = [dict(address=ra.CONSOLE_LISTING_KV, change=dict(
+            before=dict(value=json.dumps(rows[:-1])), after=dict(value=json.dumps(rows)))), dict(address="private")]
+        self.assertEqual(ra.console_3045_diagnostic(self.plan),
+                         "listing-drift,other-drift,record-label,record-order,registered-only")
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_inventory(self.plan)
+        shell = (FILES / "platform-tofu").read_text()
+        fn = shell[shell.index("console_3045_inventory() {"):shell.index("console_3045_compare() {")]
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "sbin").symlink_to(FILES)
+            for value in (json.dumps(self.plan), "invalid private data"):
+                result = subprocess.run(["bash", "-c", fn + 'TOOLS="$1"; tmp="$1"; console_3045_inventory',
+                                         "bash", d], input=value, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("private", result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(Path(d, "console-listing.tfvars.json").exists())
+
     def test_no_activation_or_journal_write(self):
         shell = (FILES / "platform-tofu").read_text()
         branch = shell.split('  elif [ "$console_3045" = 1 ]; then', 1)[1].split("  elif ", 1)[0]

@@ -3604,14 +3604,23 @@ PYTHON
 console_3045_inventory() {
   python3 -I -c '
 import json, os, runpy, sys
+stage = "policy-load"
 try:
     rules = runpy.run_path(sys.argv[1])
-    rows = rules["console_3045_inventory"](rules["console_listing_json"](sys.stdin.read()))
+    stage = "unreadable-plan"
+    plan = rules["console_listing_json"](sys.stdin.read())
+    stage = "inventory-validation"
+    try:
+        rows = rules["console_3045_inventory"](plan)
+    except Exception:
+        sys.exit("Console inventory refused: " + rules["console_3045_diagnostic"](plan))
+    stage = "private-create"
     fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    stage = "private-write"
     with os.fdopen(fd, "w") as out:
         json.dump({"console_listing_preserve": rows}, out, allow_nan=False)
 except Exception:
-    sys.exit("Unexpected Console inventory delta")
+    sys.exit("Console inventory refused: " + stage)
 ' "$TOOLS/sbin/platform-reviewed-apply" "$tmp/console-listing.tfvars.json"
 }
 
