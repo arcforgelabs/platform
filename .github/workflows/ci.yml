@@ -53,13 +53,30 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  pr-local:
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.run_attempt == 1 && vars.PLATFORM_CI_PR_LOCAL == 'on' &&
+      vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on'
+    permissions:
+      contents: read
+    uses: arcforgelabs/platform/.github/workflows/ci-pr-local.yml@main
   preflight:
+    needs: pr-local
     # A draft pull request starts no lane: each lane needs preflight.
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.pr-local.result == 'skipped' ||
+       (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha)) }}
     # Recovery has to start before any hosted job can run. Only the
     # operator can request it, on this exact main revision. No writes.
     runs-on: >-
-      ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      ${{ (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha) &&
+          'ubuntu-slim' ||
+          (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
            github.event.repository.private &&
            ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected) ||
             (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
@@ -192,6 +209,7 @@ jobs:
         RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
         ATTEMPT: ${{ github.run_attempt }}
         # Bind role reuse to the actual preflight host, never a stale Boat lease.
+        PR_LOCAL: ${{ needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha }}
         RETRY_BLACKSMITH: ${{ github.run_attempt > 1 && startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2604-') }}
         EVENT: ${{ github.event_name }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -205,7 +223,8 @@ jobs:
           esac
         fi
         box=false; blacksmith=false; boat=
-        if [ "$RETRY_BLACKSMITH" = true ]; then blacksmith=true
+        if [ "$PR_LOCAL" = true ]; then first=false
+        elif [ "$RETRY_BLACKSMITH" = true ]; then blacksmith=true
         elif [ "$first" = true ] && [ "$BOX" = on ]; then box=true
         elif [ "$first" = true ] && [ "$RUNNER" = blacksmith ]; then
           # A verified local preflight must never send work back to a blocked provider.
@@ -254,8 +273,8 @@ jobs:
           "tofu/grafana/**"], "checks-workstation": ["versions.yaml", "scripts/install-ansible", "tofu/tailscale/devices.*", "tofu/tailscale/policy.hujson", "tofu/tailscale/test-devices.py", "ansible/inventory/hosts.yml",
           "ansible/playbooks/workstation.yml", "ansible/roles/workstation/**", "ansible/playbooks/workstation-audit.yml", "scripts/workstation/**", "workstations/**"], "checks-zone-security": ["tofu/zone-security/**"], "checks-website": ["tofu/website/**"]}'
       run: |
-        python3 -I scripts/test-ci-runner.py >&2
-        python3 -I .github/scripts/test-ci-scope.py >&2
+        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I scripts/test-ci-runner.py >&2; fi
+        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I .github/scripts/test-ci-scope.py >&2; fi
         python3 -I .github/scripts/ci-scope.py >> "$GITHUB_OUTPUT"
     - name: An order runner pull request changes only one customer file
       env:
@@ -264,7 +283,7 @@ jobs:
         HEAD: ${{ github.event.pull_request.head.sha }}
         HEAD_REF: ${{ github.head_ref }}
       run: |
-        python3 -I .github/scripts/test-order-runner-scope.py
+        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I .github/scripts/test-order-runner-scope.py; fi
         python3 -I .github/scripts/order-runner-scope.py
     - name: Test-line budget, 400 net test lines a change (a warning, upstream's ratchet)
       if: github.event_name == 'pull_request'
@@ -272,7 +291,7 @@ jobs:
         BASE: ${{ github.event.pull_request.base.sha }}
         HEAD: ${{ github.event.pull_request.head.sha }}
       run: |
-        python3 -I .github/scripts/test-test-lines-budget.py
+        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I .github/scripts/test-test-lines-budget.py; fi
         python3 -I .github/scripts/test-lines-budget.py "$BASE" "$HEAD"
   check-additional:
     needs: preflight

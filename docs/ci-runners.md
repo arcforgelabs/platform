@@ -246,3 +246,28 @@ Blacksmith takes remaining eligible work, including preflight at zero capacity.
 This decision happens before scheduling. Jobs already assigned keep their
 target. Never set a nonzero count without connected guests. A failed test
 does not trigger a paid retry. Other runs keep the repository selection.
+
+## PR fallback during a Blacksmith block
+
+The workstation watcher sets PLATFORM_CI_PR_LOCAL to on for new first attempts
+when the Blacksmith Actions hard stop is exhausted. Only ready, same-repository
+PRs targeting main in private Platform qualify. The existing protected-main
+group is unchanged. Restrict the separate platform-workstation-pr group to
+this private repository and exactly
+`arcforgelabs/platform/.github/workflows/ci-pr-local.yml@refs/heads/main`.
+Serve one job at a time in a fresh isolated guest with the platform-pr label.
+Do not share a guest, controller credentials or writable storage with main.
+
+The guest checks the merge parents and runs the CI runner, scope, order and
+test-line suites. Hosted preflight accepts a successful local result only for
+the same merge SHA. Missing proof after success or a failed job blocks the gate.
+A skipped worker keeps the tests in preflight. The rest of a local-assisted
+run uses GitHub, including scope calculation, the selected matrix, reporting
+and the gate. GitHub billing can still block those jobs and security checks.
+Workflow lint has independent routing. Existing runs do not move between hosts.
+
+If the workstation is unavailable, turn PLATFORM_CI_PR_LOCAL off. Check any
+queued PR work before stopping the watcher. Re-run all jobs on GitHub for a
+stranded PR only after confirming capacity and the exact head. Retries do
+not request a PR guest. Check the job's group and runner name, then confirm
+the group is empty and the guest and disk have been removed.
