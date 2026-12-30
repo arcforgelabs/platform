@@ -21,9 +21,7 @@ jobs:
       github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
       github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) }}
-    runs-on:
-      group: platform-disposable-build
-      labels: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build]
     timeout-minutes: 2
     steps:
     - name: Require successful CI and the selected-lane gate
