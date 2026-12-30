@@ -2253,14 +2253,10 @@ jobs:
       with:
         persist-credentials: false
     - name: Free runner disk, only when it is low
-      # Packages and OpenTofu now use different disks.
-      # Keep the original provider headroom for init and lint.
-      env:
-        PART: ${{ matrix.part }}
+      # Event replay also needs headroom on GitHub-hosted fallback runners.
       run: |
         df -h /
         minimum=16
-        if [ "$PART" = events ]; then minimum=8; fi
         if [ "$(df -B1 --output=avail / | tail -n 1 | tr -dc 0-9)" -lt "$((minimum * 1024 * 1024 * 1024))" ]; then
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
