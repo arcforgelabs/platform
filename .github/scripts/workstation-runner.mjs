@@ -56,6 +56,11 @@ async function verifyIssuance(id, issuedSlot) {
 
 async function run() {
   assert.match(slot, /^[0-9a-f]{32}$/);
+  if (op === "create-security-group") {
+    assert(!key && process.env.GITHUB_REPOSITORY_ID === "1409878220");
+    const { createSecurityGroup } = await import("./security-group.mjs");
+    return createSecurityGroup(api);
+  }
   const g = await api(group);
   assert(g.name === "platform-workstation-ci" && g.default === false && g.inherited === false);
   assert(g.visibility === "selected" && g.allows_public_repositories === false);

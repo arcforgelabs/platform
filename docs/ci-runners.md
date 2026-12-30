@@ -204,7 +204,7 @@ The [manual controller](../.github/workflows/workstation-runner.yml) runs
 only on GitHub-hosted Ubuntu. The private `arcforge-workstation-ci` App
 uses GitHub workload federation. Trust only this repository, the controller
 file on `main`, the `workflow_dispatch` event and `IAMSamuelRodda`. The App
-can manage runners across the organization. The controller operates only
+can manage runners across the organization. The controller registers runners only
 on group 16 and checks the group restrictions before issuing a registration.
 It has no stored App key. Revoke the federation policy to stop new grants.
 
@@ -246,3 +246,21 @@ Blacksmith takes remaining eligible work, including preflight at zero capacity.
 This decision happens before scheduling. Jobs already assigned keep their
 target. Never set a nonzero count without connected guests. A failed test
 does not trigger a paid retry. Other runs keep the repository selection.
+
+### Separate security runner trial
+
+The protected workstation controller can create one empty group through
+`create-security-group`. Use a fresh slot identifier for the run and leave
+the public key empty. Check the recorded group ID and read back its access
+before any registration. If creation is uncertain, inspect inventory and
+stop. Never retry the write blindly or repurpose groups 16 or 17.
+
+Only the private Platform repository and `ci-security-canary.yml` on main
+qualify. The probe has no checkout, secrets or write permissions. The
+controller cannot issue a security registration. The guest has loopback
+only. A host-side relay connects to that VM over Hyper-V sockets and
+permits only approved external destinations. Before admitting a real
+job, independently verify one-job disposal, restricted egress, denied host
+access and rejection of other workflows. Review any new admission path or
+change to the workflow list separately. Security Review and Leak guard stay
+on their current hosts throughout this trial.

@@ -5,7 +5,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [check, register, ready, remove]
+        options: [check, register, ready, remove, create-security-group]
         required: true
       slot:
         description: Random 32-character lowercase hex slot ID
@@ -22,6 +22,8 @@ concurrency:
 jobs:
   manage:
     if: >-
+      (inputs.operation != 'create-security-group' ||
+       (github.repository == 'arcforgelabs/platform' && github.event.repository.private)) &&
       github.repository_id == '1409878220' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.actor_id == '7961255' &&
       github.actor == 'IAMSamuelRodda' && github.triggering_actor == github.actor &&
@@ -38,6 +40,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/workstation-runner.mjs
+            .github/scripts/security-group.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app
