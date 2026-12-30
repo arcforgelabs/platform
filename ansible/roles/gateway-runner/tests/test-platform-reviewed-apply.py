@@ -2162,5 +2162,91 @@ class installed_source:
                 call("review")
 
 
+class Console3045(unittest.TestCase):
+    def setUp(self):
+        Console2766.setUp(self)
+        self.plan.update(complete=True, applyable=True, checks=[dict(status="pass")])
+        inventory = json.dumps(self.old + [dict(name="brtnrg"), dict(name="b45678")])
+        for side in ("before", "after"):
+            self.kv["change"][side]["value"] = inventory
+            self.worker["change"][side]["bindings"].extend(
+                dict(name=f"EXTRA_{i}", type="plain_text", text="on") for i in range(6))
+            self.worker["change"][side]["bindings"][-1] = dict(
+                name="STRIPE_TAX", type="plain_text", text="automatic")
+        old, new = (self.worker["change"][k] for k in ("before", "after"))
+        old["content_sha256"] = "73b1be93f0a8b4ef31140eb451bed6a4c76e340c2623cd6bb0d8357bfe976a33"
+        old["assets"]["asset_manifest_sha256"] = "c43b81057c21c7dadfd47105aff94dc78b2ac00ba93e96e85bfb6bf90a969873"
+        new["content_sha256"] = ra.CONSOLE_3045_WORKER
+        new["assets"]["asset_manifest_sha256"] = "448f5c258f43f9f001c8d95d6931e1f05159641abdc9603f70ea9174430e9b6c"
+
+    def test_only_exact_artifacts(self):
+        ra.console_3045_plan(self.plan)
+        with self.assertRaises(ra.Refused):
+            ra.console_2766_plan(self.plan)
+        for side in ("before", "after"):
+            worker = self.worker["change"][side]
+            for obj, key in ((worker, "content_sha256"), (worker["assets"], "asset_manifest_sha256")):
+                with patch.dict(obj, {key: "0" * 64}), self.assertRaises(ra.Refused):
+                    ra.console_3045_plan(self.plan)
+        self.db["change"]["actions"] = ["delete"]
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_plan(self.plan)
+
+    def test_strict_full_plan(self):
+        for changed in (dict(checks=[]), dict(checks=[dict(status="unknown")]),
+                        dict(complete=False), dict(applyable=False), dict(resource_drift=[dict(address="x")])):
+            with self.assertRaises(ra.Refused):
+                ra.console_3045_plan(dict(self.plan, **changed))
+
+    def test_preserves_inventory(self):
+        for side in ("before", "after"):
+            self.kv["change"][side]["value"] = json.dumps(self.old)
+            with self.assertRaises(ra.Refused):
+                ra.console_3045_plan(self.plan)
+
+    def test_no_billing_or_pilot(self):
+        for name in ("CREDITS_MODE", "METRONOME_CONFIG", "PAYG_TEST_MODE", "TARGET2", "DEV_CREDIT"):
+            for side in ("after", "before"):
+                self.worker["change"][side]["bindings"][-2]["name"] = name
+                with self.assertRaises(ra.Refused):
+                    ra.console_3045_plan(self.plan)
+
+    def test_journal_binds_source_and_reviewed_bytes_once(self):
+        entries = []
+        journals = types.SimpleNamespace(journal_file=lambda _: None,
+            journal_entries=lambda *a, **kw: entries, journal_append=lambda _, row, durable: entries.append(row))
+        def record(action, digest="a"*64, sha=SHA):
+            self.direct.console_3045_receipt(journals, action, digest, "0", sha)
+        with patch.object(self.direct, "private_journal"):
+            with self.assertRaises(ValueError):
+                record("review")
+            for event, job in (("open", None), ("start", "plan"), ("end", "plan"),
+                               ("start", "apply"), ("end", "apply")):
+                entries.append(dict(event=event, journal=self.direct.CONSOLE_ORDER,
+                                    job=f"console-2766-{job}", exit=0))
+            entries[-1]["exit"] = 1
+            with self.assertRaises(ValueError):
+                record("review")
+            entries[-1]["exit"] = 0
+            entries.append(dict(event="start", journal="other", job="apply"))
+            with self.assertRaises(ValueError):
+                record("start")
+            entries.pop()
+            record("review")
+            self.assertEqual(len(entries), 5)
+            record("start")
+            for kwargs in (dict(digest="b"*64), dict(sha="c"*40)):
+                with self.assertRaises(ValueError):
+                    record("end", **kwargs)
+            for action in ("review", "start"):
+                with self.assertRaises(ValueError):
+                    record(action)
+            record("end")
+            self.assertEqual(entries[-1]["exit"], 0)
+            for action in ("review", "start", "end"):
+                with self.assertRaises(ValueError):
+                    record(action)
+
+
 if __name__ == "__main__":
     unittest.main()

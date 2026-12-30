@@ -3585,6 +3585,46 @@ except Exception as error:
 PYTHON
 }
 
+# #3045 uses the existing attended apply, with one fixed stack and receipt.
+console_3045_source() {
+  python3 -I - "$TOOLS" "$1" <<'PYTHON'
+import runpy, sys
+from pathlib import Path
+root, sha = sys.argv[1:]
+owner = runpy.run_path(root + "/sbin/platform-role-direct")
+installed = runpy.run_path(root + "/sbin/platform-role-self")["installed_source"]()
+if (installed.selected() != sha or installed.verify_install(installed.snapshot(sha), sha) != root
+        or owner["access_digest"](Path.cwd()) != owner["CONSOLE_3045_TREE"]):
+    sys.exit("Console release source differs")
+PYTHON
+}
+
+console_3045_compare() {
+  python3 -I -c '
+import runpy, sys
+try:
+    rules = runpy.run_path(sys.argv[1])
+    bindings = rules["console_3045_plan"](rules["console_listing_json"](sys.stdin.read()))
+    owner = runpy.run_path(sys.argv[2])
+    import types
+    console = types.SimpleNamespace(**runpy.run_path(sys.argv[3]))
+    owner["console_3045_evidence"](console, "../..", bindings)
+except Exception:
+    sys.exit("Console #3045 protected plan differs")
+' "$TOOLS/sbin/platform-reviewed-apply" "$TOOLS/sbin/platform-role-direct" "$TOOLS/sbin/platform-console"
+}
+
+console_3045_receipt() {
+  python3 -I - "$TOOLS" "$@" <<'PYTHON'
+import runpy, sys, types
+root, action, digest, status, sha = sys.argv[1:]
+owner = runpy.run_path(root + "/sbin/platform-role-direct")
+role = types.SimpleNamespace(load=runpy.run_path(root + "/sbin/platform-role-self")["load"])
+journals = owner["JournalOwner"](role, owner["trusted_file"], owner["CONSOLE_ACCOUNT"]).journal_owner()
+owner["console_3045_receipt"](journals, action, digest, status, sha)
+PYTHON
+}
+
 console_2766_receipt() {
   python3 -I - "$TOOLS" "$@" <<'PYTHON'
 import runpy, sys, types
@@ -3744,6 +3784,20 @@ apply() {
   main_source "$sha" "$stack"
   load_env apply "$name"
   cd "$stack"
+  local console_3045=0
+  if [ "$stack" = tofu/console ] &&
+      [ "$(sha256sum <bundle/dist-worker/index.js)" = "75b417f154c814eff55eeb95f9a605374d2c49d38629be1505b65b68d16b98dc  -" ]; then
+    [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
+      die "attended Console operator required"
+    exec 6>"$LOCK_DIR/gateway-tools.lock"
+    flock -s -n 6 || die "Console publication busy"
+    trusted "$TOOLS/sbin/platform-role-direct"
+    trusted "$TOOLS/sbin/platform-reviewed-apply"
+    trusted "$TOOLS/sbin/platform-role-self"
+    trusted "$TOOLS/sbin/platform-console"
+    console_3045_source "$sha" || die "Console source refused"
+    console_3045=1
+  fi
   if [ "$name" = clawrouter-access ]; then
     [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
       die "attended Access operator required"
@@ -3890,6 +3944,14 @@ runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin))
     link_record open "$sha" "$link_digest" 0 || die "network receipt unavailable"
     link_record review "$sha" "$link_digest" 0 || die "network order held"
     echo "#2059 recovery-2059-retire-2981 $sha 0/1/0 policy only. SHA256 $link_digest"
+  elif [ "$console_3045" = 1 ]; then
+    tofu plan -input=false -out="$tmp/tfplan" >/dev/null 2>&1 || die "Console saved plan unavailable"
+    tofu show -json "$tmp/tfplan" 2>/dev/null | console_3045_compare || die "Console comparison failed"
+    console_digest="$(sha256sum <"$tmp/tfplan")"
+    console_digest="${console_digest%% *}"
+    console_3045_receipt review "$console_digest" 0 "$sha" || die "Console order is not ready"
+    echo "Console #3045: 0 add, 1 update, 0 destroy. Worker and assets only."
+    echo "Four listings and bindings unchanged. Review saved plan SHA256 $console_digest"
   elif [ "$stack" = tofu/console ] &&
       [ "$(sha256sum <bundle/dist-worker/index.js)" = "86c8d0756e657f8222fd07057f903d7996db8f7916f5702a6b194d3e91b3bc61  -" ]; then
     [ -z "$workspace" ] && [ "$SUDO_USER" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
@@ -4062,12 +4124,17 @@ for row in json.load(sys.stdin)["resource_changes"]:
   fi
   if [ -n "$console_digest" ]; then
     [ "$(sha256sum <"$tmp/tfplan")" = "$console_digest  -" ] || die "Console plan changed"
-    console_2766_receipt start "$console_digest" 0 "$sha" || die "Console start refused"
+    local receipt=console_2766_receipt
+    if [ "$console_3045" = 1 ]; then
+      tofu show -json "$tmp/tfplan" 2>/dev/null | console_3045_compare || die "Console evidence changed"
+      receipt=console_3045_receipt
+    fi
+    "$receipt" start "$console_digest" 0 "$sha" || die "Console start refused"
     set +e
     ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >/dev/null 2>&1
     console_exit=$?
     set -e
-    console_2766_receipt end "$console_digest" "$console_exit" "$sha" || die "Console end missing; reconcile"
+    "$receipt" end "$console_digest" "$console_exit" "$sha" || die "Console end missing; reconcile"
     [ "$console_exit" = 0 ] || die "Console apply failed; reconcile the receipt"
     echo "Console saved plan applied. Verify the live release."
     return

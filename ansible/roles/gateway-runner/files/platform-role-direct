@@ -2116,6 +2116,76 @@ def console_2766_receipt(journals, action, digest, status, sha):
     journals.journal_append(CONSOLE_ACCOUNT, dict(record, event=action), durable=True)
 
 
+# The release and the installed tool revision have separate identities.
+# This is the complete tofu/console directory at the approved git revision,
+# including the entire bundle, provider lock and configuration, before init.
+CONSOLE_3045_TREE = "d54135ad2133d50eded0bf23d0aa733a0ced21cc0fad35841e993335cb0df044"
+CONSOLE_3045_SOURCE = "34e3751e9a19fb3b10ab532ef7129a0297fd7430"
+CONSOLE_3045_CONFIRMATION = "aa81e80a60f92a0017fca8094ca9e3d3ea8211ab157b79ba0e38d1cd855834a5"
+
+
+def console_3045_evidence(console, source, bindings):
+    """Compare provider identity and D1 under the locks. Return no private data."""
+    account, names = console.history_manifest(source)
+    version = "358015f8-7204-4e71-bf7e-59e0b6804c25"
+    expected = "c2079c603bfef0f8adb917350f2e77739b7c1b0409463d470207c9c5de95ef25"
+    def fingerprint(data):
+        return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    # Only the public metadata fields enter the fingerprint, never secret values.
+    planned = console.binding_summary(version, dict(id=version, resources=dict(bindings=bindings)))
+    if fingerprint(planned["bindings"]) != expected:
+        raise ValueError("Console binding targets changed")
+    token = console.console_plan_token()
+    def deployments():
+        return console.deployment_rows(console.worker_get(account, token, "deployments"))
+    rows = deployments()
+    if (len(rows) != 2 or rows[0]["percentages"] != {version: 100}
+            or rows[1]["percentages"] != {"0c698925-84d4-433b-97d6-9e7a883d4972": 100}):
+        raise ValueError("Console traffic changed")
+    for row in rows:
+        key = next(iter(row["percentages"]))
+        live = console.binding_summary(key, console.worker_get(account, token, "versions/" + key))
+        if not live["billing_pilot_absent"] or key == version and fingerprint(live["bindings"]) != expected:
+            raise ValueError("Console baseline changed")
+    database = next(b["id"] for b in bindings if b["name"] == "CHECKOUT_DB")
+    if (len(names) != 54 or console.read_d1_history(account, database) != names
+            or deployments() != rows):
+        raise ValueError("Console migration or deployment changed")
+
+
+def console_3045_receipt(journals, action, digest, status, sha):
+    """Reserve only at start, after the attended prompt. No replay after a lost exit."""
+    if (not SHA.fullmatch(sha) or not PLAN_SHA.fullmatch(digest)
+            or action not in ("review", "start", "end")
+            or (action != "end" and status != "0")):
+        raise ValueError("invalid Console receipt")
+    name = "console-3045-release"
+    private_journal(journals.journal_file(CONSOLE_ACCOUNT), trusted_file)
+    entries = journals.journal_entries(CONSOLE_ACCOUNT, strict=True)
+    prior = [r for r in entries if r["journal"] == CONSOLE_ORDER]
+    if ([r["event"] for r in prior] != ["open", "start", "end", "start", "end"]
+            or prior[2].get("exit") != 0 or prior[4].get("exit") != 0
+            or prior[4].get("job") != "console-2766-apply"):
+        raise ValueError("prior Console release unresolved")
+    last = entries.index(prior[-1])
+    if any(r["journal"] != name for r in entries[last+1:]):
+        raise ValueError("unexpected subsequent Console release")
+    record = dict(journal=name, source=sha, release=CONSOLE_3045_SOURCE, target="tofu/console",
+                  run=52663354499, confirmation=CONSOLE_3045_CONFIRMATION, plan_sha256=digest,
+                  caller="samuel", command="platform-tofu apply tofu/console " + sha,
+                  job="console-3045-apply", order="https://github.com/arcforgelabs/platform/actions/runs/52663354499")
+    rows = [r for r in entries if r["journal"] == name or r.get("run") == record["run"]
+            or r.get("confirmation") == record["confirmation"] or r.get("order") == record["order"]]
+    if ([r["event"] for r in rows] != (["start"] if action == "end" else [])
+            or any(row.get(k) != v for row in rows for k, v in record.items())):
+        raise ValueError("Console release needs reconciliation")
+    if action == "review":
+        return
+    if action == "end":
+        record.update(exit=int(status), tail=["verify independently" if status == "0" else "reconcile"])
+    journals.journal_append(CONSOLE_ACCOUNT, dict(record, event=action), durable=True)
+
+
 def access_digest(stack):
     digest = hashlib.sha256()
     if stack.is_symlink() or not stack.is_dir():
