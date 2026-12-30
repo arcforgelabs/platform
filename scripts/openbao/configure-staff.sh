@@ -17,8 +17,8 @@
 
 need_tools jq openssl
 case "$#:${1:-}" in
-  0:|1:--check|1:--gateway-role-only) ;;
-  *) die "use configure-staff.sh [--check|--gateway-role-only]" ;;
+  0:|1:--check|1:--console-3045-only|1:--gateway-role-only) ;;
+  *) die "use configure-staff.sh [--check|--console-3045-only|--gateway-role-only]" ;;
 esac
 
 roboforge_state="$REPO/scripts/openbao/roboforge-withdrawn"
@@ -51,6 +51,40 @@ while IFS= read -r key; do
 done < <(jq -c '.jwt_validation_pubkeys[]' <<<"$config")
 if [ "${1:-}" = --check ]; then
   say "pins: $(jq '.public_keys | length' "$pins") ES256 key(s) for $(jq -r .bound_issuer "$pins")"
+  exit 0
+fi
+
+if [ "${1:-}" = --console-3045-only ]; then
+  # Create once. Never repurpose an existing mount or overwrite its policies.
+  [ "$pins" = "$REPO/scripts/openbao/staff-jwt.json" ] || die "use the reviewed Staff pins"
+  jq -e '.bound_issuer == "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"' "$pins" >/dev/null ||
+    die "Console Staff issuer differs"
+  approval="$REPO/scripts/openbao/console-3045"
+  bao auth list -format=json | jq -e 'type=="object" and has("jwt-console-3045/") == false' >/dev/null ||
+    die "Console mount needs reconciliation"
+  bao policy list -format=json | jq -e 'type=="array" and index("console-3045-auth")==null' >/dev/null ||
+    die "Console policy needs reconciliation"
+  bao auth enable -path=jwt-console-3045 jwt >/dev/null
+  printf '%s' "$config" | bao write auth/jwt-console-3045/config - >/dev/null
+  bao read -format=json auth/jwt-console-3045/config | jq -e --argjson expected "$config" '
+    def normalized: map(gsub("\\s"; "")) | sort;
+    .data | .bound_issuer == $expected.bound_issuer and .jwt_supported_algs == ["ES256"]
+    and (.jwt_validation_pubkeys | normalized) == ($expected.jwt_validation_pubkeys | normalized)
+    and .default_role == "" and .jwks_url == "" and .oidc_discovery_url == ""
+  ' >/dev/null || die "Console issuer failed readback"
+  bao policy write console-3045-auth "$approval/console-3045-auth.hcl" >/dev/null
+  observed="$(bao policy read console-3045-auth)"
+  [ "$observed" = "$(cat "$approval/console-3045-auth.hcl")" ] || die "Console policy differs"
+  bao write auth/jwt-console-3045/role/console-3045 - <"$approval/role.json" >/dev/null
+  bao list -format=json auth/jwt-console-3045/role | jq -e '.==["console-3045"]' >/dev/null ||
+    die "Console role list differs"
+  bao read -format=json auth/jwt-console-3045/role/console-3045 |
+    jq -e --slurpfile role "$approval/role.json" '
+      ($role[0] | .token_ttl=300 | .token_max_ttl=300 | .token_explicit_max_ttl=300) as $expected |
+      .data as $actual | all($expected | keys[]; $actual[.] == $expected[.])
+      and $actual.bound_claims_type == "string"
+    ' >/dev/null || die "Console role differs"
+  say "dedicated Console approval rule configured and verified"
   exit 0
 fi
 

@@ -53,6 +53,38 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  disposable:
+    # GitHub matches the reusable workflow ref before a guest connects.
+    if: >-
+      ${{ !github.event.pull_request.draft && github.actor_id == '7961255' &&
+          (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.run_attempt == 1 &&
+          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@75af3493be73aab8dc6423c1a99f6589f56fbc04
+  disposable-verdict:
+    needs: disposable
+    if: >-
+      ${{ always() && !github.event.pull_request.draft && github.actor_id == '7961255' &&
+          (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.run_attempt == 1 &&
+          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) }}
+    permissions: {}
+    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@75af3493be73aab8dc6423c1a99f6589f56fbc04
+    with:
+      graph: ${{ needs.disposable.result }}
+      gate: ${{ needs.disposable.outputs.gate }}
   pr-local:
     # A skipped ancestor suppresses implicit success() downstream. Each selected lane checks its direct prerequisites explicitly.
     if: >-
@@ -68,24 +100,17 @@ jobs:
       contents: read
     uses: arcforgelabs/platform/.github/workflows/ci-pr-local.yml@6f40e664decdffa1005522b10893aa67a9a9a774
   preflight:
-    needs: pr-local
+    needs: [pr-local, disposable]
     # A draft pull request starts no lane: each lane needs preflight.
     if: >-
       ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      needs.disposable.result == 'skipped' &&
       (needs.pr-local.result == 'skipped' ||
        (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha)) }}
     # Recovery has to start before any hosted job can run. Only the
     # operator can request it, on this exact main revision. No writes.
     runs-on: >-
-      ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-          github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
-          github.event.pull_request.base.ref == 'main' &&
-          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
-          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha) &&
+      ${{ (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha) &&
           'ubuntu-slim' ||
           (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
            github.event.repository.private &&
@@ -311,9 +336,7 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true') }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -483,9 +506,7 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_website == 'true') }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -650,9 +671,7 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true') }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -792,9 +811,7 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_keycloak == 'true') }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -864,9 +881,7 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_customers_tofu_test == 'true') }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -952,9 +967,7 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_estate_tofu_test == 'true') }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -1133,9 +1146,7 @@ jobs:
     # Run the other scans even when the separate policy proof fails.
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.security_fast == 'true' }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -1205,9 +1216,7 @@ jobs:
     permissions:
       contents: read
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -1271,10 +1280,7 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_c0test_native == 'true') }}
     # Keep the gate and the artifact handoff on GitHub. The worker has no credentials injected
-    runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
@@ -1337,10 +1343,7 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.native-build.result == 'success' && (needs.preflight.outputs.checks_c0test_native == 'true') }}
     # GitHub or isolated build VMs only. Never route this secretless build
     # to the box, a production Gateway or another supplier. No shared cache.
-    runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
@@ -1377,9 +1380,7 @@ jobs:
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.role_parts) }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -1816,9 +1817,7 @@ jobs:
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.ui_parts) }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -1915,9 +1914,7 @@ jobs:
     # A workstation gets only this read-only job on reviewed main. Its group
     # must independently restrict admission to this workflow on refs/heads/main.
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -1999,9 +1996,7 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_bitwarden_e2e == 'true') }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -2061,9 +2056,7 @@ jobs:
       matrix:
         project: [desktop, phone]
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -2143,9 +2136,7 @@ jobs:
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.customer_parts) }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -2275,9 +2266,7 @@ jobs:
       matrix:
         part: [events, infrastructure]
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -2449,10 +2438,7 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_workstation == 'true') }}
     # Only GitHub or a dedicated isolated guest with a real IPv6 firewall.
     # Blacksmith's VM kernel has no ip6tables rt module for ufw's IPv6 rules.
-    runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2549,9 +2535,7 @@ jobs:
     needs: [preflight, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
     if: ${{ always() && needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success') || (needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
     runs-on: >-
-      ${{ (github.run_attempt == 1 && needs.preflight.outputs.disposable == 'true') &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -2613,15 +2597,7 @@ jobs:
     - checks-workstation
     if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: >-
-      ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-          github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
-          github.event.pull_request.base.ref == 'main' &&
-          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
-          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
@@ -2658,8 +2634,9 @@ jobs:
         OPENCLAW_CI_PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
       run: node scripts/ci-pr-failure-report.mjs
   ci-gate:
-    name: platform/ci-gate
+    name: ${{ needs.disposable.result == 'skipped' && 'platform/ci-gate' || 'Hosted gate (inactive)' }}
     needs:
+    - disposable
     - preflight
     - check-additional
     - checks-services
@@ -2680,17 +2657,9 @@ jobs:
     - checks-security-monitoring
     - checks-workstation
     - pr-failure-report
-    if: ${{ always() }}
+    if: ${{ always() && needs.disposable.result == 'skipped' }}
     runs-on: >-
-      ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-          github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
-          github.event.pull_request.base.ref == 'main' &&
-          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
-          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
-          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
+      ${{ (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
            vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&

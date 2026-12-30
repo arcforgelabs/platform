@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run on a staff workstation with one YubiKey plugged in:
 #
-#   scripts/openbao/staff-ceremony.sh [--raft|--revoke-stray-root|--gateway-role-only|--runner-github-only] <main|40-character commit on main>
+#   scripts/openbao/staff-ceremony.sh [--raft|--revoke-stray-root|--console-3045-only|--gateway-role-only|--runner-github-only] <main|40-character commit on main>
 #
 # --revoke-stray-root revokes every other root token, such as one a stopped
 # run left valid (#1216). The #1168 repair is now raft-recover (no key).
@@ -19,11 +19,16 @@ cd "$(dirname "$0")/../.."
 step=staff
 case "${1:-}" in
   --raft) step=raft-staff; shift ;;
+  --console-3045-only) step=console-3045; shift ;;
   --gateway-role-only) step=gateway-role; shift ;;
   --runner-github-only) step=runner-github; shift ;;
   --revoke-stray-root) step=revoke-stray-root; shift ;;
 esac
-[ "$#" = 1 ] && [[ "$1" = main || "$1" =~ ^[0-9a-f]{40}$ ]] || { echo "use: $0 [--raft|--revoke-stray-root|--gateway-role-only|--runner-github-only] <main|40-character commit on main>" >&2; exit 2; }
+[ "$#" = 1 ] && [[ "$1" = main || "$1" =~ ^[0-9a-f]{40}$ ]] || { echo "use: $0 [--raft|--revoke-stray-root|--console-3045-only|--gateway-role-only|--runner-github-only] <main|40-character commit on main>" >&2; exit 2; }
+if [ "$step" = console-3045 ]; then
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || { echo "use the full reviewed Console approval commit" >&2; exit 2; }
+  printf 'Set up Console #3045 approval only\nOpenBao prod-forge-openbao\nSource %s\n' "$1" >&2
+fi
 if [ "$step" = runner-github ]; then
   [[ "$1" =~ ^[0-9a-f]{40}$ ]] || { echo "use the full reviewed commit for GitHub job JWT setup" >&2; exit 2; }
   printf 'Set up the GitHub job JWT mount\nOpenBao prod-forge-openbao\nSource %s\n' "$1" >&2
@@ -52,7 +57,7 @@ key=$(sops --decrypt --extract '["recovery_keys_b64"][0]' "${kits[0]}")
 [ -n "$key" ] || { echo "error: the recovery kit gave no key" >&2; exit 1; }
 echo "Step 2 of 2: sign in to the gateway. Type the FIDO PIN (prompt 'Enter PIN for ED25519-SK key'), then touch the key." >&2
 connection=(-T)
-if [[ "$step" = gateway-role || "$step" = runner-github ]]; then
+if [[ "$step" = console-3045 || "$step" = gateway-role || "$step" = runner-github ]]; then
   connection+=(-o StrictHostKeyChecking=yes --)
   gateway=gateway-samuel
 else

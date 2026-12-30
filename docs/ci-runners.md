@@ -322,6 +322,22 @@ result for a missing status. Stop on source drift, incomplete inventory,
 a competing queue or an unexpected charge. After draining, remove the SHA
 and branch, verify empty groups and remove temporary workflow grants.
 
+#### Match the build workflow revision
+
+For group 19, allow only the four disposable reusable workflows in the
+caller at their full pinned commit. Fetch the ci/pinned-disposable-v1
+branch and run `python3 -I scripts/verify-disposable-ci.py` from reviewed
+main before issuing a guest. Stop on differences. Refresh the reusable
+jobs from main, review the changes and update the pin before using them.
+Check the referenced workflow path and SHA in the run as well as the
+caller on the synthetic merge. Install the group restrictions before
+opening or updating the PR. A queued job may keep waiting after a grant.
+
+The reusable CI gate checks the selected lanes. A separate verdict
+requires the graph and the lane check to succeed. Check both, then check
+the independent Security Review publication on the PR head. The inactive
+hosted gate cannot supply that decision.
+
 #### Collect evidence for one PR
 
 Record the opening time, spending counters, protected main commit and

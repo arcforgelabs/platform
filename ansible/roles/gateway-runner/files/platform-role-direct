@@ -282,7 +282,10 @@ LOCAL_DELIVERIES = {
 TRIAL = "vultr-retire"
 TRIAL_ACCOUNT = "samuel-direct-retirement"
 TRIAL_NAME = re.compile(r"trial-[a-f0-9]{12}-(?:setup|[a-f0-9]{32}|close|abort|check)")
+MAINTENANCE = "attended-maintenance"
+MAINTENANCE_JOB = re.compile("maintenance-[a-z0-9]{12,32}")
 MODES = {
+    MAINTENANCE: ("Approve one attended customer maintenance session", MAINTENANCE),
     HARBOR_HANDOFF: ("Seal Harbor connector to the keychain YubiKey", HARBOR_HANDOFF),
     TRIAL: ("Approve the displayed Vultr test operation only", TRIAL),
     LOCAL_HANDOFF: ("Seal First Reply connector to the keychain YubiKey", LOCAL_HANDOFF),
@@ -330,6 +333,8 @@ MODES = {
 
 
 def parse_request(argv):
+    if argv and argv[0] == MAINTENANCE and (len(argv) != 3 or not MAINTENANCE_JOB.fullmatch(argv[2])):
+        raise ValueError("wrong maintenance journal")
     if argv and argv[0] == TRIAL and (len(argv) != 3 or not TRIAL_NAME.fullmatch(argv[2])):
         raise ValueError("invalid trial selector")
     if argv and argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
@@ -707,16 +712,19 @@ ACCESS_WRITE_ORDER = "clawrouter-2377-groups-apply-01"
 ACCESS_WRITE_ACCOUNT = "samuel-direct-access-2377-write"
 
 
-def access_changes(plan):
+def access_changes(plan, *, verify_count=None):
     policy = "cloudflare_zero_trust_access_policy."
     app = "cloudflare_zero_trust_access_application."
     new = {policy + 'workspace_console["admin"]', policy + 'workspace_console["status"]',
            app + "workspace_status[0]"}
     old = {app + "console", policy + "gateway", policy + "samuel[0]",
            "cloudflare_zero_trust_access_service_token.gateway"}
-    if (plan.get("resource_drift") or plan.get("errored") or plan.get("deferred_changes")
+    if (plan.get("errored") or plan.get("deferred_changes")
             or plan.get("complete") is False or plan.get("applyable") is False):
         raise ValueError("unexpected Access drift")
+    if plan.get("resource_drift"):
+        if verify_count is None or verify_count(plan) is not True:
+            raise ValueError("unexpected Access drift")
     # OpenTofu check blocks can warn without failing the plan.
     if any(item.get("status") != "pass" for item in plan.get("checks") or []):
         raise ValueError("Access checks incomplete")
@@ -1091,6 +1099,9 @@ class Approval(JournalOwner):
             self.account = REEF_STAGE_ACCOUNT
         if self.mode == TRIAL or (argv[0] == "status" and TRIAL_NAME.fullmatch(self.journal)):
             self.account = TRIAL_ACCOUNT
+        if self.mode == MAINTENANCE:
+            self.account = "samuel-direct-maintenance"
+            self.maintenance_scope = None
         self.approved = None
         self.rehearsal_finished = False
         self.session = None
@@ -1107,6 +1118,10 @@ class Approval(JournalOwner):
         else:
             session = native.native_admission(self.argv, direct_role=True)
         return session, require_tailnet(native, session)
+
+    @staticmethod
+    def check_maintenance_history(entries, source):
+        history_admission(entries, None, RELINK, source)
 
     def prepare(self):
         native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
@@ -1253,6 +1268,8 @@ class Approval(JournalOwner):
             expected = SURE_TARGET
         if target != expected or sha != self.sha or self.approved is not None or self.ledger is None:
             raise ValueError("direct request differs from the selected operation")
+        if self.mode == MAINTENANCE and not self.maintenance_scope:
+            raise ValueError("missing maintenance scope")
         libexec = self.shelf / "libexec/platform-runner"
         native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
         if self.admitted_session(native) != self.session:
@@ -1266,12 +1283,15 @@ class Approval(JournalOwner):
         # terminal. The verification URL goes only to that terminal, not job output.
         with open("/dev/tty", "w", encoding="utf-8", buffering=1) as terminal:
             def deliver(link):
-                if self.mode in SURE_MODES and (
+                if (self.mode in SURE_MODES or self.mode == MAINTENANCE) and (
                         os.tcgetpgrp(terminal.fileno()) != os.getpgrp()
                         or self.admitted_session(native) != self.session):
-                    raise ValueError("Sure approval lost its foreground workstation session")
+                    raise ValueError("approval lost its foreground workstation session")
                 title, _ = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
+                if self.mode == MAINTENANCE:
+                    instance, reason = self.maintenance_scope
+                    print(f"Live root on prod-gw-brtnrg-01 / {instance} for {reason}", file=terminal)
                 if self.mode in PAYG_EVIDENCE:
                     print(self.evidence_scope, file=terminal)
                 if self.mode == TRIAL:
@@ -1323,6 +1343,8 @@ class Approval(JournalOwner):
             who["retry_of"] = self.retry_of
         if self.mode is not None:
             who["operation"] = self.mode
+        if self.mode == MAINTENANCE:
+            who["instance"], who["reason"] = self.maintenance_scope
         if self.mode == TRIAL:
             who["preview_sha256"] = self.trial_digest
             self.trial_deadline = receipt["deadline"]
@@ -2336,13 +2358,89 @@ def console_3045_transition(entries, action, *, source, plan, state, generation,
     return row
 
 
-def console_3045_record(journals, action, **evidence):
+class Console3045Approval:
+    """Only used inside the installed owner's exclusive session, under its locks."""
+
+    def __init__(self, journals, current):
+        self.journals = journals
+        self.current = current
+        self.reviewed = self.bound = None
+        self.session = os.urandom(32).hex()
+        self.pid = os.getpid()
+        self.boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+    def _check(self, scope):
+        if (self.pid != os.getpid() or self.boot != Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+                or self.current(scope) is not True):
+            raise ValueError("Console session changed")
+
+    def _record(self, scope, event, **fields):
+        console_3045_record(self.journals, event, source=scope.installed, plan=scope.plan,
+                            state=scope.state, generation=scope.generation, pause=scope.pause,
+                            **fields)
+
+    def record_review(self, scope):
+        self._check(scope)
+        if self.reviewed is not None or not PLAN_SHA.fullmatch(scope.binding):
+            raise ValueError("Console review already recorded")
+        self._record(scope, "open", context=dict(scope_sha256=scope.binding, session=self.session,
+                                                 boot=self.boot, review_sha256=scope.review))
+        self.reviewed = scope
+        return True
+
+    def bind_once(self, binding, challenge, deadline):
+        scope = self.reviewed
+        if (scope is None or binding != scope.binding or self.bound is not None
+                or not PLAN_SHA.fullmatch(challenge) or not 0 < deadline - time.monotonic() <= 300):
+            raise ValueError("Invalid Console challenge")
+        self._check(scope)
+        context = dict(scope_sha256=binding, session=self.session, boot=self.boot,
+                       challenge_sha256=challenge, deadline=deadline, issued=time.time())
+        self._record(scope, "review", context=context)
+        self.bound = context
+        return True
+
+    def consume_and_start(self, scope, challenge, proof, request, until, expires):
+        bound = self.bound
+        if (bound is None or scope != self.reviewed or bound["challenge_sha256"] != challenge
+                or bound["deadline"] != until or type(expires) is not int
+                or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", request)):
+            raise ValueError("Console approval differs")
+        self._check(scope)
+        def validate(entries):
+            now = time.time()
+            if (entries[-1].get("context") != bound or entries[-2].get("context") != dict(
+                    scope_sha256=scope.binding, session=self.session, boot=self.boot, review_sha256=scope.review)
+                    or not bound["issued"] <= now < min(expires, bound["issued"] + 300)
+                    or not 0 < until - time.monotonic() <= 300):
+                raise ValueError("Console approval expired or changed")
+        self.bound = None
+        self._record(scope, "start", approval=proof, validate=validate,
+                     context=dict(scope_sha256=scope.binding, session=self.session,
+                                  request=request, expires=expires))
+        return True
+
+    def record_exit(self, scope, result):
+        if scope != self.reviewed:
+            raise ValueError("Console result differs")
+        self._record(scope, "end", result=result)
+        return True
+
+
+def console_3045_record(journals, action, *, context=None, validate=None, **evidence):
     """Internal only. Caller holds the exclusive locks and authenticates evidence."""
     private_journal(journals.journal_file(CONSOLE_ACCOUNT), trusted_file)
     if action == "open":
         console_3045_prior(journals)
     entries = journals.journal_entries(CONSOLE_ACCOUNT, strict=True)
     row = console_3045_transition(entries, action, **evidence)
+    if context is not None:
+        for key in ("challenge_sha256", "request"):
+            if key in context and any(r.get("context", {}).get(key) == context[key] for r in entries):
+                raise ValueError("Console approval already recorded")
+        row["context"] = context
+    if validate is not None:
+        validate(entries)
     journals.journal_append(CONSOLE_ACCOUNT, row, durable=True)
     saved = journals.journal_entries(CONSOLE_ACCOUNT, strict=True)
     if (len(saved) != len(entries) + 1 or saved[:-1] != entries
@@ -4101,7 +4199,9 @@ def vultr_retire(approval, started):
 
 
 def main(argv):
-    if os.geteuid() != 0 or (argv and argv[0] in SURE_MODES):
+    # No target-side session owner has been enrolled yet. Never fall through
+    # to the generic full-role dispatcher for a maintenance request.
+    if os.geteuid() != 0 or (argv and argv[0] in (*SURE_MODES, MAINTENANCE)):
         return 2
     started = time.monotonic()
     sha, _, _ = parse_request(argv)

@@ -1,0 +1,90 @@
+"""Before issuing a build runner, compare the reviewed pin with current CI.
+
+Run from a clean, reviewed main checkout after fetching ci/pinned-disposable-v1.
+No API calls or credentials. Only the wrapper and execution host may differ.
+"""
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+WF = ".github/workflows/"
+PIN = "75af3493be73aab8dc6423c1a99f6589f56fbc04"
+LABELS = "      group: platform-disposable-build\n      labels: [self-hosted, linux, x64, platform-build]\n"
+
+
+def canonical(text, flow):
+    _, jobs = text.split("\njobs:\n  disposable:\n")
+    wrapper, jobs = jobs.split(f"    uses: arcforgelabs/platform/{WF}disposable-{flow}.yml@{PIN}\n")
+    if "secrets:" in wrapper or ": write" in wrapper:
+        raise ValueError("Unexpected authority")
+    if flow == "ci":
+        verdict, jobs = jobs.split("  pr-local:\n", 1)
+        expected = f"""    permissions: {{}}
+    uses: arcforgelabs/platform/{WF}disposable-verdict.yml@{PIN}
+    with:
+      graph: ${{{{ needs.disposable.result }}}}
+      gate: ${{{{ needs.disposable.outputs.gate }}}}
+"""
+        if not verdict.endswith(expected) or "always() &&" not in verdict or "secrets:" in verdict:
+            raise ValueError("Unexpected outer verdict")
+        jobs = "  pr-local:\n" + jobs
+        jobs = jobs.replace("    name: ${{ needs.disposable.result == 'skipped' && 'platform/ci-gate' || 'Hosted gate (inactive)' }}", "    name: platform/ci-gate", 1)
+        jobs = jobs.replace("    needs: [pr-local, disposable]\n", "    needs: pr-local\n", 1)
+        jobs = jobs.replace("      needs.disposable.result == 'skipped' &&\n", "", 1)
+        jobs = jobs.replace("    needs:\n    - disposable\n", "    needs:\n", 1)
+        jobs = jobs.replace("always() && needs.disposable.result == 'skipped'", "always()", 1)
+    else:
+        guard = "    needs: disposable\n    if: ${{ !cancelled() && needs.disposable.result == 'skipped' && ("
+        start, tail = jobs.split(guard)
+        expr, tail = tail.split(") }}\n", 1)
+        if flow == "workflow-sanity":
+            expr = "${{ " + expr + " }}"
+        jobs = start + "    if: " + expr + "\n" + tail
+    jobs, count = re.subn(r"^    runs-on: (?:>-\n(?:      [^\n]*\n)+|ubuntu-latest\n)",
+                          "    runs-on:\n" + LABELS, jobs, flags=re.M)
+    if count != (22 if flow == "ci" else 1):
+        raise ValueError("Runner inventory changed")
+    return restrict(jobs, flow)
+
+
+def guard(flow):
+    return """github.event_name == 'pull_request' && github.run_attempt == 1 &&
+      !github.event.pull_request.draft && github.actor_id == '7961255' &&
+      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      github.workflow_ref == format('arcforgelabs/platform/.github/workflows/""" + flow + """.yml@refs/pull/{0}/merge', github.event.pull_request.number)"""
+
+
+def restrict(jobs, flow):
+    gate = guard(flow)
+    if flow == "ci":
+        jobs = jobs.replace("    if: >-\n      github.event_name", "    if: >-\n      " + gate + " &&\n      github.event_name", 1)
+        jobs = jobs.replace("    if: >-\n      ${{ !cancelled()", "    if: >-\n      ${{ " + gate + " &&\n      !cancelled()", 1)
+        jobs = jobs.replace("\n    if: ${{ always()", "\n    if: >-\n      ${{ " + gate + " &&\n      always()")
+    else:
+        start, rest = jobs.split("    if: ", 1)
+        expr, rest = rest.split("\n", 1)
+        expr = expr.removeprefix("${{ ").removesuffix(" }}")
+        jobs = start + "    if: >-\n      ${{ " + gate + " &&\n      (" + expr + ") }}\n" + rest
+        return jobs
+    jobs = jobs.replace("  ci-gate:\n", "  ci-gate:\n    outputs:\n      gate: ${{ steps.lanes.outcome }}\n", 1)
+    return jobs.replace("    - name: Every selected lane passed\n", "    - name: Every selected lane passed\n      id: lanes\n", 1)
+
+
+def main():
+    for flow in ("ci", "native-boat", "workflow-sanity"):
+        caller = (ROOT / WF / (flow + ".yml")).read_text()
+        frozen = subprocess.check_output(
+            ["git", "show", f"{PIN}:{WF}disposable-{flow}.yml"], cwd=ROOT, text=True)
+        if canonical(caller, flow) != frozen.split("\njobs:\n")[1]:
+            raise SystemExit(f"{flow} changed. Stop and review a new runner pin.")
+        print(f"{flow} matches the reviewed job graph")
+
+
+if __name__ == "__main__":
+    main()

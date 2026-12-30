@@ -182,6 +182,21 @@ class Disposable(unittest.TestCase):
         self.assertEqual(self.invoke("abort"), 0)
         self.assertIsNone(self.client.group)
 
+    def test_isolated_source_must_repeat_the_verified_host(self):
+        self.firewall_only()
+        for source in ("192.0.2.1", "192.0.2.1/32"):
+            with patch.dict(self.client.rule, source=source):
+                self.assertEqual(self.invoke("check"), 0)
+        for source in ("192.0.2.1/24", "192.0.2.2", "cloudflare", False):
+            with patch.dict(self.client.rule, source=source), self.assertRaisesRegex(
+                    trial.Hold, "source nonempty"):
+                self.invoke("abort")
+        self.client.rule["source"] = "192.0.2.1/32"
+        self.change = lambda: self.client.rule.update(subnet_size=24)
+        with self.assertRaisesRegex(trial.Hold, "subnet_size changed"):
+            self.invoke("abort")
+        self.assertFalse(self.client.writes)
+
     def test_rule_diagnostics_redact_provider_data_and_block_approval(self):
         self.firewall_only()
         self.client.rule.update(subnet="private", source="private", type="v6",
@@ -194,6 +209,14 @@ class Disposable(unittest.TestCase):
             self.assertIn(field, str(error.exception))
         self.assertNotIn("private", str(error.exception))
         self.assertEqual(len(self.receipts), 1)
+        self.assertFalse(self.client.writes)
+
+    def test_replacing_equivalent_rule_invalidates_cleanup_approval(self):
+        self.firewall_only()
+        self.client.rule.update(id=1, source="192.0.2.1/32")
+        self.change = lambda: self.client.rule.update(id=2)
+        with self.assertRaisesRegex(trial.Hold, "changed during approval"):
+            self.invoke("abort")
         self.assertFalse(self.client.writes)
 
     def test_firewall_only_already_absent(self):
