@@ -2732,7 +2732,21 @@ export async function requireHomeSandbox(sdk, stateDir, stillEligible) {
     const before = JSON.parse(row.entry_json);
     const id = row.current_session_id;
     requireState(before.sessionId === id && !before.archivedAt && !before.incognito, 'identity');
-    requireState(!before.activeWriterRunId && before.status !== 'running', 'writer');
+    // OpenClaw .23 settles a turn by clearing lifecycleRunId and setting
+    // lastRunId. Its transcript writer claim may remain on the completed turn.
+    // Do not revoke that claim or infer completion from age alone.
+    requireState(!before.lifecycleRunId && before.status !== 'running', 'running');
+    requireState(!before.resumeAfterRestart && !before.pendingFinalDelivery
+      && !before.mainRestartRecovery, 'resume');
+    if (before.activeWriterRunId != null) {
+      requireState(typeof before.activeWriterRunId === 'string' && before.activeWriterRunId.trim()
+        && before.activeWriterRunId === before.lastRunId, 'writer');
+      requireState(['done','failed','timeout','killed'].includes(before.status), 'unsettled');
+      requireState(Number.isSafeInteger(before.endedAt) && before.endedAt > 0
+        && before.endedAt <= Date.now() - 300000
+        && (before.startedAt == null || (Number.isSafeInteger(before.startedAt)
+          && before.startedAt >= 0 && before.startedAt <= before.endedAt)), 'timing');
+    }
     requireState(!before.pendingShellCalls, 'shell');
     requireState(!before.pendingWorktree && !before.initializationPending && !before.permissionModePending, 'pending');
     requireState(!before.execNode && !before.deviceFolder && !before.execCwd, 'placement');
@@ -2774,7 +2788,7 @@ export async function requireHomeSandbox(sdk, stateDir, stillEligible) {
 
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-const categories = new Set(['identity','profile','store','missing','history','conflict','policy','writer','shell','pending','placement','shared',
+const categories = new Set(['identity','profile','store','missing','history','conflict','policy','running','resume','unsettled','timing','writer','shell','pending','placement','shared',
                             'projection','changed','reconcile']);
 try {
   const file = pathToFileURL(process.argv[1]);
@@ -2901,6 +2915,7 @@ def main(expected):
     label = result.stdout.strip().decode("ascii")
     if result.returncode or label not in ("required", "already-required"):
         check(False, label if label in ("identity", "profile", "store", "missing", "history", "conflict",
+                                        "running", "resume", "unsettled", "timing",
                                         "writer", "shell", "pending", "placement", "shared",
                                         "policy", "projection", "changed", "reconcile") else "uncertain")
     return label
@@ -2939,7 +2954,7 @@ def reef_home_02(built, pair, env):
         print("Reef 02 Home transport", flush=True)
         raise
     if not re.fullmatch(rb"(socket|groups|image|bridge|daemon|legacy|required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
-                        rb"missing|history|conflict|writer|shell|pending|placement|shared|projection|changed|reconcile|uncertain)\n", output):
+                        rb"missing|history|conflict|running|resume|unsettled|timing|writer|shell|pending|placement|shared|projection|changed|reconcile|uncertain)\n", output):
         print("Reef 02 Home runtime" if output else "Reef 02 Home transport", flush=True)
         raise ValueError("unrecognized Reef Home result")
     print("Reef 02 Home", output.strip().decode("ascii"), flush=True)
@@ -3665,7 +3680,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
                 if engine or home_repair:
-                    operation, record = ("reef-home", "reef-2779-home-policy") if home_repair else ("reef-engine", "reef-2779-runtime")
+                    operation, record = ("reef-home", "reef-2779-home-terminal") if home_repair else ("reef-engine", "reef-2779-runtime")
                 if inspect_reef:
                     operation, record = "reef-inspect", "reef-2779-state"
                 if preserve:

@@ -43,7 +43,12 @@ const messages=()=>db.prepare('SELECT * FROM transcript_events ORDER BY seq').al
 const history=messages();
 // Deliberately exercise conflict handling on this disposable synthetic store only.
 const put=db.prepare('UPDATE session_nodes SET entry_json = ? WHERE session_key = ?');
+const settled={activeWriterRunId:'fixture-1',lastRunId:'fixture-1',status:'done',endedAt:Date.now()-600000};
 for (const [extra, label] of [
+  [{...settled,status:'running'},/running/], [{...settled,lifecycleRunId:'fixture-1'},/running/],
+  [{...settled,lastRunId:'different'},/writer/], [{...settled,status:undefined},/unsettled/],
+  [{...settled,endedAt:Date.now()},/timing/], [{...settled,startedAt:Date.now()},/timing/],
+  [{...settled,pendingFinalDelivery:true},/resume/], [{...settled,resumeAfterRestart:{}},/resume/],
   [{execHost:'node'},/conflict/], [{execNode:'other'},/placement/], [{deviceFolder:{}},/placement/],
   [{sandboxMode:'unknown'},/conflict/], [{activeWriterRunId:'working'},/writer/],
   [{pendingShellCalls:[{}]},/shell/], [{publicShare:{id:'x'}},/shared/], [{pendingWorktree:true},/pending/]
@@ -58,7 +63,7 @@ let eligible=0;
 await assert.rejects(requireHomeSandbox(sdk,state,()=>++eligible===1),/changed/);
 await assert.rejects(requireHomeSandbox(sdk,state,()=>false),/changed/);
 assert.deepEqual(await sdk.getSessionEntryAsync(args),original);
-const privateFields={lastRunId:'fixture-1',idleSummary:{text:'idle'}};
+const privateFields={...settled,idleSummary:{text:'idle'}};
 const legacy={...original,...privateFields,permissionMode:'full',nativeRuntimeConsent:'fixture',
               sandboxMode:'off',execHost:'gateway',fullAccessConsentSessionId:entry.sessionId};
 await patchHome(args,()=>legacy,{replaceEntry:true,preserveActivity:true,skipMaintenance:true,requireWriteSuccess:true});

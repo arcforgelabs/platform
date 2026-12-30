@@ -327,10 +327,14 @@ route in a reviewed release. Retain both private journals.
 ### Reef Home sandbox requirement #2779
 
 The one-use Staff command
-`platform-role-direct reef-home <installed-sha> reef-2779-home-policy` requires the
+`platform-role-direct reef-home <installed-sha> reef-2779-home-terminal` requires the
 successful runtime receipt, retained hold and the original Home start-only
 record from 16:11:15 UTC the SDK start at 22:49:38 UTC and the verification start at 23:52:54 UTC on 29 December
-2026. Keep all three attempts closed to replay. Hold shared tools and role locks
+2026. Also require the policy start at 00:51:41 UTC on 30 December 2026.
+Keep all four attempts closed to replay. Preserve a transcript writer claim
+only when it matches the completed run ID, the lifecycle has ended with a
+terminal status at least five minutes ago and no delivery or restart is pending.
+An old timestamp alone cannot establish completion. Never clear a writer claim. Hold shared tools and role locks
 before approval through completion. First verify the original chat and
 history. If sandboxing is already required, return without writing.
 The patch can only require sandboxing, remove sandbox opt-outs and native
