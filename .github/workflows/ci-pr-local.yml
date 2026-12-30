@@ -1,0 +1,50 @@
+name: Isolated PR checks
+on:
+  workflow_call:
+    outputs:
+      tested_merge:
+        description: PR merge commit checked by the disposable worker
+        value: ${{ jobs.source.outputs.tested_merge }}
+permissions:
+  contents: read
+
+# The workstation group admits only this file on protected main. No caller
+# inputs, inherited secrets, cache, status writes or deploy permissions.
+jobs:
+  source:
+    if: >-
+      github.repository_id == '1409878220' &&
+      github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.ref == format('refs/pull/{0}/merge', github.event.pull_request.number) &&
+      github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@{0}', github.ref) &&
+      github.run_attempt == 1 && vars.PLATFORM_CI_PR_LOCAL == 'on' &&
+      vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on'
+    runs-on:
+      group: platform-workstation-pr
+      labels: [self-hosted, linux, x64, platform-pr]
+    timeout-minutes: 15
+    outputs:
+      tested_merge: ${{ steps.proof.outputs.sha }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Verify the exact PR merge and test the CI selectors
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        test "$(git show -s --format=%P HEAD)" = "$BASE $HEAD"
+        python3 -I scripts/test-ci-runner.py
+        python3 -I .github/scripts/test-ci-scope.py
+        python3 -I .github/scripts/test-order-runner-scope.py
+        python3 -I .github/scripts/test-test-lines-budget.py
+    - name: Identify the checked merge
+      id: proof
+      run: echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
