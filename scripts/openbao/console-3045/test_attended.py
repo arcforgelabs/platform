@@ -38,7 +38,17 @@ class Approval(unittest.TestCase):
         j.engine.return_value = "2"*64
         j.configuration.return_value = "3"*64
         j.state.return_value = "4"*64
-        j.independent_review.return_value = "5"*64
+        j.review_evidence.side_effect = lambda rendered, target, plan: dict(
+            target=target, plan=plan, source=cmd.SOURCE, confirmation=cmd.CONFIRMATION, stack=cmd.STACK,
+            before=dict(worker="73b1be93f0a8b4ef31140eb451bed6a4c76e340c2623cd6bb0d8357bfe976a33",
+                        assets="c43b81057c21c7dadfd47105aff94dc78b2ac00ba93e96e85bfb6bf90a969873"),
+            after=dict(worker="75b417f154c814eff55eeb95f9a605374d2c49d38629be1505b65b68d16b98dc",
+                       assets="448f5c258f43f9f001c8d95d6931e1f05159641abdc9603f70ea9174430e9b6c"),
+            changes={"cloudflare_workers_script.console": "update"}, unchanged_resources=8,
+            unchanged_bindings=45, unchanged_registrations=4, refresh_records=3)
+        j.independent_review.side_effect = lambda report, target, plan: Mock(
+            approved=True, receipt="5"*64, target=target, request_hash=cmd.digest(report))
+        j.verify_independent_review.return_value = True
         j.pause.return_value = "733341ec-98c9-4c36-ac79-4647cdc659ef"
         j.generation.return_value = 2
         self.plan = Mock()
@@ -86,6 +96,11 @@ class Approval(unittest.TestCase):
         self.assertEqual(self.job.consume_and_start.call_args.args[0], scope)
         self.assertEqual(self.job.consume_and_start.call_args.args[-1], 401)
         self.plan.apply.assert_called_once_with(self.plan.read.return_value)
+        self.job.review_evidence.assert_called_once_with(
+            self.plan.show.return_value, scope.review_target, scope.plan)
+        self.job.independent_review.assert_called_once_with(
+            cmd.review_request(self.job.review_evidence.side_effect(None, scope.review_target, scope.plan), scope),
+            scope.review_target, scope.plan)
         for field in fields(scope):
             value = getattr(scope, field.name)
             other = 3 if type(value) is int else "a" + value[1:] if value[0] != "a" else "b" + value[1:]
@@ -144,6 +159,29 @@ class Approval(unittest.TestCase):
                 self.held()
                 self.plan.apply.assert_not_called()
                 self.assertEqual(history[-1]["event"], "review")
+
+    def test_refuse_private_data_and_wrong_report_before_review(self):
+        evidence = self.job.review_evidence.side_effect
+        for change in (dict(secret="private"), dict(unchanged_bindings=46), dict(plan="0"*64),
+                       dict(unchanged_registrations=3), dict(refresh_records=True), dict(after={})):
+            self.job.review_evidence.side_effect = lambda *args: evidence(*args) | change
+            self.held()
+        self.job.independent_review.assert_not_called()
+        self.staff.post.assert_not_called()
+
+    def test_private_review_bound_to_plan_before_device(self):
+        for change in (dict(target="0"*64), dict(approved=False), dict(receipt="0"*64), dict(request_hash="0"*64)):
+            def invalid(rendered, target, digest):
+                return Mock(**(dict(approved=True, target=target, receipt="5"*64, request_hash=cmd.digest(rendered)) | change))
+            self.job.independent_review.side_effect = invalid
+            self.held()
+        self.staff.post.assert_not_called()
+
+    def test_expired_review_stops_before_start(self):
+        self.job.verify_independent_review.side_effect = [True, False]
+        self.held()
+        self.job.consume_and_start.assert_not_called()
+        self.plan.apply.assert_not_called()
 
     def test_no_alternate_command(self):
         self.argv[1] = "e"*40
