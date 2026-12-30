@@ -150,7 +150,7 @@ class WorkflowRetry(unittest.TestCase):
                        "vars.PLATFORM_CI_PR_LOCAL == 'on'"):
             self.assertIn(clause, local)
             self.assertIn(clause, worker)
-        self.assertIn("ci-pr-local.yml@3779601e4a70458913d2ca6e8aaa36a308b43d35", local)
+        self.assertIn("ci-pr-local.yml@6f40e664decdffa1005522b10893aa67a9a9a774", local)
         self.assertIn("needs.pr-local.result == 'skipped'", pre)
         self.assertEqual(pre.count("needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha"), 3)
         self.assertNotIn("secrets:", local + worker)
