@@ -20,11 +20,14 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs|access-diagnose|retire-state|warp-profile-plan|reef-routing-plan|reef-support-plan|reef-support-save|reef-support-state|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
+case "$mode" in plan|outputs|console-baseline|access-diagnose|retire-state|warp-profile-plan|reef-routing-plan|reef-support-plan|reef-support-save|reef-support-state|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
 esac
+if [ "$mode" = console-baseline ] && { [ "$stack" != tofu/console ] || [ "$#" -ne 2 ]; }; then
+  exit 2
+fi
 target=()
 case "$mode" in
   keycloak-tunnel-plan) target=('-target=cloudflare_zero_trust_tunnel_cloudflared.keycloak') ;;
@@ -89,6 +92,39 @@ if [ "${PLAN_REFRESH:-}" = false ]; then
 fi
 
 cd "$work/$stack"
+if [ "$mode" = console-baseline ]; then
+  # Historical hashes only. Never return the Worker, bindings or provider errors.
+  tofu init -input=false -lockfile=readonly -no-color >"$top/init.log" 2>&1 || exit 1
+  tofu state pull >"$top/state.json" 2>"$top/pull.log" || exit 1
+  python3 -I - "$top/state.json" <<'CONSOLE_BASELINE'
+import json, re, sys
+from pathlib import Path
+
+try:
+    path = Path(sys.argv[1])
+    if path.stat().st_size > 64 * 1024 * 1024:
+        raise ValueError()
+    state = json.loads(path.read_bytes())
+    serial = state["serial"]
+    if state["version"] != 4 or type(serial) is not int or serial < 0:
+        raise ValueError()
+    resource, = [r for r in state["resources"] if r["type"] == "cloudflare_workers_script"
+                 and r["name"] == "console" and r["mode"] == "managed" and "module" not in r]
+    instance, = resource["instances"]
+    worker = instance["attributes"]
+    if (instance["index_key"] != "console" or "deposed" in instance or instance.get("status")
+            or worker["script_name"] != "arcforge-console"
+            or worker["account_id"] != 'fdc03af65091401927c0557d895df743'):
+        raise ValueError()
+    hashes = dict(worker=worker["content_sha256"], assets=worker["assets"]["asset_manifest_sha256"])
+    if not all(re.fullmatch("[0-9a-f]{64}", value) for value in hashes.values()):
+        raise ValueError()
+    print(json.dumps(dict(serial=serial, **hashes)))
+except Exception:
+    raise SystemExit("Console baseline unavailable") from None
+CONSOLE_BASELINE
+  exit
+fi
 if [ "$mode" = access-diagnose ]; then
   [ "${PLAN_REFRESH:-}" != false ] || exit 1
   guard="$(dirname -- "$(readlink -f -- "$0")")/platform-access-diagnosis"
