@@ -1,0 +1,21 @@
+{
+  "role_type": "jwt",
+  "bound_audiences": ["openbao-console-3045"],
+  "bound_claims": {
+    "azp": "openbao-console-3045",
+    "console_3045_action": "console-production/artifacts-3045",
+    "console_3045_release": "34e3751e9a19fb3b10ab532ef7129a0297fd7430"
+  },
+  "user_claim": "sub",
+  "claim_mappings": {
+    "sub": "private_subject",
+    "console_3045_holder": "configured_holder",
+    "console_3045_action": "action",
+    "console_3045_release": "release"
+  },
+  "token_policies": ["console-3045-auth"],
+  "token_no_default_policy": true,
+  "token_ttl": "5m",
+  "token_max_ttl": "5m",
+  "token_explicit_max_ttl": "5m"
+}
