@@ -39,48 +39,47 @@ git merge-base --is-ancestor 8704fdc70015550f7f4f0d378fdde3f6fe66366d "$source_s
 git diff --exit-code 06e7c95747b75e155e5cf8908ec149003af7cb74 "$source_sha" -- ui tofu/console/bundle
 ```
 
-Use the confirmed archive, never a rebuild. Compare the Worker and UI
-manifest with the reviewed bytes using the trusted release engine.
-Require queue clearance, independent review, exact UI review and a
-qualified installed owner before binding a fresh order. Verify that the
-confirmation remains unused. The offline [Console policy](../../../scripts/release/console-route.md)
-cannot open a journal or grant a write.
+### V0 attended release
 
-Verify a fresh installation receipt and read the [Console release evidence](../../gateway-access.md#console-release-evidence)
-before and after delivery. Require one healthy active version serving all
-traffic and a compatible, available recovery target. Stop if either is missing.
-Use private `queue-check order` and `queue-check job` with fresh main and
-the observed plan counts `0,1,0`. Stop if the exact approved source cannot
-be reconciled. Never substitute the commit that adds this draft.
+The operator who applies the update also checks the result. A separate
+post-deployment checker is planned for V1 in #3055. Keep the independent
+review of the plan before approval.
 
-Recheck the private baseline against the successful job receipt, current
-provider traffic, active version and state lineage, serial and hashes. Stop
-on drift or an unresolved job. Verify effective bindings, listing membership,
-D1 history and absence of new schema dependencies. Require explicit migration
-deferral for these bytes and verify all pilots remain off.
+1. Confirm the installed tools and queue clearance with Gateway Deploy.
+   Use the confirmed archive and compare both hashes above. Verify the UI
+   review and that the confirmation is unused. Run private `queue-check order`
+   and `queue-check job` against fresh main. Use the approved source above.
+2. Read the [release evidence](../../gateway-access.md#console-release-evidence).
+   Match the last successful journal, state lineage, serial and hashes to
+   the live version serving all traffic. Confirm health, a compatible recovery
+   version, all 45 bindings, four listing records, D1 history, migration
+   deferral and pilots off. Stop on drift or an unfinished order.
+3. Keep the [comparison hold](../../gateway-access.md#console-3045-comparison-hold)
+   until a reviewed, installed release owner admits this exact update.
+   Neither diagnostic plan from #3051 can be applied. Preserve the tunnel
+   check and every live listing entry.
+4. Under the Console lock, independently review the full refreshed private
+   saved plan. Require zero creates, one in-place Worker update and zero
+   destroys. Only the Worker code and assets may change. Stop on unknown
+   assets, replacement, changed secret versions or any other effect.
+5. Require fresh hardware approval for the exact order, confirmation,
+   installed engine, configuration, state, plan digest and runner generation.
+   Record the start and consume approval once through the native journal.
+   Apply the same saved plan once. Keep other writers excluded through
+   verification. Keep the order and plan private.
 
-### How it will be applied
+### Verify before closing
 
-Under the shared Console lease, independently inspect the full refreshed
-protected saved plan. Require zero creates, one update and zero destroys.
-Accept only the two artifact changes above. Stop on any other effect,
-including changed secret versions, unknown asset values or replacement.
-Keep provider data, plan bytes and the actual order private.
+Check the active version, traffic, served assets and portraits against the
+approved cut. Verify unchanged bindings, listings, inventory and database.
+Check public health, signed-in UI, session denials, agents, rehearsal and
+billing. Require a clean follow-up plan, audit record, retirement of temporary
+access and cleanup. Record the results in the private journal.
 
-Bind the exact confirmation, trusted engine, state, configuration, plan
-digest, pause ID and runner generation to the order. Require fresh native
-hardware approval. The qualified owner must consume it once, record start
-and fence the target atomically before applying the same bytes once.
-
-### Proof
-
-Have the independent observer check the provider version, traffic, served
-asset fingerprint, deployment journal, bindings, inventory, database,
-public health, signed-in UI, session denials, agents, rehearsal and billing.
-Verify the empty follow-up plan, audit, credential retirement and cleanup
-before releasing the fence. Reconcile an uncertain result against the
-original journal. Recovery requires a separately approved forward release.
+If a result is uncertain, keep the job held and reconcile the original
+journal before any further write. Never replay an approval. Recovery
+requires a separately approved forward release.
 
 ### Result
 
-Preparation only. Record the actual outcome in the private journal.
+Preparation only. This record grants no permission to apply.
