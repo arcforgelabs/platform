@@ -428,6 +428,10 @@ class Job:
     def _policy(self, args, env, *, monitoring_host=None):
         """Installed owner identity selects policy; an env selector never does."""
         owner, mode = os.path.basename(self.owner), args[0]
+        if (owner == "platform-role-direct" and args == ["staff-stage-check"]
+                and self.owner_args == ["stage-browser-check", self.sha, "stage-2835-browser-check"]
+                and self.authority.get("kind") == "installed"):
+            return
         if (owner == "platform-role-direct" and args == ["staff-stage-inputs"]
                 and self.owner_args in (["stage-restore", self.sha, "stage-2835-part1"],
                                         ["stage-restore", self.sha, "stage-2835-part2"],
@@ -958,7 +962,7 @@ class Job:
             if self.source is None or cwd != self.source:
                 raise ValueError("tofu cwd is not the job's bound source")
             if not argv[1:] or argv[1] not in ("tofu", "output", "roboforge-binding-input", "roboforge-provider-id",
-                                              "roboforge-build-transport", "staff-stage-inputs", "c0test-health-inputs", "c0test-reset-internal", "c0test-retire-internal", "apply", "destroy-target",
+                                              "roboforge-build-transport", "staff-stage-inputs", "staff-stage-check", "c0test-health-inputs", "c0test-reset-internal", "c0test-retire-internal", "apply", "destroy-target",
                                               "leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile", "reef-support-apply"):
                 raise ValueError("not a bounded provider child mode")
         elif not (keycloak or haven) and (len(argv) < 3 or argv[1] != self.sha or not os.path.isabs(argv[2])):

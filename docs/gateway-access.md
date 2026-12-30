@@ -2486,6 +2486,21 @@ destination and reconcile with the owner. Never repeat a started job.
 Rollback removes the new command in a reviewed role release. Do not restore
 the previous spent permission or discard the evidence.
 
+### Assigned browser identity check (#2835)
+
+Use the gateway launcher for the named operator. Confirm the exact installed
+reviewed source, the completed stage-2835-service journal at 20cd86e5 and
+an unused stage-2835-browser-check journal before running
+`sudo -n /usr/local/sbin/platform-role-direct stage-browser-check FULL_SHA stage-2835-browser-check`.
+This one-time Staff approval checks existing build state and provider identity
+and reads the assigned account and box through the customer Keycloak reader.
+It requires an enabled administrator and never prints names or addresses.
+It cannot log in to the customer host, change membership, publish DNS, edit
+the tunnel, restart a service or switch traffic. A positive result says
+nothing about individual sign-in, effective MFA or routing. Review the
+journal after execution. Stop for reconciliation on any incomplete result.
+Do not replay. Any later transition must read current membership again.
+
 ### Automatic private startup after launch (#2835)
 
 The active private writer has a completed `stage-2835-launch` receipt at

@@ -74,6 +74,37 @@ class PrivateResumeAdmission(unittest.TestCase):
         self.entries.extend([dict(identity, event="start", command="stage-launch "+sha),
                              dict(identity, event="end", exit=0, result="done")])
 
+    def test_browser_requires_exact_service_receipt(self):
+        self.argv = ["stage-browser-check", "a"*40, "stage-2835-browser-check"]
+        sha = self.direct["STAGE_SERVICE_SOURCE"]
+        identity = dict(journal="stage-2835-service", job="service", operation="stage-service",
+                        source=sha, target="prod-forge-gateway", staff_subject="fixture", proof_sha256="f"*64)
+        rows = self.entries + [dict(identity, event="start", command="stage-service "+sha),
+                               dict(identity, event="end", result="done", exit=0)]
+        self.qualify(rows)
+        for bad in (self.entries, rows[:-1], rows+rows[-2:], rows[:-1]+[dict(rows[-1],exit=1)],
+                    rows[:-1]+[dict(rows[-1],staff_subject="other")]):
+            with self.assertRaises(ValueError):
+                self.qualify(bad)
+        for wrong in (self.argv+["extra"], self.argv[:2]+["stage-2835-service"]):
+            with self.assertRaises(ValueError):
+                self.direct["parse_request"](wrong)
+
+    def test_browser_membership_silent(self):
+        import re
+        customer = Mock(EMAIL=re.compile(r"[a-z]+@example[.]invalid"))
+        customer.keycloak_box_users.return_value = dict(users=[], administrators=["admin@example.invalid"])
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            stage["check_browser_membership"](customer)
+        self.assertNotIn("@",stream.getvalue())
+        customer.keycloak_box_users.assert_called_once_with("c6xrrm","brtnrg")
+        for bad in ({}, dict(users=[],administrators=[]), dict(users=[],administrators=["invalid"]),
+                    dict(users=["admin@example.invalid"],administrators=["admin@example.invalid"])):
+            customer.keycloak_box_users.return_value = bad
+            with self.assertRaises(ValueError):
+                stage["check_browser_membership"](customer)
+
     def qualify(self, rows):
         approval = self.direct["Approval"](None, None, None, self.argv)
         ledger = Mock()
@@ -117,6 +148,28 @@ class PrivateResumeAdmission(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.qualify(self.entries+[self.entries[-1]])
         self.github.assert_not_called()
+
+    def test_browser_never_requests_build_token(self):
+        job_type = runpy.run_path(str(FILES / "platform-job-context"))["Job"]
+        job = job_type.__new__(job_type)
+        job.owner, job.sha = "/installed/platform-role-direct", self.argv[1]
+        job.authority = {"kind": "installed"}
+        job.owner_args = ["stage-browser-check", job.sha, "stage-2835-browser-check"]
+        job._policy(["staff-stage-check"], {})
+        for args in (["staff-stage-inputs"], ["staff-stage-check", "extra"]):
+            with self.assertRaises(ValueError):
+                job._policy(args, {})
+        job.owner_args = self.argv
+        with self.assertRaises(ValueError):
+            job._policy(["staff-stage-check"], {})
+        command = (FILES/"platform-tofu").read_text().split("  staff-stage-check)")[1].split(";;")[0]
+        self.assertNotIn("build_service_token",command)
+        self.assertIn("--check-only",command)
+        customer = Mock()
+        customer.keycloak_box_users.return_value = dict(users=[],administrators=["admin@example.invalid"])
+        with redirect_stdout(io.StringIO()):
+            stage["check_browser_membership"](customer)
+        customer.ssh_env.assert_not_called()
 
     def test_resume_only_uses_fixed_installed_inputs(self):
         native = runpy.run_path(str(FILES / "platform-ordinary-provider"))["native_admission"]

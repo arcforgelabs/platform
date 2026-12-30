@@ -454,9 +454,24 @@ def private_start(customer, meta, env, files):
                 peer.wait()
 
 
+def check_browser_membership(customer):
+    # This is the fixed account and box under review. Only the authoritative
+    # Keycloak membership reader resolves people. No addresses leave the job.
+    access = customer.keycloak_box_users("c6xrrm", "brtnrg")
+    if (set(access) != {"users", "administrators"} or
+            not all(isinstance(v,list) for v in access.values())):
+        raise ValueError("invalid membership result")
+    members = access["administrators"] + access["users"]
+    if (not access["administrators"] or len(set(members)) != len(members)
+            or not all(isinstance(e,str) and customer.EMAIL.fullmatch(e) for e in members)):
+        raise ValueError("box membership unavailable")
+    print("Verified assigned box groups and at least one enabled administrator. No changes.", flush=True)
+
+
 def execute(approval, launcher):
     role, sha = approval.role, approval.sha
-    allowed = [["stage-restore", sha, order] for order in ORDERS] + [["stage-service", sha, BOOT]]
+    allowed = [["stage-restore", sha, order] for order in ORDERS] + [
+        ["stage-service", sha, BOOT], ["stage-browser-check", sha, "stage-2835-browser-check"]]
     if (approval.argv not in allowed or approval.account != "samuel-direct-stage-2835"
             or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
@@ -493,7 +508,10 @@ def run_pinned(approval, launcher, setup):
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
     boot = approval.argv == ["stage-service", sha, BOOT]
-    if boot:
+    browser = approval.argv == ["stage-browser-check", sha, "stage-2835-browser-check"]
+    if browser:
+        print("Check assigned box and Keycloak membership only. No customer connection.",flush=True)
+    elif boot:
         print("Enable automatic private startup without replacing the live writer on",HOST,flush=True)
     else:
         print("Receive one encrypted file on",HOST,"offline only. No switch.",flush=True)
@@ -504,13 +522,21 @@ def run_pinned(approval, launcher, setup):
             env = {"PATH":role.PATH,"HOME":"/root","LANG":"C.UTF-8"}
             context = approval.load("stage_context",lib/"platform-job-context")
             with context.start(str(launcher),sha,source=dest,authority="installed") as job:
-                result = job.run([str(shelf/"sbin/platform-tofu"),"staff-stage-inputs"],cwd=dest,env=env,
+                mode = "staff-stage-check" if browser else "staff-stage-inputs"
+                result = job.run([str(shelf/"sbin/platform-tofu"),mode],cwd=dest,env=env,
                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
                 if result.returncode:
                     raise ValueError("binding failed")
             meta = json.loads(result.stdout)
             customer = approval.load("stage_customer",shelf/"sbin/platform-customer-gateway")
-            if boot:
+            if browser:
+                if meta != {"verified": True} or meta["verified"] is not True:
+                    raise ValueError("unexpected readiness output")
+                native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
+                if approval.admitted_session(native) != approval.session:
+                    raise ValueError("lost admission")
+                check_browser_membership(customer)
+            elif boot:
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 if approval.admitted_session(native) != approval.session:
                     raise ValueError("lost admission")
@@ -548,6 +574,9 @@ if __name__ == "__main__":
         state = json.load(sys.stdin)
         result = binding(state)
         verify_live(state, result)
+        if sys.argv[1:] == ["--check-only"]:
+            print(json.dumps({"verified": True}))
+            sys.exit(0)
         token = json.loads(Path(sys.argv[1]).read_bytes())
         data, = [r["values"] for r in state["values"]["root_module"]["resources"]
                  if r["mode"] == "data" and r["type"] == "cloudflare_zero_trust_access_service_tokens"

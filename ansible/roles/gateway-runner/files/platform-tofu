@@ -670,7 +670,7 @@ load_env() { # <plan|apply> <stack name>
   # Locks can queue for an hour. Recheck the live source/plan contract after
   # waiting and immediately before reading credentials, still in the bound cwd.
   case "$mode" in
-    tofu|output|roboforge-binding-input|roboforge-build-transport|staff-stage-inputs|c0test-health-inputs) job_check ;;
+    tofu|output|roboforge-binding-input|roboforge-build-transport|staff-stage-inputs|staff-stage-check|c0test-health-inputs) job_check ;;
   esac
   state_passphrase "$2" "$tmp/state-passphrase"
   TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
@@ -4857,7 +4857,7 @@ fi
 # or an environment job selector alone never grants it. Sandbox readers stay
 # separate; direct interactive/candidate root invocations remain refused.
 case "$mode" in
-  tofu|output|roboforge-binding-input|roboforge-provider-id|roboforge-build-transport|staff-stage-inputs|c0test-health-inputs|apply|destroy-target|leak-guard-environment-plan|leak-guard-environment-apply|leak-guard-environment-reconcile|reef-support-apply)
+  tofu|output|roboforge-binding-input|roboforge-provider-id|roboforge-build-transport|staff-stage-inputs|staff-stage-check|c0test-health-inputs|apply|destroy-target|leak-guard-environment-plan|leak-guard-environment-apply|leak-guard-environment-reconcile|reef-support-apply)
     trusted "$LIBEXEC/platform-job-context"
     job_check
     job_context_ok=1 ;;
@@ -4914,6 +4914,18 @@ case "$mode" in
     cd tofu/customers
     tofu init -input=false -lockfile=readonly -no-color >&2
     tofu output -json build_service_token
+    ;;
+  staff-stage-check)
+    [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+    root_tree
+    lock customers
+    load_env plan customers
+    cd tofu/customers
+    tofu init -input=false -lockfile=readonly -no-color >&2
+    workspace=box-brtnrg
+    box_state
+    trusted "$LIBEXEC/platform-stage-restore"
+    tofu show -json | /usr/bin/python3 -I "$LIBEXEC/platform-stage-restore" --check-only
     ;;
   staff-stage-inputs)
     [ $# -eq 0 ] && [ -z "$workspace" ] || usage
