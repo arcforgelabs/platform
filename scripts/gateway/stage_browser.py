@@ -52,7 +52,7 @@ def verified_config(state, inventory, *, published, rollback):
         check(re.fullmatch(r"[0-9a-f]{64}", app["aud"]))
         browser = ingress.pop(1)
         check(present(browser) == {
-            "hostname": app["domain"], "service": "http://127.0.0.1:19379",
+            "hostname": app["domain"], "service": "unix:/run/stage-2835-web.sock",
             "origin_request": {"access": {"required": True, "team_name": "arcforgelabs",
                                           "aud_tag": [app["aud"]]}}})
         check(browser["origin_request"]["access"]["required"] is True)

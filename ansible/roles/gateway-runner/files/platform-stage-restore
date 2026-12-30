@@ -465,13 +465,64 @@ def check_browser_membership(customer):
     if (not access["administrators"] or len(set(members)) != len(members)
             or not all(isinstance(e,str) and customer.EMAIL.fullmatch(e) for e in members)):
         raise ValueError("box membership unavailable")
-    print("Verified assigned box groups and at least one enabled administrator. No changes.", flush=True)
+    if len(members) != 1:
+        raise ValueError("review roster changes before continuing")
+    return members
+
+
+def prepare_web(customer, meta, env, files, guard):
+    base, setup = pinned_peer(customer, meta, env)
+    guard()
+    call, _ = customer.keycloak_org("c6xrrm")
+    person, = call("GET","/members?first=0&max=100&briefRepresentation=true")
+    if (not UUID.fullmatch(person["id"]) or not customer.keycloak_is_owner("c6xrrm",person["id"])
+            or person.get("enabled") is not True or person.get("emailVerified") is not True
+            or not customer.EMAIL.fullmatch(person["email"].lower())
+            or os.path.lexists(os.path.join(customer.BILLING_LOCKS,"brtnrg"))):
+        raise ValueError("review owner before browser transition")
+    guard()
+    customer.keycloak_new_box("c6xrrm","brtnrg",None)
+    members = check_browser_membership(customer)
+    if members != [person["email"].lower()]:
+        raise ValueError("administrator mismatch")
+    print("Verified single active administrator. Preparing isolated socket.", flush=True)
+    script = boot_script(files)
+    entry = (script.removesuffix("main()\n") + (files/"stage-service.py").read_text()
+             + "\n" + (files/"stage-web.py").read_text()
+             + "\ninstall_web(" + repr(script) + ", " + repr(members) + ")\n").encode()
+    compile(entry, "<stage-web>", "exec")
+    loader = ("import sys,hashlib; data=sys.stdin.buffer.read(" + str(len(entry)) + "); "
+              "digest=hashlib.sha256(data).hexdigest(); "
+              "digest==" + repr(hashlib.sha256(entry).hexdigest()) + " or sys.exit(1); exec(data)")
+    command = setup + "exec sudo -n /usr/bin/python3 -I -B -c " + shlex.quote(loader)
+    guard()
+    with subprocess.Popen(base+[command], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as peer:
+        try:
+            peer.stdin.write(entry)
+            peer.stdin.flush()
+            for expected, seconds in ((b"Private writer verified.",120),
+                                      (b"History and isolated socket verified.",2800)):
+                if receive(peer,180,seconds) != expected:
+                    raise ValueError("reconcile browser setup")
+                print(expected.decode(),flush=True)
+            guard()
+            if members != check_browser_membership(customer):
+                raise ValueError("membership changed")
+            peer.stdin.write(b"confirmed\n")
+            peer.stdin.close()
+            if peer.wait(timeout=120) or peer.stdout.read(1):
+                raise ValueError("unconfirmed socket")
+        finally:
+            if peer.poll() is None:
+                peer.kill()
+                peer.wait()
 
 
 def execute(approval, launcher):
     role, sha = approval.role, approval.sha
     allowed = [["stage-restore", sha, order] for order in ORDERS] + [
-        ["stage-service", sha, BOOT], ["stage-browser-check", sha, "stage-2835-browser-check"]]
+        ["stage-service", sha, BOOT], ["stage-web", sha, "stage-2835-web"]]
     if (approval.argv not in allowed or approval.account != "samuel-direct-stage-2835"
             or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
@@ -508,9 +559,9 @@ def run_pinned(approval, launcher, setup):
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
     boot = approval.argv == ["stage-service", sha, BOOT]
-    browser = approval.argv == ["stage-browser-check", sha, "stage-2835-browser-check"]
+    browser = approval.argv == ["stage-web", sha, "stage-2835-web"]
     if browser:
-        print("Check assigned box and Keycloak membership only. No customer connection.",flush=True)
+        print("Prepare brtnrg browser socket and empty groups. No DNS or tunnel change.",flush=True)
     elif boot:
         print("Enable automatic private startup without replacing the live writer on",HOST,flush=True)
     else:
@@ -522,7 +573,7 @@ def run_pinned(approval, launcher, setup):
             env = {"PATH":role.PATH,"HOME":"/root","LANG":"C.UTF-8"}
             context = approval.load("stage_context",lib/"platform-job-context")
             with context.start(str(launcher),sha,source=dest,authority="installed") as job:
-                mode = "staff-stage-check" if browser else "staff-stage-inputs"
+                mode = "staff-stage-inputs"
                 result = job.run([str(shelf/"sbin/platform-tofu"),mode],cwd=dest,env=env,
                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
                 if result.returncode:
@@ -530,12 +581,14 @@ def run_pinned(approval, launcher, setup):
             meta = json.loads(result.stdout)
             customer = approval.load("stage_customer",shelf/"sbin/platform-customer-gateway")
             if browser:
-                if meta != {"verified": True} or meta["verified"] is not True:
-                    raise ValueError("unexpected readiness output")
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
-                if approval.admitted_session(native) != approval.session:
-                    raise ValueError("lost admission")
-                check_browser_membership(customer)
+
+                def guard():
+                    if approval.admitted_session(native) != approval.session or source.selected() != sha:
+                        raise ValueError("lost admission")
+
+                prepare_web(customer, meta, customer.ssh_env(meta,env),
+                            snapshot/"ansible/roles/gateway-runner/files", guard)
             elif boot:
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 if approval.admitted_session(native) != approval.session:

@@ -65,7 +65,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "staff_stage" {
       [{ hostname = local.staff_stage_ssh, service = "ssh://localhost:2222" }],
       [for app in data.cloudflare_zero_trust_access_application.stage_browser : {
         hostname = app.domain
-        service  = "http://127.0.0.1:19379"
+        service  = "unix:/run/stage-2835-web.sock"
         origin_request = {
           access = {
             required  = true

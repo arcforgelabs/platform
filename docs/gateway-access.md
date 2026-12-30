@@ -2523,20 +2523,34 @@ destination and reconcile with the owner. Never repeat a started job.
 Rollback removes the new command in a reviewed role release. Do not restore
 the previous spent permission or discard the evidence.
 
-### Assigned browser identity check (#2835)
+### Isolated browser origin (#2835)
 
-Use the gateway launcher for the named operator. Confirm the exact installed
-reviewed source, the completed stage-2835-service journal at 20cd86e5 and
-an unused stage-2835-browser-check journal before running
-`sudo -n /usr/local/sbin/platform-role-direct stage-browser-check FULL_SHA stage-2835-browser-check`.
-This one-time Staff approval checks existing build state and provider identity
-and reads the assigned account and box through the customer Keycloak reader.
-It requires an enabled administrator and never prints names or addresses.
-It cannot log in to the customer host, change membership, publish DNS, edit
-the tunnel, restart a service or switch traffic. A positive result says
-nothing about individual sign-in, effective MFA or routing. Review the
-journal after execution. Stop for reconciliation on any incomplete result.
-Do not replay. Any later transition must read current membership again.
+The previous browser check stopped at its start record on 7bf9db1d. That
+command is retired. Verify the existing request and inventory, single owner,
+effective MFA and installed release before asking for a new approval. Check
+the ten previous journal events, interrupted check and unused stage-2835-web.
+The named operator uses the gateway launcher and a separate Staff approval for
+`sudo -n /usr/local/sbin/platform-role-direct stage-web FULL_SHA stage-2835-web`.
+
+The job ensures missing box groups without adding members. Empty groups can
+persist if later checks fail. It requires one verified owner as the only
+effective administrator. It stops the transient writer, preserves its marker
+under a different name and starts the enabled isolated service with a
+temporary browser configuration. The private config and restored archive
+remain intact. A root-only Unix socket feeds a proxy inside the private
+network. No host TCP listener, DNS, tunnel, provider login or channel change.
+Check service, history, health and successful journal before publication.
+The temporary roster requires a reviewed refresh when membership changes.
+Model access still needs an approved outbound path.
+
+On setup failure the installer attempts to stop the proxy and return to
+the private service. Require host reconciliation on any incomplete receipt,
+including a disconnect. Never replay. For withdrawal after publication,
+withdraw the exact protected hostname first, preserving build SSH and the
+terminal 404. Use reviewed host maintenance to disable the socket, stop
+the proxy and service, remove only the web override and new files, reload
+systemd and start the unchanged private unit. Verify private health and one
+writer. Never restart the original source.
 
 ### Automatic private startup after launch (#2835)
 

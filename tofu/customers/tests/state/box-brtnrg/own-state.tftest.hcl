@@ -114,7 +114,7 @@ run "browser_only" {
   }
   assert {
     condition = (
-      [for r in cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage["brtnrg"].config.ingress : r.service] == ["ssh://localhost:2222", "http://127.0.0.1:19379", "http_status:404"] &&
+      [for r in cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage["brtnrg"].config.ingress : r.service] == ["ssh://localhost:2222", "unix:/run/stage-2835-web.sock", "http_status:404"] &&
       cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage["brtnrg"].config.ingress[1].hostname == var.stage_browser.hostname &&
       cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage["brtnrg"].config.ingress[1].origin_request.access.required &&
       one(cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage["brtnrg"].config.ingress[1].origin_request.access.aud_tag) == var.stage_browser.audience
