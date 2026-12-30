@@ -1,0 +1,1 @@
+import{t as ee}from"./forbidden-tSXL0GPb.js";var te=ee;export{te as component};
