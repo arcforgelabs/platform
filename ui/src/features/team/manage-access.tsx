@@ -37,7 +37,7 @@ import {
 import { LoadingItems } from '@/components/ui/skeleton'
 import { type useSystemAgents } from '../gateways/system-access'
 import { AgentGroup } from '../gateways/system-agents'
-import { LayoutPicker, AccessOptions, type Layout } from './access-options'
+import { AccessOptions } from './access-options'
 import { ComputerGrants, type Edit } from './computer-grants'
 
 type Level = 'operate' | 'administer'
@@ -77,10 +77,7 @@ export function ManageAccess({
   uid: string
 }) {
   const local = useMe().data?.localStaging
-  const [layout, setLayout] = useState<Layout>('Profile')
-  const preview = local && !account.staffRoster && !account.versionedGrants
-  const profile = preview && layout === 'Profile'
-  const guide = preview && layout === 'Guide'
+  const profile = local && !account.staffRoster && !account.versionedGrants
   const [change, setChange] = useState<Change>()
   const roleChoice = change?.kind === 'role' ? change.role : member.role
   const demoting =
@@ -186,7 +183,6 @@ export function ManageAccess({
     )
   return (
     <>
-      {preview && <LayoutPicker layout={layout} choose={setLayout} />}
       <div
         className={
           profile
@@ -280,11 +276,7 @@ export function ManageAccess({
           change?.kind === 'assignment'
         }
       >
-        <legend className='mb-2 text-sm font-medium'>
-          {guide
-            ? '1 · Can they manage the organisation?'
-            : 'Organisation role'}
-        </legend>
+        <legend className='mb-2 text-sm font-medium'>Organisation role</legend>
         <div className='grid grid-cols-2 gap-1 rounded-xl bg-muted p-1'>
           {(['member', 'admin'] as const).map((role) => {
             const active = roleChoice === role
@@ -315,7 +307,7 @@ export function ManageAccess({
             )
           })}
         </div>
-        {preview && (
+        {profile && (
           <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>
             {roleChoice === 'admin'
               ? 'Admins manage the organisation and inherit Admin on every unblocked computer. Choose Member to allow Operator.'
@@ -353,7 +345,7 @@ export function ManageAccess({
           }
         >
           <legend className='mb-2 w-full text-sm font-medium'>
-            {guide ? '2 · Choose agent permissions' : 'Agent access'}
+            Agent access
           </legend>
           {change?.kind === 'role' && (
             <p role='status' className='mb-2 text-xs text-muted-foreground'>
@@ -361,14 +353,6 @@ export function ManageAccess({
                 ? 'Choose access for one computer now, or save Member to review existing access.'
                 : 'Admins inherit Admin access unless blocked.'}
             </p>
-          )}
-          {preview && layout === 'Matrix' && ready && (
-            <div className='grid grid-cols-[minmax(0,1fr)_3rem_4rem_3rem] py-2 text-center text-xs text-muted-foreground'>
-              <span className='text-left'>Agents</span>
-              <span>None</span>
-              <span>Operator</span>
-              <span>Admin</span>
-            </div>
           )}
           {boxes.isFetching ? (
             <LoadingItems label='Loading computers…' />
@@ -415,11 +399,10 @@ export function ManageAccess({
                       }
                 setChange(demoting ? { ...change, computer: edit } : edit)
               }
-              if (preview)
+              if (profile)
                 return (
                   <AccessOptions
                     key={box.id}
-                    layout={layout}
                     agents={agents}
                     label={label}
                     admin={roleChoice === 'admin'}
@@ -506,13 +489,7 @@ export function ManageAccess({
               )
             })
           )}
-          {preview && layout === 'Matrix' && (
-            <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>
-              Operator can use agents. Admin can also manage them. Each row
-              covers one computer.
-            </p>
-          )}
-          {computer && (!preview || (boxes.data?.boxes.length ?? 0) > 1) && (
+          {computer && (!profile || (boxes.data?.boxes.length ?? 0) > 1) && (
             <p role='status' className='mt-2 text-xs text-muted-foreground'>
               {computer.level === 'none'
                 ? 'This removes access to all agents in this group.'
@@ -529,7 +506,7 @@ export function ManageAccess({
         </p>
       )}
       <div className='grid gap-2 border-t pt-4'>
-        {preview && change && (
+        {profile && change && (
           <div className='flex items-center justify-between gap-2 text-xs'>
             <span className='text-muted-foreground'>
               {computer

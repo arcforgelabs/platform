@@ -1,0 +1,1 @@
+import{t as ee}from"./jsx-runtime-CFvkIIOU.js";import{t as te}from"./checkout-CMsNoqUa.js";var ne=ee(),re=()=>(0,ne.jsx)(te,{statusPage:!0});export{re as component};

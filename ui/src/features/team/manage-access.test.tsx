@@ -106,7 +106,7 @@ describe('Computer access', () => {
         ])
     }
   )
-  it('preserves staged changes between layouts and reports a partial save', async () => {
+  it('uses the profile without a layout switcher and reports a partial save', async () => {
     directory('owner', 403, false, false, false, true, true, true)
     const s = await renderRoute('/team', {
       me: {
@@ -124,10 +124,10 @@ describe('Computer access', () => {
       exact: true,
     })
     await operator.click()
-    for (const name of ['Matrix', 'Guide', 'Profile']) {
-      await panel.getByRole('button', { name }).click()
-      await expect.element(operator).toHaveAttribute('aria-pressed', 'true')
-    }
+    await expect
+      .element(panel.getByRole('group', { name: 'Permission layout' }))
+      .not.toBeInTheDocument()
+    await expect.element(operator).toHaveAttribute('aria-pressed', 'true')
     ;(
       panel
         .getByRole('button', { name: 'Save changes' })
