@@ -11,9 +11,9 @@ jobs:
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
       github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
-      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
-      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/workflow-sanity.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: [self-hosted, linux, x64, platform-build]

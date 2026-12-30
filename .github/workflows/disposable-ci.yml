@@ -22,14 +22,15 @@ jobs:
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
       github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
-      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
-      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       github.event_name == 'pull_request' && !github.event.pull_request.draft &&
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
       github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
+      !(vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) &&
       (github.event.pull_request.head.sha != vars.PLATFORM_CI_DISPOSABLE_SHA ||
        github.event.pull_request.head.ref != vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.run_attempt == 1 && vars.PLATFORM_CI_PR_LOCAL == 'on' &&
@@ -46,9 +47,9 @@ jobs:
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
       github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
-      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
-      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       (needs.pr-local.result == 'skipped' ||
@@ -163,7 +164,7 @@ jobs:
         RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
         ATTEMPT: ${{ github.run_attempt }}
         # Bind role reuse to the actual preflight host, never a stale Boat lease.
-        DISPOSABLE: ${{ runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-build-') && github.event_name == 'pull_request' && github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA }}
+        DISPOSABLE: ${{ runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-build-') && github.event_name == 'pull_request' && ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) }}
         PR_LOCAL: ${{ needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha }}
         RETRY_BLACKSMITH: ${{ github.run_attempt > 1 && startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2604-') }}
         EVENT: ${{ github.event_name }}
@@ -2255,9 +2256,9 @@ jobs:
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
       github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
-      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
-      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       always() && needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success') || (needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
     runs-on: [self-hosted, linux, x64, platform-build]
@@ -2321,9 +2322,9 @@ jobs:
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
       github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
-      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
-      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       always() && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: [self-hosted, linux, x64, platform-build]
@@ -2388,9 +2389,9 @@ jobs:
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
       github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
-      vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-      github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
-      github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
+      ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       always() }}
     runs-on: [self-hosted, linux, x64, platform-build]
