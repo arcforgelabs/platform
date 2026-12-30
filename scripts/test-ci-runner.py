@@ -3,6 +3,11 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -128,6 +133,97 @@ class Selector(unittest.TestCase):
             ci.switch("local", False)
             ci.switch("native", False)
             self.assertEqual(self.writes, [("off", "local"), ("off", "off")])
+
+
+@unittest.skipUnless(sys.platform == "linux", "CI uses Bash on Linux")
+class WorkflowRetry(unittest.TestCase):
+    def test_retry_provider_used_for_role_reuse_without_boat(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        runner = workflow.split("      id: runner\n", 1)[1].split("    - name:", 1)[0]
+        script = textwrap.dedent(runner.split("      run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            for pinned in ("true", "false"):
+                output.write_text("")
+                subprocess.run(["bash", "-ec", script], check=True, stdout=subprocess.PIPE,
+                               env={"GITHUB_OUTPUT": str(output), "ATTEMPT": "2",
+                                    "RUNNER": "blacksmith", "RETRY_BLACKSMITH": pinned,
+                                    "BOAT_UNTIL": str(int(time.time()) + 300)})
+                values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(values["blacksmith"], pinned)
+                self.assertEqual(values["boat"], "")
+                self.assertEqual(values["box"], "false")
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        self.run = dict(status="completed", conclusion="failure", run_attempt=2,
+                        path=".github/workflows/ci.yml", event="pull_request", head_sha="abc",
+                        pull_requests=[dict(number=12)], repository={"private": True}, head_repository={"full_name": ci.REPO})
+        self.pr = dict(state="open", draft=False, head=dict(sha="abc", repo=dict(full_name=ci.REPO)))
+        self.job = dict(labels=["ubuntu-latest"], id=17, name="checks-edge", runner_id=0, runner_name="",
+                        steps=[], conclusion="failure")
+        self.note = "The job was not started because recent account payments have failed"
+        self.enterContext(patch.object(ci, "settings", return_value=("off", "blacksmith")))
+        self.enterContext(patch.object(ci, "read", self.read))
+        self.enterContext(patch.object(ci, "gh", side_effect=AssertionError("Unexpected write")))
+
+    def read(self, path):
+        if path == ci.API + "/actions/runs/33":
+            return self.run
+        if path == ci.API + "/pulls/12":
+            return self.pr
+        if path in [ci.API + f"/actions/runs/33/attempts/{n}/jobs?per_page=100" for n in (1, 2)]:
+            return dict(total_count=2, jobs=[self.job, dict(name="preflight", labels=["ubuntu-slim"],
+                                                          conclusion="success")])
+        if path == ci.API + "/check-runs/17/annotations?per_page=100":
+            return [{"message": self.note}]
+        if path == ci.API + "/contents/.github/workflows/ci.yml?ref=abc":
+            import base64
+            return dict(content=base64.b64encode((Path(ci.__file__).resolve().parents[1]
+                                                  / self.run["path"]).read_bytes()))
+        self.fail(path)
+
+    def report(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            ci.plan(33)
+        return output.getvalue()
+
+    def test_exact_next_attempt_and_failed_only(self):
+        self.assertIn("PLATFORM_CI_RETRY=33:3 and retry failed jobs only", self.report())
+        self.run["head_repository"]["full_name"] = "fork/platform"
+        self.assertNotIn("PLATFORM_CI_RETRY", self.report())
+        self.run["conclusion"] = "success"
+        self.assertIn("No recovery", self.report())
+
+    def test_pause_and_real_failures_never_recommend_a_pin(self):
+        for message in ("services-paused", "Services are paused"):
+            self.note = message
+            self.assertIn("services-paused", self.report())
+            self.assertNotIn("PLATFORM_CI_RETRY", self.report())
+        self.note = "spending limit needs to be increased"
+        self.job.update(runner_id=7, steps=[{}])
+        self.assertIn("inspect", self.report())
+        self.assertNotIn("PLATFORM_CI_RETRY", self.report())
+
+    def test_stale_draft_and_box(self):
+        self.pr["draft"] = True
+        self.assertNotIn("PLATFORM_CI_RETRY", self.report())
+        self.pr["draft"] = False
+        self.pr["head"]["sha"] = "different"
+        self.assertNotIn("PLATFORM_CI_RETRY", self.report())
+        self.pr["head"]["sha"] = "abc"
+        self.job["labels"] = ["self-hosted", "arcforge-ci"]
+        self.assertNotIn("PLATFORM_CI_RETRY", self.report())
+
+    def test_hosted_boundaries(self):
+        for name in ("native-build (a)", "checks-workstation", "checks-c0test-native"):
+            self.job["name"] = name
+            self.assertIn("Outside the retry route", self.report())
+        for workflow in ("security-review", "leak-guard"):
+            self.run["path"] = f".github/workflows/{workflow}.yml"
+            self.job["name"] = "resolve"
+            self.assertIn("Outside the retry route", self.report())
 
 
 if __name__ == "__main__":

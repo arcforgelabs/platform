@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Select Platform's first-attempt CI runners using the signed-in gh account."""
+"""Inspect Platform CI recovery or select first-attempt runners with gh."""
 import argparse
+import base64
+from pathlib import Path
 import json
 import subprocess
 import sys
@@ -132,6 +134,91 @@ def require_local(slot=None):
 
 
 
+def refusal(job):
+    """Treat only scheduler failures as capacity evidence. Never parse build logs."""
+    if job["runner_id"] not in (0, None) or job["runner_name"] or job["steps"] != []:
+        return "inspect"
+    notes = read(f"{API}/check-runs/{int(job['id'])}/annotations?per_page=100")
+    billing = False
+    for note in notes:
+        message = f"{note.get('title') or ''} {note['message']}".lower()
+        if re.search(r"services?[ -]+(?:are |is )?paused", message):
+            return "services-paused"
+        if ("recent account payments have failed" in message
+                or "spending limit needs to be increased" in message):
+            billing = True
+    return "github-billing" if billing else "inspect"
+
+
+def current_head(run):
+    if run["event"] == "push" and run["head_branch"] == "main":
+        main = read(f"{API}/branches/main")
+        return main["protected"] is True and main["commit"]["sha"] == run["head_sha"]
+    if run["event"] != "pull_request" or len(run["pull_requests"]) != 1:
+        return False
+    number = int(run["pull_requests"][0]["number"])
+    pr = read(f"{API}/pulls/{number}")
+    return (pr["state"] == "open" and pr["draft"] is False
+            and pr["head"]["sha"] == run["head_sha"]
+            and pr["head"]["repo"]["full_name"] == REPO)
+
+
+def plan(run_id):
+    path = f"{API}/actions/runs/{run_id}"
+    run = read(path)
+    attempt = run["run_attempt"]
+    print(f"Run {run_id} attempt {attempt} at {run['head_sha']}")
+    if run["status"] != "completed" or run["conclusion"] != "failure":
+        print("No recovery. Leave successful, active and non-failed runs alone.")
+        return
+    jobs = collection(f"{path}/attempts/{attempt}/jobs", "jobs")
+    failures = [j for j in jobs if j["conclusion"] == "failure"]
+    reasons = set()
+    hosted = False
+    for job in failures:
+        reason = refusal(job)
+        reasons.add(reason)
+        name = job["name"]
+        print(f"Job {job['id']} {ascii(name)}: {reason}")
+        if name.startswith("native-build (") or name in ("checks-workstation", "checks-c0test-native"):
+            hosted = True
+    if "services-paused" in reasons:
+        print("Stop. Confirm which service paused and wait for recovery. Do not pin a paid retry.")
+    if "github-billing" in reasons:
+        print("GitHub refused startup. Check payment and spending limits.")
+    if run["path"] != ".github/workflows/ci.yml" or hosted:
+        print("Outside the retry route. Restore the original runner capacity.")
+        return
+    if reasons != {"github-billing"} or any(
+            j["conclusion"] not in ("failure", "success", "skipped") for j in jobs):
+        print("Stop. Inspect outstanding failures before retrying.")
+        return
+    if (run["repository"]["private"] is not True
+            or (run.get("head_repository") or {}).get("full_name") != REPO
+            or not current_head(run)
+            or settings() != ("off", "blacksmith")):
+        print("No eligible Blacksmith retry under current settings or event.")
+        return
+    original = jobs if attempt == 1 else collection(f"{path}/attempts/1/jobs", "jobs")
+    if (not any(j["name"] == "preflight" and j["conclusion"] in ("success", "failure")
+                for j in original)
+            or any("arcforge-ci" in j["labels"] for j in original + jobs)):
+        print("Skipped or missing preflight or legacy box assignment. Inspect before retrying.")
+        return
+    # A rerun uses the original workflow. Never recommend a pin for old source.
+    workflow = read(f"{API}/contents/{run['path']}?ref={run['head_sha']}")
+    local = (Path(__file__).resolve().parents[1] / run["path"]).read_bytes()
+    if (base64.b64decode(workflow["content"]) != local
+            or b"vars.PLATFORM_CI_RETRY" not in local):
+        print("Workflow differs from this checkout. Check the original revision before recovery.")
+        return
+    latest = read(path)
+    if latest["run_attempt"] != attempt or latest["status"] != "completed":
+        raise ValueError("Attempt changed during inspection.")
+    print("After checking the current head, approval, provider capacity and job list,")
+    print(f"Samuel can pin PLATFORM_CI_RETRY={run_id}:{attempt + 1} and retry failed jobs only.")
+
+
 def switch(mode, approved, slot=None):
     before = settings()
     show(before)
@@ -166,11 +253,19 @@ def switch(mode, approved, slot=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", nargs="?", default="status",
-                        choices=("status", "native", "local", *PAID))
+                        choices=("plan", "status", "native", "local", *PAID))
+    parser.add_argument("--run-id", type=int, help="Inspect a failed run without writing")
     parser.add_argument("--approved-spend", action="store_true")
     parser.add_argument("--slot", help="Verify this running slot via the dedicated GitHub App")
     args = parser.parse_args()
     try:
-        switch(args.mode, args.approved_spend, args.slot)
+        if args.mode == "plan":
+            if not args.run_id or args.run_id < 1:
+                parser.error("plan needs a positive --run-id")
+            plan(args.run_id)
+        elif args.run_id is not None:
+            parser.error("--run-id requires plan")
+        else:
+            switch(args.mode, args.approved_spend, args.slot)
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as exc:
         sys.exit(f"Stopped: {exc}")
