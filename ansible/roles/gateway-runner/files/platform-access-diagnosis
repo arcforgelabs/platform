@@ -167,6 +167,29 @@ def verified_staff_count(plan):
     return canonical(dict(before, app_count=1)) == canonical(after)
 
 
+def verified_inventory(plan, change):
+    """Only refresh the inventory saved before the private Staff attachment."""
+    def known(mask):
+        if isinstance(mask, dict):
+            return all(map(known, mask.values()))
+        if isinstance(mask, list):
+            return all(map(known, mask))
+        return mask is False
+
+    if (change.get("actions") != ["update"] or not known(change.get("after_unknown", False))
+            or readback(plan) != [k + ".match" for k in CHECKS]):
+        return False
+    gateway = "ClawRouter admin: staff gateway service token only"
+    staff = "ClawRouter Console: Samuel via private Staff"
+    obj, = [r["change"]["before"] for r in plan["resource_changes"]
+            if r["address"] == PREFIX + "policy.gateway"]
+    if obj.get("name") != gateway or obj.get("decision") != "non_identity":
+        return False
+    app = dict(id=CONSOLE, name="ClawRouter Console", paths=[HOST + p for p in PATHS])
+    return (change.get("before") == [dict(app, policies=[gateway])]
+            and change.get("after") == [dict(app, policies=[gateway, staff])])
+
+
 def checked(raw):
     if len(raw) > 8192:
         return []
