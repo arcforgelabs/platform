@@ -19,6 +19,16 @@ def canonical(text, flow):
     if "secrets:" in wrapper or ": write" in wrapper:
         raise ValueError("Unexpected authority")
     if flow == "ci":
+        # Only this exact main-push alternative is absent from the PR-only pin.
+        # It evaluates false for every event the reusable workflow admits.
+        push_only = (" || (runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-gce-main-')"
+                     " && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected"
+                     " && github.run_attempt == 1 && vars.PLATFORM_CI_GCE_BASE != ''"
+                     " && github.event.before == vars.PLATFORM_CI_GCE_BASE)")
+        end = "github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA"
+        if jobs.count(end + push_only + " }}") != 1:
+            raise ValueError("Unexpected main worker selection")
+        jobs = jobs.replace(end + push_only + " }}", end + " }}", 1)
         verdict, jobs = jobs.split("  pr-local:\n", 1)
         expected = f"""    permissions: {{}}
     uses: arcforgelabs/platform/{WF}disposable-verdict.yml@{PIN}

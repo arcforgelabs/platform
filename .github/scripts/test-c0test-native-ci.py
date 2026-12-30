@@ -131,9 +131,26 @@ class ScopeAndProof(unittest.TestCase):
    with self.assertRaises(c.Refused):c.hosted(env|{key:'unexpected'})
   for other in [dict(RUNNER_NAME='platform-pr-'+'a'*32),dict(GITHUB_TOKEN='SYNTHETIC'),dict(GITHUB_RUN_ATTEMPT='2')]:
    with self.assertRaises(c.Refused):c.hosted(env|other)
+ def test_gce_main_identity(self):
+  env=dict(GITHUB_ACTIONS='true',RUNNER_ENVIRONMENT='self-hosted',RUNNER_OS='Linux',RUNNER_ARCH='X64',
+           GITHUB_REF='refs/heads/main',GITHUB_REF_TYPE='branch',GITHUB_REF_PROTECTED='true',GITHUB_RUN_ATTEMPT='1',
+           GITHUB_SHA='b'*40,GITHUB_WORKFLOW_SHA='b'*40,GITHUB_JOB='native-build',GITHUB_EVENT_NAME='push',
+           GITHUB_REPOSITORY_ID='1409878220',GITHUB_REPOSITORY='arcforgelabs/platform',
+           GITHUB_WORKFLOW_REF='arcforgelabs/platform/.github/workflows/ci.yml@refs/heads/main',
+           RUNNER_NAME='platform-gce-main-'+'a'*32)
+  c.hosted(env)
+  c.hosted(env|dict(GITHUB_JOB='checks-c0test-native'))
+  for key in env:
+   with self.assertRaises(c.Refused,msg=key):c.hosted(env|{key:'unexpected'})
+  with self.assertRaises(c.Refused):c.hosted(env|dict(GH_TOKEN='SYNTHETIC'))
  def test_job_is_hosted_or_restricted_readonly_no_shared_cache_or_secrets(self):
   for job in (self.parts[1][self.lane],self.parts[1]['native-build']):
-   self.assertIn("runs-on: ubuntu-latest",job)
+   route=job.split('    runs-on: >-',1)[1].split('    timeout-minutes:',1)[0]
+   self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected",route)
+   self.assertIn("github.event.before == vars.PLATFORM_CI_GCE_BASE",route)
+   self.assertIn('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}',route)
+   self.assertTrue(route.strip().endswith("'ubuntu-latest' }}"))
+   job=job.replace(route,'')
    self.assertNotIn("platform-disposable-build",job)
    self.assertIn('persist-credentials: false',job);self.assertIn('contents: read',job)
    for forbidden in ['secrets.','self-hosted\",','actions/cache','GH_TOKEN:','GITHUB_TOKEN:','id-token:']:self.assertNotIn(forbidden,job)

@@ -38,7 +38,12 @@ jobs:
     needs: disposable
     if: ${{ !cancelled() && needs.disposable.result == 'skipped' && (vars.PLATFORM_NATIVE_BOAT != 'off' && (github.event_name == 'push' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository))) }}
     runs-on: >-
-      ${{ github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
+      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
+          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.run_attempt == 1 &&
+          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
+          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
           vars.PLATFORM_CI_PR_LOCAL != 'on' &&
           github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on' &&
           (github.event_name == 'push' ||
