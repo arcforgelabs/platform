@@ -282,7 +282,10 @@ LOCAL_DELIVERIES = {
 TRIAL = "vultr-retire"
 TRIAL_ACCOUNT = "samuel-direct-retirement"
 TRIAL_NAME = re.compile(r"trial-[a-f0-9]{12}-(?:setup|[a-f0-9]{32}|close|abort|check)")
+MAINTENANCE = "attended-maintenance"
+MAINTENANCE_JOB = re.compile("maintenance-[a-z0-9]{12,32}")
 MODES = {
+    MAINTENANCE: ("Approve one attended customer maintenance session", MAINTENANCE),
     HARBOR_HANDOFF: ("Seal Harbor connector to the keychain YubiKey", HARBOR_HANDOFF),
     TRIAL: ("Approve the displayed Vultr test operation only", TRIAL),
     LOCAL_HANDOFF: ("Seal First Reply connector to the keychain YubiKey", LOCAL_HANDOFF),
@@ -330,6 +333,8 @@ MODES = {
 
 
 def parse_request(argv):
+    if argv and argv[0] == MAINTENANCE and (len(argv) != 3 or not MAINTENANCE_JOB.fullmatch(argv[2])):
+        raise ValueError("wrong maintenance journal")
     if argv and argv[0] == TRIAL and (len(argv) != 3 or not TRIAL_NAME.fullmatch(argv[2])):
         raise ValueError("invalid trial selector")
     if argv and argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
@@ -1091,6 +1096,9 @@ class Approval(JournalOwner):
             self.account = REEF_STAGE_ACCOUNT
         if self.mode == TRIAL or (argv[0] == "status" and TRIAL_NAME.fullmatch(self.journal)):
             self.account = TRIAL_ACCOUNT
+        if self.mode == MAINTENANCE:
+            self.account = "samuel-direct-maintenance"
+            self.maintenance_scope = None
         self.approved = None
         self.rehearsal_finished = False
         self.session = None
@@ -1107,6 +1115,10 @@ class Approval(JournalOwner):
         else:
             session = native.native_admission(self.argv, direct_role=True)
         return session, require_tailnet(native, session)
+
+    @staticmethod
+    def check_maintenance_history(entries, source):
+        history_admission(entries, None, RELINK, source)
 
     def prepare(self):
         native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
@@ -1253,6 +1265,8 @@ class Approval(JournalOwner):
             expected = SURE_TARGET
         if target != expected or sha != self.sha or self.approved is not None or self.ledger is None:
             raise ValueError("direct request differs from the selected operation")
+        if self.mode == MAINTENANCE and not self.maintenance_scope:
+            raise ValueError("missing maintenance scope")
         libexec = self.shelf / "libexec/platform-runner"
         native = self.load("direct_native", self.shelf / "sbin/platform-ordinary-provider")
         if self.admitted_session(native) != self.session:
@@ -1266,12 +1280,15 @@ class Approval(JournalOwner):
         # terminal. The verification URL goes only to that terminal, not job output.
         with open("/dev/tty", "w", encoding="utf-8", buffering=1) as terminal:
             def deliver(link):
-                if self.mode in SURE_MODES and (
+                if (self.mode in SURE_MODES or self.mode == MAINTENANCE) and (
                         os.tcgetpgrp(terminal.fileno()) != os.getpgrp()
                         or self.admitted_session(native) != self.session):
-                    raise ValueError("Sure approval lost its foreground workstation session")
+                    raise ValueError("approval lost its foreground workstation session")
                 title, _ = MODES.get(self.mode, ("Approve gateway full role", "role-run"))
                 print(f"{title}\nTarget {target}\nCommit {sha}\nJournal {self.journal}", file=terminal)
+                if self.mode == MAINTENANCE:
+                    instance, reason = self.maintenance_scope
+                    print(f"Live root on prod-gw-brtnrg-01 / {instance} for {reason}", file=terminal)
                 if self.mode in PAYG_EVIDENCE:
                     print(self.evidence_scope, file=terminal)
                 if self.mode == TRIAL:
@@ -1323,6 +1340,8 @@ class Approval(JournalOwner):
             who["retry_of"] = self.retry_of
         if self.mode is not None:
             who["operation"] = self.mode
+        if self.mode == MAINTENANCE:
+            who["instance"], who["reason"] = self.maintenance_scope
         if self.mode == TRIAL:
             who["preview_sha256"] = self.trial_digest
             self.trial_deadline = receipt["deadline"]
@@ -4101,7 +4120,9 @@ def vultr_retire(approval, started):
 
 
 def main(argv):
-    if os.geteuid() != 0 or (argv and argv[0] in SURE_MODES):
+    # No target-side session owner has been enrolled yet. Never fall through
+    # to the generic full-role dispatcher for a maintenance request.
+    if os.geteuid() != 0 or (argv and argv[0] in (*SURE_MODES, MAINTENANCE)):
         return 2
     started = time.monotonic()
     sha, _, _ = parse_request(argv)
