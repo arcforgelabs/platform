@@ -2732,29 +2732,36 @@ export async function requireHomeSandbox(sdk, stateDir, stillEligible) {
     const before = JSON.parse(row.entry_json);
     const id = row.current_session_id;
     requireState(before.sessionId === id && !before.archivedAt && !before.incognito, 'identity');
-    requireState(!before.sandboxMode && !before.nativeRuntimeConsent && before.permissionMode !== 'full'
-      && (!before.execHost || ['auto','sandbox'].includes(before.execHost))
-      && !before.execNode && !before.deviceFolder && !before.activeWriterRunId
-      && !before.pendingShellCalls && !before.pendingWorktree && !before.initializationPending, 'conflict');
+    requireState(!before.activeWriterRunId && before.status !== 'running', 'writer');
+    requireState(!before.pendingShellCalls, 'shell');
+    requireState(!before.pendingWorktree && !before.initializationPending && !before.permissionModePending, 'pending');
+    requireState(!before.execNode && !before.deviceFolder && !before.execCwd, 'placement');
+    requireState(!before.publicShare, 'shared');
+    requireState((before.sandboxMode == null || before.sandboxMode === 'off')
+      && (before.execHost == null || ['auto','sandbox','gateway'].includes(before.execHost)), 'conflict');
     const history = stats.get(id);
     requireState(history.n > 0, 'history');
-    const current = await sdk.getSessionEntryAsync(args);
+    const current = await sdk.readHome(args);
     // A replacement may otherwise silently omit fields private to the host.
     requireState(same(before, current), 'projection');
     requireState(stillEligible(), 'changed');
-    if (current.sandbox === 'required') return 'already-required';
-    requireState(!Object.hasOwn(current, 'sandbox'), 'policy');
+    requireState(!Object.hasOwn(current, 'sandbox') || current.sandbox === 'required', 'policy');
     const expected = {...before, sandbox:'required'};
-    await sdk.prepareSessionEntryPatch({
-      ...args, replaceEntry:true, preserveActivity:true, skipMaintenance:true, requireWriteSuccess:true,
-      prepare(entry, context) {
-        requireState(same(context.existingEntry, current) && same(entry, current)
-          && same(read.get(sessionKey), row) && same(stats.get(id), history)
-          && stillEligible(), 'changed');
-        return {...entry, sandbox:'required'};
-      }
-    });
-    const after = await sdk.getSessionEntryAsync(args);
+    delete expected.sandboxMode;
+    delete expected.nativeRuntimeConsent;
+    delete expected.fullAccessConsentSessionId;
+    if (expected.permissionMode === 'full') expected.permissionMode = 'guarded';
+    if (expected.execHost === 'gateway') expected.execHost = 'sandbox';
+    if (same(before, expected)) return 'already-required';
+    // The plugin projection omits host fields. Use the pinned host path for both
+    // reads and the guarded replacement. Never write through the SQL observer.
+    await sdk.patchHome(args, (entry, context) => {
+      requireState(same(context.existingEntry, current) && same(entry, current)
+        && same(read.get(sessionKey), row) && same(stats.get(id), history)
+        && stillEligible(), 'changed');
+      return structuredClone(expected);
+    }, {replaceEntry:true, preserveActivity:true, skipMaintenance:true, requireWriteSuccess:true});
+    const after = await sdk.readHome(args);
     const stored = read.get(sessionKey);
     requireState(stored?.current_session_id === id && same(after, expected)
       && same(JSON.parse(stored.entry_json), expected) && same(stats.get(id), history)
@@ -2767,10 +2774,14 @@ export async function requireHomeSandbox(sdk, stateDir, stillEligible) {
 
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-const categories = new Set(['identity','profile','store','missing','history','conflict','policy',
+const categories = new Set(['identity','profile','store','missing','history','conflict','policy','writer','shell','pending','placement','shared',
                             'projection','changed','reconcile']);
 try {
-  const sdk = await import(pathToFileURL(process.argv[1]).href);
+  const file = pathToFileURL(process.argv[1]);
+  const {resolveStorePath} = await import(file);
+  const {a:readHome} = await import(new URL('../session-accessor.sqlite-exact-read-CwA5s8zn.mjs', file));
+  const {i:patchHome} = await import(new URL('../session-accessor.sqlite-entry-Dl43JwVr.mjs', file));
+  const sdk = {resolveStorePath, readHome, patchHome};
   const pid = process.argv[2];
   const initial = readFileSync('/proc/' + pid + '/stat','utf8').split(') ').at(-1).split(' ')[19];
   const current = () => readFileSync('/proc/' + pid + '/stat','utf8').split(') ').at(-1).split(' ')[19] === initial;
@@ -2873,6 +2884,8 @@ def main(expected):
     # The .23 merge and replacement paths differ. Never assume a newer build
     # carries the same generation-preservation and creation-stamp semantics.
     modules = {
+        "session-accessor.sqlite-entry-Dl43JwVr.mjs": "bf3279dd5b91d19fb45288472c951d9e9873fe9a70082560e0fcda7d59725b71",
+        "session-accessor.sqlite-exact-read-CwA5s8zn.mjs": "f511599efacef6e1f1dddedaf669e031344c90b0ca1bc5a44698857d39976c89",
         "session-accessor.sqlite-entry-store-D8yPfil-.mjs": "b3707fa7fa249cc7b74a76f50ae840ad59cb5c8682fb000e272ed62b68410291",
         "session-entry-patch-operation-C0b5HnNU.mjs": "547d8f0793bb14e512052eb519c5a866872649236830ea520349e92ae1e41caf",
         "session-entry-provenance-C7DtRfP-.mjs": "13c6d2cb9226e529b695d7664f08d739f883e72aa25965b9d468a53858361757",
@@ -2888,6 +2901,7 @@ def main(expected):
     label = result.stdout.strip().decode("ascii")
     if result.returncode or label not in ("required", "already-required"):
         check(False, label if label in ("identity", "profile", "store", "missing", "history", "conflict",
+                                        "writer", "shell", "pending", "placement", "shared",
                                         "policy", "projection", "changed", "reconcile") else "uncertain")
     return label
 
@@ -2925,7 +2939,7 @@ def reef_home_02(built, pair, env):
         print("Reef 02 Home transport", flush=True)
         raise
     if not re.fullmatch(rb"(socket|groups|image|bridge|daemon|legacy|required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
-                        rb"missing|history|conflict|projection|changed|reconcile|uncertain)\n", output):
+                        rb"missing|history|conflict|writer|shell|pending|placement|shared|projection|changed|reconcile|uncertain)\n", output):
         print("Reef 02 Home runtime" if output else "Reef 02 Home transport", flush=True)
         raise ValueError("unrecognized Reef Home result")
     print("Reef 02 Home", output.strip().decode("ascii"), flush=True)
@@ -3651,7 +3665,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
                 if engine or home_repair:
-                    operation, record = ("reef-home", "reef-2779-home-verify") if home_repair else ("reef-engine", "reef-2779-runtime")
+                    operation, record = ("reef-home", "reef-2779-home-policy") if home_repair else ("reef-engine", "reef-2779-runtime")
                 if inspect_reef:
                     operation, record = "reef-inspect", "reef-2779-state"
                 if preserve:

@@ -17,7 +17,9 @@ const h=mkdtempSync(resolve(tmpdir(),'reef-home-fixture-'));
 const state=resolve(h,'.openclaw');
 for(const key of Object.keys(process.env)) if(key.startsWith('OPENCLAW_')) delete process.env[key];
 Object.assign(process.env,{HOME:h,USERPROFILE:h,OPENCLAW_HOME:h,OPENCLAW_STATE_DIR:state});
-const sdk=await import(pathToFileURL(resolve(pkg,'dist/plugin-sdk/session-store-runtime.js')));
+const {a:readHome}=await import(pathToFileURL(resolve(pkg,'dist/session-accessor.sqlite-exact-read-CwA5s8zn.mjs')));
+const {i:patchHome}=await import(pathToFileURL(resolve(pkg,'dist/session-accessor.sqlite-entry-Dl43JwVr.mjs')));
+const sdk={...await import(pathToFileURL(resolve(pkg,'dist/plugin-sdk/session-store-runtime.js'))),readHome,patchHome};
 const agentId='reef',sessionKey='agent:reef:main',storePath=sdk.resolveStorePath(undefined,{agentId});
 assert.equal(storePath,resolve(state,'agents/reef/sessions/sessions.json'));
 const args={agentId,sessionKey,storePath};
@@ -42,9 +44,9 @@ const history=messages();
 // Deliberately exercise conflict handling on this disposable synthetic store only.
 const put=db.prepare('UPDATE session_nodes SET entry_json = ? WHERE session_key = ?');
 for (const [extra, label] of [
-  [{execHost:'gateway'},/conflict/], [{permissionMode:'full'},/conflict/],
-  [{sandboxMode:'off'},/conflict/], [{activeWriterRunId:'working'},/conflict/],
-  [{pendingShellCalls:[{}]},/conflict/], [{publicShare:{id:'x'}},/projection/]
+  [{execHost:'node'},/conflict/], [{execNode:'other'},/placement/], [{deviceFolder:{}},/placement/],
+  [{sandboxMode:'unknown'},/conflict/], [{activeWriterRunId:'working'},/writer/],
+  [{pendingShellCalls:[{}]},/shell/], [{publicShare:{id:'x'}},/shared/], [{pendingWorktree:true},/pending/]
 ]) {
   const raw=JSON.stringify({...original,...extra});
   put.run(raw,sessionKey);
@@ -56,8 +58,13 @@ let eligible=0;
 await assert.rejects(requireHomeSandbox(sdk,state,()=>++eligible===1),/changed/);
 await assert.rejects(requireHomeSandbox(sdk,state,()=>false),/changed/);
 assert.deepEqual(await sdk.getSessionEntryAsync(args),original);
+const privateFields={lastRunId:'fixture-1',idleSummary:{text:'idle'}};
+const legacy={...original,...privateFields,permissionMode:'full',nativeRuntimeConsent:'fixture',
+              sandboxMode:'off',execHost:'gateway',fullAccessConsentSessionId:entry.sessionId};
+await patchHome(args,()=>legacy,{replaceEntry:true,preserveActivity:true,skipMaintenance:true,requireWriteSuccess:true});
+assert.deepEqual(await readHome(args),legacy);
 assert.equal(await requireHomeSandbox(sdk,state,ok),'required');
-assert.deepEqual(await sdk.getSessionEntryAsync(args),{...original,sandbox:'required'});
+assert.deepEqual(await readHome(args),{...original,...privateFields,execHost:'sandbox',sandbox:'required'});
 assert.equal(await requireHomeSandbox(sdk,state,ok),'already-required');
 const fixed=await sdk.getSessionEntryAsync(args);
 assert.equal(admitted(fixed),null);

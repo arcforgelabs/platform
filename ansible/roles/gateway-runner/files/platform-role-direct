@@ -189,8 +189,9 @@ REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
 REEF_HOME = "reef-home"
-REEF_HOME_JOB = "reef-2779-home-verify"
-REEF_HOME_ACCOUNT = "samuel-direct-reef-home-verify"
+REEF_HOME_JOB = "reef-2779-home-policy"
+REEF_HOME_ACCOUNT = "samuel-direct-reef-home-policy"
+REEF_HOME_VERIFY = "samuel-direct-reef-home-verify"
 REEF_HOME_SDK = "samuel-direct-reef-home-sdk"
 REEF_HOME_PRIOR = "samuel-direct-reef-home"
 REEF_ENGINE = "reef-engine"
@@ -950,6 +951,8 @@ class Approval(JournalOwner):
             self.account = REEF_RETIRE_ACCOUNT
         if argv == ["status", "reef-2779-engine"]:
             self.account = REEF_ENGINE_PRIOR
+        if argv == ["status", "reef-2779-home-verify"]:
+            self.account = REEF_HOME_VERIFY
         if argv == ["status", "reef-2779-home-sdk"]:
             self.account = REEF_HOME_SDK
         if argv == ["status", "reef-2779-home"]:
@@ -2928,6 +2931,11 @@ def reef_forward_history(rows, journal, sha):
 
 
 def reef_home_binding():
+    verify = reef_rental_rows(REEF_HOME_VERIFY)
+    receipt = dict(event="start", at="2026-12-29T23:52:54Z", target=TARGET, journal="reef-2779-home-verify",
+                   operation=REEF_HOME, source="88c82bdece557e947f63452e80ac5b951b3891a3")
+    if len(verify) != 1 or any(verify[0].get(k) != v for k, v in receipt.items()):
+        raise ValueError("unexpected Reef Home verification history")
     attempt = reef_rental_rows(REEF_HOME_SDK)
     expected = dict(event="start", at="2026-12-29T22:49:38Z", target=TARGET, journal="reef-2779-home-sdk",
                     operation=REEF_HOME, source="5edd03b2ed3f91b9c89620b71c7cc920852ca813")
@@ -3302,7 +3310,7 @@ def _prepare_reef(approval, launcher):
             labels = [line for line in result.stdout.splitlines() if re.fullmatch(
                 rb"Reef 02 Home (source|inventory|owner|transport|runtime|dispatch|binding|socket|groups|image|bridge|daemon|legacy|"
                 rb"required|already-required|identity|profile|service|policy|engine|node|unit|package|version|sdk|module|store|"
-                rb"missing|history|conflict|projection|changed|reconcile|uncertain)", line)]
+                rb"missing|history|conflict|writer|shell|pending|placement|shared|projection|changed|reconcile|uncertain)", line)]
             if len(labels) == 1:
                 print(labels[0].decode("ascii"), flush=True)
             else:

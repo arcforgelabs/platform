@@ -327,13 +327,15 @@ route in a reviewed release. Retain both private journals.
 ### Reef Home sandbox requirement #2779
 
 The one-use Staff command
-`platform-role-direct reef-home <installed-sha> reef-2779-home-verify` requires the
+`platform-role-direct reef-home <installed-sha> reef-2779-home-policy` requires the
 successful runtime receipt, retained hold and the original Home start-only
-record from 16:11:15 UTC and the SDK start at 22:49:38 UTC on 29 December
-2026. Keep both attempts closed to replay. Hold shared tools and role locks
+record from 16:11:15 UTC the SDK start at 22:49:38 UTC and the verification start at 23:52:54 UTC on 29 December
+2026. Keep all three attempts closed to replay. Hold shared tools and role locks
 before approval through completion. First verify the original chat and
 history. If sandboxing is already required, return without writing.
-Otherwise only the existing guarded patch may set it. Use the unit's Node launch entry to find the installed package.
+The patch can only require sandboxing, remove sandbox opt-outs and native
+consent, reduce full access to guarded and redirect gateway execution to the
+sandbox. Active writers, pending work, shares and device placements stop it. Use the unit's Node launch entry to find the installed package.
 Check the live Node executable, package identity, version and pinned SDK files. Accept only the exact original or
 promoted inventory record. Neither selects the destination. Always use the
 fixed 02 build address and verify the hostname and recorded 02 instance ID
@@ -344,7 +346,7 @@ the running version and a working isolated conversation before approval.
 Test offline with `node tests/reef-home-fixture.mjs <installed-package-directory>`
 from the gateway-runner role using an isolated OpenClaw 2026.12.23 install.
 
-Only the existing Home entry is eligible. The installed SDK must expose
+Only the existing Home entry is eligible. The pinned OpenClaw host reader and patch callback must expose
 the entire stored entry without omissions. Do not retry an incomplete receipt.
 Reconcile metadata, transcript continuity and the active writer before planning
 further work. Never roll back by dropping sandbox requirements. After success,
