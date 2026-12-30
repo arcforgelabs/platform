@@ -75,7 +75,7 @@ class PrivateResumeAdmission(unittest.TestCase):
                              dict(identity, event="end", exit=0, result="done")])
 
     def test_browser_requires_exact_service_receipt(self):
-        self.argv = ["stage-history", "a"*40, "stage-2835-history"]
+        self.argv = ["stage-inspect", "a"*40, "stage-2835-inspect"]
         sha = self.direct["STAGE_SERVICE_SOURCE"]
         identity = dict(journal="stage-2835-service", job="service", operation="stage-service",
                         source=sha, target="prod-forge-gateway", staff_subject="fixture", proof_sha256="f"*64)
@@ -105,6 +105,25 @@ class PrivateResumeAdmission(unittest.TestCase):
                      dict(before,event="end",result="done",exit=0)])
         with self.assertRaises(ValueError):
             self.direct["parse_request"](["stage-identity",sha,"stage-2835-identity"])
+        with self.assertRaises(ValueError):
+            self.qualify(rows)
+        sha=self.direct["STAGE_PROFILE_SOURCE"]
+        rows.append(dict(identity,event="start",journal="stage-2835-history",job="history",source=sha,
+                         command="stage-history "+sha,proof_sha256="5"*64,operation="stage-history"))
+        self.qualify(rows)
+        with self.assertRaises(ValueError):
+            self.direct["parse_request"](["stage-history",sha,"stage-2835-history"])
+        self.argv=["stage-relink","a"*40,"stage-2835-relink"]
+        with self.assertRaises(ValueError):
+            self.qualify(rows)
+        check=dict(identity,journal="stage-2835-inspect",job="inspect",source="a"*40,
+                   proof_sha256="4"*64,operation="stage-inspect")
+        rows.extend([dict(check,event="start",command="stage-inspect "+"a"*40),
+                     dict(check,event="end",result="done",exit=0)])
+        self.argv=["stage-relink","b"*40,"stage-2835-relink"]
+        with self.assertRaises(ValueError):
+            self.qualify(rows)
+        self.argv=["stage-relink","a"*40,"stage-2835-relink"]
         self.qualify(rows)
         with self.assertRaises(ValueError):
             self.direct["parse_request"](["stage-web",sha,"stage-2835-web"])
@@ -232,7 +251,7 @@ class PrivateResumeAdmission(unittest.TestCase):
                     if "InaccessiblePaths" in args:
                         return b"-"+bytes(scope["OTHER"])
                     if "DropInPaths" in args:
-                        keys=["RESET","OVERRIDE","SIGNED","MASK"]
+                        keys=["RESET","OVERRIDE","SIGNED","PREVIOUS_MASK","MASK"]
                         if scope["HOLD"].exists():
                             keys.append("HOLD")
                         return b" ".join(bytes(scope[k]) for k in keys)
@@ -248,6 +267,16 @@ class PrivateResumeAdmission(unittest.TestCase):
                 self.assertIn("ConditionPathExists=/run/",scope["HOLD_DEF"])
                 with self.assertRaises(ValueError):
                     scope["guard_paths"](Mock(return_value=b""))
+
+    def test_history_checks_semantics_not_ordinals(self):
+        helper=runpy.run_path(str(FILES/"stage-data.py"))
+        with closing(sqlite3.connect(":memory:")) as old, closing(sqlite3.connect(":memory:")) as live:
+            old.execute("create table cron_jobs(id text primary key, enabled integer not null, extra text)")
+            for column,allowed in (("enabled integer not null",True),("enabled integer",False),
+                                   ("enabled text not null",False),("enabled integer not null default 0",False)):
+                live.execute("create table cron_jobs(id text primary key, extra text, "+column+")")
+                self.assertEqual(helper["same_columns"](old,live,"cron_jobs"),allowed)
+                live.execute("drop table cron_jobs")
 
     def test_history_refuses_existing_jobs(self):
         helper=runpy.run_path(str(FILES/"stage-data.py"))
@@ -393,7 +422,7 @@ class PrivateResumeAdmission(unittest.TestCase):
         job = job_type.__new__(job_type)
         job.owner, job.sha = "/installed/platform-role-direct", self.argv[1]
         job.authority = {"kind": "installed"}
-        job.owner_args = ["stage-history", job.sha, "stage-2835-history"]
+        job.owner_args = ["stage-inspect", job.sha, "stage-2835-inspect"]
         job._policy(["staff-stage-inputs"], {})
         for args in (["staff-stage-check"], ["staff-stage-check", "extra"]):
             with self.assertRaises(ValueError):

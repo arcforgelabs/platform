@@ -1,8 +1,11 @@
 """One isolated roster and paused schedule restoration on a copy."""
-OTHER=HOME/"history-2835"
-WORKER=WEB.with_name("stage-2835-data.py")
+PREVIOUS=HOME/"history-2835"
+PREVIOUS_MASK=DROP/"zz-mask.conf"
+OTHER=HOME/"history-fixed-2835"
+OLD_WORKER=WEB.with_name("stage-2835-data.py")
+WORKER=WEB.with_name("stage-2835-fixed.py")
 ROSTER=WEB.with_name("stage-2835-roster.py")
-MASK=DROP/"zz-mask.conf"
+MASK=DROP/"zz-mask2.conf"
 HOLD=DROP/"zz-pending.conf"
 PERMIT=Path("/run/stage-2835-attended")
 MASK_DEF=f"[Service]\nInaccessiblePaths=-{OTHER}\n"
@@ -52,7 +55,7 @@ def stop_writer(ctl):
 
 
 def guard_paths(ctl,roster=False,pending=True):
-    paths=[RESET,OVERRIDE,SIGNED,MASK]
+    paths=[RESET,OVERRIDE,SIGNED,PREVIOUS_MASK,MASK]
     if pending:
         paths.append(HOLD)
     if roster:
@@ -89,23 +92,49 @@ def recover_history(ctl,before,created):
     probe_socket()
 
 
-def setup_history(script,members,client,fetch,data):
+def readonly_evidence(ctl,data):
+    import hashlib
+    require(OLD_WORKER.resolve(strict=True)==OLD_WORKER and OLD_WORKER.stat().st_uid==0
+            and not OLD_WORKER.stat().st_mode & 0o022)
+    require(hashlib.sha256(OLD_WORKER.read_bytes()).hexdigest()==
+            "14131f0e0eaf69f5338eb06a7cbec5fce9827205ad066fa93858d7421d486d53")
+    require(identity_of(STATE)!=identity_of(PREVIOUS))
+    require(ctl("show",DURABLE,"-p","ExecStart","--value").find(bytes(UPDATED))>=0)
+    masked=ctl("show",DURABLE,"-p","InaccessiblePaths","--value").split()
+    for path in (PREVIOUS,HOME/"retained-machine"):
+        require(bytes(path) in masked or b"-"+bytes(path) in masked)
+    require(ctl("is-active",LISTEN.name)==b"active")
+    require(ctl("is-enabled",LISTEN.name)==b"enabled")
+    require(ctl("is-active",PROXY.name)==b"active")
+    # Both customer trees are read-only. Only private scratch is writable.
+    args=("User="+USER,"PrivateNetwork=yes","PrivateTmp=yes","ProtectSystem=strict",
+          "ReadOnlyPaths="+str(HOME),"NoNewPrivileges=yes","PrivateDevices=yes",
+          "ProtectHome=yes","UMask=0077",
+          "InaccessiblePaths=-/run/user -/run/dbus -/run/docker.sock -/run/systemd/private",
+          "RuntimeMaxSec=450","StandardOutput=null","StandardError=null")
+    checked("/usr/bin/systemd-run","--quiet","--wait","--collect",
+            "--setenv=HOME="+str(HOME),*("--property="+p for p in args),
+            "/usr/bin/python3","-I","-B","-c",data,"inspect",timeout=480)
+
+
+def setup_history(script,members,client,fetch,data,inspect_only):
     require(os.geteuid()==0 and socket.gethostname()=="prod-gw-brtnrg-01")
     ctl=lambda *args: checked("systemctl",*args,timeout=2460).strip()
     preflight()
     pid=isolated(ctl)
     probe_socket()
-    require(ctl("show",DURABLE,"-p","DropInPaths","--value")==b" ".join(map(bytes,(RESET,OVERRIDE,SIGNED))))
+    require(ctl("show",DURABLE,"-p","DropInPaths","--value")==b" ".join(map(bytes,(RESET,OVERRIDE,SIGNED,PREVIOUS_MASK))))
     prior=browser_script(script,members)
     marker='subprocess.Popen(CLI+["gateway","--port",PORT]'
     signed=prior.replace(marker,'subprocess.Popen([CLI[0],"--import","'+FETCH.as_uri()+'",*CLI[1:],"gateway","--port",PORT]')
     for path,expected in ((WEB,prior),(FRAGMENT,DEFINITION),(RESET,RESET_UNIT),
                           (OVERRIDE,OVERRIDE_UNIT),(LISTEN,SOCKET_UNIT),(PROXY,PROXY_UNIT),
                           (CLIENT,client),(FETCH,fetch),(UPDATED,signed),(SIGNED,SIGNED_DEF),
-                          (IDENTITY,IDENTITY_DEF),(REQUEST,REQUEST_DEF)):
+                          (IDENTITY,IDENTITY_DEF),(REQUEST,REQUEST_DEF),
+                          (PREVIOUS_MASK,MASK_DEF.replace(str(OTHER),str(PREVIOUS)))):
         require(path.resolve(strict=True)==path and path.stat().st_uid==0
                 and not path.stat().st_mode & 0o022 and path.read_text()==expected)
-    for p in (WORKER,ROSTER,HISTORY,OTHER,MASK,HOLD,PERMIT):
+    for p in (WORKER,HISTORY,OTHER,MASK,HOLD,PERMIT):
         require(not os.path.lexists(p))
     require(ctl("is-active",IDENTITY.name)==b"active")
     require(ctl("show","stage-2835-data.service","-p","LoadState","--value")==b"not-found")
@@ -114,7 +143,13 @@ def setup_history(script,members,client,fetch,data):
     roster=roster_script(signed,members)
     compile(roster,"<roster>","exec")
     compile(data,"<data>","exec")
-    print("Isolated browser and previous writer verified.",flush=True)
+    require(ROSTER.resolve(strict=True)==ROSTER and ROSTER.stat().st_uid==0
+            and not ROSTER.stat().st_mode & 0o022 and ROSTER.read_text()==roster)
+    readonly_evidence(ctl,data)
+    require(isolated(ctl)==pid and identity_of(STATE)==before)
+    print("Prior writer verified. Both trees retained. Column order differs. No runs.",flush=True)
+    if inspect_only:
+        return
     created=[]
     def write(path,value):
         with path.open("x") as stream:
@@ -124,7 +159,6 @@ def setup_history(script,members,client,fetch,data):
             os.fsync(stream.fileno())
             os.fchown(stream.fileno(),0,pwd.getpwnam(USER).pw_gid)
             os.fchmod(stream.fileno(),0o644 if path==HISTORY else 0o640)
-    write(ROSTER,roster)
     write(WORKER,data)
     # Keep both trees separated across rollback. A reboot loses the /run
     # permit and blocks automatic startup until the host owner reconciles.
