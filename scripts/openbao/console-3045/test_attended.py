@@ -38,7 +38,9 @@ class Approval(unittest.TestCase):
         j.engine.return_value = "2"*64
         j.configuration.return_value = "3"*64
         j.state.return_value = "4"*64
-        j.independent_review.return_value = "5"*64
+        j.independent_review.side_effect = lambda rendered, target, digest: Mock(
+            approved=True, receipt="5"*64, target=target)
+        j.verify_independent_review.return_value = True
         j.pause.return_value = "733341ec-98c9-4c36-ac79-4647cdc659ef"
         j.generation.return_value = 2
         self.plan = Mock()
@@ -86,6 +88,10 @@ class Approval(unittest.TestCase):
         self.assertEqual(self.job.consume_and_start.call_args.args[0], scope)
         self.assertEqual(self.job.consume_and_start.call_args.args[-1], 401)
         self.plan.apply.assert_called_once_with(self.plan.read.return_value)
+        self.job.review_evidence.assert_called_once_with(
+            self.plan.show.return_value, scope.review_target, scope.plan)
+        self.job.independent_review.assert_called_once_with(
+            self.job.review_evidence.return_value, scope.review_target, scope.plan)
         for field in fields(scope):
             value = getattr(scope, field.name)
             other = 3 if type(value) is int else "a" + value[1:] if value[0] != "a" else "b" + value[1:]
@@ -144,6 +150,20 @@ class Approval(unittest.TestCase):
                 self.held()
                 self.plan.apply.assert_not_called()
                 self.assertEqual(history[-1]["event"], "review")
+
+    def test_private_review_bound_to_plan_before_device(self):
+        for change in (dict(target="0"*64), dict(approved=False), dict(receipt="0"*64)):
+            def invalid(rendered, target, digest):
+                return Mock(**(dict(approved=True, target=target, receipt="5"*64) | change))
+            self.job.independent_review.side_effect = invalid
+            self.held()
+        self.staff.post.assert_not_called()
+
+    def test_expired_review_stops_before_start(self):
+        self.job.verify_independent_review.side_effect = [True, False]
+        self.held()
+        self.job.consume_and_start.assert_not_called()
+        self.plan.apply.assert_not_called()
 
     def test_no_alternate_command(self):
         self.argv[1] = "e"*40

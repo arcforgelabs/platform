@@ -2326,6 +2326,16 @@ class Console3045(unittest.TestCase):
         self.plan["resource_changes"].append(planned)
         self.plan["resource_drift"] = [listing, row]
         ra.console_3045_refresh_evidence(self.plan, registrations)
+        original = copy.deepcopy(self.plan)
+        self.assertEqual(len(ra.console_3045_review(self.plan, registrations)), 45)
+        self.assertEqual(original, self.plan)
+        for obj, change in ((listing["change"]["before"], dict(id="changed")),
+                            (self.plan, dict(resource_drift=[listing, row, row])),
+                            (self.worker["change"]["after"], dict(content_sha256="0"*64)),
+                            (self.db["change"], dict(actions=["delete"])),
+                            (row, dict(previous_address="moved"))):
+            with patch.dict(obj, change), self.assertRaises(ra.Refused):
+                ra.console_3045_review(self.plan, registrations)
         with self.assertRaises(ra.Refused):
             ra.console_3045_plan(self.plan)
         for obj, change in ((old, dict(id="other")), (old, dict(config_src="other")),

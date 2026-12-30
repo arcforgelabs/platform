@@ -934,7 +934,8 @@ def console_3045_refresh_evidence(plan, registrations):
                 or profile_unknown(wanted.get("after_unknown", {}))):
             raise Refused("Console refresh would change a live record")
         if address == CONSOLE_LISTING_KV:
-            if console_listing_inventory(old["value"]) != [r for r in live if r["name"] != "brtnrg"]:
+            if ({k:v for k,v in old.items() if k != "value"} != {k:v for k,v in new.items() if k != "value"}
+                    or console_listing_inventory(old["value"]) != [r for r in live if r["name"] != "brtnrg"]):
                 raise Refused("unexpected prior registration")
             continue
         key = row.get("index")
@@ -968,12 +969,30 @@ def console_3045_plan(plan):
     return _console_artifacts(plan, release_3045=True)
 
 
-def _console_artifacts(plan, *, release_3045):
+def console_3045_review(plan, registrations):
+    """Validate a full private review. Never change the plan or admit the diagnostic route."""
+    if not isinstance(registrations, list) or not isinstance(plan.get("resource_drift", []), list):
+        raise Refused("missing Console review evidence")
+    return _console_artifacts(plan, release_3045=True, registrations=registrations)
+
+
+def _console_artifacts(plan, *, release_3045, registrations=None):
     """Private comparison only. Never print plan values, addresses or diagnostics."""
     if plan.get("variables", {}).get("staff_preview_api", {}).get("value") is not False:
         raise Refused("Staff preview must remain off")
     (old, new, before, after, actions), _ = console_listing_plan(plan)
-    stats = console_2766_refresh(plan)
+    if registrations is None:
+        stats = console_2766_refresh(plan)
+    else:
+        if not release_3045 or outputs_change(plan):
+            raise Refused("unexpected Console review scope")
+        drift_seen = set()
+        for row in plan.get("resource_drift", []):
+            if (row["address"] in drift_seen or row.get("previous_address") or row.get("deposed")
+                    or row["change"].get("importing") is not None):
+                raise Refused("duplicate or moved Console refresh")
+            drift_seen.add(row["address"])
+        console_3045_refresh_evidence(plan, registrations)
     if any(item.get("before") != item.get("after") or profile_unknown(item.get("after_unknown", False))
            for item in (plan.get("output_changes") or {}).values()):
         raise Refused("unknown outputs")
@@ -982,7 +1001,7 @@ def _console_artifacts(plan, *, release_3045):
         raise Refused("unexpected listing scope")
     if release_3045 and ({r["name"] for r in old} != {"b2ka0z", "cw42km", "bvmb6e", "brtnrg"}
                          or plan["variables"].get("console_listing_preserve", {}).get("value") != old
-                         or not plan.get("checks") or plan.get("resource_drift")
+                         or not plan.get("checks") or (registrations is None and plan.get("resource_drift"))
                          or plan.get("complete", True) is not True or plan.get("applyable", True) is not True):
         raise Refused("Console inventory changed")
     worker = None

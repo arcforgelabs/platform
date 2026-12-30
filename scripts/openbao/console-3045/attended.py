@@ -1,6 +1,6 @@
 """Private command for the reviewed #3045 owner. No CLI or live registration."""
 import base64
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import re
@@ -46,6 +46,11 @@ class Scope:
                                                       self.state, self.plan, self.review))
                 and type(self.generation) is int and self.generation > 0
                 and UUID.fullmatch(self.pause) and self.pause.replace("-", "") != "0"*32)
+
+    @property
+    def review_target(self):
+        # The pre-decision target cannot depend on its eventual decision.
+        return replace(self, review="0"*64).binding
 
     @property
     def binding(self):
@@ -128,15 +133,30 @@ def _execute(owner, staff, argv):
         with job.sealed_plan() as plan:
             saved = plan.read()
             require(type(saved) is bytes and saved)
-            review = job.independent_review(plan.show(saved))
+            rendered = plan.show(saved)
             scope = Scope(job.installed(), job.engine(), job.configuration(), job.state(),
-                          digest(saved), review, job.generation(), job.pause())
+                          digest(saved), "0"*64, job.generation(), job.pause())
+            target = scope.review_target
+            # The private owner must validate the complete plan locally. Only
+            # its fixed, non-secret evidence may cross the reviewer boundary.
+            report = job.review_evidence(rendered, target, scope.plan)
+            decision = job.independent_review(report, target, scope.plan)
+            require(decision.target == target and decision.approved is True
+                    and decision.receipt != "0"*64 and HASH.fullmatch(decision.receipt))
+            scope = replace(scope, review=decision.receipt)
+
+            def reviewed():
+                return (decision.target == target and decision.approved is True
+                        and decision.receipt == scope.review
+                        and job.current(scope) is True and plan.read() == saved
+                        and job.verify_independent_review(target, decision) is True)
+
+            require(reviewed())
             require(job.record_review(scope) is True)
             challenge, proof, request, until, expires = _device(staff, job, scope)
 
             def current():
-                return (job.current(scope) is True and plan.read() == saved
-                        and time.monotonic() < until and time.time() < expires)
+                return (reviewed() and time.monotonic() < until and time.time() < expires)
 
             require(current())
             # Recheck freshness inside the durable native transaction. The start
