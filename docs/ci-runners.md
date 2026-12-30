@@ -224,6 +224,10 @@ for an abandoned offline slot. Never remove a busy runner.
 
 ## PR fallback during a Blacksmith block
 
+While PLATFORM_CI_PR_LOCAL is on, Workflow Sanity and the Native Boat
+request job use GitHub's slim runner on PRs and pushes. Both require GitHub
+capacity. Existing attempts retain their target.
+
 The workstation watcher sets PLATFORM_CI_PR_LOCAL to on for new first attempts
 when the Blacksmith Actions hard stop is exhausted. Only ready, same-repository
 PRs targeting main in private Platform qualify. The existing protected-main
