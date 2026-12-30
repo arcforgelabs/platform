@@ -43,7 +43,12 @@ it('presents one sandbox top-up and cannot redirect to another site', async () =
     name: 'Pay A$20 in Stripe test mode',
   })
   await expect.element(pay).toBeDisabled()
-  await screen.getByLabelText('Agent name').fill('Beacon')
+  const field = screen.getByLabelText('Agent name')
+  await field.fill('Sam.Bot')
+  await expect.element(pay).toBeDisabled()
+  await expect.element(screen.getByText(/up to 40 characters/)).toBeVisible()
+  expect(purchases).toEqual([])
+  await field.fill('Beacon')
   await pay.click()
   await expect
     .element(screen.getByText(/could not confirm checkout/))
