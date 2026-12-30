@@ -24,8 +24,7 @@ export async function renderRoute(path: string, data: Record<string, unknown>) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  queryClient.setQueryData(['me'], me)
-  for (const [key, value] of Object.entries(data))
+  for (const [key, value] of Object.entries({ me, ...data }))
     queryClient.setQueryData([key], value)
   const router = createRouter({
     routeTree,

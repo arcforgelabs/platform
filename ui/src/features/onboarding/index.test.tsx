@@ -1,3 +1,4 @@
+import '@/styles/index.css'
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { page } from 'vitest/browser'
@@ -17,6 +18,42 @@ afterEach(() => {
 })
 
 describe('First sign-in', () => {
+  it('retries a failed first account load before opening setup', async () => {
+    const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+    await page.viewport(320, 568)
+    let finish!: (response: Response) => void
+    const retry = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }))
+    const s = await renderRoute('/', {
+      me: undefined,
+      claws: [],
+      usage: demoUsage,
+    })
+    const heading = s.getByRole('heading', {
+      name: 'We couldn’t load your account',
+    })
+    await expect.element(heading).toBeVisible()
+    const button = s.getByRole('button', { name: 'Try again' })
+    const bounds = heading.element().getBoundingClientRect()
+    expect(bounds.left).toBeGreaterThan(0)
+    expect(bounds.top).toBeGreaterThan(0)
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      window.innerWidth
+    )
+    vi.stubGlobal('fetch', async (url: string) =>
+      url === '/api/me' ? retry : Response.json(products)
+    )
+    await button.click()
+    await expect
+      .element(s.getByRole('button', { name: 'Trying again…' }))
+      .toBeDisabled()
+    finish(Response.json({ ...base, accounts: [] }))
+    await expect.element(s.getByLabelText('Organisation name')).toBeVisible()
+  })
+
   it('creates only an organisation and waits for live membership before agent setup', async () => {
     const { innerWidth, innerHeight } = window
     onTestFinished(() => page.viewport(innerWidth, innerHeight))
@@ -106,7 +143,18 @@ describe('First sign-in', () => {
     window.dispatchEvent(new Event('focus'))
     await expect
       .element(s.getByRole('alert'))
-      .toHaveTextContent('Account did not load. Reload the page to try again.')
+      .toHaveTextContent('We couldn’t load your account')
+    await expect
+      .element(s.getByLabelText('Organisation name'))
+      .not.toBeInTheDocument()
+    vi.stubGlobal('fetch', async () => Response.json({ ...base, accounts: [] }))
+    await s.getByRole('button', { name: 'Try again' }).click()
+    await expect
+      .element(s.getByRole('heading', { name: 'Check your email' }))
+      .toBeVisible()
+    expect(s.router.state.location.search).toMatchObject({
+      invitation: 'c7k2mq',
+    })
   })
 
   it('holds an unclear invitation result without offering another write', async () => {

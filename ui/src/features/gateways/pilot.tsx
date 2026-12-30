@@ -1,7 +1,11 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react'
+import { RotateCw } from 'lucide-react'
 import { useMe } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { LoadingItems } from '@/components/ui/skeleton'
+import { ArcForgeWordmark } from '@/components/arc-forge-wordmark'
 import { InboxContext, type Targets } from '@/components/layout/pilot-context'
-import { Page, QueryView } from '@/components/page'
+import { Page } from '@/components/page'
 import { Claws } from '@/features/claws'
 import { CustomizePage } from '@/features/customize'
 import { fetchCustomize } from '@/features/customize/client'
@@ -23,11 +27,32 @@ const options = {
 export function PilotShell({ children }: { children: ReactNode }) {
   const query = useMe()
   const me = query.data
+  if (!me && !query.isFetched) return <LoadingItems label='Loading Account' />
   if (!me || query.error)
     return (
-      <QueryView query={query} what='Account'>
-        {() => null}
-      </QueryView>
+      <main className='flex min-h-svh flex-1 items-center justify-center p-5'>
+        <div className='flex w-full max-w-md flex-col items-center rounded-xl border bg-card px-6 py-10 text-center text-card-foreground shadow-sm sm:px-10'>
+          <ArcForgeWordmark className='mb-7 h-8' />
+          <div role='alert'>
+            <h1 className='text-2xl font-semibold tracking-tight text-balance'>
+              We couldn’t load your account
+            </h1>
+            <p className='mt-3 text-base text-pretty text-muted-foreground'>
+              If this keeps happening, wait a few minutes before trying again.
+            </p>
+          </div>
+          <Button
+            className='mt-6 min-h-11 min-w-36'
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            <RotateCw aria-hidden />
+            <span aria-live='polite'>
+              {query.isFetching ? 'Trying again…' : 'Try again'}
+            </span>
+          </Button>
+        </div>
+      </main>
     )
   if (!me.pilotAccount) return children
   if (
