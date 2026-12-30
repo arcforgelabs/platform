@@ -30,6 +30,7 @@ need_tools bao jq curl python3
 mode=staff
 case "$#:$*" in
   0:) ;;
+  1:--console-3045-only) mode=console_3045 ;;
   1:--gateway-role-only) mode=gateway_role ;;
   1:--runner-github-only) mode=runner_github ;;
   1:--runner-first) mode=runner_first ;;
@@ -84,7 +85,7 @@ if [ "$mode" = staff ]; then
   if [ ! -f "$REPO/scripts/openbao/roboforge-withdrawn" ]; then
     "$REPO/scripts/openbao/configure-staff.sh" --check
   fi
-elif [ "$mode" = gateway_role ]; then
+elif [[ "$mode" = gateway_role || "$mode" = console_3045 ]]; then
   "$REPO/scripts/openbao/configure-staff.sh" --check
 elif [ "$mode" = runner_github ]; then
   bash "$REPO/scripts/openbao/configure-runner-github.sh" --check
@@ -98,7 +99,7 @@ else
   drill_token_preflight
 fi
 
-if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github ]] && [ -z "${BAO_ADDR:-}" ]; then
+if [[ "$mode" = staff || "$mode" = console_3045 || "$mode" = gateway_role || "$mode" = runner_github ]] && [ -z "${BAO_ADDR:-}" ]; then
   need_root
   BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
 fi
@@ -108,7 +109,7 @@ if [ "$mode" = strayroot ] && [ -z "${BAO_ADDR:-}" ]; then
 fi
 export BAO_ADDR
 unset BAO_TOKEN
-if [[ "$mode" = staff || "$mode" = gateway_role || "$mode" = runner_github || "$mode" = runner_first || "$mode" = workspace || "$mode" = strayroot ]]; then
+if [[ "$mode" = staff || "$mode" = console_3045 || "$mode" = gateway_role || "$mode" = runner_github || "$mode" = runner_first || "$mode" = workspace || "$mode" = strayroot ]]; then
   RECOVERY_ADDR="${OPENBAO_RECOVERY_ADDR:-http://127.0.0.1:8210}"
   RECOVERY_SSH="${OPENBAO_RECOVERY_SSH-root@$OPENBAO_HOST}"
   recovery_ssh_args=(-o BatchMode=yes)
@@ -246,6 +247,8 @@ say "root token made (it is revoked at the end of this run)"
 
 if [ "$mode" = staff ]; then
   "$REPO/scripts/openbao/configure-staff.sh"
+elif [ "$mode" = console_3045 ]; then
+  "$REPO/scripts/openbao/configure-staff.sh" --console-3045-only
 elif [ "$mode" = gateway_role ]; then
   "$REPO/scripts/openbao/configure-staff.sh" --gateway-role-only
 elif [ "$mode" = runner_github ]; then
@@ -267,6 +270,8 @@ stage=finished
 case "$mode" in mint|revoke) drill_committed=true ;; esac
 if [ "$mode" = staff ]; then
   say "root token revoked; staff and machine sign-in set up"
+elif [ "$mode" = console_3045 ]; then
+  say "root token revoked; Console #3045 approval rule verified"
 elif [ "$mode" = gateway_role ]; then
   say "root token revoked; dedicated gateway approval rule set up"
 elif [ "$mode" = runner_github ]; then

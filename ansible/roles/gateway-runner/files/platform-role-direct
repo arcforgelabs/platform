@@ -2303,13 +2303,89 @@ def console_3045_transition(entries, action, *, source, plan, state, generation,
     return row
 
 
-def console_3045_record(journals, action, **evidence):
+class Console3045Approval:
+    """Only used inside the installed owner's exclusive session, under its locks."""
+
+    def __init__(self, journals, current):
+        self.journals = journals
+        self.current = current
+        self.reviewed = self.bound = None
+        self.session = os.urandom(32).hex()
+        self.pid = os.getpid()
+        self.boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+    def _check(self, scope):
+        if (self.pid != os.getpid() or self.boot != Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+                or self.current(scope) is not True):
+            raise ValueError("Console session changed")
+
+    def _record(self, scope, event, **fields):
+        console_3045_record(self.journals, event, source=scope.installed, plan=scope.plan,
+                            state=scope.state, generation=scope.generation, pause=scope.pause,
+                            **fields)
+
+    def record_review(self, scope):
+        self._check(scope)
+        if self.reviewed is not None or not PLAN_SHA.fullmatch(scope.binding):
+            raise ValueError("Console review already recorded")
+        self._record(scope, "open", context=dict(scope_sha256=scope.binding, session=self.session,
+                                                 boot=self.boot, review_sha256=scope.review))
+        self.reviewed = scope
+        return True
+
+    def bind_once(self, binding, challenge, deadline):
+        scope = self.reviewed
+        if (scope is None or binding != scope.binding or self.bound is not None
+                or not PLAN_SHA.fullmatch(challenge) or not 0 < deadline - time.monotonic() <= 300):
+            raise ValueError("Invalid Console challenge")
+        self._check(scope)
+        context = dict(scope_sha256=binding, session=self.session, boot=self.boot,
+                       challenge_sha256=challenge, deadline=deadline, issued=time.time())
+        self._record(scope, "review", context=context)
+        self.bound = context
+        return True
+
+    def consume_and_start(self, scope, challenge, proof, request, until, expires):
+        bound = self.bound
+        if (bound is None or scope != self.reviewed or bound["challenge_sha256"] != challenge
+                or bound["deadline"] != until or type(expires) is not int
+                or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", request)):
+            raise ValueError("Console approval differs")
+        self._check(scope)
+        def validate(entries):
+            now = time.time()
+            if (entries[-1].get("context") != bound or entries[-2].get("context") != dict(
+                    scope_sha256=scope.binding, session=self.session, boot=self.boot, review_sha256=scope.review)
+                    or not bound["issued"] <= now < min(expires, bound["issued"] + 300)
+                    or not 0 < until - time.monotonic() <= 300):
+                raise ValueError("Console approval expired or changed")
+        self.bound = None
+        self._record(scope, "start", approval=proof, validate=validate,
+                     context=dict(scope_sha256=scope.binding, session=self.session,
+                                  request=request, expires=expires))
+        return True
+
+    def record_exit(self, scope, result):
+        if scope != self.reviewed:
+            raise ValueError("Console result differs")
+        self._record(scope, "end", result=result)
+        return True
+
+
+def console_3045_record(journals, action, *, context=None, validate=None, **evidence):
     """Internal only. Caller holds the exclusive locks and authenticates evidence."""
     private_journal(journals.journal_file(CONSOLE_ACCOUNT), trusted_file)
     if action == "open":
         console_3045_prior(journals)
     entries = journals.journal_entries(CONSOLE_ACCOUNT, strict=True)
     row = console_3045_transition(entries, action, **evidence)
+    if context is not None:
+        for key in ("challenge_sha256", "request"):
+            if key in context and any(r.get("context", {}).get(key) == context[key] for r in entries):
+                raise ValueError("Console approval already recorded")
+        row["context"] = context
+    if validate is not None:
+        validate(entries)
     journals.journal_append(CONSOLE_ACCOUNT, row, durable=True)
     saved = journals.journal_entries(CONSOLE_ACCOUNT, strict=True)
     if (len(saved) != len(entries) + 1 or saved[:-1] != entries

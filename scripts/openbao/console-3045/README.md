@@ -1,8 +1,13 @@
 # Console #3045 attended approval preparation
 
-These files are outside the applied Staff stack, automatic policy directory
-and gateway installation. The client is disabled. No command, mount, role,
-grant or deployment is active. The [release record](../../../docs/deploy-drafts/console-3045/record.md)
+The Staff stack defines a disabled client. Leave
+`console_3045_approval_enabled` false until the full release owner is
+installed and verified. The fixed `--console-3045-only` ceremony is separate
+from normal Staff setup. It requires the reviewed main commit, Samuel's
+attended workstation and the existing private OpenBao recovery procedure.
+It refuses any existing mount or policy. Reconcile partial setup before
+continuing. Verify the client, isolated role, pins and session retirement.
+This change does not provide a Worker apply command. The [release record](../../../docs/deploy-drafts/console-3045/record.md)
 defines the sole permitted payload. Keep gateway maintenance separate.
 
 ## Scope
@@ -35,7 +40,7 @@ provided here. Verify these requirements before enabling the client.
 - Generate a fresh sealed saved plan. Require independent authenticated review
   of its exact bytes, a single Worker change, known assets and no other effect.
   Keep the diagnostic plans ineligible.
-- Implement bind_once and consume_and_start in the private journal. In one
+- Use platform-role-direct Console3045Approval under the private owner locks. In one
   transaction revalidate the challenge, review, identity, engine, state,
   scope, generation, session and both clocks. Refuse prior use of any proof,
   request, plan or confirmation. Fence other writers and durably record one

@@ -61,7 +61,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
             with self.assertRaises(SystemExit):po.parse([step,"main"])
 
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "gateway-role", "handoff-clear", "init", "main-host-key", "operator-client-haven", "operator-client-haven-check", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-recover", "raft-staff", "revoke-stray-root", "runner-github", "seal-migrate", "snapshot-check", "staff", "transit-check",
+        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "console-3045", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "gateway-role", "handoff-clear", "init", "main-host-key", "operator-client-haven", "operator-client-haven-check", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-recover", "raft-staff", "revoke-stray-root", "runner-github", "seal-migrate", "snapshot-check", "staff", "transit-check",
                           "unseal-init", "unseal-open", "unseal-playbook", "unseal-playbook-check", "unseal-reset"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
@@ -71,6 +71,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertNotIn("raft-rejoin-main", po.STEPS)  # retired after #1216: its step-down caused the outage
         self.assertEqual(po.STEPS["raft-recover"], ("", ["scripts/openbao/raft-recover.sh"]))
         self.assertEqual(po.STEPS["revoke-stray-root"], ("", ["scripts/openbao/staff-setup.sh", "--revoke-stray-root"]))
+        self.assertEqual(po.STEPS["console-3045"], ("", ["scripts/openbao/staff-setup.sh", "--console-3045-only"]))
         self.assertEqual(po.STEPS["runner-github"], ("", ["scripts/openbao/staff-setup.sh", "--runner-github-only"]))
         self.assertNotIn("publish", po.STEPS)
         self.assertEqual(po.STEPS["playbook"], ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]))
@@ -91,7 +92,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
     def test_argv_takes_one_known_step_and_one_commit(self):
         with mock.patch.object(po.os, "geteuid", return_value=0):
             for argv in ([], ["init"], [SHA], ["shell", SHA], ["init", SHA[:39]], ["init", SHA, "-e"],
-                         ["publish", "main"], ["runner-github", "main"], ["../init", SHA], ["init", SHA.upper()]):
+                         ["console-3045", "main"], ["publish", "main"], ["runner-github", "main"], ["../init", SHA], ["init", SHA.upper()]):
                 with self.assertRaises(SystemExit, msg=argv):
                     po.main(argv)
 
