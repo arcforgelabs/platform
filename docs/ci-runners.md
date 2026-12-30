@@ -337,3 +337,24 @@ The reusable CI gate checks the selected lanes. A separate verdict
 requires the graph and the lane check to succeed. Check both, then check
 the independent Security Review publication on the PR head. The inactive
 hosted gate cannot supply that decision.
+
+#### Collect evidence for one PR
+
+Record the opening time, spending counters, protected main commit and
+reviewed branch head. After GitHub creates the merge commit, check both
+parents and compare its tree with the reviewed change. Keep the CI run
+ID and attempt alongside the PR number. If the head or base moves, stop
+issuing guests and review the new pair before trying again.
+
+Collect every job for that head, including Labeler, Leak guard, Native
+Boat and Workflow Sanity. Find the Security Review publisher separately.
+Its run can point at main. Match its review matrix to the PR number, full
+head, CI run ID and attempt. For each job that ran, record the job URL,
+runner group, one-use runner ID and conclusion. Check that each ID occurs
+once and that the guest and disk are gone. A skipped job shows no coverage
+for its lane. A queued job with no runner does not prove local execution.
+
+Check both published gates on the same head and inspect required checks
+before calling the PR green. Compare the counters again after reporting
+catches up. Account for concurrent work separately. An unchanged monthly
+total alone cannot establish which runners served a PR.
