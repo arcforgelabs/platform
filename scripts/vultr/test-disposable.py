@@ -174,6 +174,28 @@ class Disposable(unittest.TestCase):
             self.invoke("abort")
         self.assertFalse(self.client.writes)
 
+    def test_firewall_only_equivalent_wire_fields(self):
+        self.firewall_only()
+        self.client.rule.pop("ip_type")
+        self.client.rule.update(type="v4", protocol="ICMP", subnet_size="32", action="ACCEPT")
+        self.assertEqual(self.invoke("check"), 0)
+        self.assertEqual(self.invoke("abort"), 0)
+        self.assertIsNone(self.client.group)
+
+    def test_rule_diagnostics_redact_provider_data_and_block_approval(self):
+        self.firewall_only()
+        self.client.rule.update(subnet="private", source="private", type="v6",
+                                subnet_size=False, action="drop", notes="private")
+        del self.client.rule["protocol"]
+        with self.assertRaises(trial.Hold) as error:
+            self.invoke("abort")
+        for field in ("protocol missing", "subnet changed", "source nonempty", "type changed",
+                      "subnet_size wrong type", "action changed", "notes nonempty"):
+            self.assertIn(field, str(error.exception))
+        self.assertNotIn("private", str(error.exception))
+        self.assertEqual(len(self.receipts), 1)
+        self.assertFalse(self.client.writes)
+
     def test_firewall_only_already_absent(self):
         self.firewall_only()
         self.client.group = None

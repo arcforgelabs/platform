@@ -149,11 +149,41 @@ def check_firewall(get, fw, name, count, allow_empty=False, *, rule=RULE, listed
             "firewall: missing or conflicting rules total")
     if not total:
         return 0
-    require(isinstance(rows[0], dict)
-            and all(rows[0].get(k) == v for k, v in rule.items())
-            and rows[0].get("action", "accept") == "accept"
-            and not rows[0].get("source"), "unexpected firewall rules")
+    if listed is None:
+        require(isinstance(rows[0], dict)
+                and all(rows[0].get(k) == v for k, v in rule.items())
+                and rows[0].get("action", "accept") == "accept"
+                and not rows[0].get("source"), "unexpected firewall rules")
+    else:
+        verify_isolated_rule(rows[0])
     return 1
+
+
+def verify_isolated_rule(row):
+    """Only the empty group's fixed ICMP rule. Never print provider values."""
+    require(isinstance(row, dict), "firewall rules: expected one rule object")
+    fields = dict(row)
+    if "type" in fields and "ip_type" not in fields:
+        fields["ip_type"] = fields["type"]
+    if fields.get("subnet_size") == "32":
+        fields["subnet_size"] = 32
+    changed = []
+    expected = dict(RULE, action="accept", type="v4")
+    for field, wanted in expected.items():
+        if field not in fields:
+            if field not in ("action", "type"):
+                changed.append(field + " missing")
+            continue
+        value = fields[field]
+        if type(value) is str and field in ("protocol", "ip_type", "type", "action"):
+            value = value.lower()
+        if type(value) is not type(wanted) or value != wanted:
+            changed.append(field + (" changed" if type(value) is type(wanted) else " wrong type"))
+    for field in ("source", "port", "notes"):
+        if fields.get(field) not in (None, ""):
+            changed.append(field + " nonempty")
+    require(not changed, "firewall rules: expected original IPv4 ICMP host rule, observed "
+            + ", ".join(changed))
 
 
 def bindings(db, batch, *, partial=False):
