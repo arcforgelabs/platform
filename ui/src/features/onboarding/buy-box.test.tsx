@@ -1,6 +1,7 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
+import legalRelease from '../../../legal-release.json'
 
 vi.mock('@/lib/console-preview', () => ({ consolePreview: true }))
 const me = {
@@ -99,7 +100,12 @@ describe('Create an agent', () => {
           })
         return Response.json({
           products: [
-            { sku: 'personal', label: 'Personal', on_sale: onSale },
+            {
+              sku: 'personal',
+              label: 'Personal',
+              on_sale: onSale,
+              price_aud_month: 10,
+            },
             ...(!onSale ? [{ sku: 'team', label: 'Team' }] : []),
           ],
         })
@@ -109,6 +115,15 @@ describe('Create an agent', () => {
       await expect
         .element(screen.getByLabelText('Agent name (optional)'))
         .toHaveValue('Barnacle')
+      if (onSale) {
+        const link = screen.getByRole('link', { name: 'Terms', exact: true })
+        await expect
+          .element(link)
+          .toHaveAttribute('href', 'https://arcforge.au/terms')
+        await expect
+          .element(link)
+          .toHaveAttribute('data-terms-sha256', legalRelease.documents.terms)
+      }
       if (!onSale)
         await expect
           .element(screen.getByRole('button', { name: 'Continue to payment' }))

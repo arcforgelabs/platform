@@ -5,6 +5,8 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import { playwright } from '@vitest/browser-playwright'
+import { createHash } from 'node:crypto'
+import legalRelease from './legal-release.json' with { type: 'json' }
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -24,6 +26,48 @@ export default defineConfig({
     },
   },
   plugins: [
+    {
+      name: 'verify-public-legal-release',
+      apply: (_, env) => env.command === 'build' && env.mode === 'production',
+      async buildStart() {
+        // Compare the published document bodies, excluding the site shell
+        // and the privacy switch script. The console only links to these pages.
+        if (
+          legalRelease.schema !== 1 ||
+          Object.keys(legalRelease.documents).length !== 6
+        )
+          this.error('Incomplete public legal release')
+        await Promise.all(
+          Object.entries(legalRelease.documents).map(
+            async ([route, digest]) => {
+              const response = await fetch(`https://arcforge.au/${route}`, {
+                signal: AbortSignal.timeout(15000),
+                redirect: 'error',
+              })
+              if (!response.ok)
+                this.error(`Cannot check /${route}: ${response.status}`)
+              const html = await response.text()
+              const main = html
+                .split('<main id="main">')[1]
+                ?.split('</main>')[0]
+              const body =
+                route === 'legal/choices'
+                  ? main?.replace(/<script>.*?<\/script>/s, '')
+                  : main
+              if (
+                !body ||
+                createHash('sha256')
+                  .update(body.trimEnd().replace(/^\n/, '') + '\n')
+                  .digest('hex') !== digest
+              )
+                this.error(
+                  `Published /${route} differs from the approved legal release.`
+                )
+            }
+          )
+        )
+      },
+    },
     {
       name: 'separate-sonner-svg-coordinates',
       apply: 'build',

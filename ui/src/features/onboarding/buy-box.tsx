@@ -11,6 +11,7 @@ import { ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import legalRelease from '../../../legal-release.json'
 import { COAST_PALETTE, paintCoast, type CoastOption } from './coast-plan-art'
 import { CreditCloud } from './credit-cloud'
 import { PrepaidCloud } from './prepaid-cloud'
@@ -323,6 +324,7 @@ export function BuyBox({
                       Billed monthly. By continuing you agree to the{' '}
                       <a
                         href={TERMS}
+                        data-terms-sha256={legalRelease.documents.terms}
                         target='_blank'
                         rel='noreferrer'
                         className='underline underline-offset-2 hover:text-foreground'
