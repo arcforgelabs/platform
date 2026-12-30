@@ -2124,6 +2124,22 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         drift = entry("policy.samuel[0]", dict(staff, app_count=0))
         drift["change"].update(actions=["update"], after=staff.copy())
         plan = dict(resource_changes=rows, resource_drift=[drift], variables=dict(samuel_email=dict(value=email)))
+        self.assertTrue(guard.verified_staff_count(plan))
+        direct = rs.load("access_count", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        with self.assertRaisesRegex(ValueError, "incomplete Access plan"):
+            direct.access_changes(plan, verify_count=guard.verified_staff_count)
+        for change in (dict(errored=True), dict(complete=False), dict(applyable=False),
+                       dict(deferred_changes=[{}]), dict(resource_drift=[drift, drift])):
+            with self.assertRaisesRegex(ValueError, "unexpected Access drift"):
+                direct.access_changes(dict(plan, **change), verify_count=guard.verified_staff_count)
+        for obj, delta in ((drift, dict(previous_address="moved")),
+                           (drift["change"]["before"], dict(reusable=False)),
+                           (drift["change"]["before"], dict(extra=None)),
+                           (drift["change"]["before"], dict(app_count=True)),
+                           (drift["change"]["before"], dict(app_count=1)),
+                           (app, dict(policies=[])), (staff, dict(app_count=2))):
+            with mock.patch.dict(obj, delta):
+                self.assertFalse(guard.verified_staff_count(plan))
         facts = guard.access_stop_reason(plan).split() + guard.readback(plan)
         self.assertEqual(facts, ["resource_drift", "policy.samuel[0].app_count"] +
                          [key + ".match" for key in guard.CHECKS])

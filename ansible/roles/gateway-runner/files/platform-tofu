@@ -3911,6 +3911,7 @@ apply() {
     flock -s -n 6 || die "Access publication busy"
     trusted "$TOOLS/sbin/platform-role-direct"
     trusted "$TOOLS/sbin/platform-role-self"
+    trusted "$LIBEXEC/platform-access-diagnosis"
     python3 -I - "$TOOLS" <<'PYTHON' || die "Access source differs"
 import runpy, sys
 from pathlib import Path
@@ -3971,8 +3972,9 @@ if not runpy.run_path(sys.argv[1])["access_summary"](sys.stdin.buffer.read()):
     access_hash="${access_hash%% *}"
     tofu show -json "$tmp/tfplan" 2>/dev/null | python3 -I -c '
 import json, runpy, sys
-runpy.run_path(sys.argv[1])["access_changes"](json.load(sys.stdin))
-' "$TOOLS/sbin/platform-role-direct" || die "Access plan differs"
+guard = runpy.run_path(sys.argv[2])["verified_staff_count"]
+runpy.run_path(sys.argv[1])["access_changes"](json.load(sys.stdin), verify_count=guard)
+' "$TOOLS/sbin/platform-role-direct" "$LIBEXEC/platform-access-diagnosis" || die "Access plan differs"
     access_record open "$sha" "$access_hash" 0 || die "Access journal unavailable"
     access_record review "$sha" "$access_hash" 0 || die "Access order held"
     echo "#2377 clawrouter-2377-groups-apply-01 $sha 3/0/0 SHA256 $access_hash"

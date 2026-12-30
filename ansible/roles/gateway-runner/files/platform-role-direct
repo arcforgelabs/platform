@@ -707,16 +707,19 @@ ACCESS_WRITE_ORDER = "clawrouter-2377-groups-apply-01"
 ACCESS_WRITE_ACCOUNT = "samuel-direct-access-2377-write"
 
 
-def access_changes(plan):
+def access_changes(plan, *, verify_count=None):
     policy = "cloudflare_zero_trust_access_policy."
     app = "cloudflare_zero_trust_access_application."
     new = {policy + 'workspace_console["admin"]', policy + 'workspace_console["status"]',
            app + "workspace_status[0]"}
     old = {app + "console", policy + "gateway", policy + "samuel[0]",
            "cloudflare_zero_trust_access_service_token.gateway"}
-    if (plan.get("resource_drift") or plan.get("errored") or plan.get("deferred_changes")
+    if (plan.get("errored") or plan.get("deferred_changes")
             or plan.get("complete") is False or plan.get("applyable") is False):
         raise ValueError("unexpected Access drift")
+    if plan.get("resource_drift"):
+        if verify_count is None or verify_count(plan) is not True:
+            raise ValueError("unexpected Access drift")
     # OpenTofu check blocks can warn without failing the plan.
     if any(item.get("status") != "pass" for item in plan.get("checks") or []):
         raise ValueError("Access checks incomplete")

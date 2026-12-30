@@ -150,6 +150,23 @@ def readback(plan):
     return [k + "." + v for k, v in result.items()]
 
 
+def verified_staff_count(plan):
+    """Only the computed attachment count can refresh during #2377 preparation."""
+    if readback(plan) != [k + ".match" for k in CHECKS]:
+        return False
+    row, = plan["resource_drift"]
+    change = row["change"]
+    before, after = change.get("before"), change["after"]
+    if (not isinstance(before, dict) or "app_count" not in before
+            or "previous_address" in row or row.get("deposed")
+            or change.get("importing") is not None or change.get("generated_config")):
+        return False
+    old = before["app_count"]
+    if old is not None and (type(old) is not int or old < 0 or old == 1):
+        return False
+    return canonical(dict(before, app_count=1)) == canonical(after)
+
+
 def checked(raw):
     if len(raw) > 8192:
         return []
