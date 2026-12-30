@@ -55,3 +55,22 @@ provided here. Verify these requirements before enabling the client.
 
 Run the isolated tests with `python3 -I -B scripts/openbao/console-3045/test_attended.py`.
 The fixture owner exercises the contract only. It provides no production evidence.
+
+## Independent review boundary
+
+Run the full plan checks inside the private owner. Use the four independently
+read registrations when calling `console_3045_review_evidence`. This compares
+the saved plan against the fixed artifact pins and current provider metadata.
+The original comparison command remains read-only and cannot supply a plan.
+
+Only the canonical bytes returned by `review_request` may go to the separate
+reviewer. Their digest identifies the report. The target identifies this
+order, sealed plan and execution context before the decision. Recheck both
+against the authenticated reviewer decision before Staff sign-in and again
+at start. Do not pass raw provider output, credential values or the saved
+plan to a chat or Git checkout.
+
+A source-only autoreview report cannot serve as a plan decision. The private
+owner must verify the reviewer's identity, independence, result and freshness.
+The authenticated reviewer transport and production command are still absent.
+Keep activation off while either is missing.
