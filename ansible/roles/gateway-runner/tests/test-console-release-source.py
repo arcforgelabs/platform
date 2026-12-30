@@ -116,6 +116,14 @@ class ConsoleRelease(unittest.TestCase):
         buffer.seek(0)
         return buffer
 
+    def test_3045_reader_is_separate_from_installed_authority(self):
+        self.assertFalse(release.eligible(release.RELEASE_3045, "tofu/console"))
+        with self.assertRaises(ValueError):
+            release.checked_3045_bundle(self.archive(), self.stack)
+        with patch.object(release, "RELEASE", release.RELEASE_3045):
+            with self.assertRaises(ValueError):
+                release.checked_3045_bundle(self.archive(), self.stack)
+
     def test_exact_bundle_preserves_installed_code_and_marker(self):
         dest = str(Path(self.temp.name, "job"))
         self.adapter.checkout(release.RELEASE, dest)

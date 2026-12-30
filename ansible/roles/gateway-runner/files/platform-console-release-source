@@ -35,10 +35,26 @@ def bundle_manifest(files):
             for name, data in files.items()}
 
 
+RELEASE_3045 = "34e3751e9a19fb3b10ab532ef7129a0297fd7430"
+BUNDLE_3045 = "74b24152fd26c17f3af7a333748afa1b9b4d71015b1c71bc0e731488adcfd6e2"
+
+
 def checked_bundle(stream, expected_stack):
+    return _checked_bundle(stream, expected_stack, RELEASE, BUNDLE_HASH, MAX_BYTES)
+
+
+def checked_3045_bundle(stream, expected_stack):
+    """Validate data only, without granting source selection or job authority."""
+    files = _checked_bundle(stream, expected_stack, RELEASE_3045, BUNDLE_3045, 9572140)
+    if len(files) != 238 or sum(map(len, files.values())) != 9572140:
+        raise ValueError("Console #3045 file set differs")
+    return files
+
+
+def _checked_bundle(stream, expected_stack, release, digest_pin, total_limit):
     """Read data only. Never extract a tar member or execute release code."""
     files, seen, total, archive_bytes, stack = {}, set(), 0, 0, {}
-    tops = {"arcforgelabs-platform-" + RELEASE, "arcforgelabs-platform-" + RELEASE[:7]}
+    tops = {"arcforgelabs-platform-" + release, "arcforgelabs-platform-" + release[:7]}
     with tarfile.open(fileobj=stream, mode="r|gz") as archive:
         for index, member in enumerate(archive):
             archive_bytes += max(member.size, 0)
@@ -70,7 +86,7 @@ def checked_bundle(stream, expected_stack):
                     or member.size > MAX_BYTES or len(files) >= MAX_FILES):
                 raise ValueError("release bundle contains unsupported path")
             total += member.size
-            if total > MAX_BYTES:
+            if total > total_limit:
                 raise ValueError("release bundle exceeds byte bound")
             data = archive.extractfile(member).read(member.size + 1)
             if len(data) != member.size:
@@ -80,7 +96,7 @@ def checked_bundle(stream, expected_stack):
         raise ValueError("release changes Console infrastructure source")
     actual = bundle_manifest(files)
     digest = hashlib.sha256(json.dumps(actual, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    if digest != BUNDLE_HASH:
+    if digest != digest_pin:
         raise ValueError("release bundle differs from reviewed artifact")
     return files
 
