@@ -301,15 +301,15 @@ and PLATFORM_CI_DISPOSABLE_SHA absent for normal runs. For a first attempt
 on a reviewed same-repository branch to main, set the branch and then the
 full PR head before opening. A PR may not authorize its own runner.
 Check the PR number, current head, base, synthetic merge and job against
-the queue immediately before registration. Restrict group 19 to private
-Platform and the exact reviewed build workflows. Reject changes to their
+the queue immediately before registration. Use dedicated build labels on direct, one-job Platform
+registrations. The operator must verify the pinned workflow and caller. Reject changes to their
 source relative to protected main. Use a fresh isolated guest per job,
 with no operator keys, production access or persistence. Require the same
 two native builds, comparison and test selection. Turn off lane reuse and
 Boat acceleration for that run. Keep hosted defaults for other runs.
 
-The trusted group 18 is separate. Only after the security trial, operator
-approval and independent admission review may it serve Labeler, Leak guard
+Keep the security guests separate. Only after the security trial, operator
+approval and independent admission review may they serve Labeler, Leak guard
 and Security Review from reviewed protected main. Verify the trusted
 revision, pinned upstream, single matching PR and originating CI attempt.
 Use dedicated one-job guests, no shared package cache and only required
@@ -324,14 +324,19 @@ and branch, verify empty groups and remove temporary workflow grants.
 
 #### Match the build workflow revision
 
-For group 19, allow only the four disposable reusable workflows in the
-caller at their full pinned commit. Fetch the ci/pinned-disposable-v1
+Allow only the four disposable reusable workflows in the
+caller at their full pinned commit. Fetch the ci/pinned-disposable-v2
 branch and run `python3 -I scripts/verify-disposable-ci.py` from reviewed
 main before issuing a guest. Stop on differences. Refresh the reusable
 jobs from main, review the changes and update the pin before using them.
 Check the referenced workflow path and SHA in the run as well as the
-caller on the synthetic merge. Install the group restrictions before
-opening or updating the PR. A queued job may keep waiting after a grant.
+caller on the synthetic merge. Repository registration lacks the organization workflow filter.
+Keep forks disabled. Check both runner inventories and all live jobs for
+competing matches. Check the assignment again inside each trusted guest
+before running steps. Bind the allowed protected revision, run, event,
+actor and job to that guest. Prove both refusal and successful isolation
+with a no-secret job. Verify registration, VM and disk removal after use.
+Leave the opt-in variables unset whenever these controls are unavailable.
 
 The reusable CI gate checks the selected lanes. A separate verdict
 requires the graph and the lane check to succeed. Check both, then check

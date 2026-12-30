@@ -32,7 +32,7 @@ jobs:
           github.event.pull_request.base.ref == 'main' &&
           github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
           github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) &&
-          fromJSON('{"group":"platform-security-trusted","labels":"platform-security"}') ||
+          fromJSON('["self-hosted","linux","x64","platform-security"]') ||
           'ubuntu-slim' }}
     timeout-minutes: 5
     steps:

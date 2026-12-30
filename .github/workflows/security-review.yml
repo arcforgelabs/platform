@@ -91,7 +91,7 @@ jobs:
            github.event.workflow_run.pull_requests[0].head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
            !github.event.workflow_run.pull_requests[1] &&
            github.event.workflow_run.head_sha == vars.PLATFORM_CI_DISPOSABLE_SHA))) &&
-          fromJSON('{"group":"platform-security-trusted","labels":"platform-security"}') ||
+          fromJSON('["self-hosted","linux","x64","platform-security"]') ||
           github.event_name == 'workflow_dispatch' && 'ubuntu-24.04' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 85 || 15 }}
     outputs:
@@ -191,7 +191,7 @@ jobs:
            github.event.workflow_run.pull_requests[0].head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
            !github.event.workflow_run.pull_requests[1] &&
            github.event.workflow_run.head_sha == vars.PLATFORM_CI_DISPOSABLE_SHA))) &&
-          fromJSON('{"group":"platform-security-trusted","labels":"platform-security"}') ||
+          fromJSON('["self-hosted","linux","x64","platform-security"]') ||
           'ubuntu-24.04' }}
     timeout-minutes: 85
     env:

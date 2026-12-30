@@ -1,6 +1,6 @@
 """Before issuing a build runner, compare the reviewed pin with current CI.
 
-Run from a clean, reviewed main checkout after fetching ci/pinned-disposable-v1.
+Run from a clean, reviewed main checkout after fetching ci/pinned-disposable-v2.
 No API calls or credentials. Only the wrapper and execution host may differ.
 """
 from pathlib import Path
@@ -9,8 +9,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 WF = ".github/workflows/"
-PIN = "75af3493be73aab8dc6423c1a99f6589f56fbc04"
-LABELS = "      group: platform-disposable-build\n      labels: [self-hosted, linux, x64, platform-build]\n"
+PIN = "bd7ca67525d32a3562c552ab26acb0c93a0d984f"
+LABELS = "    runs-on: [self-hosted, linux, x64, platform-build]\n"
 
 
 def canonical(text, flow):
@@ -52,7 +52,7 @@ def canonical(text, flow):
             expr = "${{ " + expr + " }}"
         jobs = start + "    if: " + expr + "\n" + tail
     jobs, count = re.subn(r"^    runs-on: (?:>-\n(?:      [^\n]*\n)+|ubuntu-latest\n)",
-                          "    runs-on:\n" + LABELS, jobs, flags=re.M)
+                          LABELS, jobs, flags=re.M)
     if count != (22 if flow == "ci" else 1):
         raise ValueError("Runner inventory changed")
     return restrict(jobs, flow)

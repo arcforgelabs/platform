@@ -17,9 +17,7 @@ jobs:
           github.event.pull_request.base.ref == 'main' &&
           github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
           github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
-    runs-on:
-      group: platform-security-trusted
-      labels: platform-security
+    runs-on: [self-hosted, linux, x64, platform-security]
     timeout-minutes: 10
     environment: leak-guard
     permissions:
