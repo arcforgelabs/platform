@@ -2755,9 +2755,25 @@ export async function requireHomeSandbox(sdk, stateDir, stillEligible) {
       && (before.execHost == null || ['auto','sandbox','gateway'].includes(before.execHost)), 'conflict');
     const history = stats.get(id);
     requireState(history.n > 0, 'history');
+    // The .23 full reader joins two other tables. Reconstruct its exact
+    // additions independently and keep the raw rows for the concurrency guard.
+    const snapshots = db.prepare('SELECT field, value_json FROM session_entry_snapshots WHERE session_key = ? ORDER BY field');
+    const actors = db.prepare('SELECT * FROM session_participants WHERE session_key = ? ORDER BY first_prompted_at ASC NULLS FIRST, actor_id, identity_namespace');
+    const related = () => ({snapshots:snapshots.all(sessionKey), actors:actors.all(sessionKey)});
+    const prior = related();
+    const extra = {};
+    for (const {field, value_json} of prior.snapshots) {
+      requireState(['sessionDiffBaseline','skillsSnapshot','systemPromptReport'].includes(field), 'projection');
+      extra[field] = JSON.parse(value_json);
+    }
+    if (prior.actors.length) {
+      extra.participants = prior.actors.map(p => ({identity:sdk.identity(p.identity_namespace,p.actor_id)}));
+      extra.participantCount = prior.actors.length;
+    }
+    requireState(Object.keys(extra).every(k => !Object.hasOwn(before,k)), 'projection');
     const current = await sdk.readHome(args);
     // A replacement may otherwise silently omit fields private to the host.
-    requireState(same(before, current), 'projection');
+    requireState(same({...before, ...extra}, current), 'projection');
     requireState(stillEligible(), 'changed');
     requireState(!Object.hasOwn(current, 'sandbox') || current.sandbox === 'required', 'policy');
     const expected = {...before, sandbox:'required'};
@@ -2766,18 +2782,19 @@ export async function requireHomeSandbox(sdk, stateDir, stillEligible) {
     delete expected.fullAccessConsentSessionId;
     if (expected.permissionMode === 'full') expected.permissionMode = 'guarded';
     if (expected.execHost === 'gateway') expected.execHost = 'sandbox';
+    const complete = {...expected, ...extra};
     if (same(before, expected)) return 'already-required';
     // The plugin projection omits host fields. Use the pinned host path for both
     // reads and the guarded replacement. Never write through the SQL observer.
     await sdk.patchHome(args, (entry, context) => {
       requireState(same(context.existingEntry, current) && same(entry, current)
-        && same(read.get(sessionKey), row) && same(stats.get(id), history)
+        && same(read.get(sessionKey), row) && same(related(), prior) && same(stats.get(id), history)
         && stillEligible(), 'changed');
-      return structuredClone(expected);
+      return structuredClone(complete);
     }, {replaceEntry:true, preserveActivity:true, skipMaintenance:true, requireWriteSuccess:true});
     const after = await sdk.readHome(args);
     const stored = read.get(sessionKey);
-    requireState(stored?.current_session_id === id && same(after, expected)
+    requireState(stored?.current_session_id === id && same(after, complete) && same(related(), prior)
       && same(JSON.parse(stored.entry_json), expected) && same(stats.get(id), history)
       && stillEligible(), 'reconcile');
     return 'required';
@@ -2795,7 +2812,8 @@ try {
   const {resolveStorePath} = await import(file);
   const {a:readHome} = await import(new URL('../session-accessor.sqlite-exact-read-CwA5s8zn.mjs', file));
   const {i:patchHome} = await import(new URL('../session-accessor.sqlite-entry-Dl43JwVr.mjs', file));
-  const sdk = {resolveStorePath, readHome, patchHome};
+  const {r:identity} = await import(new URL('../session-participant-identity-CaNpkls7.mjs', file));
+  const sdk = {resolveStorePath, readHome, patchHome, identity};
   const pid = process.argv[2];
   const initial = readFileSync('/proc/' + pid + '/stat','utf8').split(') ').at(-1).split(' ')[19];
   const current = () => readFileSync('/proc/' + pid + '/stat','utf8').split(') ').at(-1).split(' ')[19] === initial;
@@ -2898,6 +2916,9 @@ def main(expected):
     # The .23 merge and replacement paths differ. Never assume a newer build
     # carries the same generation-preservation and creation-stamp semantics.
     modules = {
+        "session-participant-identity-CaNpkls7.mjs": "38127277e202b2350d9f8a0ef07c6894ad7a7636af50c70e3220c857e3e22499",
+        "session-accessor.sqlite-entry-read-B-4JGbIR.mjs": "18072968bd55325a4a2b7088997ce128283474e73d05ee6c2660c51a111405dc",
+        "session-entry-snapshot-values-BxwXybaI.mjs": "c2498afcb30461fb0d49444fa7ff1bde6c2a08d1e560a0c83fb44b32c6b24f48",
         "session-accessor.sqlite-entry-Dl43JwVr.mjs": "bf3279dd5b91d19fb45288472c951d9e9873fe9a70082560e0fcda7d59725b71",
         "session-accessor.sqlite-exact-read-CwA5s8zn.mjs": "f511599efacef6e1f1dddedaf669e031344c90b0ca1bc5a44698857d39976c89",
         "session-accessor.sqlite-entry-store-D8yPfil-.mjs": "b3707fa7fa249cc7b74a76f50ae840ad59cb5c8682fb000e272ed62b68410291",
@@ -3680,7 +3701,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 operation, record = (("reef-copy", "reef-2779-copy") if transferring else
                                      ("reef-prepare", "reef-2779-prepare"))
                 if engine or home_repair:
-                    operation, record = ("reef-home", "reef-2779-home-terminal") if home_repair else ("reef-engine", "reef-2779-runtime")
+                    operation, record = ("reef-home", "reef-2779-home-record") if home_repair else ("reef-engine", "reef-2779-runtime")
                 if inspect_reef:
                     operation, record = "reef-inspect", "reef-2779-state"
                 if preserve:

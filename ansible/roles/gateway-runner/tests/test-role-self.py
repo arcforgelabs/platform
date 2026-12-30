@@ -1680,7 +1680,9 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_home_needs_completed_runtime_and_distinct_approval(self):
         direct = rs.load("reef_home", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home-terminal"])[0], SHA)
+        self.assertEqual(direct.parse_request(["reef-home", SHA, "reef-2779-home-record"])[0], SHA)
+        with self.assertRaises(ValueError):
+            direct.parse_request(["reef-home", SHA, "reef-2779-home-terminal"])
         with self.assertRaises(ValueError):
             direct.parse_request(["reef-home", SHA, "reef-2779-home-policy"])
         with self.assertRaises(ValueError):
@@ -1707,8 +1709,13 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         policy = [dict(event="start", at="2026-12-30T00:51:41Z", target=direct.TARGET, journal="reef-2779-home-policy",
                        operation="reef-home", source="7bf9db1d22789f5c1661ec860d19aecb708b7a90")]
         receipts[direct.REEF_HOME_POLICY] = policy
+        terminal = [dict(event="start", at="2026-12-30T01:35:34Z", target=direct.TARGET, journal="reef-2779-home-terminal",
+                         operation="reef-home", source="2f0e0ec74e397152f6314f3c60b043a8e0d93f78")]
+        receipts[direct.REEF_HOME_TERMINAL] = terminal
         direct.reef_rental_rows = mock.Mock(side_effect=receipts.__getitem__)
         for drift in (dict(event="end"), dict(source=SHA), dict(at=""), dict(journal="reef-2779-home-sdk")):
+            with mock.patch.dict(terminal[0], drift), self.assertRaises(ValueError):
+                direct.reef_home_binding()
             with mock.patch.dict(policy[0], drift), self.assertRaises(ValueError):
                 direct.reef_home_binding()
             with mock.patch.dict(verify[0], drift), self.assertRaises(ValueError):

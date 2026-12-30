@@ -189,8 +189,9 @@ REEF_INSPECT_ACCOUNT = "samuel-direct-reef-inspect"
 REEF_INSPECT_JOB = "reef-2779-state"
 REEF_COPY = "reef-copy"
 REEF_HOME = "reef-home"
-REEF_HOME_JOB = "reef-2779-home-terminal"
-REEF_HOME_ACCOUNT = "samuel-direct-reef-home-terminal"
+REEF_HOME_JOB = "reef-2779-home-record"
+REEF_HOME_ACCOUNT = "samuel-direct-reef-home-record"
+REEF_HOME_TERMINAL = "samuel-direct-reef-home-terminal"
 REEF_HOME_POLICY = "samuel-direct-reef-home-policy"
 REEF_HOME_VERIFY = "samuel-direct-reef-home-verify"
 REEF_HOME_SDK = "samuel-direct-reef-home-sdk"
@@ -952,6 +953,8 @@ class Approval(JournalOwner):
             self.account = REEF_RETIRE_ACCOUNT
         if argv == ["status", "reef-2779-engine"]:
             self.account = REEF_ENGINE_PRIOR
+        if argv == ["status", "reef-2779-home-terminal"]:
+            self.account = REEF_HOME_TERMINAL
         if argv == ["status", "reef-2779-home-policy"]:
             self.account = REEF_HOME_POLICY
         if argv == ["status", "reef-2779-home-verify"]:
@@ -2934,6 +2937,11 @@ def reef_forward_history(rows, journal, sha):
 
 
 def reef_home_binding():
+    terminal = reef_rental_rows(REEF_HOME_TERMINAL)
+    stopped = dict(event="start", at="2026-12-30T01:35:34Z", target=TARGET, journal="reef-2779-home-terminal",
+                   operation=REEF_HOME, source="2f0e0ec74e397152f6314f3c60b043a8e0d93f78")
+    if len(terminal) != 1 or any(terminal[0].get(k) != v for k, v in stopped.items()):
+        raise ValueError("unexpected Reef Home terminal history")
     policy = reef_rental_rows(REEF_HOME_POLICY)
     marker = dict(event="start", at="2026-12-30T00:51:41Z", target=TARGET, journal="reef-2779-home-policy",
                   operation=REEF_HOME, source="7bf9db1d22789f5c1661ec860d19aecb708b7a90")
