@@ -42,6 +42,106 @@ def fixture():
     return dict(values=dict(root_module=dict(resources=resources))), rows
 
 
+class Registration(unittest.TestCase):
+    def setUp(self):
+        self.runner = runpy.run_path(str(FILES / "platform-order-runner"))
+        self.customer = Mock(BILLING_LOCKS="/nonexistent", EMAIL=__import__("re").compile(r".+@example[.]invalid"))
+        self.customer.keycloak_is_owner.return_value = True
+        self.call = Mock(side_effect=self.directory)
+        self.customer.keycloak_org.return_value = (self.call, "fixture")
+        self.uid = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"
+        self.person = dict(id=self.uid, enabled=True, emailVerified=True, email="owner@example.invalid")
+        self.row = dict(id=stage["REQUEST"], account=stage["ACCOUNT"], recipient=self.uid,
+                        agent_name="Example", box_id=None)
+        self.customer.keycloak_box_users.return_value = dict(users=[], administrators=[self.person["email"]])
+        self.guard = Mock()
+        self.reader = Mock()
+        self.reader.staff_build.side_effect = lambda *_: self.row.copy()
+        self.report = Mock(side_effect=self.bind)
+        self.extra = []
+        self.occupied = False
+
+    def directory(self, method, path, **kwargs):
+        self.assertEqual(method, "GET")
+        if path.startswith("/members?"):
+            return [self.person] + self.extra
+        if path.startswith("/groups/group-by-path/"):
+            return {"id": self.uid} if self.occupied else None
+        return [self.person]
+
+    def bind(self, *args):
+        self.assertEqual(args, (stage["REQUEST"], stage["ACCOUNT"], self.uid, "Example", "brtnrg", "building"))
+        self.row["box_id"] = args[4]
+
+    def perform(self):
+        from types import SimpleNamespace
+        identity = [stage["REQUEST"], stage["ACCOUNT"], self.uid, "Example", "brtnrg"]
+        digest = hashlib.sha256(json.dumps(identity,separators=(",",":")).encode()).hexdigest()
+        fn = stage["register_box"]
+        output = io.StringIO()
+        try:
+            with patch.dict(fn.__globals__, REQUEST_DIGEST=digest), redirect_stdout(output):
+                fn(SimpleNamespace(**self.runner), self.customer, self.reader, self.report, self.guard)
+        finally:
+            for value in (self.uid, self.person["email"], "Example"):
+                self.assertNotIn(value, output.getvalue())
+            self.customer.ssh_env.assert_not_called()
+
+    def test_only_existing_owner_and_no_replay(self):
+        self.perform()
+        self.customer.keycloak_new_box.assert_called_once_with("c6xrrm", "brtnrg", None)
+        with self.assertRaises(ValueError):
+            self.perform()
+        self.report.assert_called_once()
+
+    def test_bad_bindings_never_write(self):
+        for k, v in dict(id="bad", account="c00000", recipient="bad", agent_name="Other", box_id="b00000").items():
+            with patch.dict(self.row, {k:v}), self.assertRaises(self.runner["Refused"]):
+                self.perform()
+        self.report.assert_not_called()
+        self.customer.keycloak_new_box.assert_not_called()
+
+    def test_bad_owner_groups_or_session_never_write(self):
+        for key in ("enabled", "emailVerified"):
+            with patch.dict(self.person, {key:False}), self.assertRaises(ValueError):
+                self.perform()
+        self.extra = [self.person]
+        with self.assertRaises(ValueError):
+            self.perform()
+        self.extra = []
+        self.occupied = True
+        with self.assertRaises(ValueError):
+            self.perform()
+        self.occupied = False
+        self.customer.keycloak_is_owner.return_value = False
+        with self.assertRaises(ValueError):
+            self.perform()
+        self.customer.keycloak_is_owner.return_value = True
+        self.guard.side_effect = ValueError()
+        with self.assertRaises(ValueError):
+            self.perform()
+        self.report.assert_not_called()
+        self.customer.keycloak_new_box.assert_not_called()
+
+    def test_missing_write_receipt_stops_before_groups(self):
+        self.report.side_effect = None
+        with self.assertRaises(ValueError):
+            self.perform()
+        self.customer.keycloak_new_box.assert_not_called()
+
+    def test_lost_session_after_binding_stops(self):
+        self.guard.side_effect = [None, ValueError()]
+        with self.assertRaises(ValueError):
+            self.perform()
+        self.report.assert_called_once()
+        self.customer.keycloak_new_box.assert_not_called()
+
+    def test_access_drift_fails_verification(self):
+        self.customer.keycloak_box_users.return_value["users"] = ["other@example.invalid"]
+        with self.assertRaises(ValueError):
+            self.perform()
+
+
 class PrivateResumeAdmission(unittest.TestCase):
     def setUp(self):
         self.direct = runpy.run_path(str(FILES / "platform-role-direct"))
@@ -75,13 +175,24 @@ class PrivateResumeAdmission(unittest.TestCase):
                              dict(identity, event="end", exit=0, result="done")])
 
     def test_browser_requires_exact_service_receipt(self):
-        self.argv = ["stage-browser-check", "a"*40, "stage-2835-browser-check"]
+        self.argv = ["stage-register", "a"*40, "stage-2835-register"]
         sha = self.direct["STAGE_SERVICE_SOURCE"]
         identity = dict(journal="stage-2835-service", job="service", operation="stage-service",
                         source=sha, target="prod-forge-gateway", staff_subject="fixture", proof_sha256="f"*64)
         rows = self.entries + [dict(identity, event="start", command="stage-service "+sha),
                                dict(identity, event="end", result="done", exit=0)]
+        self.direct["stage_service_receipt"](rows)
+        check = self.direct["STAGE_CHECK_SOURCE"]
+        prior = dict(event="start", journal="stage-2835-browser-check", operation="stage-browser-check",
+                     command="stage-browser-check "+check, job="check", source=check,
+                     target="prod-forge-gateway", staff_subject="fixture", proof_sha256="9"*64)
+        with self.assertRaises(ValueError):
+            self.qualify(rows)
+        rows.append(prior)
         self.qualify(rows)
+        for key in prior:
+            with self.assertRaises(ValueError):
+                self.qualify(rows[:-1]+[dict(prior, **{key: ""})])
         for bad in (self.entries, rows[:-1], rows+rows[-2:], rows[:-1]+[dict(rows[-1],exit=1)],
                     rows[:-1]+[dict(rows[-1],staff_subject="other")]):
             with self.assertRaises(ValueError):
@@ -90,20 +201,10 @@ class PrivateResumeAdmission(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.direct["parse_request"](wrong)
 
-    def test_browser_membership_silent(self):
-        import re
-        customer = Mock(EMAIL=re.compile(r"[a-z]+@example[.]invalid"))
-        customer.keycloak_box_users.return_value = dict(users=[], administrators=["admin@example.invalid"])
-        stream = io.StringIO()
-        with redirect_stdout(stream):
-            stage["check_browser_membership"](customer)
-        self.assertNotIn("@",stream.getvalue())
-        customer.keycloak_box_users.assert_called_once_with("c6xrrm","brtnrg")
-        for bad in ({}, dict(users=[],administrators=[]), dict(users=[],administrators=["invalid"]),
-                    dict(users=["admin@example.invalid"],administrators=["admin@example.invalid"])):
-            customer.keycloak_box_users.return_value = bad
-            with self.assertRaises(ValueError):
-                stage["check_browser_membership"](customer)
+    def test_spent_browser_command_removed(self):
+        with self.assertRaises(ValueError):
+            self.direct["parse_request"](["stage-browser-check", "a"*40, "stage-2835-browser-check"])
+
 
     def qualify(self, rows):
         approval = self.direct["Approval"](None, None, None, self.argv)
@@ -154,7 +255,7 @@ class PrivateResumeAdmission(unittest.TestCase):
         job = job_type.__new__(job_type)
         job.owner, job.sha = "/installed/platform-role-direct", self.argv[1]
         job.authority = {"kind": "installed"}
-        job.owner_args = ["stage-browser-check", job.sha, "stage-2835-browser-check"]
+        job.owner_args = ["stage-register", job.sha, "stage-2835-register"]
         job._policy(["staff-stage-check"], {})
         for args in (["staff-stage-inputs"], ["staff-stage-check", "extra"]):
             with self.assertRaises(ValueError):
@@ -165,12 +266,6 @@ class PrivateResumeAdmission(unittest.TestCase):
         command = (FILES/"platform-tofu").read_text().split("  staff-stage-check)")[1].split(";;")[0]
         self.assertNotIn("build_service_token",command)
         self.assertIn("--check-only",command)
-        customer = Mock()
-        customer.keycloak_box_users.return_value = dict(users=[],administrators=["admin@example.invalid"])
-        with redirect_stdout(io.StringIO()):
-            stage["check_browser_membership"](customer)
-        customer.ssh_env.assert_not_called()
-
     def test_resume_only_uses_fixed_installed_inputs(self):
         native = runpy.run_path(str(FILES / "platform-ordinary-provider"))["native_admission"]
         job_type = runpy.run_path(str(FILES / "platform-job-context"))["Job"]

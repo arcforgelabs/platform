@@ -246,8 +246,10 @@ STAGE_RESUME_JOB = "stage-2835-resume"
 STAGE_RESUME_SOURCE = "4cdaa4b0dea895cfbc58d0360fd989887eae85bb"
 STAGE_LAUNCH_JOB = "stage-2835-launch"
 STAGE_LAUNCH_SOURCE = "6ddfa77fe1d56207a3053db8b4b7a0842da29b58"
-STAGE_BROWSER = "stage-browser-check"
+STAGE_REGISTER = "stage-register"
 STAGE_BROWSER_JOB = "stage-2835-browser-check"
+STAGE_REGISTER_JOB = "stage-2835-register"
+STAGE_CHECK_SOURCE = "7bf9db1d22789f5c1661ec860d19aecb708b7a90"
 STAGE_SERVICE_SOURCE = "20cd86e56acf3fd2e7af4edfd723de137dbd439b"
 STAGE_SERVICE = "stage-service"
 STAGE_SERVICE_JOB = "stage-2835-service"
@@ -292,7 +294,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
-    STAGE_BROWSER: ("Check brtnrg.arcforge.space inventory and box membership. No restart or routing", STAGE_BROWSER),
+    STAGE_REGISTER: ("Bind the existing brtnrg box to its original Staff request and create missing empty access groups. No users, orders or routing", STAGE_REGISTER),
     STAGE_SERVICE: ("Enable automatic private startup on prod-gw-brtnrg-01. Preserve history. No routing", STAGE_SERVICE),
     REEF_HOME: ("Reef 02 only. Require a sandbox on existing Home and verify retained history", REEF_HOME),
     REEF_ENGINE: ("Reef 02 only. Check Docker and select the verified rootless context only on reproduced failure", REEF_ENGINE),
@@ -337,8 +339,8 @@ def parse_request(argv):
         return argv[1], argv[2], None
     if argv and argv[0] == STAGE_RESTORE and (len(argv) != 3 or argv[-1] not in STAGE_PARTS):
         raise ValueError("wrong isolated restore journal")
-    if argv and argv[0] == STAGE_BROWSER and (len(argv) != 3 or argv[-1] != STAGE_BROWSER_JOB):
-        raise ValueError("wrong browser readiness journal")
+    if argv and argv[0] == STAGE_REGISTER and (len(argv) != 3 or argv[-1] != STAGE_REGISTER_JOB):
+        raise ValueError("wrong registration journal")
     if argv and argv[0] == STAGE_SERVICE and (len(argv) != 3 or argv[-1] != STAGE_SERVICE_JOB):
         raise ValueError("wrong private recovery journal")
     if argv and argv[0] in LOCAL_DELIVERIES and (len(argv) != 3 or argv[-1] != LOCAL_DELIVERIES[argv[0]][0]):
@@ -853,6 +855,24 @@ def interrupted_stage_resume(entries):
     return row
 
 
+def stage_check_receipt(entries, pending):
+    if len(entries) != 11 or pending is not entries[-1]:
+        raise ValueError("expected one interrupted browser check")
+    stage_service_receipt(entries[:-1])
+    row = entries[-1]
+    if (row.get("operation") != "stage-browser-check" or row.get("event") != "start"
+            or row.get("journal") != STAGE_BROWSER_JOB or row.get("target") != TARGET
+            or row.get("staff_subject") != entries[-2]["staff_subject"]
+            or row.get("source") != STAGE_CHECK_SOURCE
+            or row.get("command") != f"stage-browser-check {STAGE_CHECK_SOURCE}"
+            or any(k in row for k in ("exit", "result", "retry_of", "recovery_of"))
+            or not all(isinstance(row.get(k), str) and row[k] for k in ("job", "staff_subject", "proof_sha256"))
+            or not PLAN_SHA.fullmatch(row["proof_sha256"])
+            or any(old.get("job") == row["job"] or old.get("proof_sha256") == row["proof_sha256"]
+                   for old in entries[:-1])):
+        raise ValueError("unexpected browser check evidence")
+
+
 def stage_service_receipt(entries):
     if len(entries) != 10:
         raise ValueError("expected private service history")
@@ -923,8 +943,8 @@ class Approval(JournalOwner):
         self.account = ARCHIVE_ACCOUNT if argv[0].startswith(("archive-migrate", "console-d1-0041", "console-d1-0042", "console-d1-0043", "console-d1-0055")) else ACCOUNT
         if self.mode in SURE_MODES:
             self.account = SURE_ACCOUNT
-        if self.mode in (STAGE_RESTORE, STAGE_SERVICE, STAGE_BROWSER) or (
-                argv[0] == "status" and self.journal in (*STAGE_HISTORY, *STAGE_PARTS, STAGE_BOOT_JOB, STAGE_RESUME_JOB, STAGE_LAUNCH_JOB, STAGE_SERVICE_JOB, STAGE_BROWSER_JOB)):
+        if self.mode in (STAGE_RESTORE, STAGE_SERVICE, STAGE_REGISTER) or (
+                argv[0] == "status" and self.journal in (*STAGE_HISTORY, *STAGE_PARTS, STAGE_BOOT_JOB, STAGE_RESUME_JOB, STAGE_LAUNCH_JOB, STAGE_SERVICE_JOB, STAGE_BROWSER_JOB, STAGE_REGISTER_JOB)):
             self.account = "samuel-direct-stage-2835"
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
@@ -1052,14 +1072,14 @@ class Approval(JournalOwner):
         if used and not retryable:
             raise ValueError("direct journal already used")
         pending = latest if latest is not None and latest["job"] not in ended else None
-        if self.mode == STAGE_BROWSER:
+        if self.mode == STAGE_REGISTER:
             if (self.account != "samuel-direct-stage-2835" or self.recovery_of is not None
-                    or self.journal != STAGE_BROWSER_JOB or pending is not None):
-                raise ValueError("browser check requires closed service")
-            stage_service_receipt(entries)
-            comparison = github("GET", f"/repos/{repo}/compare/{STAGE_SERVICE_SOURCE}...{self.sha}?per_page=1", token)
+                    or self.journal != STAGE_REGISTER_JOB):
+                raise ValueError("wrong registration account or journal")
+            stage_check_receipt(entries, pending)
+            comparison = github("GET", f"/repos/{repo}/compare/{STAGE_CHECK_SOURCE}...{self.sha}?per_page=1", token)
             if comparison.get("status") != "ahead":
-                raise ValueError("browser check requires reviewed descendant")
+                raise ValueError("registration requires reviewed descendant")
         elif self.mode == STAGE_SERVICE:
             if (self.account != "samuel-direct-stage-2835" or self.recovery_of is not None
                     or self.journal != STAGE_SERVICE_JOB or self.sha == STAGE_LAUNCH_SOURCE or pending is not None):
@@ -3857,7 +3877,7 @@ def main(argv):
         return vultr_retire(approval, started)
     if argv[0] in PAYG_STORE or argv[0] in (*PAYG_EVIDENCE, PAYG_CLEANUP):
         return target2_store(approval, launcher)
-    if argv[0] in (STAGE_RESTORE, STAGE_SERVICE, STAGE_BROWSER):
+    if argv[0] in (STAGE_RESTORE, STAGE_SERVICE, STAGE_REGISTER):
         module = approval.load("direct_stage", shelf / "libexec/platform-runner/platform-stage-restore")
         return module.execute(approval, launcher)
     if argv[0] in LOCAL_DELIVERIES:

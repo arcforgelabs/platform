@@ -2510,20 +2510,40 @@ destination and reconcile with the owner. Never repeat a started job.
 Rollback removes the new command in a reviewed role release. Do not restore
 the previous spent permission or discard the evidence.
 
-### Assigned browser identity check (#2835)
+### One-time staged registration (#2835)
 
-Use the gateway launcher for the named operator. Confirm the exact installed
-reviewed source, the completed stage-2835-service journal at 20cd86e5 and
-an unused stage-2835-browser-check journal before running
-`sudo -n /usr/local/sbin/platform-role-direct stage-browser-check FULL_SHA stage-2835-browser-check`.
-This one-time Staff approval checks existing build state and provider identity
-and reads the assigned account and box through the customer Keycloak reader.
-It requires an enabled administrator and never prints names or addresses.
-It cannot log in to the customer host, change membership, publish DNS, edit
-the tunnel, restart a service or switch traffic. A positive result says
-nothing about individual sign-in, effective MFA or routing. Review the
-journal after execution. Stop for reconciliation on any incomplete result.
-Do not replay. Any later transition must read current membership again.
+The earlier read-only browser check stopped after approval on 7bf9db1d.
+Keep its start record. The replacement removes the old verb and checks the
+full chain through the successful automatic startup and that exact interrupted
+check. It does not retry provisioning or connect to the customer host.
+
+Before scheduling, verify the reviewed source, installed Staff preview
+profile, successful dedicated Console lookup, existing runner reporting
+identity, authoritative Staff request and lack of conflicting inventory.
+The preview credential is GET only. Never substitute the reporting identity
+for it. Stop if placement or effective permissions cannot be established.
+Coordinate with Gateway Deploy and exclude simultaneous owner, order,
+inventory or group edits. No other box or grant can claim this slot.
+
+After a reviewed installation, verify the active version, previous receipts
+and empty stage-2835-register journal. Only the named operator may use
+`sudo -n /usr/local/sbin/platform-role-direct stage-register FULL_SHA stage-2835-register`
+with a fresh Staff approval. The provider read checks the existing host,
+volume and build identity without fetching a build token. The reader checks
+the request digest against the database. Only the single existing verified
+owner is eligible. Existing box groups must be empty or missing.
+
+The normal report endpoint binds the request as building. Read it back
+before ensuring empty operate and administer groups. No membership writes.
+Verify effective access from the existing account owner. Confirm the
+completed journal and Staff record. This does not publish the Console
+inventory, mark ready, change DNS, start a service or create an order.
+
+On any failure, stop. The two systems are not transactional. Preserve any
+binding and groups, inspect the last reported step, and reconcile independently.
+Never repeat the command, remove people, free the reserved box, or delete
+the journal. Withdraw the verb and sudo entry in a reviewed gateway release.
+Any data correction needs separate owner review.
 
 ### Automatic private startup after launch (#2835)
 
