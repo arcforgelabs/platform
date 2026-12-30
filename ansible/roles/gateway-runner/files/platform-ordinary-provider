@@ -183,6 +183,11 @@ def console_release(argv, source):
     return digest in (CONSOLE_WORKER, "75b417f154c814eff55eeb95f9a605374d2c49d38629be1505b65b68d16b98dc")
 
 
+def security_gate(argv):
+    return (len(argv) == 4 and argv[:2] == ["apply", "tofu/github"]
+            and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None and argv[3] == "--security-gate-only")
+
+
 def fleet_snapshot(argv):
     return (len(argv) == 4 and argv[:2] == ["apply", "tofu/grafana"]
             and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None and argv[3] == "--fleet-retire-snapshot")
@@ -409,9 +414,9 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
     if console_apply(argv) or reef_apply(argv) or link_apply(argv) or access_apply(argv):
         # main() requires Samuel when the copied source is the reviewed cut.
         return account.pw_name
-    if fleet_snapshot(argv):
+    if fleet_snapshot(argv) or security_gate(argv):
         if account.pw_name != "samuel":
-            raise ValueError("fleet snapshot requires Samuel's hardware account")
+            raise ValueError("attended change requires Samuel's hardware account")
         return account.pw_name
     if replacement or direct_role or keycloak or sure_setup or first_approval:
         return dict(boot=boot.replace("-", ""), local=local, remote=remote,
@@ -473,10 +478,10 @@ def main(argv):
                 if admitted != "samuel":
                     raise ValueError("Console release requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted
-            if fleet_snapshot(argv):
+            if fleet_snapshot(argv) or security_gate(argv):
                 # The attended shell also checks the invoker. Never inherit caller values.
                 if admitted != "samuel":
-                    raise ValueError("fleet snapshot lost native admission")
+                    raise ValueError("attended change lost native admission")
                 env["SUDO_USER"] = admitted
             if argv[0] == "vultr-place-keys":
                 out = job.run([root + "/sbin/platform-tofu", "output", "tofu/vultr-identities"], cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)

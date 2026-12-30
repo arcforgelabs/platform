@@ -20,6 +20,8 @@
 #                                             internal registered child only:
 #                                             plan, ask, apply, from that commit
 #                                             of main, never from the checkout
+#   platform-tofu apply tofu/github <main commit> --security-gate-only
+#                                             add only the private security gate
 #   platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only
 #                                             apply only the pinned ClawHub entry
 #   platform-tofu apply tofu/github <main commit> --leak-guard-only
@@ -973,6 +975,70 @@ if (removed, added) not in allowed:
 if "importing" in change and (change["importing"].get("id") != "platform" or pattern not in new):
     refuse()
 '
+}
+
+# One attended addition. No removal, import, actor change or other writer.
+check_security_gate_plan() {
+  python3 -I /dev/fd/3 3<<'PY'
+import hashlib
+import json
+import sys
+
+
+def require(ok):
+    if not ok:
+        sys.exit("platform-tofu: unexpected security gate plan")
+
+
+def unknown(value):
+    if isinstance(value, dict):
+        return any(map(unknown, value.values()))
+    if isinstance(value, list):
+        return any(map(unknown, value))
+    return value is not False
+
+
+plan = json.load(sys.stdin)
+digest = hashlib.sha256(json.dumps(
+    [plan["resource_changes"], plan.get("output_changes", {})], sort_keys=True
+).encode()).hexdigest()
+require(not any(plan.get(k) for k in ("resource_drift", "deferred_changes", "action_invocations", "errored")))
+require(plan.get("applyable", True) is True and plan.get("complete", True) is True)
+require(all(o["actions"] == ["no-op"] for o in plan.get("output_changes", {}).values()))
+changes = []
+for row in plan["resource_changes"]:
+    change = row["change"]
+    require(not any(k in row for k in ("previous_address", "deposed")))
+    require(not any(k in change for k in ("importing", "generated_config", "replace_paths")))
+    if change["actions"] != ["no-op"]:
+        changes.append(row)
+require(len(changes) == 1)
+row = changes[0]
+require(row["address"] == "github_repository_ruleset.ci_gate" and row["mode"] == "managed")
+require(row["provider_name"] == "registry.opentofu.org/integrations/github")
+change = row["change"]
+require(change["actions"] == ["update"] and not unknown(change.get("after_unknown", {})))
+before, after = change["before"], change["after"]
+require([before[k] for k in ("id", "name", "repository", "target", "enforcement")] ==
+        ["27005264", "ci-gate", "platform", "branch", "active"])
+condition, = before["conditions"]
+refs, = condition["ref_name"]
+require(refs["include"] == ["~DEFAULT_BRANCH"] and refs["exclude"] == [])
+actors = before["bypass_actors"]
+require(len(actors) == 2 and all(a["bypass_mode"] == "pull_request" for a in actors))
+require(any(a["actor_type"] == "OrganizationAdmin" and a.get("actor_id") in (0, None) for a in actors))
+require(any(a["actor_type"] == "RepositoryRole" and a["actor_id"] == 5 for a in actors))
+expected = [{"context": "platform/ci-gate", "integration_id": 15368}]
+for state in (before, after):
+    rules, = state["rules"]
+    status, = rules["required_status_checks"]
+    require(status["strict_required_status_checks_policy"] is False and status["do_not_enforce_on_create"] is False)
+    require(sorted(status.pop("required_check"), key=lambda c: c["context"]) == expected)
+    if state is before:
+        expected.append({"context": "platform/security-gate", "integration_id": 15368})
+require(json.dumps(before, sort_keys=True) == json.dumps(after, sort_keys=True))
+print(digest)
+PY
 }
 
 # The first leak-guard cut may only create its exact environment and branch
@@ -3776,6 +3842,10 @@ apply() {
       tofu/customers:--approve-archive)
         [ -n "$workspace" ] || usage
         archive_only=1 ;;
+      tofu/github:--security-gate-only)
+        [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || usage
+        target=(-target=github_repository_ruleset.ci_gate)
+        check=check_security_gate_plan ;;
       tofu/github:--clawhub-allowlist-only)
         target=(-target=github_actions_repository_permissions.platform)
         check=check_clawhub_plan ;;
@@ -3806,7 +3876,14 @@ apply() {
   root_only
   lock "$name"
   state_receipt="$(gateway_state_receipt "$stack")"
-  main_source "$sha" "$stack"
+  if [ "$check" = check_security_gate_plan ]; then
+    main_source "$sha" "$stack" strict-main
+    [ "$(sha256sum <.github/scripts/stage-security-review.sh)" = "1b467d91610987aab4ca0cc7f5db33b48477c892c412e429c5f03334f4e46ded  -" ] &&
+      [ "$(sha256sum <.github/workflows/security-review.yml)" = "de9b4345295220563da40103a75fdb990e6e7992836f647c207b9c8a99811f10  -" ] ||
+      die "reviewed two-name publisher required"
+  else
+    main_source "$sha" "$stack"
+  fi
   load_env apply "$name"
   cd "$stack"
   local console_3045=0
@@ -4023,6 +4100,10 @@ runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin))
     return
   elif [ "$check" = check_fleet_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" "${target[0]#-target=}" || die "fleet plan refused"
+  elif [ "$check" = check_security_gate_plan ]; then
+    local gate_digest gate_fresh
+    gate_digest="$(tofu show -json "$tmp/tfplan" | "$check")" || die "security gate plan refused"
+    echo "Private platform rule 27005264: add platform/security-gate from Actions 15368. Keep platform/ci-gate."
   elif [ "$check" = check_clawhub_plan ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "ClawHub plan refused"
   elif [ "$check" = check_clawrouter_provider_plan ]; then
@@ -4066,6 +4147,14 @@ runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin))
         ;;
     esac
   fi
+  if [ "$stack" = tofu/github ] && [ -z "$check" ]; then
+    tofu show -json "$tmp/tfplan" | python3 -I -c '
+import json, sys
+for row in json.load(sys.stdin)["resource_changes"]:
+    if row["address"] == "github_repository_ruleset.ci_gate" and row["change"]["actions"] != ["no-op"]:
+        sys.exit("use the attended security gate cut")
+' || die "ordinary GitHub plan refused"
+  fi
   if [ "$stack" = tofu/grafana ] && [ -z "$check" ]; then
     tofu show -json "$tmp/tfplan" | python3 -I -c '
 import json, sys
@@ -4080,6 +4169,12 @@ for row in json.load(sys.stdin)["resource_changes"]:
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
   # Check again under the stack lock; confirmation can take time.
+  if [ "$check" = check_security_gate_plan ]; then
+    tofu plan -refresh=true -input=false "${target[@]}" -out="$tmp/gate-fresh" >/dev/null ||
+      die "security gate refresh failed"
+    gate_fresh="$(tofu show -json "$tmp/gate-fresh" | "$check")" || die "security gate refresh refused"
+    [ -n "$gate_digest" ] && [ "$gate_digest" = "$gate_fresh" ] || die "security gate plan changed"
+  fi
   if [ -n "$preflight" ]; then
     leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
   fi
@@ -4162,6 +4257,10 @@ for row in json.load(sys.stdin)["resource_changes"]:
     return
   fi
   apply_saved_plan "$sha" "$state_receipt"
+  if [ "$check" = check_security_gate_plan ]; then
+    tofu plan -input=false "${target[@]}" -detailed-exitcode || die "verify security rule and reconcile before retry"
+    return
+  fi
   if [ "$check" = check_keycloak_sure_plan ]; then
     local activation_output=sure_finance_activation
     if [ "${target[0]}" = "-target=keycloak_openid_client.sure_personal" ]; then
