@@ -907,6 +907,50 @@ def console_3045_diagnostic(plan):
     return ",".join(sorted(set(labels))) or "plan-validation"
 
 
+def console_3045_refresh_evidence(plan, registrations):
+    """Independent review of observed metadata. Never rewrite the plan or admit an apply."""
+    (live, _, before, after, actions), _ = console_listing_plan(plan)
+    if (actions != ["no-op"] or before != after or live != registrations or len(live) != 4
+            or {r["name"] for r in live} != {"b2ka0z", "cw42km", "bvmb6e", "brtnrg"}
+            or plan["variables"]["console_listing_preserve"]["value"] != live):
+        raise Refused("Console registration evidence differs")
+    planned = {r["address"]: r for r in plan["resource_changes"]}
+    telemetry = {"connections", "conns_active_at", "conns_inactive_at", "status"}
+    tunnel = "cloudflare_zero_trust_tunnel_cloudflared"
+    worker = 'cloudflare_workers_script.console["console"]'
+    for row in plan.get("resource_drift", []):
+        address, body = row["address"], row["change"]
+        old, new = body.get("before"), body.get("after")
+        target = planned.get(address, {})
+        wanted = target.get("change", {})
+        if (row.get("mode") != "managed" or target.get("mode") != "managed"
+                or body.get("actions") != ["update"] or body.get("after_unknown") not in (None, False, {})
+                or not isinstance(old, dict) or not isinstance(new, dict) or new != wanted.get("before")
+                or body.get("before_sensitive") != body.get("after_sensitive")):
+            raise Refused("Console refresh lacks a matching managed record")
+        if address == worker and console_empty_tail_drift(dict(plan, resource_drift=[row])):
+            continue
+        if (wanted.get("actions") != ["no-op"] or new != wanted.get("after")
+                or profile_unknown(wanted.get("after_unknown", {}))):
+            raise Refused("Console refresh would change a live record")
+        if address == CONSOLE_LISTING_KV:
+            if console_listing_inventory(old["value"]) != [r for r in live if r["name"] != "brtnrg"]:
+                raise Refused("unexpected prior registration")
+            continue
+        key = row.get("index")
+        if (not isinstance(key, str) or address != f'{tunnel}.self_hosted["{key}"]'
+                or row.get("type") != tunnel or target.get("type") != tunnel or key != target.get("index")
+                or not old.get("id") or old.get("account_id") != WARP_ACCOUNT
+                or old.get("config_src") != "cloudflare" or not old.get("name")
+                or {k:v for k,v in old.items() if k not in telemetry}
+                != {k:v for k,v in new.items() if k not in telemetry}):
+            raise Refused("unexpected Console tunnel refresh")
+        enrollment = plan["variables"]["self_hosted_pilot"]["value"]["id"] if key == "pilot" else key
+        if (not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", enrollment)
+                or old["name"] != "self-hosted-" + enrollment):
+            raise Refused("unexpected Console tunnel identity")
+
+
 def console_3045_inventory(plan):
     """Only project the known source omission. Never accept new or edited records."""
     (old, desired, before, after, actions), _ = console_listing_plan(plan)

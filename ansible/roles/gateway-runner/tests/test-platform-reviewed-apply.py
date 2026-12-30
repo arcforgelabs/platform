@@ -2310,6 +2310,34 @@ class Console3045(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertFalse(Path(d, "console-listing.tfvars.json").exists())
 
+    def test_attended_refresh_requires_no_planned_tunnel_or_listing_change(self):
+        registrations = self.plan["variables"]["console_listing_preserve"]["value"]
+        listing = copy.deepcopy(self.kv)
+        listing["change"]["actions"] = ["update"]
+        listing["change"]["before"]["value"] = json.dumps(registrations[:-1])
+        kind = "cloudflare_zero_trust_tunnel_cloudflared"
+        key = "733341ec-98c9-4c36-ac79-4647cdc659ef"
+        old = dict(account_id=ra.WARP_ACCOUNT, id="tunnel", config_src="cloudflare",
+                   name="self-hosted-" + key, status="inactive", connections=[])
+        new = dict(old, status="healthy", connections=[{}], conns_active_at="now", conns_inactive_at=None)
+        row = dict(address=f'{kind}.self_hosted["{key}"]', type=kind, index=key,
+                   mode="managed", change=dict(actions=["update"], before=old, after=new))
+        planned = dict(row, change=dict(actions=["no-op"], before=new, after=new))
+        self.plan["resource_changes"].append(planned)
+        self.plan["resource_drift"] = [listing, row]
+        ra.console_3045_refresh_evidence(self.plan, registrations)
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_plan(self.plan)
+        for obj, change in ((old, dict(id="other")), (old, dict(config_src="other")),
+                            (old, dict(tunnel_secret="other")), (row, dict(index="other")),
+                            (planned["change"], dict(actions=["update"])),
+                            (planned["change"], dict(after_unknown={"id": True})),
+                            (listing["change"]["before"], dict(value=json.dumps(registrations[:2])))):
+            with patch.dict(obj, change), self.assertRaises(ra.Refused):
+                ra.console_3045_refresh_evidence(self.plan, registrations)
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_refresh_evidence(self.plan, registrations[:-1])
+
     def test_observation_scope(self):
         root = Path("/private")
         inputs = ["cac9c0a8ad33deddb6a87dcc2ca2f2970be07f9b60a55032be44146aabf2c185",
