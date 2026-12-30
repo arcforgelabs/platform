@@ -171,7 +171,7 @@ function Portrait({ claw, local }: { claw: Claw; local: boolean }) {
     <AgentAvatar claw={claw} className='size-full object-contain p-1.5' />
   )
   const frame =
-    'relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-full bg-background/65 ring-1 ring-foreground/10'
+    'relative grid size-20 shrink-0 place-items-center rounded-full bg-background/65 ring-1 ring-foreground/10'
   if (!editable) return <div className={frame}>{art}</div>
   return (
     <>
@@ -187,7 +187,7 @@ function Portrait({ claw, local }: { claw: Claw; local: boolean }) {
         onClick={() => setOpen(true)}
       >
         {art}
-        <span className='absolute inset-0 grid place-content-center justify-items-center gap-0.5 bg-black/65 text-[11px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100'>
+        <span className='absolute inset-0 grid place-content-center justify-items-center gap-0.5 rounded-full bg-black/65 text-[11px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100'>
           <Camera size={18} />
           Edit
         </span>

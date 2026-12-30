@@ -1,30 +1,24 @@
 import { expect, it } from 'vitest'
-import { portraitColors } from '@/lib/agent-palette'
+import '@/components/agent-avatar.css'
 
 it.each([
-  ['#241214', 'dark', true],
-  ['#241214', 'light', false],
-  ['#dce6f0', 'light', true],
-  ['#dce6f0', 'dark', false],
-  ['#ff4f40', 'dark', false],
-] as const)('adapts %s in %s mode', (shell, theme, needed) => {
-  const colors = portraitColors(shell)
-  const el = document.createElement('div')
-  el.style.colorScheme = theme
-  el.style.backgroundColor = colors.matte
-  el.style.color = colors.shell
-  const reference = document.createElement('div')
-  reference.style.color = shell
-  document.body.append(el, reference)
+  ['dark', 'rgba(255, 255, 255, 0.2) 0px 0px 1px'],
+  ['light', 'rgba(0, 0, 0, 0.24) 0px 2px 3px'],
+])('shadows illustrations and circular photos in %s mode', (mode, shadow) => {
+  const root = document.documentElement
+  const previous = root.dataset.themeMode
+  const avatar = document.createElement('img')
+  document.body.append(avatar)
   try {
-    expect(getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)').toBe(
-      needed
-    )
-    expect(
-      getComputedStyle(el).color !== getComputedStyle(reference).color
-    ).toBe(needed)
+    root.dataset.themeMode = mode
+    avatar.className = 'avatar-illustration'
+    expect(getComputedStyle(avatar).filter).toBe('drop-shadow(' + shadow + ')')
+    avatar.className = 'avatar-photo'
+    expect(getComputedStyle(avatar).boxShadow).toBe(shadow + ' 0px')
+    expect(getComputedStyle(avatar).filter).toBe('none')
   } finally {
-    el.remove()
-    reference.remove()
+    avatar.remove()
+    if (previous === undefined) delete root.dataset.themeMode
+    else root.dataset.themeMode = previous
   }
 })

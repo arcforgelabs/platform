@@ -1,0 +1,1 @@
+import{t as ee}from"./general-DOfhfEmM.js";var te=ee;export{te as component};

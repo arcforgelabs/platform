@@ -97,7 +97,6 @@
 }
 .dex-portrait img {
   border-radius: 50%;
-  background-color: var(--avatar-matte, transparent);
   transform-origin: 50% 80%;
 }
 @keyframes dex-rise {

@@ -70,6 +70,15 @@
   box-shadow: 0 0 30px 7px
     color-mix(in srgb, var(--portrait-shell) var(--halo, 9%), transparent);
 }
+/* Cast the shadow outside the frame that clips the circular crop. */
+.portraits .agent-artwork:has(> .avatar-photo) {
+  filter: drop-shadow(var(--avatar-shadow));
+  > .avatar-photo {
+    width: 100%;
+    height: 100%;
+    box-shadow: none;
+  }
+}
 .portraits .dex-portrait {
   width: 48px;
   height: 48px;

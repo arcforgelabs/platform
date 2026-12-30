@@ -158,7 +158,7 @@ function CardPicture({
         <img
           alt=''
           className={cn(
-            'rounded-full object-cover object-center outline-1 -outline-offset-1 outline-foreground/30',
+            'avatar-photo rounded-full object-cover object-center',
             row ? 'size-full' : 'size-24'
           )}
           src={avatar}
@@ -513,7 +513,6 @@ export function AgentCardFrame({
         picture === 'lobsterdex'
           ? ({
               '--artwork-shell': illustration.shell,
-              '--avatar-matte': illustration.matte,
             } as React.CSSProperties)
           : undefined
       }

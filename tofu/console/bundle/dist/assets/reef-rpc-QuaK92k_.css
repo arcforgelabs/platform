@@ -1,0 +1,1 @@
+:root{--avatar-shadow:0 2px 3px #0000003d}:root[data-theme-mode=dark]{--avatar-shadow:0 0 1px #fff3}.avatar-illustration{filter:drop-shadow(var(--avatar-shadow))}.avatar-photo{box-shadow:var(--avatar-shadow)}
