@@ -91,14 +91,20 @@ class Reuse(Repo):
         self.assertFalse(s.reusable("x", "f", lambda k: {"refs/pull/8/merge"}, allowed))
         self.assertFalse(s.reusable("x", "f", lambda k: set(), allowed))
 
-    def run_main(self, head_repo, refs, reuse="", repo="o/r", event="pull_request"):
+    def run_main(self, head_repo, refs, reuse="", repo="o/r", event="pull_request", native=False):
         env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-shard": ["ansible/**"]}', "REUSE_LANES": "checks-roles",
                "EVENT": event, "BASE": self.two, "HEAD": git("rev-parse", "HEAD"),
                "GH_TOKEN": "t", "REPO": repo, "PR_REF": "refs/pull/7/merge", "HEAD_REPO": head_repo, "REUSE": reuse}
         out = io.StringIO()
-        with mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), mock.patch.object(s, "cache_refs", lambda *a: refs), \
+        if native:
+            env["SCOPES"] = '{"checks-c0test-native": ["scripts/c0test-native/**"]}'
+            env["REUSE_LANES"] = "checks-c0test-native"
+        lookup = mock.Mock(return_value=refs)
+        with mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), mock.patch.object(s, "cache_refs", lookup), \
                 contextlib.redirect_stdout(out):
             s.main()
+        if reuse == "off":
+            lookup.assert_not_called()
         return out.getvalue()
 
     def test_fork_entry_on_its_own_ref_runs_the_lane(self):
@@ -151,6 +157,21 @@ class Reuse(Repo):
         out = self.run_push(set(), "", green=four, before=three)
         self.assertIn("checks_roles=false\n", out)
         self.assertIn("check_docs=true\n", out)
+
+    def test_disposable_pr_does_not_read_pass_markers(self):
+        self.commit(".github/scripts/test-ci-scope.py")
+        output = self.run_main("o/r", {"refs/pull/7/merge"}, reuse="off")
+        self.assertIn("checks_roles=true\n", output)
+        self.assertIn("check_shard=true\n", output)
+        self.assertIn("reused=\n", output)
+
+    def test_disposable_pr_requires_fresh_native_builds(self):
+        self.commit("scripts/c0test-native/build.py")
+        with mock.patch.object(s, "native_pass", return_value="22/1/1") as proof:
+            out = self.run_main("o/r", {"refs/pull/7/merge"}, reuse="off", native=True)
+        proof.assert_not_called()
+        self.assertIn("checks_c0test_native=true\n", out)
+        self.assertIn("reused=\n", out)
 
     def test_google_main_runs_all_lanes_without_reuse(self):
         self.commit("docs/c.md")

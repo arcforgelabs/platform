@@ -17,6 +17,23 @@ spec.loader.exec_module(ci)
 
 
 class HostedLanes(unittest.TestCase):
+    def test_disposable_result_requires_all_three_successes(self):
+        from itertools import product
+        import subprocess
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        result = text.split("  disposable-result:\n")[1].split("  pr-local:\n")[0]
+        self.assertIn("|| 'platform/ci-gate' }}", result)
+        self.assertIn("needs: [disposable, disposable-verdict]", result)
+        self.assertIn("permissions: {}", result)
+        self.assertIn("VERDICT: ${{ needs.disposable-verdict.result }}", result)
+        self.assertIn("GATE: ${{ needs.disposable.outputs.gate }}", result)
+        self.assertIn("GRAPH: ${{ needs.disposable.result }}", result)
+        script = result.split("      run: |\n", 1)[1].strip()
+        for states in product(("success", "failure", "cancelled", "skipped", ""), repeat=3):
+            env = dict(zip(("GRAPH", "GATE", "VERDICT"), states))
+            rc = subprocess.run(["bash", "-ec", script], env=env).returncode
+            self.assertEqual(rc == 0, states == ("success",) * 3, states)
+
     def test_runner_labels_stay_in_unprivileged_routes(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
         target = """fromJSON('["self-hosted","linux","x64","platform-gce-main"]')"""

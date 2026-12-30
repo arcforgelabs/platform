@@ -342,3 +342,13 @@ The reusable CI gate checks the selected lanes. A separate verdict
 requires the graph and the lane check to succeed. Check both, then check
 the independent Security Review publication on the PR head. The inactive
 hosted gate cannot supply that decision.
+
+GitHub prefixes a reusable job name with its caller. Security Review
+looks for one job named exactly `platform/ci-gate` in the originating
+attempt. The caller publishes that name only on the disposable route.
+It requires success from the graph, the selected lanes and the verdict.
+A nested job alone cannot satisfy the publisher.
+
+Land changes to the caller through the normal PR route. Leave the
+disposable branch and SHA unset for that change. Test the new caller
+on a separate PR after it reaches protected main.

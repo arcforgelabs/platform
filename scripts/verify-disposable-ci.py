@@ -35,6 +35,31 @@ def canonical(text, flow):
     with:
       graph: ${{{{ needs.disposable.result }}}}
       gate: ${{{{ needs.disposable.outputs.gate }}}}
+""" + """  disposable-result:
+    # Security Review looks up exactly one unprefixed check in this attempt.
+    name: ${{ needs.disposable.result == 'skipped' && 'Disposable gate (inactive)' || 'platform/ci-gate' }}
+    needs: [disposable, disposable-verdict]
+    if: >-
+      ${{ always() && needs.disposable.result != 'skipped' &&
+          github.event_name == 'pull_request' && github.run_attempt == 1 &&
+          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.actor_id == '7961255' &&
+          github.event.pull_request.head.repo.id == github.event.repository.id &&
+          github.event.pull_request.base.ref == 'main' && !github.event.pull_request.draft &&
+          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA }}
+    permissions: {}
+    runs-on: [self-hosted, linux, x64, platform-build]
+    timeout-minutes: 2
+    steps:
+    - name: Require the complete graph, selected lanes and independent verdict
+      env:
+        GRAPH: ${{ needs.disposable.result }}
+        GATE: ${{ needs.disposable.outputs.gate }}
+        VERDICT: ${{ needs.disposable-verdict.result }}
+      run: |
+        test "$GRAPH" = success && test "$GATE" = success && test "$VERDICT" = success
 """
         if not verdict.endswith(expected) or "always() &&" not in verdict or "secrets:" in verdict:
             raise ValueError("Unexpected outer verdict")
