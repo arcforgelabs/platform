@@ -39,6 +39,45 @@ class RetireStateTests(unittest.TestCase):
             body = b"# synthetic backend fixture"
             info.size = len(body)
             tar.addfile(info, io.BytesIO(body))
+            info.name = "tofu/console/versions.tf"
+            tar.addfile(info, io.BytesIO(body))
+
+    def test_console_plan_scope(self):
+        source = (FILES / "platform-tofu").read_text()
+        plan = source.split("\nplan() {", 1)[1].split("\n}", 1)[0]
+        script = """set -eu
+die() { exit 1; }
+usage() { exit 2; }
+stack_name() { echo console; }
+role_shared() { :; }
+state_passphrase() { :; }
+credentials() { echo "$@"; }
+sandbox() { echo "$1 $2 $3"; }
+tmp=/private
+plan() {""" + plan + "\n}\nplan tofu/console --console-baseline"
+        for user, workspace, accepted in (("samuel", "", True), ("other", "", False), ("samuel", "box", False)):
+            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                    env={"SUDO_USER": user, "workspace": workspace})
+            self.assertEqual(result.returncode == 0, accepted, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [
+                "plan console /private/provider.env backend-only", "console-baseline tofu/console console"
+            ] if accepted else [])
+
+    def test_console_baseline(self):
+        args = ["console-baseline", "tofu/console"]
+        worker = dict(account_id='fdc03af65091401927c0557d895df743', script_name="arcforge-console", bindings=[SECRET],
+                      content_sha256="a"*64, assets=dict(asset_manifest_sha256="b"*64))
+        instance = dict(index_key="console", attributes=worker)
+        resource = dict(mode="managed", name="console", type="cloudflare_workers_script", instances=[instance])
+        self.state.write_text(json.dumps(dict(version=4, serial=12, resources=[resource])))
+        result = self.run_worker(args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), dict(serial=12, worker="a"*64, assets="b"*64))
+        for wrong in (args + ["extra"], ["console-baseline", "tofu/retire"]):
+            self.assertEqual(self.run_worker(wrong).returncode, 2)
+        worker["content_sha256"] = SECRET
+        self.state.write_text(json.dumps(dict(version=4, serial=12, resources=[resource])))
+        self.assertNotEqual(self.run_worker(args).returncode, 0)
 
     def run_worker(self, args=None):
         fake = self.bin / "tofu"

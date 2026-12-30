@@ -246,7 +246,9 @@ stack_name() { # tofu/<a>[/<b>] -> <a>[-<b>]
 
 # Write the checkout as a tar stream to stdout, without .git.
 pack() { # <dir> <plan mode>
-  if [ "$2" = reef-support-state ]; then
+  if [ "$2" = console-baseline ]; then
+    tar -C "$1" --exclude=.terraform --exclude=.git --exclude='*.tfstate*' -cf - .
+  elif [ "$2" = reef-support-state ]; then
     tar -C "$1" --exclude=.terraform --exclude=.git -cf - ./tofu/customers ./tofu/modules ./customers
   else
     tar -C "$1" --exclude=./.git -cf - .
@@ -323,6 +325,9 @@ plan() {
   elif [ $# -ne 1 ]; then
     [ $# -eq 2 ] && [ -z "$workspace" ] || usage
     case "$stack:$2" in
+      tofu/console:--console-baseline)
+        [ "${SUDO_USER:-}" = samuel ] || die "Console baseline requires Samuel"
+        what=console-baseline ;;
       tofu/customers:--reef-support-only) what=reef-support-plan ;;
       tofu/customers:--reef-support-save) what=reef-support-save ;;
       tofu/keycloak-host:--keycloak-tunnel-only) what=keycloak-tunnel-plan ;;
@@ -339,7 +344,11 @@ plan() {
     role_shared # plans share a stack, but never overlap a role run
   fi
   state_passphrase "$name" "$tmp/state-passphrase"
-  credentials plan "$name" "$tmp/provider.env"
+  if [ "$what" = console-baseline ]; then
+    credentials plan "$name" "$tmp/provider.env" backend-only
+  else
+    credentials plan "$name" "$tmp/provider.env"
+  fi
   if [ "$what" = reef-support-save ]; then
     save_reef_plan "$stack" "$name" "$checkout"
   else

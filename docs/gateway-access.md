@@ -449,6 +449,12 @@ holds. This reader does not add a certificate command or change sudo rules.
 
 ### Console release evidence
 
+Samuel can read the stored Worker and asset manifest hashes from a clean
+reviewed checkout with `sudo -n /usr/local/sbin/platform-tofu plan tofu/console --console-baseline`.
+The sandbox uses only backend read credentials and returns the state serial
+and two hashes. It does not refresh Cloudflare. Treat this as historical
+evidence and reconcile it with the active version and private saved plan.
+
 Use the same hardware session after verifying the installed receipt.
 Run `sudo -n /usr/local/sbin/platform-console release-status <active-reviewed-main-SHA>`.
 This reads the local apply floor and the active and previous
