@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import re
+import secrets
 import ssl
 import time
 import urllib.request
@@ -76,6 +77,30 @@ def review_request(report, scope):
     return json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
 
 
+# Only an independently reviewed installation can enroll the reviewer.
+# Never accept a public key, principal or algorithm from a decision.
+REVIEWER = "console-3045-independent-review"
+REVIEW_PUBLIC_KEY = None
+
+
+def review_statement(scope, report, nonce, issued):
+    """Canonical approval statement. The reviewer reconstructs it before signing."""
+    require(type(nonce) is bytes and len(nonce) == 32 and type(issued) is int)
+    return json.dumps(dict(
+        purpose="arcforge/console/3045/plan-review/v1", reviewer=REVIEWER,
+        decision="approve", source=SOURCE, confirmation=CONFIRMATION,
+        target=scope.review_target, plan=scope.plan, report=digest(report),
+        nonce=nonce.hex(), issued=issued, expires=issued + 300,
+    ), sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
+def review_verifier():
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    require(type(REVIEW_PUBLIC_KEY) is bytes and len(REVIEW_PUBLIC_KEY) == 32
+            and REVIEW_PUBLIC_KEY != bytes(32))
+    return Ed25519PublicKey.from_public_bytes(REVIEW_PUBLIC_KEY)
+
+
 def _validated(reply, jwt, requested, holder):
     # Only called after OpenBao has verified the signature of these JWT bytes.
     auth = reply["auth"]
@@ -146,6 +171,7 @@ def _device(staff, job, scope, approval):
 
 def _execute(owner, staff, argv):
     require(argv == ["console-3045-apply", SOURCE, JOURNAL])
+    verifier = review_verifier()
     installed = owner.installed()
     with (owner.direct.console_3045_session(owner.role, owner.journals, installed) as check,
           owner.private_job(SOURCE, CONFIRMATION, STACK) as job):
@@ -162,18 +188,19 @@ def _execute(owner, staff, argv):
             # its fixed, non-secret evidence may cross the reviewer boundary.
             report = job.review_evidence(rendered, target, scope.plan)
             request_bytes = review_request(report, scope)
-            request_hash = digest(request_bytes)
-            decision = job.independent_review(request_bytes, target, scope.plan)
-            require(decision.target == target and decision.approved is True and decision.request_hash == request_hash
-                    and decision.receipt != "0"*64 and HASH.fullmatch(decision.receipt))
-            scope = replace(scope, review=decision.receipt)
+            issued, start = int(time.time()), time.monotonic()
+            statement = review_statement(scope, request_bytes, secrets.token_bytes(32), issued)
+            signature = job.independent_review(request_bytes, statement)
+            require(type(signature) is bytes and len(signature) == 64)
+            verifier.verify(signature, statement)
+            scope = replace(scope, review=digest(statement + signature))
 
             def reviewed():
                 check()
-                return (decision.target == target and decision.approved is True
-                        and decision.receipt == scope.review and decision.request_hash == request_hash
-                        and job.current(scope) is True and plan.read() == saved
-                        and job.verify_independent_review(target, request_hash, decision) is True)
+                verifier.verify(signature, statement)
+                return (job.current(scope) is True and plan.read() == saved
+                        and issued <= time.time() < issued + 300
+                        and 0 <= time.monotonic() - start < 300)
 
             require(reviewed())
             approval = owner.direct.Console3045Approval(
