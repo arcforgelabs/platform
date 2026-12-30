@@ -2310,6 +2310,34 @@ class Console3045(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertFalse(Path(d, "console-listing.tfvars.json").exists())
 
+    def test_attended_refresh_requires_no_planned_tunnel_or_listing_change(self):
+        registrations = self.plan["variables"]["console_listing_preserve"]["value"]
+        listing = copy.deepcopy(self.kv)
+        listing["change"]["actions"] = ["update"]
+        listing["change"]["before"]["value"] = json.dumps(registrations[:-1])
+        kind = "cloudflare_zero_trust_tunnel_cloudflared"
+        key = "733341ec-98c9-4c36-ac79-4647cdc659ef"
+        old = dict(account_id=ra.WARP_ACCOUNT, id="tunnel", config_src="cloudflare",
+                   name="self-hosted-" + key, status="inactive", connections=[])
+        new = dict(old, status="healthy", connections=[{}], conns_active_at="now", conns_inactive_at=None)
+        row = dict(address=f'{kind}.self_hosted["{key}"]', type=kind, index=key,
+                   mode="managed", change=dict(actions=["update"], before=old, after=new))
+        planned = dict(row, change=dict(actions=["no-op"], before=new, after=new))
+        self.plan["resource_changes"].append(planned)
+        self.plan["resource_drift"] = [listing, row]
+        ra.console_3045_refresh_evidence(self.plan, registrations)
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_plan(self.plan)
+        for obj, change in ((old, dict(id="other")), (old, dict(config_src="other")),
+                            (old, dict(tunnel_secret="other")), (row, dict(index="other")),
+                            (planned["change"], dict(actions=["update"])),
+                            (planned["change"], dict(after_unknown={"id": True})),
+                            (listing["change"]["before"], dict(value=json.dumps(registrations[:2])))):
+            with patch.dict(obj, change), self.assertRaises(ra.Refused):
+                ra.console_3045_refresh_evidence(self.plan, registrations)
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_refresh_evidence(self.plan, registrations[:-1])
+
     def test_observation_scope(self):
         root = Path("/private")
         inputs = ["cac9c0a8ad33deddb6a87dcc2ca2f2970be07f9b60a55032be44146aabf2c185",
@@ -2328,6 +2356,70 @@ class Console3045(unittest.TestCase):
         stop = branch.index('[ "$observation" = comparison ] || die')
         self.assertLess(branch.index("console_3045_inventory"), stop)
         self.assertLess(stop, branch.index("tofu plan -input=false -var-file"))
+
+    def test_attended_input_binding(self):
+        state = dict(serial=55, lineage="733341ec-98c9-4c36-ac79-4647cdc659ef", resources=[dict(value=1)])
+        original = self.direct.console_3045_state(state)
+        self.assertNotEqual(original, self.direct.console_3045_state(dict(state, resources=[dict(value=2)])))
+        for bad in (dict(serial=56), dict(lineage=""), dict(resources=[]), dict(resources="invalid")):
+            with self.assertRaises(ValueError):
+                self.direct.console_3045_state(state | bad)
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
+            self.direct.console_3045_inputs(Path(directory))
+
+    def test_attended_record_requires_durable_readback(self):
+        history = []
+        def append(account, row, *, durable):
+            self.assertTrue(durable)
+            history.append(dict(row, at="2026-12-30T00:00:00Z"))
+        journals = types.SimpleNamespace(journal_file=lambda account: None,
+                                         journal_entries=lambda account, strict: list(history),
+                                         journal_append=append)
+        identity = dict(source=SHA, plan="a"*64, state="b"*64, generation=7,
+                        pause="733341ec-98c9-4c36-ac79-4647cdc659ef")
+        with patch.object(self.direct, "private_journal"), patch.object(self.direct, "console_3045_prior") as prior:
+            self.direct.console_3045_record(journals, "open", **identity)
+            prior.assert_called_once_with(journals)
+            self.direct.console_3045_record(journals, "review", **identity)
+            journals.journal_append = lambda *args, **kwargs: None
+            with self.assertRaises(ValueError):
+                self.direct.console_3045_record(journals, "start", approval="e"*64, **identity)
+            self.assertEqual([r["event"] for r in history], ["open", "review"])
+
+    def test_attended_receipt_consumption_and_hold(self):
+        history = []
+        identity = dict(source=SHA, plan="a"*64, state="b"*64, generation=7,
+                        pause="733341ec-98c9-4c36-ac79-4647cdc659ef")
+        def step(action, **fields):
+            return self.direct.console_3045_transition(history, action, **(identity | fields))
+        for event in ("open", "review"):
+            history.append(step(event))
+        for change in (dict(source="e"*40), dict(generation=8), dict(state="c"*64), dict(plan="d"*64)):
+            with self.assertRaises(ValueError):
+                step("start", approval="f"*64, **change)
+        with self.assertRaises(ValueError):
+            step("start")
+        history.insert(0, dict(journal="prior", proof_sha256="f"*64))
+        with self.assertRaises(ValueError):
+            step("start", approval="f"*64)
+        history.append(step("start", approval="e"*64))
+        with self.assertRaises(ValueError):
+            step("start", approval="a"*64)
+        history.append(step("end", result=1))
+        with self.assertRaises(ValueError):
+            step("verify", result=0, observation="a"*64)
+        history.pop()
+        history.append(step("end", result=0))
+        with self.assertRaises(ValueError):
+            step("close")
+        history.append(step("verify", result=1, observation="a"*64))
+        with self.assertRaises(ValueError):
+            step("close")
+        history.pop()
+        history.append(step("verify", result=0, observation="a"*64))
+        history.append(step("close"))
+        with self.assertRaises(ValueError):
+            step("open")
 
     def test_no_activation_or_journal_write(self):
         shell = (FILES / "platform-tofu").read_text()
