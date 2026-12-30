@@ -14,11 +14,13 @@ const aud = new Intl.NumberFormat('en-AU', {
 export function PrepaidCloud({
   account,
   offer,
+  initialName = '',
 }: {
   account: string
   offer: PrepaidOffer
+  initialName?: string
 }) {
-  const [name, setName] = useState('')
+  const [name, setName] = useState(initialName)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   if (
@@ -34,8 +36,9 @@ export function PrepaidCloud({
   const retry = offer.state === 'recover' || offer.state === 'resume'
   const active = offer.state === 'offer' || retry
   const selected = retry ? (offer.name ?? '') : name.trim()
+  const validName = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(selected)
   async function pay() {
-    if (!active || busy) return
+    if (!active || busy || !validName) return
     if (
       Date.now() + (offer.state === 'resume' ? 15 : 46) * 60000 >
       offer.expires
@@ -82,7 +85,13 @@ export function PrepaidCloud({
               value={retry ? selected : name}
               onChange={(e) => setName(e.target.value)}
               disabled={busy || retry}
+              aria-invalid={!!selected && !validName}
+              aria-describedby='cloud-name-help'
             />
+            <p id='cloud-name-help' className='text-sm text-muted-foreground'>
+              Start with a letter or number. Use up to 40 characters from A-Z,
+              a-z, 0-9, spaces and hyphens.
+            </p>
           </div>
           <dl className='space-y-2 text-sm'>
             <div className='flex justify-between'>
@@ -112,7 +121,7 @@ export function PrepaidCloud({
               trying again.
             </p>
           ) : (
-            <Button className='w-full' disabled={busy || !selected}>
+            <Button className='w-full' disabled={busy || !validName}>
               {busy
                 ? 'Opening Stripe…'
                 : retry

@@ -1,0 +1,1 @@
+import{n as ee}from"./general-BJYAnoBa.js";var te=ee;export{te as component};
