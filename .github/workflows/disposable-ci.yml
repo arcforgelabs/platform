@@ -56,7 +56,7 @@ jobs:
        (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha)) }}
     # Recovery has to start before any hosted job can run. Only the
     # operator can request it, on this exact main revision. No writes.
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 5
     permissions:
       contents: read
@@ -253,7 +253,7 @@ jobs:
   check-additional:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true') }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 30
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
@@ -408,7 +408,7 @@ jobs:
   checks-services:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_website == 'true') }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 30
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
@@ -558,7 +558,7 @@ jobs:
   checks-edge:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true') }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 30
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
@@ -683,7 +683,7 @@ jobs:
   checks-identity:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_keycloak == 'true') }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 30
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
@@ -738,7 +738,7 @@ jobs:
   checks-customer-stacks:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_customers_tofu_test == 'true') }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 30
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
@@ -809,7 +809,7 @@ jobs:
   checks-estate:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_estate_tofu_test == 'true') }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 30
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
@@ -973,7 +973,7 @@ jobs:
     needs: [preflight, security-policy]
     # Run the other scans even when the separate policy proof fails.
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.security_fast == 'true' }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 10
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
@@ -1037,7 +1037,7 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.security_fast == 'true') }}
     permissions:
       contents: read
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1094,7 +1094,7 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_c0test_native == 'true') }}
     # Keep the gate and the artifact handoff on GitHub. The worker has no credentials injected
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 90
     permissions:
       contents: read
@@ -1157,7 +1157,7 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.native-build.result == 'success' && (needs.preflight.outputs.checks_c0test_native == 'true') }}
     # GitHub or isolated build VMs only. Never route this secretless build
     # to the box, a production Gateway or another supplier. No shared cache.
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 90
     permissions:
       contents: read
@@ -1193,7 +1193,7 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.role_parts) }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     # 30: on a slow runner the apt step (7 min) and the tool shelf test
     # (12 min, "about 5" normally) alone passed 20 (PR #1699, 23 Nov 2026).
     timeout-minutes: 30
@@ -1598,7 +1598,7 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.ui_parts) }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 20
     defaults:
       run:
@@ -1679,7 +1679,7 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_extensions == 'true') }}
     # A workstation gets only this read-only job on reviewed main. Its group
     # must independently restrict admission to this workflow on refs/heads/main.
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 20
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
@@ -1746,7 +1746,7 @@ jobs:
     # or the role pins change. Needs Docker and Chrome.
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_bitwarden_e2e == 'true') }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 10
     steps:
     # Boat's image lacks yq and shellcheck, which GitHub's images include.
@@ -1800,7 +1800,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [desktop, phone]
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 20
     defaults:
       run:
@@ -1874,7 +1874,7 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.customer_parts) }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     # 20: the apt step alone passed 10 on a slow runner mirror (PR #1697).
     timeout-minutes: 20
     steps:
@@ -1988,7 +1988,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [events, infrastructure]
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 20
     env:
       WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145
@@ -2155,7 +2155,7 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_workstation == 'true') }}
     # Only GitHub or a dedicated isolated guest with a real IPv6 firewall.
     # Blacksmith's VM kernel has no ip6tables rt module for ufw's IPv6 rules.
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2261,7 +2261,7 @@ jobs:
       ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       always() && needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.preflight.outputs.blacksmith == 'true' && needs.checks-extensions.result == 'success') || (needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 5
     steps:
     - name: Marker file
@@ -2327,7 +2327,7 @@ jobs:
       ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       always() && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 15
     outputs:
       failure_job_id: ${{ steps.report.outputs.failure_job_id }}
@@ -2394,7 +2394,7 @@ jobs:
       ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       always() }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 5
     steps:
     - name: Report PR failure classification

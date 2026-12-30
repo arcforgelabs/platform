@@ -16,7 +16,7 @@ jobs:
       ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.workflow_ref == format('arcforgelabs/platform/.github/workflows/workflow-sanity.yml@refs/pull/{0}/merge', github.event.pull_request.number) &&
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: [self-hosted, linux, x64, platform-build]
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
