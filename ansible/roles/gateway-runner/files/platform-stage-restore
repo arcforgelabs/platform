@@ -543,6 +543,7 @@ def prepare_history(customer, meta, env, files, guard, inspect_only, standard=Fa
             if peer.poll() is None:
                 peer.kill()
                 peer.wait()
+    return members
 
 
 def execute(approval, launcher):
@@ -550,7 +551,8 @@ def execute(approval, launcher):
     allowed = [["stage-restore", sha, order] for order in ORDERS] + [
         ["stage-service", sha, BOOT], ["stage-inspect", sha, "stage-2835-inspect"], ["stage-relink", sha, "stage-2835-relink"]]
     account = "samuel-direct-stage-2835"
-    if approval.argv == ["stage-standard", sha, "stage-2835-standard"]:
+    if approval.argv in (["stage-standard", sha, "stage-2835-standard"],
+                          ["stage-engine", sha, "stage-2835-engine"]):
         allowed = [approval.argv]
         account = "samuel-direct-standard"
     if (approval.argv not in allowed or approval.account != account
@@ -559,14 +561,41 @@ def execute(approval, launcher):
     # The source is a sealed workstation file. Only the destination is live.
     with ExitStack() as target, ExitStack() as setup:
         # Match customer-gateway's outer host lock before the tofu state lock.
-        target.callback(os.close, role.host_lock("customer-brtnrg"))
-        target.callback(os.close, role.host_lock("customers@box-brtnrg"))
+        host_fds = []
+        for name in ("customer-brtnrg", "customers@box-brtnrg"):
+            fd = role.host_lock(name)
+            target.callback(os.close, fd)
+            host_fds.append(fd)
         setup.callback(os.close, role.host_lock(role.TOOLS_LOCK))
         setup.callback(os.close, role.host_lock(role.ROLE_LOCK, shared=True))
-        return run_pinned(approval, launcher, setup)
+        return run_pinned(approval, launcher, setup, tuple(host_fds))
 
 
-def run_pinned(approval, launcher, setup):
+def install_engine(customer, meta, env, dest, host_fds, guard):
+    if not UUID.fullmatch(meta["server"]) or len(host_fds) != 2:
+        raise ValueError("missing customer binding")
+    inventory = {"all": {"hosts": {HOST: {
+        "ansible_host": BUILD, "ansible_user": "arcforge",
+        "ansible_ssh_private_key_file": customer.DEPLOY_KEY,
+        "stage_expected_instance": meta["server"],
+    }}}}
+    env = {**env, "ANSIBLE_SSH_ARGS": customer.ROBOFORGE_SSH_ARGS,
+           "ANSIBLE_HOST_KEY_CHECKING": "true", "ANSIBLE_INVENTORY_UNPARSED_FAILED": "true",
+           "ANSIBLE_HOST_PATTERN_MISMATCH": "error", "ANSIBLE_RETRY_FILES_ENABLED": "false"}
+    guard()
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=dest) as stream:
+        json.dump(inventory, stream)
+        stream.flush()
+        result = subprocess.run(["ansible-playbook", "-i", stream.name, "playbooks/stage-runtime.yml"],
+                                env=env, cwd=Path(dest)/"ansible", pass_fds=host_fds,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if result.returncode:
+        raise ValueError("reconcile engine installation")
+    guard()
+    print("Rootless engine, web bridge and desktop restrictions verified. No writer switch.", flush=True)
+
+
+def run_pinned(approval, launcher, setup, host_fds):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     source = role.installed_source()
     if (shelf.parent.parent / "current").resolve(strict=True) != shelf or source.selected() != sha:
@@ -589,9 +618,12 @@ def run_pinned(approval, launcher, setup):
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
     boot = approval.argv == ["stage-service", sha, BOOT]
-    standard = approval.argv[0] == "stage-standard"
+    engine = approval.argv[0] == "stage-engine"
+    standard = engine or approval.argv[0] == "stage-standard"
     browser = standard or approval.argv[0] in ("stage-inspect","stage-relink")
-    if standard:
+    if engine:
+        print("Install isolated customer engine and desktop without moving data or switching the browser.", flush=True)
+    elif standard:
         print("Check brtnrg customer setup prerequisites. No restart or enrollment.", flush=True)
     elif approval.argv[0]=="stage-inspect":
         print("Read-only verification of brtnrg history and service.",flush=True)
@@ -622,9 +654,16 @@ def run_pinned(approval, launcher, setup):
                     if approval.admitted_session(native) != approval.session or source.selected() != sha:
                         raise ValueError("lost admission")
 
-                prepare_history(customer, meta, customer.ssh_env(meta,env),
+                members = prepare_history(customer, meta, customer.ssh_env(meta,env),
                             snapshot/"ansible/roles/gateway-runner/files", guard,
                             standard or approval.argv[0]=="stage-inspect", standard)
+                if engine:
+                    guard()
+                    if check_browser_membership(customer) != members:
+                        raise ValueError("membership changed before installation")
+                    install_engine(customer, meta, customer.ssh_env(meta,env), dest, host_fds, guard)
+                    if check_browser_membership(customer) != members:
+                        raise ValueError("membership changed during installation")
             elif boot:
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 if approval.admitted_session(native) != approval.session:

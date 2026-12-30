@@ -6,7 +6,7 @@ Runs the real tasks on synthetic state, with no Gateway, network or keys:
    an existing box keeps its own setting, set or unset;
 2. checks.yml: a first setup must start at boot and have its enabled
    Proactive check; an existing box gets a note and the run carries on;
-3. base.yml: the service user's manager gets upstream's 330 s stop timeout
+3. service-account.yml: the service user's manager gets upstream's 330 s stop timeout
    and io delegation, each drop-in written once.
 Run: python3 -I tests/test-first-setup.py (Ansible on PATH).
 """
@@ -227,7 +227,7 @@ class FirstSetupChecks(unittest.TestCase):
 
 class ManagerDropIns(unittest.TestCase):
     def test_upstream_timeout_and_io_delegation_written_once(self):
-        tasks = yaml.safe_load((ROLE / 'tasks/base.yml').read_text())
+        tasks = yaml.safe_load((ROLE / 'tasks/service-account.yml').read_text())
         names = [t.get('name') for t in tasks]
         write = tasks[names.index("Give the service user's manager the Gateway's full stop time and io delegation")]
         # Before linger starts the manager.
