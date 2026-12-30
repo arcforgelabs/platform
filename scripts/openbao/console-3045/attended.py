@@ -59,6 +59,23 @@ class Scope:
         return digest(json.dumps(order, sort_keys=True, separators=(",", ":")).encode())
 
 
+def review_request(report, scope):
+    """Only send the gateway's fixed evidence, never arbitrary plan keys or values."""
+    counts = ("unchanged_resources", "refresh_records")
+    require(type(report) is dict and all(type(report[k]) is int and 0 <= report[k] <= 100000 for k in counts))
+    expected = dict(
+        target=scope.review_target, plan=scope.plan, source=SOURCE, confirmation=CONFIRMATION, stack=STACK,
+        before=dict(worker="73b1be93f0a8b4ef31140eb451bed6a4c76e340c2623cd6bb0d8357bfe976a33",
+                    assets="c43b81057c21c7dadfd47105aff94dc78b2ac00ba93e96e85bfb6bf90a969873"),
+        after=dict(worker="75b417f154c814eff55eeb95f9a605374d2c49d38629be1505b65b68d16b98dc",
+                   assets="448f5c258f43f9f001c8d95d6931e1f05159641abdc9603f70ea9174430e9b6c"),
+        changes={"cloudflare_workers_script.console": "update"},
+        unchanged_bindings=45, unchanged_registrations=4, **{k: report[k] for k in counts})
+    require(report == expected and report["unchanged_resources"] >= 2
+            and report["refresh_records"] <= report["unchanged_resources"] + 1)
+    return json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
+
+
 def _validated(reply, jwt, requested, holder):
     # Only called after OpenBao has verified the signature of these JWT bytes.
     auth = reply["auth"]
@@ -140,16 +157,18 @@ def _execute(owner, staff, argv):
             # The private owner must validate the complete plan locally. Only
             # its fixed, non-secret evidence may cross the reviewer boundary.
             report = job.review_evidence(rendered, target, scope.plan)
-            decision = job.independent_review(report, target, scope.plan)
-            require(decision.target == target and decision.approved is True
+            request_bytes = review_request(report, scope)
+            request_hash = digest(request_bytes)
+            decision = job.independent_review(request_bytes, target, scope.plan)
+            require(decision.target == target and decision.approved is True and decision.request_hash == request_hash
                     and decision.receipt != "0"*64 and HASH.fullmatch(decision.receipt))
             scope = replace(scope, review=decision.receipt)
 
             def reviewed():
                 return (decision.target == target and decision.approved is True
-                        and decision.receipt == scope.review
+                        and decision.receipt == scope.review and decision.request_hash == request_hash
                         and job.current(scope) is True and plan.read() == saved
-                        and job.verify_independent_review(target, decision) is True)
+                        and job.verify_independent_review(target, request_hash, decision) is True)
 
             require(reviewed())
             require(job.record_review(scope) is True)
