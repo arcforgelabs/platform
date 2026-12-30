@@ -222,6 +222,31 @@ slot. A skipped job fails this check. Use `native` after assignment. Shut
 down and discard the VM before using the controller's `remove` operation
 for an abandoned offline slot. Never remove a busy runner.
 
+## PR fallback during a Blacksmith block
+
+The workstation watcher sets PLATFORM_CI_PR_LOCAL to on for new first attempts
+when the Blacksmith Actions hard stop is exhausted. Only ready, same-repository
+PRs targeting main in private Platform qualify. The existing protected-main
+group is unchanged. Restrict the separate platform-workstation-pr group to
+this private repository and exactly
+`arcforgelabs/platform/.github/workflows/ci-pr-local.yml@6f40e664decdffa1005522b10893aa67a9a9a774`.
+Serve one job at a time in a fresh isolated guest with the platform-pr label.
+Do not share a guest, controller credentials or writable storage with main.
+
+The guest checks the merge parents and runs the CI runner, scope, order and
+test-line suites. Hosted preflight accepts a successful local result only for
+the same merge SHA. Missing proof after success or a failed job blocks the gate.
+A skipped worker keeps the tests in preflight. The rest of a local-assisted
+run uses GitHub, including scope calculation, the selected matrix, reporting
+and the gate. GitHub billing can still block those jobs and security checks.
+Workflow lint has independent routing. Existing runs do not move between hosts.
+
+If the workstation is unavailable, turn PLATFORM_CI_PR_LOCAL off. Check any
+queued PR work before stopping the watcher. Re-run all jobs on GitHub for a
+stranded PR only after confirming capacity and the exact head. Retries do
+not request a PR guest. Check the job's group and runner name, then confirm
+the group is empty and the guest and disk have been removed.
+
 ## Recover a blocked main run
 
 The workstation can dispatch CI with `fallback_sha` set to the exact protected

@@ -137,6 +137,44 @@ class Selector(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "linux", "CI uses Bash on Linux")
 class WorkflowRetry(unittest.TestCase):
+    def test_local_pr_proof_and_hosted_fallback(self):
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        caller = (root / "ci.yml").read_text()
+        worker = (root / "ci-pr-local.yml").read_text()
+        local, pre = caller.split("  pr-local:\n", 1)[1].split("  preflight:\n", 1)
+        pre = pre.split("  check-additional:\n", 1)[0]
+        for clause in ("github.run_attempt == 1", "github.event_name == 'pull_request'",
+                       "!github.event.pull_request.draft", "github.event.repository.private",
+                       "github.event.pull_request.base.ref == 'main'",
+                       "github.event.pull_request.head.repo.id == github.event.repository.id",
+                       "vars.PLATFORM_CI_PR_LOCAL == 'on'"):
+            self.assertIn(clause, local)
+            self.assertIn(clause, worker)
+        self.assertIn("ci-pr-local.yml@6f40e664decdffa1005522b10893aa67a9a9a774", local)
+        self.assertIn("needs.pr-local.result == 'skipped'", pre)
+        self.assertEqual(pre.count("needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha"), 3)
+        self.assertNotIn("secrets:", local + worker)
+        self.assertIn("persist-credentials: false", worker)
+        self.assertIn("group: platform-workstation-pr", worker)
+        suites = [line.strip() for line in worker.splitlines() if line.strip().startswith("python3 -I ")]
+        self.assertEqual(len(suites), 4)
+        for suite in suites:
+            self.assertIn('if [ "${{ needs.pr-local.result }}" != success ]; then ' + suite, pre)
+        script = textwrap.dedent(pre.split("      id: runner\n", 1)[1].split("    - name:", 1)[0].split("      run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "out"
+            for local_result, expected in (("true", "false"), ("false", "true")):
+                output.write_text("")
+                subprocess.run(["bash", "-ec", script], check=True, stdout=subprocess.PIPE,
+                               env={"GITHUB_OUTPUT": str(output), "ATTEMPT": "1", "EVENT": "pull_request",
+                                    "REPO": "arcforgelabs/platform", "HEAD_REPO": "arcforgelabs/platform",
+                                    "RUNNER": "blacksmith", "PR_LOCAL": local_result,
+                                    "BOAT_UNTIL": str(int(time.time()) + 300)})
+                values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(values["blacksmith"], expected)
+                if local_result == "true":
+                    self.assertEqual((values["box"], values["boat"]), ("false", ""))
+
     def test_retry_provider_used_for_role_reuse_without_boat(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         runner = workflow.split("      id: runner\n", 1)[1].split("    - name:", 1)[0]
