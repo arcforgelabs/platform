@@ -13,9 +13,17 @@ def require(ok,message):
  if not ok:raise Refused(message)
 def digest(data):return hashlib.sha256(data).hexdigest()
 def hosted(env,boat=False):
- # Group 19 admission is external. Also check the job identity in the guest.
+ # Runner group admission is external. Also check the job identity in the guest.
  build = not boat and env.get('RUNNER_ENVIRONMENT')=='self-hosted'
- if build:
+ if build and env.get('GITHUB_EVENT_NAME')=='push':
+  require(env.get('GITHUB_RUN_ATTEMPT')=='1' and env.get('GITHUB_REF_PROTECTED')=='true'
+          and env.get('GITHUB_REPOSITORY_ID')=='1409878220' and env.get('GITHUB_REPOSITORY')=='arcforgelabs/platform'
+          and env.get('GITHUB_REF')=='refs/heads/main' and env.get('GITHUB_REF_TYPE')=='branch'
+          and env.get('GITHUB_WORKFLOW_REF')=='arcforgelabs/platform/.github/workflows/ci.yml@refs/heads/main'
+          and re.fullmatch('[a-f0-9]{40}',env.get('GITHUB_SHA','')) and env.get('GITHUB_SHA')==env.get('GITHUB_WORKFLOW_SHA')
+          and env.get('GITHUB_JOB') in ('native-build','checks-c0test-native')
+          and re.fullmatch('platform-gce-main-[a-f0-9]{32}',env.get('RUNNER_NAME','')),'unexpected main worker')
+ elif build:
   ref=env.get('GITHUB_REF','')
   require(env.get('GITHUB_EVENT_NAME')=='pull_request' and env.get('GITHUB_RUN_ATTEMPT')=='1'
           and env.get('GITHUB_REPOSITORY_ID')=='1409878220' and env.get('GITHUB_REPOSITORY')=='arcforgelabs/platform'

@@ -700,6 +700,9 @@ def main():
     files = tracked() if reuse_lanes else []
     parts = lane_parts(read(WORKFLOW), reuse_lanes) if reuse_lanes else None
     prints = {lane: fingerprint(scopes[lane], files, parts[lane] if parts else None) for lane in reuse_lanes}
+    if os.environ.get("RUNNER_NAME", "").startswith("platform-gce-main-"):
+        every = True
+        os.environ["REUSE"] = "off"
     reuse_on = (event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
                 and not release_push)
     if event == "push":

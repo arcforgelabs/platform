@@ -73,6 +73,8 @@ def result(job):
 
 
 def route(request):
+    if os.environ.get("RUNNER_NAME", "").startswith("platform-gce-main-"):
+        return
     if (os.environ["GITHUB_RUN_ATTEMPT"] != "1" or os.environ["GITHUB_REPOSITORY"] != REPO
             or os.environ["GITHUB_EVENT_NAME"] not in ("push", "pull_request")
             or os.environ["HEAD_REPO"] != REPO or os.environ.get("DISABLED") == "off"):
