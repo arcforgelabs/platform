@@ -20,23 +20,49 @@ customer inputs or a general command handler to this check.
 
 ## One private check after approval
 
-1. Obtain the authorized Cloudflare account, image publication route and
-   budget. Schedule with Gateway Deploy. Record the exact reviewed commit,
-   image provenance and digest in the Deploy record. No account is selected here.
-2. After approved publication, compare the registry manifest to the reviewed
-   image. Use its full digest-pinned registry reference as the template's
-   image value. Leave APPROVED_IMAGE empty until the one check is authorized.
-   No routes or public previews. Only the admitted controller may bind the
-   private service. A private binding alone is not human approval.
-3. For the approved invocation, pin APPROVED_IMAGE to that same reference.
-   Call run once from that controller. The fixed object persists a hold before
-   start. Internet access stays off. The image command exits after 90 seconds.
-   Check status separately for the matching verified result and stopped state.
-   A lost reply permits status only. A hold, missing record or mismatched
-   digest requires reconciliation. Never reset the object to run again.
-4. Withdraw the caller binding and enablement, confirm no active instance,
-   reconcile the record and retain evidence before approved resource cleanup.
-   Deleting a Durable Object namespace loses its one-use history.
+Use the attended owner route only. Keep the fixed Worker, Workflow and
+container application separate from Console. No user-facing HTTP handler,
+public preview, cron, route, production binding or API key belongs here.
+
+1. Confirm the reviewed source, CI, account, quota and budget with Gateway
+   Deploy. Check that the names in the template and the image tag are unused.
+   Stop on an existing resource or missing authority. The initial Worker
+   requires product-level creation rights. Use the existing owner for that
+   action. Never give that role to this image or a CI job.
+2. From an isolated operator workspace, use Podman to export the exact
+   tested image with `push --format v2s2 --compress --compression-format gzip`
+   to a fresh local `dir:` destination. Run
+   `python3 -IB verify-image.py DIRECTORY sha256:LOCAL_IMAGE_ID` before
+   publication. Retain the manifest digest and byte count in the order.
+   Verify the reviewed image ID independently. The export check verifies
+   blob integrity and the size limit, not provenance.
+3. Publish only the exact image to the account's private registry under
+   `console-compatibility-2059` with a unique reviewed tag. Use the attended
+   publisher and short-lived private registry access. Never log credentials
+   or grant public library access. Compare the pushed digest and independent
+   registry readback to the local manifest. Stop on any difference.
+4. Render the template in private scratch. Set both image references to
+   the same full account registry reference with the verified digest.
+   Set CHECK_ID to a fresh 32-character lowercase hexadecimal identifier
+   recorded in the order and START_BEFORE to a decimal Unix timestamp
+   at most 15 minutes ahead. These are public routing values. The operator
+   authenticates via Cloudflare, never via the identifier. Verify the
+   installed bindings, no public routes, exact image and deadline.
+5. The authenticated Workflows API is the only intended caller. For
+   `console-compatibility-2059` trigger one `run-<CHECK_ID>` instance
+   without parameters. Use the exact ID when describing the result. Only
+   a matching verified receipt and confirmed stop count as success.
+   The fixed object persists a hold before start. Internet is off.
+   The container entry process exits after 90 seconds. Step retries are off.
+6. Check the separate `status-<CHECK_ID>` instance and Cloudflare instance
+   inventory. Status reads cannot start a container. A lost response allows
+   readback only. Missing evidence, drift or incomplete shutdown requires
+   reconciliation. Never reset the object or retry the run.
+7. Preserve the evidence outside the Worker. Withdraw the start window,
+   verify zero running instances, retire only the new workflow and Worker,
+   and remove only the new application and image after checking references.
+   Verify absence and release the temporary publisher. Do not remove the
+   one-use record until the external journal prevents replay.
 
 A pass proves only the local plan lifecycle on the installed image. Production
 still needs the authenticated GitHub-to-container handoff, exclusion of all

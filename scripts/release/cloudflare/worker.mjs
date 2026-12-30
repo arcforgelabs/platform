@@ -1,15 +1,10 @@
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import { check, NAME } from "./check.mjs";
+import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
+import { check } from "./check.mjs";
+import { invoke } from "./caller.mjs";
 
-// Only an approved private service binding can invoke the fixed RPC.
-// No HTTP handler, arbitrary arguments, deployment secrets or customer data.
-export default class Compatibility extends WorkerEntrypoint {
-  run() {
-    return this.env.CHECK.getByName(NAME).run();
-  }
-
-  status() {
-    return this.env.CHECK.getByName(NAME).status();
+export class Compatibility extends WorkflowEntrypoint {
+  async run(event, step) {
+    return invoke(this.env, event, step);
   }
 }
 
