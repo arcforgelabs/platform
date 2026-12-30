@@ -17,6 +17,38 @@ spec.loader.exec_module(ci)
 
 
 class HostedLanes(unittest.TestCase):
+    def test_disposable_route_is_separate_and_pinned(self):
+        import re
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        for name in ("ci", "native-boat", "workflow-sanity", "security-review", "leak-guard", "labeler"):
+            workflow = (root / (name + ".yml")).read_text()
+            security = name in ("security-review", "leak-guard", "labeler")
+            group = "platform-security-trusted" if security else "platform-disposable-build"
+            self.assertIn(group, workflow)
+            self.assertNotIn("platform-disposable-build" if security else "platform-security-trusted", workflow)
+            if not security:
+                self.assertNotRegex(workflow, r"\bsecrets(?:\.|\[)[A-Z_]+")
+            for route in re.findall(r"^    runs-on: >-\n((?:      .*\n)+)", workflow, re.M):
+                if group not in route:
+                    continue
+                guard = route.split('fromJSON(', 1)[0]
+                self.assertIn("github.run_attempt == 1", guard)
+                if "needs.preflight.outputs.disposable == 'true'" in guard:
+                    self.assertEqual(name, "ci")
+                    continue
+                for rule in ("github.repository_id == '1409878220'", "github.event.repository.private",
+                             "head.repo.id == github.event.repository.id", "base.ref == 'main'",
+                             "head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH",
+                             "head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA"):
+                    self.assertIn(rule, guard, name)
+                if security:
+                    self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", guard)
+        review = (root / "security-review.yml").read_text()
+        for rule in ("matrix.head == vars.PLATFORM_CI_DISPOSABLE_SHA", "matrix.ciRunAttempt == 1",
+                     "matrix.ciRunId == github.event.workflow_run.id", "workflow_run.workflow_id == 413289633"):
+            self.assertIn(rule, review)
+        self.assertEqual(review.count("!startsWith(runner.name, 'security-slot-')"), 2)
+
     def test_auxiliary_jobs_avoid_a_paused_blacksmith(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
         for name in ("workflow-sanity.yml", "native-boat.yml"):

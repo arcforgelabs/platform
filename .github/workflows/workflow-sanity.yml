@@ -28,7 +28,15 @@ jobs:
   actionlint:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: >-
-      ${{ github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
+      ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.run_attempt == 1 &&
+          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
+          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
+          github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
           vars.PLATFORM_CI_PR_LOCAL != 'on' &&
           github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on' &&
           (github.event_name == 'push' ||

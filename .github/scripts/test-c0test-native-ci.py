@@ -115,9 +115,28 @@ class ScopeAndProof(unittest.TestCase):
   self.assertIn('--mode compare',verify)
   self.assertIn('native-build',scope.selected_jobs(self.workflow,self.scopes,{self.lane}))
   self.assertIn('- native-build',self.parts[1]['ci-gate'])
- def test_job_is_existing_hosted_readonly_no_shared_cache_or_secrets(self):
+ def test_disposable_native_worker_requires_the_exact_pr_route(self):
+  env=dict(GITHUB_ACTIONS='true',RUNNER_ENVIRONMENT='self-hosted',RUNNER_OS='Linux',RUNNER_ARCH='X64',
+           GITHUB_REF='refs/pull/7/merge',GITHUB_RUN_ATTEMPT='1',GITHUB_JOB='native-build',GITHUB_EVENT_NAME='pull_request',
+           GITHUB_BASE_REF='main',GITHUB_REPOSITORY_ID='1409878220',GITHUB_REPOSITORY='arcforgelabs/platform',
+           GITHUB_WORKFLOW_REF='arcforgelabs/platform/.github/workflows/ci.yml@refs/pull/7/merge',RUNNER_NAME='platform-build-'+'a'*32)
+  c.hosted(env)
+  c.hosted(env|dict(GITHUB_JOB='checks-c0test-native'))
+  with patch.dict(c.os.environ,env|dict(HTTPS_PROXY='http://untrusted.invalid'),clear=True), tempfile.TemporaryDirectory() as td:
+   self.assertEqual(c.build_proxy(),{'https':'http://127.0.0.1:3128'})
+   args=(pathlib.Path(td),pathlib.Path(td),pathlib.Path(td))
+   self.assertNotIn('HTTPS_PROXY',c.clean_env(*args,False))
+   self.assertEqual(c.clean_env(*args,True)['HTTPS_PROXY'],'http://127.0.0.1:3128')
+  for key in env:
+   with self.assertRaises(c.Refused):c.hosted(env|{key:'unexpected'})
+  for other in [dict(RUNNER_NAME='platform-pr-'+'a'*32),dict(GITHUB_TOKEN='SYNTHETIC'),dict(GITHUB_RUN_ATTEMPT='2')]:
+   with self.assertRaises(c.Refused):c.hosted(env|other)
+ def test_job_is_hosted_or_restricted_readonly_no_shared_cache_or_secrets(self):
   for job in (self.parts[1][self.lane],self.parts[1]['native-build']):
-   self.assertIn('runs-on: ubuntu-latest',job);self.assertIn('persist-credentials: false',job);self.assertIn('contents: read',job)
+   self.assertIn("needs.preflight.outputs.disposable == 'true'",job)
+   self.assertIn('{"group":"platform-disposable-build","labels":"platform-build"}',job)
+   self.assertIn("'ubuntu-latest' }}",job)
+   self.assertIn('persist-credentials: false',job);self.assertIn('contents: read',job)
    for forbidden in ['secrets.','self-hosted\",','actions/cache','GH_TOKEN:','GITHUB_TOKEN:','id-token:']:self.assertNotIn(forbidden,job)
  def test_upload_retains_only_successful_verified_package_and_proof(self):
   job=self.parts[1][self.lane]
