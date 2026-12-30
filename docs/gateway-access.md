@@ -2642,3 +2642,9 @@ review the exact protected plan independently. The installed release owner
 must bind fresh hardware approval to the order, saved plan, state and runner
 generation and prevent another write through independent verification.
 Keep the original confirmation and the closed #2766 history intact.
+
+The #3060 asset refresh has a separate inventory-only stop. Only its
+exact installed stack with unchanged customer and catalogue trees may
+reach the initial listing diagnostic. It always exits before a second
+plan, even if the listing passes. This does not change the #3045 release
+pin or authorise publication of either bundle.
