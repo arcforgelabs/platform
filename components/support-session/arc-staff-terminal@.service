@@ -1,0 +1,15 @@
+[Unit]
+Description=One attended Staff SSH connection (%i)
+BindsTo=arc-support-lease@%i.service
+After=arc-support-lease@%i.service
+
+[Service]
+Type=notify
+LoadCredential=host-instance:/run/arc-support/host-instance
+ExecStart=/usr/bin/python3 -I /usr/libexec/arc-support/staff_terminal.py %i
+KillMode=control-group
+TimeoutStartSec=5s
+TimeoutStopSec=2s
+RuntimeMaxSec=2h
+Restart=no
+UMask=0077
