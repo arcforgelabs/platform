@@ -759,6 +759,75 @@ def console_2766_plan(plan):
     return _console_artifacts(plan, release_3045=False)
 
 
+def console_3045_diagnostic(plan):
+    """Fixed categories only. Never return provider fields, values, counts or errors."""
+    labels = []
+    try:
+        for row in plan.get("resource_drift") or []:
+            address = row.get("address")
+            if address == CONSOLE_LISTING_KV:
+                labels.append("listing-drift")
+                left, right = (console_listing_inventory(row["change"][side]["value"]) for side in ("before", "after"))
+                if ([r for r in right if r["name"] != "brtnrg"] == left and len(right) == len(left)+1):
+                    labels.append("registered-only")
+                else:
+                    labels.append("additional-listing-drift")
+            elif address == "cloudflare_d1_database.orders[0]":
+                labels.append("database-drift")
+                try:
+                    if console_2766_refresh(dict(plan, resource_drift=[row])):
+                        labels.append("database-statistics")
+                except Refused:
+                    labels.append("database-review")
+            elif address == 'cloudflare_workers_script.console["console"]':
+                labels.append("worker-drift")
+                if console_empty_tail_drift(dict(plan, resource_drift=[row])):
+                    labels.append("empty-tail")
+            else:
+                labels.append("other-drift")
+        if plan.get("variables", {}).get("console_listing_preserve", {}).get("value") != []:
+            labels.append("preservation-input")
+        if not plan.get("checks") or any(c.get("status") != "pass" for c in plan["checks"]):
+            labels.append("checks")
+        rows = [r for r in plan["resource_changes"] if r["address"] == CONSOLE_LISTING_KV]
+        if len(rows) != 1:
+            labels.append("listing-resource")
+        else:
+            body = rows[0]["change"]
+            if body.get("actions") != ["update"]:
+                labels.append("listing-action")
+            if profile_unknown(body.get("after_unknown", {})):
+                labels.append("listing-unknown")
+            if any(k != "value" and body["before"].get(k) != body["after"].get(k)
+                   for k in body["before"].keys() | body["after"].keys()):
+                labels.append("listing-metadata")
+            live, proposed = (console_listing_inventory(body[k]["value"]) for k in ("before", "after"))
+            actual = {r["name"]: r for r in live}
+            desired = {r["name"]: r for r in proposed}
+            if set(actual) != {"b2ka0z", "cw42km", "bvmb6e", "brtnrg"}:
+                labels.append("live-membership")
+            if actual.keys() - desired.keys() != {"brtnrg"}:
+                labels.append("unexpected-omission")
+            if desired.keys() - actual.keys():
+                labels.append("new-entry")
+            common = actual.keys() & desired.keys()
+            if [k for k in actual if k in common] != [k for k in desired if k in common]:
+                labels.append("record-order")
+            for name in common:
+                a, b = actual[name], desired[name]
+                for field in a.keys() | b.keys():
+                    if field not in a or field not in b or a[field] != b[field]:
+                        labels.append({"label": "record-label", "hostname": "record-host",
+                                       "account": "record-account", "groups": "record-groups"}.get(field, "record-other"))
+        for row in plan["resource_changes"]:
+            if row["address"] not in (CONSOLE_LISTING_KV, 'cloudflare_workers_script.console["console"]') and (
+                    row["change"]["actions"] != ["no-op"] and row.get("mode") == "managed"):
+                labels.append("extra-effect")
+    except Exception:
+        labels.append("structure")
+    return ",".join(sorted(set(labels))) or "plan-validation"
+
+
 def console_3045_inventory(plan):
     """Only project the known source omission. Never accept new or edited records."""
     (old, desired, before, after, actions), _ = console_listing_plan(plan)
