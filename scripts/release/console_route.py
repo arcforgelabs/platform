@@ -95,6 +95,64 @@ def compare(plan, prior, desired):
         raise Refused("invalid private plan") from None
 
 
+def compare_prepaid(plan, prior, desired, *, stripe_packs, catalogue, writer):
+    """Private preflight only. Inputs must come independently from the trusted
+    Stripe output, verified shared catalogue and protected Writer slot.
+    This does not grant admission to the artifact-only executor.
+    """
+    try:
+        require(isinstance(stripe_packs, list)
+                and all(set(p) == {"sku", "label", "price_id", "price_cents", "commit_cents"}
+                        and re.fullmatch("[a-z0-9-]{1,32}", p["sku"])
+                        and isinstance(p["label"], str) and p["label"].strip()
+                        and re.fullmatch("price_[a-zA-Z0-9]+", p["price_id"])
+                        and type(p["price_cents"]) is int and type(p["commit_cents"]) is int
+                        and 0 < p["commit_cents"] < p["price_cents"] < 2**53 for p in stripe_packs)
+                and len({p["sku"] for p in stripe_packs}) == len(stripe_packs)
+                and any(p["sku"] == "credits-50" and p["price_cents"] == 5000 for p in stripe_packs),
+                "Stripe reference missing")
+        require(set(catalogue) == {"rate_card_id", "credit_product_id", "credit_type_id", "usage_product_id"}
+                and all(re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", v)
+                        for v in catalogue.values())
+                and catalogue["credit_product_id"] != catalogue["usage_product_id"]
+                and isinstance(writer, str) and writer.strip(), "catalogue inputs missing")
+        (row,) = [item for item in plan["resource_changes"] if item["address"] == WORKER]
+        body = row["change"]
+        before, after = body["before"]["bindings"], body["after"]["bindings"]
+        expected = {"CREDITS_MODE": "live", "CREDIT_PACKS": stripe_packs,
+                    "METRONOME_CONFIG": catalogue, "METRONOME_API_KEY": writer}
+        existing = {item["name"]: item for item in before}
+        require(not any(name.startswith(("PAYG_TEST", "TARGET2", "DEV_CREDIT", "CREDIT", "METRONOME"))
+                        for name in existing)
+                and existing["CHECKOUT_ORIGIN"]["type"] == "plain_text"
+                and existing["CHECKOUT_ORIGIN"]["text"] == "https://platform.arcforge.au"
+                and existing["STRIPE_TAX"]["type"] == "plain_text"
+                and existing["STRIPE_TAX"]["text"] == "automatic"
+                and re.fullmatch("rk_live_.+", existing["STRIPE_SECRET_KEY"]["text"]),
+                "incompatible live baseline")
+        remaining = []
+        for item in after:
+            name = item["name"]
+            if name not in expected:
+                remaining.append(item)
+                continue
+            kind = "secret_text" if name == "METRONOME_API_KEY" else "plain_text"
+            require(item["type"] == kind and all(v is None for k, v in item.items()
+                                                 if k not in ("type", "name", "text")), "binding shape")
+            value = item["text"]
+            if name in ("CREDIT_PACKS", "METRONOME_CONFIG"):
+                value = json.loads(value)
+            require(canonical(value) == canonical(expected.pop(name)), "private input mismatch")
+        require(not expected, "missing credit binding")
+        # Only the four verified additions are excluded from the strict
+        # artifact comparison. Never edit the actual plan or its unknowns.
+        projected = dict(body, after=dict(body["after"], bindings=remaining))
+        compare(dict(plan, resource_changes=[dict(item, change=projected) if item is row else item
+                                             for item in plan["resource_changes"]]), prior, desired)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+        raise Refused("prepaid plan comparison failed") from None
+
+
 def _compare(plan, prior, desired):
     require((prior.worker, prior.ui) != (desired.worker, desired.ui), "unchanged artifacts")
     require(plan.get("applyable", True) is True and isinstance(plan.get("checks"), list) and plan["checks"]
