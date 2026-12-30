@@ -759,6 +759,73 @@ def console_2766_plan(plan):
     return _console_artifacts(plan, release_3045=False)
 
 
+# Reviewed static vocabulary only. Never include instance keys or provider values.
+CONSOLE_DRIFT_RESOURCES = """
+    cloudflare_connectivity_directory_service.self_hosted cloudflare_d1_database.dev_credit
+    cloudflare_d1_database.orders cloudflare_hyperdrive_config.console_pg
+    cloudflare_hyperdrive_config.console_pg_admin cloudflare_turnstile_widget.checkout
+    cloudflare_workers_cron_trigger.console cloudflare_workers_custom_domain.console
+    cloudflare_workers_custom_domain.self_hosted cloudflare_workers_kv.claws
+    cloudflare_workers_kv_namespace.claws cloudflare_workers_script.console
+    cloudflare_zero_trust_access_application.chatwoot_webhook
+    cloudflare_zero_trust_access_application.checkout_public
+    cloudflare_zero_trust_access_application.console
+    cloudflare_zero_trust_access_application.order_runner
+    cloudflare_zero_trust_access_application.self_hosted_owner
+    cloudflare_zero_trust_access_application.self_hosted_report
+    cloudflare_zero_trust_access_application.staff_preview
+    cloudflare_zero_trust_access_application.step_up
+    cloudflare_zero_trust_access_application.target2_box
+    cloudflare_zero_trust_access_policy.chatwoot_webhook
+    cloudflare_zero_trust_access_policy.checkout_public
+    cloudflare_zero_trust_access_policy.order_runner
+    cloudflare_zero_trust_access_policy.self_hosted_owner
+    cloudflare_zero_trust_access_policy.self_hosted_report
+    cloudflare_zero_trust_access_policy.signed_in
+    cloudflare_zero_trust_access_policy.staff_preview
+    cloudflare_zero_trust_access_policy.step_up cloudflare_zero_trust_access_policy.target2_box
+    cloudflare_zero_trust_access_service_token.order_runner
+    cloudflare_zero_trust_access_service_token.self_hosted_report
+    cloudflare_zero_trust_access_service_token.staff_preview
+    cloudflare_zero_trust_access_service_token.target2_box
+    cloudflare_zero_trust_tunnel_cloudflared.self_hosted
+    cloudflare_zero_trust_tunnel_cloudflared_config.self_hosted random_bytes.console_pg_backup
+    random_id.self_hosted_tunnel random_password.chatwoot_bridge_destination
+    random_password.console_pg terraform_data.box_resizes_check terraform_data.catalogue_check
+    terraform_data.target2_identity
+""".split()
+CONSOLE_DRIFT_FIELDS = """
+    account_id account_tag allowed_idps allowed_origins app_launcher_logo_url
+    app_launcher_visible assets aud bindings client_secret_version compatibility_date
+    compatibility_flags config config_src config_version connections conns_active_at
+    conns_inactive_at content content_sha256 created_at created_on credentials_file crons
+    database_size decision deleted_at destinations domain domains enabled environment exclude
+    expires_at file_size hostname id include inputs labels last_accessed_at last_operation_at
+    last_seen last_seen_at last_success_at last_synced_at last_updated last_updated_at
+    last_used_at logpush metadata modified_at modified_on name namespace_id num_tables
+    observability output owner_id policies precedence read_replication redirect_url
+    remote_config require routes running_deleted_at schedules schema_version script_name secret
+    service service_id service_token_duration session_duration status subdomain tags
+    tail_consumers target triggers_replace tun_type tunnel_id tunnel_secret type updated_at
+    updated_on usage_model value version version_id zone_id
+""".split()
+
+
+def console_drift_labels(row):
+    base = row.get("address", "").partition("[")[0]
+    resource = next((name for name in CONSOLE_DRIFT_RESOURCES if name == base), "other")
+    body = row.get("change") or {}
+    before, after = body.get("before"), body.get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return [resource + "-drift"]
+    changed = {k for k in before.keys() | after.keys()
+               if k not in before or k not in after or before[k] != after[k]}
+    labels = [resource + "/" + field for field in CONSOLE_DRIFT_FIELDS if field in changed]
+    if changed.difference(CONSOLE_DRIFT_FIELDS):
+        labels.append(resource + "/other-field")
+    return labels or [resource + "-drift"]
+
+
 def console_3045_diagnostic(plan):
     """Fixed categories only. Never return provider fields, values, counts or errors."""
     labels = []
@@ -770,6 +837,16 @@ def console_3045_diagnostic(plan):
                 left, right = (console_listing_inventory(row["change"][side]["value"]) for side in ("before", "after"))
                 if ([r for r in right if r["name"] != "brtnrg"] == left and len(right) == len(left)+1):
                     labels.append("registered-only")
+                    try:
+                        (live, desired, before, _, actions), _ = console_listing_plan(plan)
+                        if (actions == ["update"] and before == row["change"]["after"]
+                                and live == right and desired == left and len(right) == 4
+                                and {r["name"] for r in right} == {"b2ka0z", "cw42km", "bvmb6e", "brtnrg"}):
+                            labels.append("listing-refresh-confirmed")
+                        else:
+                            labels.append("listing-refresh-mismatch")
+                    except Refused:
+                        labels.append("listing-refresh-invalid")
                 else:
                     labels.append("additional-listing-drift")
             elif address == "cloudflare_d1_database.orders[0]":
@@ -783,8 +860,10 @@ def console_3045_diagnostic(plan):
                 labels.append("worker-drift")
                 if console_empty_tail_drift(dict(plan, resource_drift=[row])):
                     labels.append("empty-tail")
+                else:
+                    labels.extend(console_drift_labels(row))
             else:
-                labels.append("other-drift")
+                labels.extend(console_drift_labels(row))
         if plan.get("variables", {}).get("console_listing_preserve", {}).get("value") != []:
             labels.append("preservation-input")
         if not plan.get("checks") or any(c.get("status") != "pass" for c in plan["checks"]):

@@ -2257,6 +2257,35 @@ class Console3045(unittest.TestCase):
                 with self.assertRaises(ra.Refused):
                     ra.console_3045_plan(self.plan)
 
+    def test_console_drift_labels_hide_instance_and_private_fields(self):
+        resource = "cloudflare_zero_trust_tunnel_cloudflared.self_hosted"
+        row = dict(address=resource + '["private"]', change=dict(
+            before=dict(status="private", connections=[], id="unchanged"),
+            after=dict(status="connected", connections=["private"], id="unchanged", private=None)))
+        baseline = set(ra.console_3045_diagnostic(self.plan).split(","))
+        self.plan["resource_drift"] = [row]
+        self.assertEqual(",".join(sorted(set(ra.console_3045_diagnostic(self.plan).split(",")) - baseline)),
+                         ",".join([resource + "/" + field for field in ("connections", "other-field", "status")]))
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_plan(self.plan)
+        row["address"] = "private"
+        self.assertEqual(sorted(ra.console_drift_labels(row)), ["other/connections", "other/other-field", "other/status"])
+
+    def test_registration_diagnostic_requires_matching_prior_refresh_and_proposal(self):
+        body = self.kv["change"]
+        prior = copy.deepcopy(body["before"])
+        prior["value"] = json.dumps([r for r in json.loads(prior["value"]) if r["name"] != "brtnrg"])
+        body.update(actions=["update"], after=copy.deepcopy(prior))
+        self.plan["variables"]["console_listing_preserve"]["value"] = []
+        drift = copy.deepcopy(self.kv)
+        drift["change"].update(before=prior, after=copy.deepcopy(body["before"]))
+        self.plan["resource_drift"] = [drift]
+        self.assertIn("listing-refresh-confirmed", ra.console_3045_diagnostic(self.plan))
+        with self.assertRaises(ra.Refused):
+            ra.console_3045_inventory(self.plan)
+        drift["change"]["after"]["id"] = "different"
+        self.assertNotIn("listing-refresh-confirmed", ra.console_3045_diagnostic(self.plan))
+
     def test_inventory_diagnostics_never_render_private_data(self):
         rows = self.plan["variables"]["console_listing_preserve"].pop("value")
         self.plan["variables"]["console_listing_preserve"]["value"] = []
@@ -2266,7 +2295,7 @@ class Console3045(unittest.TestCase):
         self.plan["resource_drift"] = [dict(address=ra.CONSOLE_LISTING_KV, change=dict(
             before=dict(value=json.dumps(rows[:-1])), after=dict(value=json.dumps(rows)))), dict(address="private")]
         self.assertEqual(ra.console_3045_diagnostic(self.plan),
-                         "listing-drift,other-drift,record-label,record-order,registered-only")
+                         "listing-drift,listing-refresh-invalid,other-drift,record-label,record-order,registered-only")
         with self.assertRaises(ra.Refused):
             ra.console_3045_inventory(self.plan)
         shell = (FILES / "platform-tofu").read_text()
