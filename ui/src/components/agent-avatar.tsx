@@ -16,10 +16,16 @@ export function AgentAvatar({
       <img
         alt=''
         src={palette.image}
+        style={
+          palette.image.startsWith('/lobsterdex/')
+            ? { backgroundColor: palette.matte }
+            : undefined
+        }
         className={cn(
           className,
+          'rounded-full',
           !palette.image.startsWith('/lobsterdex/') &&
-            'rounded-full object-cover object-center p-0'
+            'object-cover object-center p-0 outline-1 -outline-offset-1 outline-foreground/30'
         )}
       />
     )
@@ -31,7 +37,8 @@ export function AgentAvatar({
       src={'/lobsterdex/' + palette.id + '.svg'}
       alt=''
       aria-hidden
-      className={className}
+      style={{ backgroundColor: palette.matte }}
+      className={cn(className, 'rounded-full')}
     />
   )
 }

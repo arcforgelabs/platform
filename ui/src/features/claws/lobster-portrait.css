@@ -96,6 +96,8 @@
   mask-image: repeating-linear-gradient(black 0 4px, transparent 4px 6px);
 }
 .dex-portrait img {
+  border-radius: 50%;
+  background-color: var(--avatar-matte, transparent);
   transform-origin: 50% 80%;
 }
 @keyframes dex-rise {
