@@ -3,6 +3,11 @@ import base64
 from contextlib import nullcontext
 from dataclasses import fields, replace
 import json
+import os
+import runpy
+import tempfile
+from functools import partial
+from types import SimpleNamespace
 from pathlib import Path
 import sys
 import unittest
@@ -31,7 +36,25 @@ class Approval(unittest.TestCase):
         self.meta = dict(private_subject=self.holder, configured_holder=self.holder,
                          action=cmd.ACTION, release=cmd.SOURCE)
         self.job = j = Mock()
-        j.exclusive_session.return_value = nullcontext(j)
+        j.private_job.return_value = nullcontext(j)
+        gateway = HERE.parents[2] / "ansible/roles/gateway-runner/files"
+        j.direct = SimpleNamespace(**runpy.run_path(str(gateway / "platform-role-direct")))
+        j.role = role = SimpleNamespace(**runpy.run_path(str(gateway / "platform-role-self")))
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        role.host_lock = partial(role.host_lock, lock_dir=folder)
+        role.installed_source = Mock()
+        role.installed_source().selected.return_value = "1"*40
+        self.status = dict(source="1"*40, activation="verified", installed_floor="1"*40,
+                           full_role_success="1"*40, dependencies=dict.fromkeys(
+                               ("source-owner", "github-reader", "source-reader", "role-target", "runner-config"),
+                               "present"))
+        role.installed_status = Mock(return_value=self.status)
+        self.units = Mock(return_value=SimpleNamespace(stdout=b""))
+        self.prior = Mock()
+        ns = j.direct.console_3045_session.__wrapped__.__globals__
+        self.enterContext(patch.dict(ns, console_3045_prior=self.prior, subprocess=SimpleNamespace(run=self.units)))
+        self.approval_type = j.direct.Console3045Approval
+        j.direct.Console3045Approval = Mock(return_value=j)
         j.enrolled_subject.return_value = self.holder
         j.openbao_address.return_value = "https://prod-forge-openbao.tail652898.ts.net:8200"
         j.installed.return_value = "1"*40
@@ -56,8 +79,11 @@ class Approval(unittest.TestCase):
         self.plan.apply.return_value = 0
         j.sealed_plan.return_value = nullcontext(self.plan)
         for name in ("current", "record_review", "bind_once", "consume_and_start", "record_exit",
-                     "verify_and_retire", "close_verified"):
+                     "close_verified"):
             getattr(j, name).return_value = True
+
+        # Digest of the private postcheck record.
+        j.verify_and_retire.return_value = "6"*64
 
     def tick(self, seconds):
         self.now += seconds
@@ -89,6 +115,61 @@ class Approval(unittest.TestCase):
             cmd.execute(self.job, self.staff, self.argv)
         self.job.close_verified.assert_not_called()
 
+    def locks(self):
+        role = self.job.role
+        return (role.TOOLS_LOCK, "console", "order-runner-console", role.ROLE_LOCK)
+
+    def released(self):
+        for name in self.locks():
+            os.close(self.job.role.host_lock(name, wait=0))
+
+    def test_contention_precedes_private_access_and_releases_partial_locks(self):
+        for name in self.locks():
+            with self.subTest(lock=name):
+                fd = self.job.role.host_lock(name, wait=0)
+                try:
+                    self.held()
+                finally:
+                    os.close(fd)
+                self.released()
+        self.job.private_job.assert_not_called()
+        self.staff.post.assert_not_called()
+
+    def test_exclusion_through_close(self):
+        def blocked(*args):
+            for name in self.locks():
+                with self.assertRaises(self.job.role.Refused):
+                    os.close(self.job.role.host_lock(name, wait=0))
+            return True
+        self.job.record_review.side_effect = blocked
+        self.job.consume_and_start.side_effect = blocked
+        self.job.verify_and_retire.side_effect = lambda *_: blocked() and "6"*64
+        self.job.close_verified.side_effect = blocked
+        self.assertEqual(cmd.execute(self.job, self.staff, self.argv), "verified")
+        self.prior.assert_called_once_with(self.job.journals)
+        self.released()
+
+    def test_active_unit_invalid_prior_or_incomplete_activation(self):
+        self.units.return_value.stdout = b"active"
+        self.held()
+        self.units.return_value.stdout = b""
+        self.prior.side_effect = ValueError()
+        self.held()
+        self.prior.side_effect = None
+        for key in self.status:
+            with self.subTest(key=key), patch.dict(self.status, {key: "missing"}):
+                self.held()
+        self.job.private_job.assert_not_called()
+        self.staff.post.assert_not_called()
+        self.released()
+
+    def test_changed_installation_during_sign_in(self):
+        self.job.display.side_effect = lambda *args: self.status.update(installed_floor="9"*40)
+        self.held()
+        self.job.consume_and_start.assert_not_called()
+        self.plan.apply.assert_not_called()
+        self.released()
+
     def test_bound_saved_plan(self):
         self.assertEqual(cmd.execute(self.job, self.staff, self.argv), "verified")
         scope = self.job.record_review.call_args.args[0]
@@ -107,20 +188,23 @@ class Approval(unittest.TestCase):
             self.assertNotEqual(replace(scope, **{field.name: other}).binding, scope.binding)
 
     def native(self, history):
-        import runpy
-        from types import SimpleNamespace
-        direct = runpy.run_path(str(HERE.parents[2] / "ansible/roles/gateway-runner/files/platform-role-direct"))
         def append(account, row, *, durable):
             self.assertTrue(durable)
             history.append(dict(row, at="test"))
         journals = SimpleNamespace(journal_file=lambda account: None,
                                    journal_entries=lambda account, strict: list(history),
                                    journal_append=append)
-        namespace = direct["console_3045_record"].__globals__
+        namespace = self.job.direct.console_3045_record.__globals__
         self.enterContext(patch.dict(namespace, private_journal=lambda *_: None,
                                      console_3045_prior=lambda *_: None))
-        native = direct["Console3045Approval"](journals, self.job.current)
-        for method in ("record_review", "bind_once", "consume_and_start", "record_exit"):
+        native = self.approval_type(journals, None)
+        self.job.journals = journals
+        def create(owner, current):
+            self.assertIs(owner, journals)
+            native.current = current
+            return self.job
+        self.job.direct.Console3045Approval.side_effect = create
+        for method in ("record_review", "bind_once", "consume_and_start", "record_exit", "close_verified"):
             setattr(self.job, method, Mock(wraps=getattr(native, method)))
         return native
 
@@ -134,7 +218,8 @@ class Approval(unittest.TestCase):
             return 0
         self.plan.apply.side_effect = apply
         self.assertEqual(cmd.execute(self.job, self.staff, self.argv), "verified")
-        self.assertEqual([r["event"] for r in history], ["open", "review", "start", "end"])
+        self.assertEqual([r["event"] for r in history], ["open", "review", "start", "end", "verify", "close"])
+        self.assertEqual(history[-2]["observation_sha256"], "6"*64)
         self.assertNotIn("fixture", json.dumps(history))
         with self.assertRaises(ValueError):
             native.consume_and_start(*self.job.consume_and_start.call_args.args)
@@ -186,7 +271,7 @@ class Approval(unittest.TestCase):
     def test_no_alternate_command(self):
         self.argv[1] = "e"*40
         self.held()
-        self.job.exclusive_session.assert_not_called()
+        self.job.private_job.assert_not_called()
 
     def test_old_role_and_stale_or_unrelated_proofs_denied(self):
         for bad in (dict(azp="openbao-gateway-role"), dict(console_3045_release="a"*40),

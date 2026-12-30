@@ -98,7 +98,7 @@ def _validated(reply, jwt, requested, holder):
     return digest(jwt.encode("ascii")), min(claims["exp"], claims["auth_time"] + 300)
 
 
-def _device(staff, job, scope):
+def _device(staff, job, scope, approval):
     """Only the waiting process exchanges the device request. No receipt import."""
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "BAO_ADDR": job.openbao_address()}
     require(re.fullmatch(r"https://prod-forge-openbao(?:-[2-5])?\.tail652898\.ts\.net:8200", env["BAO_ADDR"]))
@@ -117,7 +117,7 @@ def _device(staff, job, scope):
             and re.fullmatch("[A-Z0-9]{4}-[A-Z0-9]{4}", dev["user_code"])
             and link == ISSUER + "/device?user_code=" + dev["user_code"] and dev["device_code"])
     challenge = digest(dev["device_code"].encode())
-    require(job.bind_once(scope.binding, challenge, deadline) is True)
+    require(approval.bind_once(scope.binding, challenge, deadline) is True)
     job.display(scope, link, deadline)
     while time.monotonic() + interval < deadline:
         time.sleep(interval)
@@ -146,12 +146,16 @@ def _device(staff, job, scope):
 
 def _execute(owner, staff, argv):
     require(argv == ["console-3045-apply", SOURCE, JOURNAL])
-    with owner.exclusive_session(SOURCE, CONFIRMATION, STACK) as job:
+    installed = owner.installed()
+    with (owner.direct.console_3045_session(owner.role, owner.journals, installed) as check,
+          owner.private_job(SOURCE, CONFIRMATION, STACK) as job):
+        check()
+        require(job.installed() == installed)
         with job.sealed_plan() as plan:
             saved = plan.read()
             require(type(saved) is bytes and saved)
             rendered = plan.show(saved)
-            scope = Scope(job.installed(), job.engine(), job.configuration(), job.state(),
+            scope = Scope(installed, job.engine(), job.configuration(), job.state(),
                           digest(saved), "0"*64, job.generation(), job.pause())
             target = scope.review_target
             # The private owner must validate the complete plan locally. Only
@@ -165,14 +169,17 @@ def _execute(owner, staff, argv):
             scope = replace(scope, review=decision.receipt)
 
             def reviewed():
+                check()
                 return (decision.target == target and decision.approved is True
                         and decision.receipt == scope.review and decision.request_hash == request_hash
                         and job.current(scope) is True and plan.read() == saved
                         and job.verify_independent_review(target, request_hash, decision) is True)
 
             require(reviewed())
-            require(job.record_review(scope) is True)
-            challenge, proof, request, until, expires = _device(staff, job, scope)
+            approval = owner.direct.Console3045Approval(
+                owner.journals, lambda candidate: candidate == scope and reviewed())
+            require(approval.record_review(scope) is True)
+            challenge, proof, request, until, expires = _device(staff, job, scope, approval)
 
             def current():
                 return (reviewed() and time.monotonic() < until and time.time() < expires)
@@ -180,7 +187,7 @@ def _execute(owner, staff, argv):
             require(current())
             # Recheck freshness inside the durable native transaction. The start
             # receipt consumes the challenge and proof and fences other writers.
-            require(job.consume_and_start(scope, challenge, proof, request, until, expires) is True)
+            require(approval.consume_and_start(scope, challenge, proof, request, until, expires) is True)
             plan.guard = current
             result = 1
             try:
@@ -189,10 +196,13 @@ def _execute(owner, staff, argv):
                 if type(status) is int and status == 0:
                     result = 0
             finally:
-                require(job.record_exit(scope, result) is True)
+                require(approval.record_exit(scope, result) is True)
             require(result == 0)
-        require(job.verify_and_retire(scope) is True)
-        require(job.close_verified(scope) is True)
+        check()
+        observation = job.verify_and_retire(scope)
+        check()
+        require(type(observation) is str and HASH.fullmatch(observation) and observation != "0"*64)
+        require(approval.close_verified(scope, observation) is True)
 
 
 def execute(owner, staff, argv):
