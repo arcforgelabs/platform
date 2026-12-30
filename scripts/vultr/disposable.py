@@ -179,7 +179,16 @@ def verify_isolated_rule(row):
             value = value.lower()
         if type(value) is not type(wanted) or value != wanted:
             changed.append(field + (" changed" if type(value) is type(wanted) else " wrong type"))
-    for field in ("source", "port", "notes"):
+    # Vultr displays the host as the source. Still require the independent
+    # subnet, prefix, address family and protocol above to match exactly.
+    source = fields.get("source")
+    host = RULE["subnet"]
+    if source not in (None, "", host, f"{host}/{RULE['subnet_size']}"):
+        if source in ("cloudflare", "custom", "anywhere", "any", "ip", "address", "subnet"):
+            changed.append("source nonempty preset " + source)
+        else:
+            changed.append("source nonempty " + ("text" if type(source) is str else "wrong type"))
+    for field in ("port", "notes"):
         if fields.get(field) not in (None, ""):
             changed.append(field + " nonempty")
     require(not changed, "firewall rules: expected original IPv4 ICMP host rule, observed "
