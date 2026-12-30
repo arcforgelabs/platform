@@ -48,7 +48,7 @@ def serialized(role):
 def migration_complete(approval):
     entries = approval.journal_owner().journal_entries("samuel-direct-stage-2835", strict=True)
     if len(entries) != 20:
-        raise ValueError("Gandalf migration incomplete")
+        raise ValueError("pilot migration incomplete")
     start, end = entries[-2:]
     approval.check_maintenance_history(entries[:-2], start["source"])
     if (start.get("event") != "start" or end.get("event") != "end"
