@@ -74,3 +74,21 @@ A source-only autoreview report cannot serve as a plan decision. The private
 owner must verify the reviewer's identity, independence, result and freshness.
 The authenticated reviewer transport and production command are still absent.
 Keep activation off while either is missing.
+
+## Gateway exclusion and closure
+
+The attended command now enters the native Console session before opening
+the private job. It takes the gateway tools, Console, order runner and shared
+role locks without waiting. It checks the prior journal, active apply units
+and full installation before accepting private work. Keep the same process
+and installation through verification and cleanup. The private job must
+use the held locks and must never start another lock-taking launcher.
+
+The native approval journal rechecks the review at the durable start.
+After the write, the private job must return the SHA-256 digest of the
+verified private observation record from verify_and_retire. A success flag
+alone cannot close the journal. A missing receipt or interrupted job requires
+reconciliation. The locks alone do not provide crash recovery.
+
+This session does not supply the private job, independent reviewer transport,
+provider credentials or a privileged command. Keep the client disabled.

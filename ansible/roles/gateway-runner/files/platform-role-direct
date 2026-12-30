@@ -2,6 +2,7 @@
 """Attended gateway jobs through Samuel's native SSH session."""
 
 import base64
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
@@ -2402,6 +2403,42 @@ def console_3045_transition(entries, action, *, source, plan, state, generation,
     return row
 
 
+@contextmanager
+def console_3045_session(role, journals, sha):
+    """Reserve the installed gateway for one attended operation. Never queue a sign-in."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("invalid Console installation")
+    pid = os.getpid()
+    with ExitStack() as locks:
+        for name in (role.TOOLS_LOCK, "console", "order-runner-console", role.ROLE_LOCK):
+            fd = role.host_lock(name, shared=name == role.ROLE_LOCK, wait=0)
+            locks.callback(os.close, fd)
+
+        def check():
+            if os.getpid() != pid or role.installed_source().selected() != sha:
+                raise ValueError("Console installation changed")
+            status = role.installed_status(sha)
+            if (status["source"] != sha or status["activation"] != "verified"
+                    or status["installed_floor"] != sha or status["full_role_success"] != sha
+                    or status["dependencies"] != dict.fromkeys(
+                        ("source-owner", "github-reader", "source-reader", "role-target", "runner-config"),
+                        "present")):
+                raise ValueError("Console requires a verified full installation")
+            console_idle()
+
+        check()
+        console_3045_prior(journals)
+        yield check
+
+
+def console_idle():
+    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend",
+                            "--type=service", "--state=active,activating,deactivating,reloading",
+                            "platform-apply-console-*"], check=True, capture_output=True)
+    if units.stdout.strip():
+        raise ValueError("an active Console apply needs reconciliation")
+
+
 class Console3045Approval:
     """Only used inside the installed owner's exclusive session, under its locks."""
 
@@ -2452,6 +2489,7 @@ class Console3045Approval:
             raise ValueError("Console approval differs")
         self._check(scope)
         def validate(entries):
+            self._check(scope)
             now = time.time()
             if (entries[-1].get("context") != bound or entries[-2].get("context") != dict(
                     scope_sha256=scope.binding, session=self.session, boot=self.boot, review_sha256=scope.review)
@@ -2468,6 +2506,17 @@ class Console3045Approval:
         if scope != self.reviewed:
             raise ValueError("Console result differs")
         self._record(scope, "end", result=result)
+        return True
+
+    def close_verified(self, scope, observation):
+        # State and plan have transitioned. Check custody, not the pre-write state.
+        if (scope != self.reviewed or self.pid != os.getpid()
+                or self.boot != Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+                or type(observation) is not str or not PLAN_SHA.fullmatch(observation)
+                or observation == "0"*64):
+            raise ValueError("Console verification differs")
+        self._record(scope, "verify", result=0, observation=observation)
+        self._record(scope, "close")
         return True
 
 
@@ -2622,11 +2671,7 @@ def console_plan(approval, launcher):
         raise ValueError("Console 0055 migration receipt required")
     if console_order(journals):
         raise ValueError("Console plan already opened; reconcile the original journal")
-    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend",
-                            "--type=service", "--state=active,activating,deactivating,reloading",
-                            "platform-apply-console-*"], check=True, capture_output=True)
-    if units.stdout.strip():
-        raise ValueError("an active Console apply needs reconciliation")
+    console_idle()
     repo = "arcforgelabs/platform"
     if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
         raise ValueError("unexpected Console repository")
