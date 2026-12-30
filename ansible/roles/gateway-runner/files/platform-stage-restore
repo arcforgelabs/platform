@@ -454,24 +454,74 @@ def private_start(customer, meta, env, files):
                 peer.wait()
 
 
-def check_browser_membership(customer):
-    # This is the fixed account and box under review. Only the authoritative
-    # Keycloak membership reader resolves people. No addresses leave the job.
-    access = customer.keycloak_box_users("c6xrrm", "brtnrg")
-    if (set(access) != {"users", "administrators"} or
-            not all(isinstance(v,list) for v in access.values())):
-        raise ValueError("invalid membership result")
-    members = access["administrators"] + access["users"]
-    if (not access["administrators"] or len(set(members)) != len(members)
-            or not all(isinstance(e,str) and customer.EMAIL.fullmatch(e) for e in members)):
-        raise ValueError("box membership unavailable")
-    print("Verified assigned box groups and at least one enabled administrator. No changes.", flush=True)
+REQUEST = "22cf86c3-7dc2-4178-a79e-579a6f1a46e3"
+REQUEST_DIGEST = "d4e632a239fdecf12a726429a735f2601816b24d0d336a5746cb662c0b38d7cd"
+ACCOUNT, BOX = "c6xrrm", "brtnrg"
+
+
+def register_box(runner, customer, read, report, guard):
+    """Only attach the existing request. Never run the provisioning pipeline."""
+    policy = dict(id=REQUEST, account=ACCOUNT, box_id=BOX, database_request=True,
+                  staff_request=True, plan=runner.STAFF_CLOUD_PLAN, request_sha256=REQUEST_DIGEST)
+    print("Checking original Staff request.", flush=True)
+    grant = runner.database_grant(policy, read)
+    uid, name = grant["recipient"], grant["slots"][BOX]
+
+    def binding(expected):
+        if read.staff_build(REQUEST, ACCOUNT) != dict(id=REQUEST, account=ACCOUNT,
+                recipient=uid, agent_name=name, box_id=expected):
+            raise ValueError("unexpected Staff binding")
+
+    def owner():
+        if not customer.keycloak_is_owner(ACCOUNT, uid):
+            raise ValueError("request owner changed")
+        call, org = customer.keycloak_org(ACCOUNT)
+        members = call("GET", "/members?first=0&max=100&briefRepresentation=true")
+        person, = members
+        if (person["id"] != uid or person["enabled"] is not True or person["emailVerified"] is not True
+                or not customer.EMAIL.fullmatch(person["email"].lower())
+                or os.path.lexists(os.path.join(customer.BILLING_LOCKS, BOX))):
+            raise ValueError("reconcile current account membership")
+        for level in ("operate", "administer", "blocked"):
+            group = call("GET", f"/groups/group-by-path/boxes/{BOX}/{level}", missing=True)
+            if group is None:
+                continue
+            if (not UUID.fullmatch(group["id"]) or
+                    call("GET", f"/groups/{group['id']}/members?first=0&max=1&briefRepresentation=true") != []):
+                raise ValueError("reconcile existing permissions")
+        return org, person["email"].lower()
+
+    binding(None)
+    print("Checking sole owner and unassigned groups.", flush=True)
+    expected = owner()
+    guard()
+    print("Binding existing request as building only.", flush=True)
+    report(REQUEST, ACCOUNT, uid, name, BOX, "building")
+    binding(BOX)
+    if owner() != expected:
+        raise ValueError("account changed after binding")
+    guard()
+    print("Ensuring empty box groups without adding users.", flush=True)
+    customer.keycloak_new_box(ACCOUNT, BOX, None)
+    guard()
+    binding(BOX)
+    if (owner() != expected or customer.keycloak_box_users(ACCOUNT, BOX) !=
+            {"users": [], "administrators": [expected[1]]}):
+        raise ValueError("membership verification failed")
+    print("Request bound. Existing owner verified. No publication.", flush=True)
+
+
+def report_registration(runner, *args):
+    # Same fixed reporting endpoint as the Staff runner. Never give the
+    # read-only preview client write privileges or reuse it as a fallback.
+    with open(runner.RUNNER_API_TOKEN) as stream:
+        runner.RunnerAPI(json.load(stream)).report_staff_box(*args)
 
 
 def execute(approval, launcher):
     role, sha = approval.role, approval.sha
     allowed = [["stage-restore", sha, order] for order in ORDERS] + [
-        ["stage-service", sha, BOOT], ["stage-browser-check", sha, "stage-2835-browser-check"]]
+        ["stage-service", sha, BOOT], ["stage-register", sha, "stage-2835-register"]]
     if (approval.argv not in allowed or approval.account != "samuel-direct-stage-2835"
             or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
@@ -499,7 +549,8 @@ def run_pinned(approval, launcher, setup):
     role.resolve(github.github, repo, token, sha, trains=False)
     role.ci_gate_passed(repo, sha)
     snapshot = Path(source.snapshot(sha))
-    for live in (launcher, lib/"platform-stage-restore", lib/"platform-job-context",
+    extra = (lib/"platform-order-runner", lib/"platform-stack-keys") if approval.argv[0] == "stage-register" else ()
+    for live in (*extra, launcher, lib/"platform-stage-restore", lib/"platform-job-context",
                  shelf/"sbin/platform-ordinary-provider", shelf/"sbin/platform-tofu",
                  shelf/"sbin/platform-customer-gateway", shelf/"sbin/mint-token"):
         relative = ("scripts/cloudflare/mint-token" if live.name == "mint-token" else
@@ -508,9 +559,9 @@ def run_pinned(approval, launcher, setup):
             raise ValueError("restore tool version mismatch")
     approval.qualify(github.github,repo,token)
     boot = approval.argv == ["stage-service", sha, BOOT]
-    browser = approval.argv == ["stage-browser-check", sha, "stage-2835-browser-check"]
+    browser = approval.argv == ["stage-register", sha, "stage-2835-register"]
     if browser:
-        print("Check assigned box and Keycloak membership only. No customer connection.",flush=True)
+        print("Register existing box and ensure empty groups only. No new users, purchase or routing.",flush=True)
     elif boot:
         print("Enable automatic private startup without replacing the live writer on",HOST,flush=True)
     else:
@@ -535,7 +586,15 @@ def run_pinned(approval, launcher, setup):
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 if approval.admitted_session(native) != approval.session:
                     raise ValueError("lost admission")
-                check_browser_membership(customer)
+                print("Verified staged server and volume. Checking Staff reader.", flush=True)
+                runner = approval.load("stage_runner", lib/"platform-order-runner")
+
+                def guard():
+                    if approval.admitted_session(native) != approval.session or source.selected() != sha:
+                        raise ValueError("registration lost admission")
+
+                register_box(runner, customer, runner.staff_database_api(),
+                             lambda *args: report_registration(runner, *args), guard)
             elif boot:
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 if approval.admitted_session(native) != approval.session:
@@ -563,7 +622,10 @@ def run_pinned(approval, launcher, setup):
                         peer.kill()
                         peer.wait()
         except Exception:
-            print("Stage incomplete. Reconcile the account, journal and unit. Do not retry.")
+            if browser:
+                print("Registration incomplete. Reconcile the last step, Staff record and groups. Do not repeat.")
+            else:
+                print("Stage incomplete. Reconcile the account, journal and unit. Do not retry.")
             return 1
         approval.finish(0)
         return 0

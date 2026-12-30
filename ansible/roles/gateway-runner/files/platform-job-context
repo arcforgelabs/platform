@@ -429,7 +429,7 @@ class Job:
         """Installed owner identity selects policy; an env selector never does."""
         owner, mode = os.path.basename(self.owner), args[0]
         if (owner == "platform-role-direct" and args == ["staff-stage-check"]
-                and self.owner_args == ["stage-browser-check", self.sha, "stage-2835-browser-check"]
+                and self.owner_args == ["stage-register", self.sha, "stage-2835-register"]
                 and self.authority.get("kind") == "installed"):
             return
         if (owner == "platform-role-direct" and args == ["staff-stage-inputs"]
