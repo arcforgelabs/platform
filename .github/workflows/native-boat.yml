@@ -21,7 +21,15 @@ jobs:
   request:
     if: vars.PLATFORM_NATIVE_BOAT != 'off' && (github.event_name == 'push' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: >-
-      ${{ github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
+      ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.run_attempt == 1 &&
+          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) &&
+          fromJSON('{"group":"platform-disposable-build","labels":"platform-build"}') ||
+          github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
           vars.PLATFORM_CI_PR_LOCAL != 'on' &&
           github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on' &&
           (github.event_name == 'push' ||
@@ -42,7 +50,7 @@ jobs:
         READ_ACTIONS: ${{ github.token }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        DISABLED: ${{ vars.PLATFORM_NATIVE_BOAT }}
+        DISABLED: ${{ startsWith(runner.name, 'platform-build-') && 'off' || vars.PLATFORM_NATIVE_BOAT }}
       run: python3 -I .github/scripts/c0test-route.py request
   boat:
     needs: request

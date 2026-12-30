@@ -13,7 +13,17 @@ def require(ok,message):
  if not ok:raise Refused(message)
 def digest(data):return hashlib.sha256(data).hexdigest()
 def hosted(env,boat=False):
- require(env.get('GITHUB_ACTIONS')=='true' and env.get('RUNNER_ENVIRONMENT')==('self-hosted' if boat else 'github-hosted') and env.get('RUNNER_OS')=='Linux' and env.get('RUNNER_ARCH')=='X64','requires the selected Linux/X64 runner')
+ # Group 19 admission is external. Also check the job identity in the guest.
+ build = not boat and env.get('RUNNER_ENVIRONMENT')=='self-hosted'
+ if build:
+  ref=env.get('GITHUB_REF','')
+  require(env.get('GITHUB_EVENT_NAME')=='pull_request' and env.get('GITHUB_RUN_ATTEMPT')=='1'
+          and env.get('GITHUB_REPOSITORY_ID')=='1409878220' and env.get('GITHUB_REPOSITORY')=='arcforgelabs/platform'
+          and env.get('GITHUB_BASE_REF')=='main' and re.fullmatch(r'refs/pull/[1-9][0-9]*/merge',ref)
+          and env.get('GITHUB_WORKFLOW_REF')=='arcforgelabs/platform/.github/workflows/ci.yml@'+ref
+          and env.get('GITHUB_JOB') in ('native-build','checks-c0test-native')
+          and re.fullmatch('platform-build-[a-f0-9]{32}',env.get('RUNNER_NAME','')),'unexpected isolated worker')
+ require(env.get('GITHUB_ACTIONS')=='true' and env.get('RUNNER_ENVIRONMENT')==('self-hosted' if boat or build else 'github-hosted') and env.get('RUNNER_OS')=='Linux' and env.get('RUNNER_ARCH')=='X64','requires the selected Linux/X64 runner')
  if boat:
   require(env.get('GITHUB_JOB')=='boat' and env.get('GITHUB_REPOSITORY')=='arcforgelabs/platform' and env.get('GITHUB_WORKFLOW_REF','').startswith('arcforgelabs/platform/.github/workflows/native-boat.yml@') and len(os.sched_getaffinity(0))==8,'unexpected Boat worker')
  for key,value in env.items():
@@ -25,9 +35,15 @@ class PublicRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,req,fp,code,msg,headers,newurl):
   require(url_allowed(newurl),'public HTTPS redirect refused')
   return super().redirect_request(req,fp,code,msg,headers,newurl)
+def build_proxy():
+ # Only the dedicated guest uses a fixed loopback HTTPS relay. No caller-supplied proxies.
+ if os.environ.get('RUNNER_ENVIRONMENT')=='self-hosted' and os.environ.get('RUNNER_NAME','').startswith('platform-build-'):
+  hosted(os.environ)
+  return {'https':'http://127.0.0.1:3128'}
+ return {}
 def download_verified(url,expected,opener=None):
  require(url_allowed(url) and re.fullmatch('[0-9a-f]{64}',expected) is not None,'invalid public archive pin')
- opener=opener or urllib.request.build_opener(urllib.request.ProxyHandler({}),PublicRedirect())
+ opener=opener or urllib.request.build_opener(urllib.request.ProxyHandler(build_proxy()),PublicRedirect())
  with opener.open(urllib.request.Request(url,headers={'User-Agent':'platform-c0test-secretless-ci'}),timeout=60) as response:
   require(url_allowed(response.geturl()) and response.status==200,'archive response refused')
   length=response.headers.get('Content-Length');require(length is None or length.isdecimal() and 0<int(length)<=MAX_ARCHIVE,'archive length refused')
@@ -60,6 +76,7 @@ def unpack_go(data,destination,prefix):
  return destination/prefix
 def clean_env(work,go_root,modules,online):
  env={'PATH':'/usr/bin:/bin','HOME':str(work/'home'),'TMPDIR':str(work/'tmp'),'GOTOOLCHAIN':'local','GOENV':'off','GOWORK':'off','GOFLAGS':'','CGO_ENABLED':'0','GOOS':'linux','GOARCH':'amd64','GOAMD64':'v1','GOMAXPROCS':'1','GOGC':'15','GOMEMLIMIT':'350MiB','GOPATH':str(work/'gopath'),'GOCACHE':str(work/'cache'),'GOMODCACHE':str(modules),'GOPROXY':'https://proxy.golang.org' if online else 'off','GOSUMDB':'off','GONOSUMDB':'','GOPRIVATE':'','GONOPROXY':'','TZ':'UTC','LC_ALL':'C'}
+ if online and (relay:=build_proxy()):env['HTTPS_PROXY']=relay['https']
  for name in ['home','tmp','cache','gopath']:(work/name).mkdir(parents=True,exist_ok=True)
  return env
 def overlay(source):

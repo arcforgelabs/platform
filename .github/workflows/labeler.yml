@@ -23,7 +23,17 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    runs-on: ubuntu-slim
+    runs-on: >-
+      ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.run_attempt == 1 &&
+          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          github.ref == 'refs/heads/main' && github.ref_protected &&
+          (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) &&
+          fromJSON('{"group":"platform-security-trusted","labels":"platform-security"}') ||
+          'ubuntu-slim' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

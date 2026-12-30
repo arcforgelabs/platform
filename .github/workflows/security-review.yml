@@ -74,7 +74,25 @@ jobs:
       group: ${{ format('security-review-resolve-{0}', github.run_id) }}
       cancel-in-progress: false
     # Keep backlog reconciliation and the privileged review on full runners.
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'ubuntu-24.04' || 'ubuntu-slim' }}
+    runs-on: >-
+      ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.run_attempt == 1 &&
+          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          github.ref == 'refs/heads/main' && github.ref_protected &&
+          ((github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) ||
+          (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+           github.event.workflow_run.workflow_id == 413289633 && github.event.workflow_run.run_attempt == 1 &&
+           github.event.workflow_run.head_repository.id == github.event.repository.id &&
+           github.event.workflow_run.head_branch == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+           github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
+           github.event.workflow_run.pull_requests[0].head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+           !github.event.workflow_run.pull_requests[1] &&
+           github.event.workflow_run.head_sha == vars.PLATFORM_CI_DISPOSABLE_SHA))) &&
+          fromJSON('{"group":"platform-security-trusted","labels":"platform-security"}') ||
+          github.event_name == 'workflow_dispatch' && 'ubuntu-24.04' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 85 || 15 }}
     outputs:
       matrix: ${{ steps.event.outputs.matrix }}
@@ -153,7 +171,28 @@ jobs:
       actions: read
       issues: write
       statuses: write
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.run_attempt == 1 &&
+          vars.PLATFORM_CI_DISPOSABLE_SHA != '' && matrix.head == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+          ((github.event_name == 'pull_request_target' && matrix.pr == github.event.pull_request.number) ||
+           (github.event_name == 'workflow_run' && matrix.pr == github.event.workflow_run.pull_requests[0].number &&
+            matrix.ciRunId == github.event.workflow_run.id && matrix.ciRunAttempt == 1)) &&
+          github.ref == 'refs/heads/main' && github.ref_protected &&
+          ((github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) ||
+          (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+           github.event.workflow_run.workflow_id == 413289633 && github.event.workflow_run.run_attempt == 1 &&
+           github.event.workflow_run.head_repository.id == github.event.repository.id &&
+           github.event.workflow_run.head_branch == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+           github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
+           github.event.workflow_run.pull_requests[0].head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+           !github.event.workflow_run.pull_requests[1] &&
+           github.event.workflow_run.head_sha == vars.PLATFORM_CI_DISPOSABLE_SHA))) &&
+          fromJSON('{"group":"platform-security-trusted","labels":"platform-security"}') ||
+          'ubuntu-24.04' }}
     timeout-minutes: 85
     env:
       OPENCLAW_SECURITY_REVIEW_PR_NUMBER: ${{ matrix.pr }}
@@ -197,7 +236,7 @@ jobs:
       # directory and checks the trusted lockfile on every review.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: policy-downloads
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && !startsWith(runner.name, 'security-slot-')
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/policy-npm/_cacache
@@ -212,7 +251,7 @@ jobs:
         uses: ./.github/actions/setup-security-review # zizmor: ignore[self-repository] staged from upstream at the vendor commit, as upstream uses it
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.policy-downloads.outputs.cache-hit != 'true' && steps.policy-downloads.outputs.cache-primary-key != ''
+        if: github.ref == 'refs/heads/main' && !startsWith(runner.name, 'security-slot-') && steps.policy-downloads.outputs.cache-hit != 'true' && steps.policy-downloads.outputs.cache-primary-key != ''
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/policy-npm/_cacache

@@ -293,3 +293,31 @@ job, independently verify one-job disposal, restricted egress, denied host
 access and rejection of other workflows. Review any new admission path or
 change to the workflow list separately. Security Review and Leak guard stay
 on their current hosts throughout this trial.
+
+### Attended disposable PR route
+
+Only the owner may arm this route. Leave PLATFORM_CI_DISPOSABLE_BRANCH
+and PLATFORM_CI_DISPOSABLE_SHA absent for normal runs. For a first attempt
+on a reviewed same-repository branch to main, set the branch and then the
+full PR head before opening. A PR may not authorize its own runner.
+Check the PR number, current head, base, synthetic merge and job against
+the queue immediately before registration. Restrict group 19 to private
+Platform and the exact reviewed build workflows. Reject changes to their
+source relative to protected main. Use a fresh isolated guest per job,
+with no operator keys, production access or persistence. Require the same
+two native builds, comparison and test selection. Turn off lane reuse and
+Boat acceleration for that run. Keep hosted defaults for other runs.
+
+The trusted group 18 is separate. Only after the security trial, operator
+approval and independent admission review may it serve Labeler, Leak guard
+and Security Review from reviewed protected main. Verify the trusted
+revision, pinned upstream, single matching PR and originating CI attempt.
+Use dedicated one-job guests, no shared package cache and only required
+external network destinations. Never run PR code on this pool. No secret
+from those workflows belongs in a build guest or controller log.
+
+Verify actual assignments for each job including related workflows and
+the published decisions for the exact head. Never substitute a local
+result for a missing status. Stop on source drift, incomplete inventory,
+a competing queue or an unexpected charge. After draining, remove the SHA
+and branch, verify empty groups and remove temporary workflow grants.
