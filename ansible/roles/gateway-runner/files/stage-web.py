@@ -30,6 +30,8 @@ ProtectHome=yes
 InaccessiblePaths=/var/lib/launch-2835
 ExecStart={PROXY_BIN} 127.0.0.1:19379
 """
+RESET = DROP/"condition.conf"
+RESET_UNIT = f"[Unit]\nConditionPathExists=\nConflicts={UNIT}\nAfter={UNIT}\n"
 OVERRIDE_UNIT = f"""[Service]
 ExecStart=
 ExecStart=/usr/bin/python3 -I -B {WEB} serve
@@ -89,6 +91,60 @@ def probe_socket():
         require(client.makefile("rb").readline(128).startswith(b"HTTP/1.1 200 "))
 
 
+def private_fallback(ctl, created):
+    # The transient unit can disappear on exit. Drain any queued stop first.
+    if ctl("show",UNIT,"-p","ActiveState","--value") not in (b"inactive",b"failed"):
+        ctl("stop",UNIT)
+    require(ctl("show",UNIT,"-p","ActiveState","--value") in (b"inactive",b"failed"))
+    require(ctl("show",UNIT,"-p","MainPID","--value")==b"0")
+    if ctl("show",LISTEN.name,"-p","LoadState","--value")==b"loaded":
+        ctl("disable","--now",LISTEN.name)
+        if ctl("show",PROXY.name,"-p","ActiveState","--value") not in (b"inactive",b"failed"):
+            ctl("stop",PROXY.name)
+    require(not os.path.lexists(SOCK))
+    require(not os.path.lexists(LISTEN.parent/"sockets.target.wants"/LISTEN.name))
+    for unit in (PROXY.name,LISTEN.name):
+        require(ctl("show",unit,"-p","ActiveState","--value") in (b"inactive",b"failed"))
+    ctl("stop",DURABLE)
+    for path in reversed(created):
+        path.unlink()
+    ctl("daemon-reload")
+    require(ctl("show",DURABLE,"-p","DropInPaths","--value")==bytes(RESET))
+    ctl("reset-failed",DURABLE)
+    ctl("start",DURABLE)
+    require(ctl("is-active",DURABLE)==b"active" and ctl("is-enabled",DURABLE)==b"enabled")
+    require(ctl("show",DURABLE,"-p","SubState","--value")==b"running")
+    require(ctl("show",DURABLE,"-p","PrivateNetwork","--value")==b"yes")
+    require(int(ctl("show",DURABLE,"-p","MainPID","--value"))>1)
+    require(not os.path.lexists(SOCK))
+
+
+def transition(ctl,created):
+    try:
+        ctl("stop",UNIT)
+        require(ctl("show",UNIT,"-p","ActiveState","--value")==b"inactive")
+        with OVERRIDE.open("x") as f:
+            created.append(OVERRIDE)
+            f.write(OVERRIDE_UNIT)
+        ctl("daemon-reload")
+        require(ctl("show",DURABLE,"-p","DropInPaths","--value")==bytes(RESET)+b" "+bytes(OVERRIDE))
+        for unit in (LISTEN,PROXY):
+            require(ctl("show",unit.name,"-p","FragmentPath","--value")==bytes(unit))
+            require(not ctl("show",unit.name,"-p","DropInPaths","--value"))
+        ctl("start",DURABLE)
+        ctl("enable","--now",LISTEN.name)
+        probe_socket()
+        for unit in (LISTEN.name,DURABLE):
+            require(ctl("is-active",unit)==b"active" and ctl("is-enabled",unit)==b"enabled")
+        print("History and isolated socket verified.",flush=True)
+        require(select.select([sys.stdin.buffer],[],[],120)[0])
+        require(sys.stdin.buffer.readline(32)==b"confirmed\n")
+    except BaseException:
+        signal.signal(signal.SIGHUP,signal.SIG_IGN)
+        private_fallback(ctl,created)
+        raise
+
+
 def install_web(script,members):
     require(os.geteuid()==0 and socket.gethostname()=="prod-gw-brtnrg-01")
     pid=current_launch()
@@ -104,8 +160,7 @@ def install_web(script,members):
     require(not ctl("show",DURABLE,"-p","DropInPaths","--value"))
     for unit in (LISTEN.name,PROXY.name):
         require(ctl("show",unit,"-p","LoadState","--value")==b"not-found")
-    moved=SCRIPT.with_suffix(".private")
-    for item in (DROP,SOCK,WEB,LISTEN,PROXY,moved):
+    for item in (DROP,SOCK,WEB,LISTEN,PROXY):
         require(not os.path.lexists(item))
     body=browser_script(script,members)
     print("Private writer verified.",flush=True)
@@ -122,39 +177,14 @@ def install_web(script,members):
                 if path==WEB:
                     os.fchown(f.fileno(),0,pwd.getpwnam(USER).pw_gid)
         checked("systemd-analyze","verify",str(PROXY),str(LISTEN))
-        require(current_launch()==pid)
-        ctl("stop",UNIT)
-        require(ctl("show",UNIT,"-p","ActiveState","--value")==b"inactive")
-        SCRIPT.rename(moved)
         DROP.mkdir()
-        with OVERRIDE.open("x") as f:
-            created.append(OVERRIDE)
-            f.write(OVERRIDE_UNIT)
-        ctl("daemon-reload")
-        require(ctl("show",DURABLE,"-p","DropInPaths","--value")==bytes(OVERRIDE))
-        for unit in (LISTEN,PROXY):
-            require(ctl("show",unit.name,"-p","FragmentPath","--value")==bytes(unit))
-            require(not ctl("show",unit.name,"-p","DropInPaths","--value"))
-        ctl("start",DURABLE)
-        ctl("enable","--now",LISTEN.name)
-        probe_socket()
-        for unit in (LISTEN.name,DURABLE):
-            require(ctl("is-active",unit)==b"active" and ctl("is-enabled",unit)==b"enabled")
-        print("History and isolated socket verified.",flush=True)
-        require(select.select([sys.stdin.buffer],[],[],120)[0])
-        require(sys.stdin.buffer.readline(32)==b"confirmed\n")
+        RESET.write_text(RESET_UNIT)
+        require(current_launch()==pid)
     except BaseException:
         signal.signal(signal.SIGHUP,signal.SIG_IGN)
-        if moved.exists():
-            if LISTEN in created:
-                subprocess.run(["systemctl","disable","--now",LISTEN.name],stdout=subprocess.DEVNULL)
-                subprocess.run(["systemctl","stop",PROXY.name],stdout=subprocess.DEVNULL)
-            ctl("stop",DURABLE)
         for path in reversed(created):
             path.unlink()
-        if moved.exists():
-            ctl("daemon-reload")
-            require(not ctl("show",DURABLE,"-p","DropInPaths","--value"))
-            ctl("start",DURABLE)
-            require(ctl("is-active",DURABLE)==b"active")
+        RESET.unlink(missing_ok=True)
+        require(current_launch()==pid)
         raise
+    transition(ctl,created)

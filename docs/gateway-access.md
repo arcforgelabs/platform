@@ -2535,7 +2535,7 @@ The named operator uses the gateway launcher and a separate Staff approval for
 The job ensures missing box groups without adding members. Empty groups can
 persist if later checks fail. It requires one verified owner as the only
 effective administrator. It stops the transient writer, preserves its marker
-under a different name and starts the enabled isolated service with a
+and excludes concurrent startup through a systemd conflict and starts the enabled isolated service with a
 temporary browser configuration. The private config and restored archive
 remain intact. A root-only Unix socket feeds a proxy inside the private
 network. No host TCP listener, DNS, tunnel, provider login or channel change.

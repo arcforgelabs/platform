@@ -101,6 +101,62 @@ class PrivateResumeAdmission(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.direct["parse_request"](wrong)
 
+    def test_transition_stop_and_socket_failures(self):
+        script = stage["boot_script"](FILES)
+        for fault in ("stop","status","override","health","disable"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                scope = {}
+                exec(script.removesuffix("main()\n") + (FILES/"stage-service.py").read_text()
+                     + "\n" + (FILES/"stage-web.py").read_text(),scope)
+                for name in ("OVERRIDE","RESET","PROXY","LISTEN","SOCK"):
+                    scope[name] = Path(tmp)/scope[name].name
+                if fault=="override":
+                    scope["OVERRIDE"].mkdir()
+                scope["signal"]=Mock()
+                scope["probe_socket"]=Mock(side_effect=ConnectionError)
+                old,new=scope["UNIT"],scope["DURABLE"]
+                listen=scope["LISTEN"].name
+                states={old:b"active",new:b"inactive",listen:b"inactive"}
+                first=True
+                def ctl(command,*args):
+                    nonlocal first
+                    unit=args[-1] if command in ("enable","disable") else args[0] if args else None
+                    if command=="stop":
+                        states[unit]=b"inactive"
+                        if unit==old and fault=="stop":
+                            raise TimeoutError
+                    if command=="show":
+                        if unit==old and first and fault=="status":
+                            first=False
+                            raise ConnectionError
+                        if args[2]=="DropInPaths":
+                            if unit!=new:
+                                return b""
+                            return bytes(scope["RESET"])+(b" "+bytes(scope["OVERRIDE"]) if scope["OVERRIDE"].is_file() else b"")
+                        if args[2]=="FragmentPath":
+                            return bytes(Path(tmp)/unit)
+                        return {"MainPID":b"0" if unit==old else b"32","ActiveState":states.get(unit,b"inactive"),
+                                "LoadState":b"loaded","PrivateNetwork":b"yes","SubState":b"running"}[args[2]]
+                    if command=="disable":
+                        if fault=="disable":
+                            raise RuntimeError("disable failed")
+                        states[unit]=b"inactive"
+                    if command in ("start","enable"):
+                        if command=="start":
+                            self.assertEqual(states[old],b"inactive")
+                        states[unit]=b"active"
+                    if command=="is-active":
+                        return states[unit]
+                    return b"enabled"
+                if fault=="disable":
+                    with self.assertRaisesRegex(RuntimeError,"disable failed"):
+                        scope["transition"](ctl,[])
+                    continue
+                with self.assertRaises(OSError):
+                    scope["transition"](ctl,[])
+                self.assertEqual(states,{old:b"inactive",new:b"active",listen:b"inactive"})
+                self.assertFalse(scope["OVERRIDE"].is_file())
+
     def test_web_script_isolated(self):
         script = stage["boot_script"](FILES)
         scope = {}
