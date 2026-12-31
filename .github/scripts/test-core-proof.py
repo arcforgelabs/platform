@@ -1,4 +1,6 @@
 """Offline tests for the public receipt and fallback boundary."""
+import contextlib
+import io
 import os
 from pathlib import Path
 import runpy
@@ -46,7 +48,41 @@ class ProofTests(unittest.TestCase):
 
     def test_api_failure_keeps_private_checks(self):
         for get in (lambda _: {}, Mock(side_effect=TimeoutError)):
-            self.assertFalse(proof["check"]("plugins", get))
+            self.assertFalse(proof["check"]("shelf", get))
+
+    def test_wrong_revision_cannot_pass(self):
+        result = proof["verified"]("shelf", lambda _: {"workflow_runs": [self.run]},
+                                   "f" * 40, {})
+        self.assertIsNone(result)
+
+    def test_required_run_failure_stops_import(self):
+        for get in (Mock(side_effect=TimeoutError), Mock(return_value={"workflow_runs": []}),
+                    Mock(return_value={"workflow_runs": [{**self.run, "conclusion": "failure"}]})):
+            with patch.dict(proof["import_proof"].__globals__, local_tree=lambda *a, **kw: {},
+                            matcher=lambda name: {"matches": lambda *a: True}), \
+                    patch("subprocess.check_output", return_value="b" * 40), self.assertRaises(SystemExit):
+                proof["import_proof"]((), "b" * 40, [], {}, get)
+
+    def test_imports_pushes_and_recovery_cannot_skip_required_checks(self):
+        for event, quiet, live in (("pull_request", True, False), ("pull_request", False, True),
+                                   ("push", True, True), ("workflow_dispatch", True, True)):
+            with self.subTest(event=event, quiet=quiet), patch.dict(os.environ, EVENT=event,
+                    BASE="b" * 40, REUSE="off", GH_TOKEN="unused", GITHUB_TOKEN="unused"), \
+                    patch.dict(scope["core_preflight"].__globals__, git_ok=lambda *a: quiet), \
+                    patch("subprocess.run") as run, contextlib.redirect_stdout(io.StringIO()) as out:
+                run.return_value.stdout = "deputy"
+                scope["core_preflight"]()
+                command = run.call_args_list[0]
+                self.assertEqual("--ci" in command.args[0], live)
+                self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN"} & command.kwargs["env"].keys())
+                self.assertEqual(out.getvalue(), "core_plugins=\n")
+
+    def test_no_output_on_rejected_proof(self):
+        with patch.dict(os.environ, EVENT="push"), contextlib.redirect_stdout(io.StringIO()) as out, \
+                patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, [])), \
+                self.assertRaises(subprocess.CalledProcessError):
+            scope["core_preflight"]()
+        self.assertEqual(out.getvalue(), "")
 
     def test_selector_boundaries(self):
         allowed = scope["core_allowed"]

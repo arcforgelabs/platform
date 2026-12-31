@@ -1,35 +1,71 @@
-"""Exact reviewed directory pairs for npm test/build reuse only.
+"""Match only the npm ci/test/build loop against a verified Core matrix job.
 
-The source comparison covered private ab9ecae0 and public 6ee2c262. Public
-copies omit README, docs or release scripts that these npm commands do not
-read. Bitwarden differs only in its separate e2e folder. That check remains
-private. A change anywhere inside either plugin invalidates its pair.
+The lock controls shared files. Keep reviewed exceptions exact, including
+package metadata, private documentation, separate release checks and the
+standalone Bitwarden e2e harness. Re-review any new cross-plugin inputs.
 """
-# Only use a group after core-proof.py verifies its run and workflow.
-# Each item is (plugin, private tree, public tree).
+
+import hashlib
+import json
+import re
+
 GROUPS = {
     "Test and build (review and field work)": (
-        ("deputy", "00038cf2e8942be4aa6a760b43908e44e5df8452", "794b9ba36ff86d2d30e867dd419ca47311d555e7"),
-        ("field", "c8a44552a58206b1ce092e3b3062c3675fe3703c", "9ea9fae61a334578a98d768d0c488c42c2eb8c51"),
+        "deputy", "field",
     ),
     "Test and build (accounts and support)": (
-        ("flow", "186edd4a77ad4c41a69988263d7ad17ad91bc6b7", "ec8201f2d15f48bff6ebf7a30eac055105ff2d2b"),
+        "flow",
     ),
     "Test and build (desktop and tools)": (
-        ("bitwarden", "045a2de3b37383d25da40922f168998d63f721c0", "ed00f89500106c2b23720e729e121754eafe37dc"),
-        ("chatwoot", "1378216094687b746beb2383d9d3e80e8342c9f8", "ac81d3be06cb7d36ddec2db1f1af218af366d37d"),
-        ("coordinator", "312c66c443f7394656d663277b24af3223c9248a", "6cf5b7fd5b662ce8b0a37dc08f0704a02d4e37c9"),
-        ("local-browser", "d3f807614b1a16e25e09ec7b1bcbf6fcd6aeaf7d", "eef2ebefd6d1b878a7ee0fc4e1815bf392343bad"),
-        ("maintenance", "aeafa3760e3e6625a3dd1a36910725884624d77c", "28a8fcf73b550f6f167f52eae7f9bffcf988fb30"),
-        ("model-instructions", "fdbed1dbb564a808951ca7853147d0ecfe9be0e0", "b3842f8278baf4006917c1e0829a76c1715fb5d5"),
+        "bitwarden", "chatwoot", "coordinator", "local-browser", "maintenance", "model-instructions",
     ),
 }
 
+# SHA-256 of the private and public unowned inputs at platform 984747a2
+# and Core c370ed2, including modes and paths. Recompute with fingerprint()
+# only after reviewing every change for npm input equivalence.
+PINS = {
+    "bitwarden": "806f1a453e10de5193361ccb0e3b3326b537543b54303531bfe29a39750fa62a",
+    "chatwoot": "326924daa6c333ef290c1549dc8f06b4df63edb06880bd29de14b306784b786d",
+    "coordinator": "7601e507ffaa02018e4e2130b9deebcac624ea5aec63721bcbf08b6f67b34ca7",
+    "deputy": "9443763f7efec8819a1344c846ab600529273981ffa1c62cebbd66ed4eaa5d4c",
+    "field": "d553793cba7962ce3cc22655b0e3bdb7687745456e9d258ba9d0b28bc38372cd",
+    "flow": "df69d36725f5829a3c155a4f977a5d05c0d7b5613d027c87ccac6e272c50a1a2",
+    "local-browser": "64ae284cc3cc793a22a864f78d43e8f4c1668683738929d208d855a777e7081e",
+    "maintenance": "e3b044c3a598fc31fe3c07a2b40c4425c6cfc2fe1074258ae038ef404e307521",
+    "model-instructions": "798e29b806232dca89545f1b442878ff9a05873b554f1ac4dadecd289b6f548c",
+}
 
-def matches(local, public, group):
-    """Return npm checks covered by this one successful matrix job."""
-    return [
-        name for name, private_tree, public_tree in GROUPS.get(group, ())
-        if local.get(f"extensions/{name}") == ("040000", private_tree)
-        and public.get(f"extensions/{name}") == ("040000", public_tree)
-    ]
+
+def fingerprint(private, public):
+    data = json.dumps([private, public], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def files(tree, prefix):
+    return {path[len(prefix):]: item for path, item in tree.items()
+            if path.startswith(prefix) and item[0] != "040000"}
+
+
+def covered(name, local, public, owned):
+    prefix = f"extensions/{name}/"
+    shared = {p[len(prefix):] for p in owned if p.startswith(prefix)}
+    if not shared:
+        return False
+    private = files(local, prefix)
+    upstream = files(public, prefix)
+    for path in shared:
+        if path not in private or private[path] != upstream.get(path):
+            return False
+        mode, sha = private.pop(path)
+        upstream.pop(path)
+        if mode not in ("100644", "100755") or not re.fullmatch("[a-f0-9]{40}", sha):
+            return False
+    return fingerprint(private, upstream) == PINS[name]
+
+
+def matches(local, public, owned, group):
+    """Return only npm checks covered by this successful Core matrix job."""
+    if not public:
+        return []
+    return [name for name in GROUPS.get(group, ()) if covered(name, local, public, owned)]
