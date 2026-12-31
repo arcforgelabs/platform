@@ -1,1 +1,0 @@
-import{u as ee}from"./api-DFQNyx_Y.js";function te(te){let re=ee();return ne(re.error?void 0:re.data,te)}function ne(ee,te){if(te&&ee?.uid&&ee.accounts?.some(a=>a.id===te))return ee.accountFeatures?.[te]}export{te as n,ne as t};

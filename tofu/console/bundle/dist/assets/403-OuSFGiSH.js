@@ -1,1 +1,0 @@
-import{t as ee}from"./forbidden-DOqXPtWN.js";var te=ee;export{te as component};
