@@ -1493,6 +1493,15 @@ class Approval(JournalOwner):
             if not SHA.fullmatch(sha):
                 raise ValueError("direct journal has an invalid source")
             status["installation"] = self.role.installed_status(sha)
+            if self.journal == "gateway-1306-orders":
+                installed = status["installation"]
+                status["order_readiness"] = "unverified"
+                if (installed.get("activation") == "verified" and installed.get("full_role_success") == sha
+                        and installed.get("installed_floor") == sha):
+                    try:
+                        status["order_readiness"] = self.role.order_readiness(sha)
+                    except Exception:
+                        pass  # Never print exceptions, paths, bindings or credential values.
             if self.journal in ("gateway-1306-private", "gateway-1306-readers"):
                 status["customer_handoff"] = "unverified"
                 installed = status["installation"]

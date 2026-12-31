@@ -382,6 +382,23 @@ class ReefRetirement(unittest.TestCase):
         self.journal.journal_entries.side_effect = lambda *a, **kw: self.rows.copy()
         self.journal.journal_append.side_effect = lambda account, row, **kw: self.rows.append(row)
 
+    def test_order_status_is_limited_to_verified_active_installation(self):
+        role = mock.Mock()
+        journal = "gateway-1306-orders"
+        approval = self.owner.Approval(role, self.owner.trusted_file, Path("/shelf"), ["status", journal])
+        self.rows.append(dict(event="start", source=SHA, journal=journal))
+        for active in (False, True):
+            role.installed_status.return_value = dict(activation="verified", installed_floor=SHA,
+                                                      full_role_success=SHA if active else "missing")
+            role.order_readiness.side_effect = ValueError("hidden")
+            with (mock.patch.object(approval, "load"), mock.patch.object(self.owner, "require_tailnet"),
+                  mock.patch.object(approval, "journal_owner", return_value=self.journal),
+                  mock.patch("sys.stdout", io.StringIO()) as out):
+                self.assertEqual(approval.status(), 0)
+            self.assertEqual(role.order_readiness.call_count, int(active))
+            self.assertEqual(json.loads(out.getvalue())["order_readiness"], "unverified")
+            self.assertNotIn("hidden", out.getvalue())
+
     def test_missing_order_installation_never_reports_full_handoff(self):
         role = mock.Mock()
         role.installed_status.return_value = dict(activation="verified", installed_floor=SHA, full_role_success=SHA)
@@ -624,6 +641,21 @@ class CustomerSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(rs.Refused, "^invalid customer record or filename$"):
             self.overlay()
         self.assertTrue(self.old.exists())
+
+    def test_order_readiness_reads_only_public_commit_pins_and_slot_metadata(self):
+        approved = rs.installed_source()
+        approved.selected.return_value = SHA
+        approved.snapshot.side_effect = [None, FileNotFoundError]
+        with (mock.patch.object(rs, "host_lock", return_value=os.open(os.devnull, os.O_RDONLY)),
+              mock.patch.object(rs, "diagnostic_file", side_effect=[SHA.encode(), b"hidden", b"b" * 40]) as read,
+              mock.patch.object(rs.os, "lstat", side_effect=[FileNotFoundError,
+                  mock.Mock(st_mode=0o100600, st_uid=0), mock.Mock(st_mode=0o120600, st_uid=0)])):
+            result = rs.order_readiness(SHA)
+        self.assertEqual(result, dict(console=dict(source=SHA, status="installed"), grafana=dict(status="invalid"),
+                                      promoted=dict(source="b" * 40, status="unverified"), binding="absent",
+                                      sandbox_read="present", sandbox_cancel="invalid"))
+        self.assertEqual(read.call_count, 3)
+        self.assertFalse(any("secrets" in call.args[0] for call in read.call_args_list))
 
     def test_handoff_only_reads_private_destination_and_revokes_writer_grant(self):
         tool, runner, sync, billing = (mock.Mock() for _ in range(4))
