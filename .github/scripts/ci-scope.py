@@ -811,6 +811,18 @@ def main(console=()):
     if "signin" in covered:
         selected.remove("checks-ui-sign-in")
         reused.append("checks-ui-sign-in")
+    # A complete private remainder has its own key. Only look it up after
+    # checking Core again. Never restore it as proof of a full private run.
+    split_keys = set()
+    for part, lane in (("browser", "checks-ui"), ("gateway", "checks-customers-recommended-setup")):
+        if part not in covered or lane not in prints:
+            continue
+        fp = hashlib.sha256(f"core-{part}-{prints[lane]}".encode()).hexdigest()[:40]
+        prints[lane] = fp
+        split_keys.add(lane)
+        if reusable(lane, fp, refs_for, allowed):
+            selected.remove(lane)
+            reused.append(lane)
     back = unreuse(lane_jobs(text, scopes), reused, selected)
     selected |= back
     reused = [lane for lane in reused if lane not in back]
@@ -872,6 +884,7 @@ def main(console=()):
     for key, lane, full in (("ui", "checks-ui", UI_PARTS),
                             ("customer", "checks-customers-recommended-setup", CUSTOMER_PARTS)):
         subset = matrix_parts(lane, scopes.get(lane, []), None if every else diff, full)
+        complete = subset == full and not (key == "ui" and inputs)
         if key == "ui" and "browser" in covered:
             subset = tuple(p for p in subset if p != "browser")
         if key == "customer":
@@ -881,7 +894,7 @@ def main(console=()):
             if gateway:
                 subset = tuple(p for p in subset if p != "settings")
         print(key + "_parts=" + json.dumps(longest_first(lane, subset), separators=(",", ":")))
-        print(key + "_full=" + str(subset == full and not (key == "ui" and inputs)).lower())
+        print(key + "_full=" + str(complete and (subset == full or lane in split_keys)).lower())
     for lane in scopes:
         print(f"{lane.replace('-', '_')}={'true' if lane in selected else 'false'}")
     # platform/ci-gate fails when one of these jobs is skipped: a broken

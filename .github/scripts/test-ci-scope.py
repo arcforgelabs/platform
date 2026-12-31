@@ -642,6 +642,28 @@ class RealWorkflow(unittest.TestCase):
         self.assertIn("matrix.part == 'internal' && env.CORE_GATEWAY == 'true'", jobs["checks-customers-recommended-setup"])
         self.assertIn("node --test e2e/*.test.mjs e2e/fixtures/*.test.mjs", jobs["checks-ui"])
 
+    def test_private_remainder_cache_requires_fresh_public_proof(self):
+        _, _, scopes, _ = s.split_workflow(self.text)
+        lanes = ("checks-ui", "checks-customers-recommended-setup")
+        repo = "arcforgelabs/platform"
+        env = dict(SCOPES=json.dumps({k: scopes[k] for k in lanes}), EVENT="pull_request", REUSE="on",
+                   REUSE_LANES=",".join(lanes), REPO=repo, HEAD_REPO=repo, GH_TOKEN="test", PR_REF="")
+        saved = set()
+        for proof, restore in ((True, False), (False, False), (True, True)):
+            with mock.patch.dict(os.environ, **env), mock.patch.object(s, "tracked", return_value=[]), \
+                    mock.patch.object(s, "changed", return_value=None), \
+                    mock.patch.object(s, "core_allowed", return_value=True), \
+                    mock.patch.object(s, "fixture_proven", return_value=proof), \
+                    mock.patch.object(s, "cache_refs", side_effect=lambda r,t,k: {s.TRUSTED_REF} if k in saved else set()), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                s.main({"console-browser"} if proof else set())
+                result = dict(line.split("=", 1) for line in out.getvalue().splitlines())
+                self.assertCountEqual(json.loads(result["selected_jobs"]), [] if restore else lanes)
+                if not saved:
+                    self.assertEqual((result["ui_full"], result["customer_full"]), ("true", "true"))
+                    for lane, fp in json.loads(result["fingerprints"]).items():
+                        saved.add(f"{s.KEY_PREFIX}-{lane}-{fp}")
+
     def test_changes_to_private_commands_restore_affected_checks(self):
         console = {"console-browser", "console-signin"}
         for lane, part in (("checks-ui", "browser"), ("checks-ui-sign-in", "signin"),

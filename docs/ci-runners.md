@@ -93,7 +93,8 @@ pass cannot replace a failed Core run.
   When all four public jobs match, the private internal job also checks
   agent maintenance. Private setup still tests voice, HubSpot, Target 2
   and memory policy. Missing gateway proof restores the private suite.
-  A reduced run never saves a full pass for later use.
+  Platform saves a separate result for the remaining private tests.
+  It can use that result only after checking Core again.
 - The tool shelf and connector belong to Platform. Without a matching
   public result, run their tests here. Always check real tool paths and
   connector setup here.
