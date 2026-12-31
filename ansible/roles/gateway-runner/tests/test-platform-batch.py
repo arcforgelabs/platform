@@ -118,14 +118,13 @@ class Plan(unittest.TestCase):
         self.assertFalse(batch.matches("new-top-folder/README.md", "*.md"))
         self.assertEqual(self.plan(["new-top-folder/README.md"])["unknown"], ["new-top-folder/README.md"])
 
-    def test_the_compare_reader_keeps_moves_counts_the_limit_and_refuses_no_list(self):
+    def test_the_compare_reader_keeps_moves_and_refuses_no_list(self):
         def gh(answer):
             g = batch.GitHub.__new__(batch.GitHub)
             g.get = lambda path: answer
             return g
         files = [{"filename": "b"}, {"filename": "c", "previous_filename": "a"}]
         self.assertEqual(gh({"status": "ahead", "files": files}).changes(BASE, SHA), ("ahead", ["a", "b", "c"], False))
-        self.assertTrue(gh({"status": "ahead", "files": [{"filename": str(i)} for i in range(300)]}).changes(BASE, SHA)[2])
         with self.assertRaisesRegex(batch.Refused, "no file list"):
             gh({"status": "ahead"}).changes(BASE, SHA)
 
@@ -134,6 +133,67 @@ class Plan(unittest.TestCase):
                      '[[rule]]\npaths = ["x"]\noutside = 1\n'):
             with self.assertRaises(batch.Refused):
                 batch.load_map(text)
+
+
+class LargeComparison(unittest.TestCase):
+    def setUp(self):
+        # Git computes the IDs independently of the batch code. Include a
+        # directory with a dotted sibling, a rename, a deletion and a mode change.
+        self.listed = [f"docs/{i}.md" for i in range(300)]
+        self.answers = {f"/compare/{BASE}...{SHA}?per_page=1":
+                        {"status": "ahead", "files": [{"filename": p} for p in self.listed]}}
+        self.gh = batch.GitHub.__new__(batch.GitHub)
+        self.gh.get = mock.Mock(side_effect=self.answers.__getitem__)
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*args, data=""):
+                return subprocess.check_output(["git", "-C", folder, *args], input=data, text=True).strip()
+
+            git("init", "-q")
+            blob = git("hash-object", "-w", "--stdin", data="example")
+            for commit, names, mode in ((BASE, ["docs/old.md", "docs/deleted.md"], "100644"),
+                                        (SHA, self.listed + ["docs/new.md", "unknown/file"], "100755")):
+                git("read-tree", "--empty")
+                git("update-index", "--index-info", data="".join(
+                    f"100644 {blob}\t{name}\n" for name in names + ["docs.md"]) + f"{mode} {blob}\tversions.yaml\n")
+                tree = git("write-tree")
+                entries = []
+                for line in git("ls-tree", "-rt", tree).splitlines():
+                    attrs, path = line.split("\t")
+                    mode, kind, oid = attrs.split()
+                    entries.append(dict(mode=mode, type=kind, sha=oid, path=path))
+                self.answers[f"/git/commits/{commit}"] = {"sha": commit, "tree": {"sha": tree}}
+                self.snapshot = dict(sha=tree, tree=entries, truncated=False)
+                self.answers[f"/git/trees/{tree}?recursive=1"] = self.snapshot
+
+    def test_every_change_reaches_rules_including_an_unknown_path_beyond_the_limit(self):
+        expected = self.listed + ["docs/old.md", "docs/new.md", "docs/deleted.md", "versions.yaml", "unknown/file"]
+        self.assertEqual(self.gh.changes(BASE, SHA), ("ahead", sorted(expected), False))
+        self.assertEqual(self.gh.get.call_count, 5)
+        plan = batch.plan(self.gh, SHA, (BASE, False), RULES, tomllib.loads(LANES_TEXT)["job"])
+        self.assertEqual(plan["unknown"], ["unknown/file"])
+        self.assertIn("role-run", plan["held"])
+
+    def test_wrong_commit_truncation_omission_mode_drift_and_duplicate_stop_planning(self):
+        commit = self.answers[f"/git/commits/{SHA}"]
+        entries = self.snapshot["tree"]
+        omitted = [e for e in entries if e["path"] != "unknown/file"]
+        for item, edits in ((commit, dict(sha=BASE)), (self.snapshot, dict(sha=BASE)),
+                            (self.snapshot, dict(tree=omitted)),
+                            (self.snapshot, dict(truncated=True)), (self.snapshot, dict(tree=entries[:-1])),
+                            (self.snapshot, dict(tree=entries + entries[:1])), (entries[-1], dict(mode="100644"))):
+            with self.subTest(fields=list(edits)), mock.patch.dict(item, edits), self.assertRaises(batch.Refused):
+                self.gh.changes(BASE, SHA)
+
+    def test_compare_disagreement_refuses_and_divergence_never_uses_the_fallback(self):
+        answer = self.answers[f"/compare/{BASE}...{SHA}?per_page=1"]
+        answer["files"][0]["filename"] = "docs.md"
+        with self.assertRaisesRegex(batch.Refused, "disagree"):
+            self.gh.changes(BASE, SHA)
+        self.gh.get.reset_mock()
+        answer["status"] = "diverged"
+        with self.assertRaisesRegex(batch.Refused, "not after"):
+            batch.plan(self.gh, SHA, (BASE, False), RULES, {})
+        self.gh.get.assert_called_once()
 
 
 class SuccessReceipt(unittest.TestCase):

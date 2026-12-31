@@ -16,8 +16,8 @@ does while it is on.
 the last good run to the commit (GitHub's compare), gives each file its rule
 in scripts/gateway/batch-map.toml at that commit, and prints the steps a run
 would start. A file with no rule stops a run with nothing done. With no last
-good run, every batch job runs. With 300 or more changed files (GitHub lists
-no more) it refuses: run the batch at an earlier commit first.
+good run, every batch job runs. When GitHub's comparison hits its file limit,
+verify and compare both complete Git trees before applying any rules.
 
 A role run outside the batch (a direct role-run job) changes the tools the
 last good run installed. The role writes its commit to box-users-sync.ref;
@@ -45,6 +45,7 @@ Samuel's order for unattended runs (lanes.toml: batch.timer-on is in the YubiKey
 import base64
 import datetime
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -128,6 +129,44 @@ def read_json(path: str):
         return None
 
 
+def verified_files(snapshot: dict, root: str) -> dict:
+    """Check every directory against its Git object ID, including the root.
+
+    A missing child must stop a batch even if the API says the list is complete.
+    No checkout, file contents or execution of the proposed code is needed.
+    """
+    if (not isinstance(snapshot, dict) or snapshot.get("sha") != root
+            or snapshot.get("truncated") is not False or not isinstance(snapshot.get("tree"), list)):
+        raise Refused("GitHub did not return the complete expected tree")
+    kinds = {"040000": "tree", "100644": "blob", "100755": "blob", "120000": "blob", "160000": "commit"}
+    trees, children, files = {"": root}, {}, {}
+    for entry in snapshot["tree"]:
+        if not isinstance(entry, dict):
+            raise Refused("invalid Git tree entry")
+        path, mode, oid = entry.get("path"), entry.get("mode"), entry.get("sha")
+        if (not isinstance(path, str) or "\0" in path or any(part in ("", ".", "..") for part in path.split("/"))
+                or path in trees or path in files or not isinstance(mode, str) or mode not in kinds
+                or entry.get("type") != kinds[mode] or not isinstance(oid, str) or not role.SHA.fullmatch(oid)):
+            raise Refused("invalid or duplicate Git tree entry")
+        parent, _, name = path.rpartition("/")
+        if mode == "040000":
+            trees[path] = oid
+        else:
+            files[path] = (mode, oid)
+        # Git sorts directories as if they have a trailing slash, but stores
+        # just the name and the unpadded octal mode in the tree object.
+        key = (name + ("/" if mode == "040000" else "")).encode()
+        record = f"{mode.lstrip('0')} {name}\0".encode() + bytes.fromhex(oid)
+        children.setdefault(parent, []).append((key, record))
+    if children.keys() - trees.keys():
+        raise Refused("missing Git tree parent")
+    for path, expected in trees.items():
+        body = b"".join(record for _, record in sorted(children.get(path, [])))
+        if hashlib.sha1(f"tree {len(body)}\0".encode() + body).hexdigest() != expected:
+            raise Refused("Git tree contents did not match the expected tree")
+    return files
+
+
 class GitHub:
     """Read-only calls on this repo with a one-hour contents:read App token."""
 
@@ -149,6 +188,15 @@ class GitHub:
             raise Refused(f"GitHub did not give {path} at {sha[:12]}")
         return base64.b64decode(data["content"]).decode()
 
+    def files_at(self, sha: str) -> dict:
+        commit = self.get(f"/git/commits/{sha}")
+        if not isinstance(commit, dict) or commit.get("sha") != sha or not isinstance(commit.get("tree"), dict):
+            raise Refused("GitHub did not return the expected commit")
+        root = commit["tree"].get("sha")
+        if not isinstance(root, str) or not role.SHA.fullmatch(root):
+            raise Refused("GitHub did not return a valid tree ID")
+        return verified_files(self.get(f"/git/trees/{root}?recursive=1"), root)
+
     def changes(self, base: str, sha: str):
         """GitHub's compare status from base to sha, the changed paths (old
         and new name of a move), and True when GitHub listed only some."""
@@ -158,10 +206,22 @@ class GitHub:
             raise Refused("GitHub's compare gave no file list; nothing ran")
         paths = set()
         for item in listed:
+            if not isinstance(item, dict) or not isinstance(item.get("filename"), str) or not item["filename"]:
+                raise Refused("invalid GitHub comparison entry")
             paths.add(item["filename"])
-            if item.get("previous_filename"):
-                paths.add(item["previous_filename"])
-        return result.get("status"), sorted(paths), len(listed) >= FILE_LIMIT
+            if "previous_filename" in item:
+                old = item["previous_filename"]
+                if not isinstance(old, str) or not old:
+                    raise Refused("invalid GitHub comparison move")
+                paths.add(old)
+        status = result.get("status")
+        if status == "ahead" and len(listed) >= FILE_LIMIT:
+            before, after = self.files_at(base), self.files_at(sha)
+            changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+            if not paths <= changed or len(changed) < len(listed):
+                raise Refused("GitHub comparison and complete Git trees disagree")
+            return status, sorted(changed), False
+        return status, sorted(paths), len(listed) >= FILE_LIMIT
 
 
 def load_map(text: str) -> list[dict]:
