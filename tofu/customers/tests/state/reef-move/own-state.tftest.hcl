@@ -1,8 +1,4 @@
-# The own state of one box (main.tf, One state for each box). The workspace
-# names the state, so each folder of tests/state is run in the workspace of
-# its name. Run from tofu/customers:
-#   tofu init -backend=false
-#   for d in tests/state/*; do TF_WORKSPACE="$(basename "$d")" tofu test -test-directory="$d"; done
+# Run the workspace suites with python3 -I tests/run-workspaces.py from tofu/customers.
 # Fake providers: no credential, no network.
 
 mock_provider "cloudflare" {
@@ -78,13 +74,13 @@ run "only_the_three_customer_services_join_build_ssh" {
   assert {
     condition = (
       length(local.staff_stage) == 0 &&
-      keys(output.gateways) == ["cw42km"] &&
-      output.gateways["cw42km"].host == "prod-gw-cw42km-02" &&
-      output.gateways["cw42km"].ssh_hostname == "cw42km-02-build.arcforge.space" &&
-      module.team_cloud["cw42km"].host == null &&
-      vultr_instance.reef_move["cw42km"].hostname == "prod-gw-cw42km-02" &&
-      vultr_instance.reef_move["cw42km"].plan == "vx1-g-2c-8g-120s" &&
-      vultr_block_storage.reef_move["cw42km"].size_gb == 40 &&
+      keys(output.gateways) == ["c0mock"] &&
+      output.gateways["c0mock"].host == "prod-gw-c0mock-02" &&
+      output.gateways["c0mock"].ssh_hostname == "c0mock-02-build.arcforge.space" &&
+      module.team_cloud["c0mock"].host == null &&
+      vultr_instance.reef_move["c0mock"].hostname == "prod-gw-c0mock-02" &&
+      vultr_instance.reef_move["c0mock"].plan == "vx1-g-2c-8g-120s" &&
+      vultr_block_storage.reef_move["c0mock"].size_gb == 40 &&
       vultr_firewall_rule.reef_move[0].protocol == "icmp" &&
       vultr_firewall_rule.reef_move[0].subnet == "192.0.2.1" &&
       vultr_firewall_rule.reef_move[0].subnet_size == 32
@@ -93,15 +89,15 @@ run "only_the_three_customer_services_join_build_ssh" {
   }
   assert {
     condition = (
-      cloudflare_dns_record.reef_move["cw42km"].name == "cw42km-02-build.arcforge.space" &&
-      cloudflare_zero_trust_access_policy.reef_move["cw42km"].decision == "non_identity" &&
-      one(cloudflare_zero_trust_access_policy.reef_move["cw42km"].include).service_token.token_id == "svc-token-shared" &&
-      length(cloudflare_zero_trust_access_application.reef_move["cw42km"].policies) == 1 &&
-      [for route in cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress : route.service] == [
+      cloudflare_dns_record.reef_move["c0mock"].name == "c0mock-02-build.arcforge.space" &&
+      cloudflare_zero_trust_access_policy.reef_move["c0mock"].decision == "non_identity" &&
+      one(cloudflare_zero_trust_access_policy.reef_move["c0mock"].include).service_token.token_id == "svc-token-shared" &&
+      length(cloudflare_zero_trust_access_application.reef_move["c0mock"].policies) == 1 &&
+      [for route in cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["c0mock"].config.ingress : route.service] == [
         "ssh://localhost:2222", "http://localhost:18790", "http://localhost:18789", "http://localhost:18789", "http_status:404"
       ] &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress[3].origin_request.access.required &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"].config.ingress[2].path == "^/hubspot/webhook$"
+      cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["c0mock"].config.ingress[3].origin_request.access.required &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["c0mock"].config.ingress[2].path == "^/hubspot/webhook$"
     )
     error_message = "Keep build SSH, customer Access and the exact signed hook route on the replacement."
   }
@@ -114,13 +110,13 @@ run "detach_keeps_the_original_compute_until_the_next_plan" {
   }
   assert {
     condition = (
-      output.gateways["cw42km"].host == "prod-gw-cw42km-02" &&
-      output.gateways["cw42km"].server_id == vultr_instance.reef_move["cw42km"].id &&
-      output.gateways["cw42km"].tunnel_id == cloudflare_zero_trust_tunnel_cloudflared.reef_move["cw42km"].id &&
-      output.gateways["cw42km"].access_aud == module.team_cloud["cw42km"].access_aud &&
-      output.gateways["cw42km"].backup_bucket == "cw42km-gw-backups" &&
-      output.gateways["cw42km"].public_ips == [vultr_instance.reef_move["cw42km"].main_ip] &&
-      jsondecode(base64decode(output.host_secrets["cw42km"].tunnel_token)).s == random_bytes.reef_move["cw42km"].base64
+      output.gateways["c0mock"].host == "prod-gw-c0mock-02" &&
+      output.gateways["c0mock"].server_id == vultr_instance.reef_move["c0mock"].id &&
+      output.gateways["c0mock"].tunnel_id == cloudflare_zero_trust_tunnel_cloudflared.reef_move["c0mock"].id &&
+      output.gateways["c0mock"].access_aud == module.team_cloud["c0mock"].access_aud &&
+      output.gateways["c0mock"].backup_bucket == "c0mock-gw-backups" &&
+      output.gateways["c0mock"].public_ips == [vultr_instance.reef_move["c0mock"].main_ip] &&
+      jsondecode(base64decode(output.host_secrets["c0mock"].tunnel_token)).s == random_bytes.reef_move["c0mock"].base64
     )
     error_message = "Even during detach, publish only 02 and the unchanged shared Access and backup identity."
   }
