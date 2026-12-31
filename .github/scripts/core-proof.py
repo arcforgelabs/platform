@@ -161,7 +161,10 @@ def import_proof(upstream, pin, owned, private, get=read_public):
         print(f"Core {kind} {commit}: https://github.com/{REPO}/actions/runs/{run_id}", file=sys.stderr)
         if kind == "plugins":
             matches = matcher(kind)["matches"]
-            covered.extend(sorted(p for group in groups for p in matches(private, public, owned, group)))
+            plugins = sorted(p for group in groups for p in matches(private, public, owned, group))
+            covered.extend(plugins)
+            if matcher("vault")["matches"](private, public, owned, plugins, groups):
+                covered.append("vault-e2e")
         elif kind == "console":
             covered.extend(matcher(kind)["matches"](private, public, owned))
     return covered

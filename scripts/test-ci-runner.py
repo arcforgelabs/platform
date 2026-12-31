@@ -171,6 +171,33 @@ class HostedLanes(unittest.TestCase):
         review = (root / "security-review.yml").read_text()
         self.assertEqual(review.count("github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha"), 2)
 
+    def test_only_publish_reusable_markers(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        marker = text.split("\n  lane-pass-markers:\n", 1)[1].split("\n  pr-failure-report:", 1)[0]
+        guard, route = marker.split("    runs-on: >-", 1)
+        # Match the Blacksmith retry selector in runs-on, including the exact run and attempt.
+        retry = route.split("(needs.preflight.outputs.retry_eligible", 1)[1].split(" &&\n          'blacksmith-", 1)[0]
+        self.assertIn("!(needs.preflight.outputs.retry_eligible " + " ".join(retry.split()), guard)
+        self.assertIn("!(github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && "
+                      "needs.preflight.outputs.boat_all == '')", guard)
+        self.assertIn("needs.preflight.outputs.disposable != 'true'", guard)
+        self.assertIn("'ubuntu-slim'", route)
+        self.assertNotIn("checks-extensions", marker)
+        self.assertEqual(text.count("key: ci-lane-pass-v1-checks-extensions-"), 1)
+        plugin = text.split("\n  checks-extensions:\n", 1)[1].split("\n  checks-bitwarden-e2e:", 1)[0]
+        self.assertIn("!startsWith(runner.name, 'blacksmith-')", plugin)
+        self.assertIn("if: steps.extension-marker.outcome == 'success'", plugin)
+
+    def test_only_passed_non_draft_pr_gate_records_coverage(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        for key in ("tested_tree", "tested_lanes"):
+            self.assertIn(key + ": ${{ steps.scope.outputs." + key + " }}", text)
+        after_gate = text.split("    - name: Every selected lane passed", 1)[1]
+        self.assertIn("    - name: PR coverage v1 ${{ needs.preflight.outputs.tested_tree }} "
+                      "${{ needs.preflight.outputs.tested_lanes }}\n"
+                      "      if: success() && github.event_name == 'pull_request' && !github.event.pull_request.draft\n",
+                      after_gate)
+
     def test_auxiliary_jobs_avoid_a_paused_blacksmith(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
         for name in ("workflow-sanity.yml", "native-boat.yml"):
