@@ -25,37 +25,9 @@ permissions:
   contents: read
 
 jobs:
-  disposable:
-    # GitHub matches the reusable workflow ref before a guest connects.
-    if: >-
-      ${{ !github.event.pull_request.draft && github.actor_id == '7961255' &&
-          (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
-          github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
-          github.event.pull_request.base.ref == 'main' &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    uses: arcforgelabs/platform/.github/workflows/disposable-workflow-sanity.yml@8a5f025655e7444b360a806f565c5a1675958897
   actionlint:
-    needs: disposable
-    if: ${{ !cancelled() && needs.disposable.result == 'skipped' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          github.repository == 'arcforgelabs/platform' && github.event.repository.private &&
-          vars.PLATFORM_CI_PR_LOCAL != 'on' &&
-          github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on' &&
-          (github.event_name == 'push' ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
-          'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-slim' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -38,19 +38,33 @@ class HostedLanes(unittest.TestCase):
         self.assertIn("    name: platform/ci-gate\n", text)
         self.assertIn("    if: ${{ always() }}", text.split("  ci-gate:", 1)[1])
 
+    def test_workflow_sanity_runs_directly_on_github(self):
+        import re
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        text = (root / "workflow-sanity.yml").read_text()
+        jobs = text.split("\njobs:\n", 1)[1]
+        self.assertEqual(re.findall(r"^  ([^ ]+):$", jobs, re.M), ["actionlint"])
+        self.assertEqual(re.findall(r"^    runs-on: (.+)$", jobs, re.M), ["ubuntu-slim"])
+        self.assertNotRegex(jobs, r"(?m)^    (uses|needs):")
+        for term in ("self-hosted", "secrets.", ": write", "PLATFORM_CI_", "disposable"):
+            self.assertNotIn(term, text)
+        self.assertIn("github.event_name != 'pull_request' || !github.event.pull_request.draft", jobs)
+        self.assertIn("persist-credentials: false", jobs)
+        self.assertIn('"$RUNNER_TEMP/actionlint" -color', jobs)
+        self.assertIn('"$RUNNER_TEMP/z/bin/zizmor" --offline', jobs)
+
     def test_runner_labels_stay_in_unprivileged_routes(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
         target = """fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id))"""
-        for name, count in (("workflow-sanity", 1), ("native-boat", 1)):
-            text = (root / (name + ".yml")).read_text()
-            self.assertEqual(text.count(target), count)
-            for route in text.split("    runs-on: >-")[1:]:
-                if target in route:
-                    guard = route.split(target)[0]
-                    for term in ("github.ref_protected", "github.event_name == 'push'",
-                                 "github.event.before == vars.PLATFORM_CI_GCE_BASE",
-                                 "github.run_attempt == 1"):
-                        self.assertIn(term, guard)
+        text = (root / "native-boat.yml").read_text()
+        self.assertEqual(text.count(target), 1)
+        for route in text.split("    runs-on: >-")[1:]:
+            if target in route:
+                guard = route.split(target)[0]
+                for term in ("github.ref_protected", "github.event_name == 'push'",
+                             "github.event.before == vars.PLATFORM_CI_GCE_BASE",
+                             "github.run_attempt == 1"):
+                    self.assertIn(term, guard)
         trial = (root / "ci-security-canary.yml").read_text()
         self.assertIn("runs-on: [self-hosted, linux, x64, platform-security]", trial)
         self.assertIn("permissions: {}", trial)
@@ -62,29 +76,25 @@ class HostedLanes(unittest.TestCase):
             self.assertNotIn("platform-security-trusted", flow)
             self.assertNotIn(target, flow)
 
-    def test_disposable_verdict_requires_graph_and_lane_gate(self):
+    def test_native_boat_disposable_call_stays_restricted_and_pinned(self):
         import re
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
-        pins = set()
-        for flow in ("native-boat", "workflow-sanity"):
-            workflow = (root / (flow + ".yml")).read_text()
-            wrapper = workflow.split("  disposable:\n", 1)[1].split("    uses:", 1)[0]
-            for clause in ("github.event_name == 'pull_request'", "github.run_attempt == 1",
-                           "!github.event.pull_request.draft", "github.actor_id == '7961255'",
-                           "github.event.repository.private", "head.repo.id == github.event.repository.id",
-                           "head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA",
-                           "head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH", "base.ref == 'main'"):
-                self.assertIn(clause, wrapper)
-            self.assertNotIn(": write", wrapper)
-            matches = re.findall(r"uses: arcforgelabs/platform/.github/workflows/disposable-[a-z-]+\.yml@([a-f0-9]{40})\n", workflow)
-            self.assertEqual(len(matches), 1)
-            pins.update(matches)
-        self.assertEqual(len(pins), 1)
+        workflow = (root / "native-boat.yml").read_text()
+        wrapper = workflow.split("  disposable:\n", 1)[1].split("    uses:", 1)[0]
+        for clause in ("github.event_name == 'pull_request'", "github.run_attempt == 1",
+                       "!github.event.pull_request.draft", "github.actor_id == '7961255'",
+                       "github.event.repository.private", "head.repo.id == github.event.repository.id",
+                       "head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA",
+                       "head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH", "base.ref == 'main'"):
+            self.assertIn(clause, wrapper)
+        self.assertNotIn(": write", wrapper)
+        matches = re.findall(r"uses: arcforgelabs/platform/.github/workflows/disposable-[a-z-]+\.yml@([a-f0-9]{40})\n", workflow)
+        self.assertEqual(len(matches), 1)
 
     def test_disposable_route_is_separate_and_pinned(self):
         import re
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
-        for name in ("native-boat", "workflow-sanity", "security-review", "leak-guard-private", "labeler"):
+        for name in ("native-boat", "security-review", "leak-guard-private", "labeler"):
             workflow = (root / (name + ".yml")).read_text()
             security = name in ("security-review", "leak-guard-private", "labeler")
             group = ('[self-hosted, linux, x64, platform-security, "google-${{ github.run_id }}"]' if name == 'leak-guard-private'
@@ -134,7 +144,7 @@ class HostedLanes(unittest.TestCase):
         extra = {"cato-runtime"}
         selected = {f.stem for f in root.glob("*.yml") if private in f.read_text()}
         self.assertEqual(selected, extra | {"labeler", "leak-guard", "leak-guard-private",
-                                           "native-boat", "workflow-sanity", "security-review"})
+                                           "native-boat", "security-review"})
         for name in extra:
             text = (root / (name + ".yml")).read_text()
             self.assertEqual(text.count("platform-google-extra"), 1)
@@ -182,13 +192,11 @@ class HostedLanes(unittest.TestCase):
 
     def test_auxiliary_jobs_avoid_a_paused_blacksmith(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
-        for name in ("workflow-sanity.yml", "native-boat.yml"):
-            with self.subTest(workflow=name):
-                text = (root / name).read_text()
-                route = text.split("    runs-on: >-", 1)[1].split("    timeout-minutes:", 1)[0]
-                self.assertIn("vars.PLATFORM_CI_PR_LOCAL != 'on' &&", route)
-                self.assertIn("github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith'", route)
-                self.assertIn("'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-slim'", route)
+        text = (root / "native-boat.yml").read_text()
+        route = text.split("    runs-on: >-", 1)[1].split("    timeout-minutes:", 1)[0]
+        self.assertIn("vars.PLATFORM_CI_PR_LOCAL != 'on' &&", route)
+        self.assertIn("github.run_attempt == 1 && vars.PLATFORM_CI_RUNNER == 'blacksmith'", route)
+        self.assertIn("'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-slim'", route)
 
     def test_skipped_local_ancestor_does_not_suppress_selected_jobs(self):
         # GitHub evaluates implicit success() across the entire dependency chain.
