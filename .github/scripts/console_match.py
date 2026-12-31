@@ -7,7 +7,7 @@ import hashlib
 import json
 
 
-# Reviewed Platform 1959c533 plus the corrected two-line checkout fixture
+# Reviewed Platform 1dfb8a5a plus the local-only preview assembly change
 # against Core ac4f188c. Pin both sides of all
 # exceptions, including file modes, generators, private lab fixtures and
 # installation constants. The browser specs use synthetic identities and a
@@ -15,8 +15,8 @@ import json
 # template and its assertion, and the same Keycloak image and test realm.
 # On drift, run the private jobs until the differences have been reviewed.
 PINS = {
-    "console-browser": "c7c36d276e5b9153f60c087f10c170194a993b1e83ecd7c3ec8ac946bc71b951",
-    "console-signin": "eccb8d2b141c253262f3052acb29d47a529ef3ae41c006c5f45f7cb512ed16af",
+    "console-browser": "038bb2ce715018d534d18ae875e188281d585ae4deffacb5fb3d1a4f853f7fc9",
+    "console-signin": "88a06433eee4c8f03d962b66bb1b456bd6b3ddc93a3093826560287793acf321",
 }
 ROOT_INPUTS = {".gitattributes", ".npmrc", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"}
 REQUIRED = {"ui/package.json", "ui/pnpm-lock.yaml", "ui/pnpm-workspace.yaml", "ui/vite.config.ts",

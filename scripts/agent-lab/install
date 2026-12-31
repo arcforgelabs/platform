@@ -3,13 +3,18 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 src=../../extensions/connector
+# Build as the checkout owner on Windows before the privileged WSL install.
+if [[ ! -f $src/package-lock.json || ! -f $src/src/index.ts || ! -f $src/src/picture.ts ]]; then
+  echo 'Run scripts/agent-lab/build-connector.ps1 in Windows PowerShell before starting the lab.' >&2
+  exit 1
+fi
 runtime=/opt/arc-agent-lab
 files=("$src"/dist/control-ui/*/index.js "$src"/lib/*.js "$src"/openclaw.plugin.json "$src"/package.json host.mjs)
 for source in "$src"/src/*.ts; do
   [[ $source == *.test.ts ]] && continue
   target=$src/lib/$(basename "$source" .ts).js
   if [[ ! -f $target || $target -ot $source ]]; then
-    echo 'Compile extensions/connector with tsc -p tsconfig.json before starting the lab.' >&2
+    echo 'Rebuild the connector with scripts/agent-lab/build-connector.ps1 before starting the lab.' >&2
     exit 1
   fi
 done
