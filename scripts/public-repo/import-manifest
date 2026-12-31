@@ -212,6 +212,8 @@ def build(repo: Path, commit: str, m: dict) -> dict:
     # Use the source revision, never the checkout. Do not print matching paths or values.
     ids = {Path(path).stem.casefold().encode() for path in paths
            if re.fullmatch(r"customers/c[a-z0-9]{5}\.ya?ml", path, re.I)}
+    if not ids:
+        raise ManifestError("No customer inventory for the reference check. Stop the export.")
     parse_customer = runpy.run_path(str(HERE.parent / "customers/forms.py"))["parse"]
     for _, kind, obj, path in entries:
         if kind != "blob" or not re.fullmatch(r"customers/c[a-z0-9]{5}\.ya?ml", path, re.I):

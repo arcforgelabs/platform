@@ -19,6 +19,14 @@ class ClientId(unittest.TestCase):
         self.dir = pathlib.Path(tempfile.mkdtemp())
         (self.dir / "c7k2mq.yaml").write_text("id: c7k2mq\ndisplay_name: Acme Pty Ltd  # client\nlegal_name: Acme Holdings Group Pty Ltd\nlogin: email_code\n")
 
+    def test_no_ids_from_an_empty_inventory(self):
+        with tempfile.TemporaryDirectory() as empty:
+            for args in (["new"], ["new", "--box"], ["whois", "example"]):
+                result = subprocess.run([str(HERE / "client-id"), "--dir", empty, *args],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+
     def test_new_id_has_the_shape_and_is_unused(self):
         for _ in range(200):
             cid = tool.new(self.dir)

@@ -120,6 +120,13 @@ class Forms(unittest.TestCase):
         self.assertEqual(len(uses), 1)
         self.assertEqual(uses, given)
 
+    def test_only_the_guide_is_tracked_in_the_public_customer_folder(self):
+        import subprocess
+        tracked = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", "customers/"], cwd=HERE.parents[1])
+        self.assertTrue(tracked == b"customers/README.md\0",
+                        "Keep customer inputs outside the public repository.")
+
     def test_every_file_in_this_repo_has_an_accepted_form(self):
         self.assertEqual(forms.check_folder(HERE.parents[1] / "customers"), [])
 
