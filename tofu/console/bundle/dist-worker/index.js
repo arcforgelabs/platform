@@ -585,7 +585,7 @@ var normalizeTyp = /* @__PURE__ */ __name((value) => {
   const normalized = value.toLowerCase();
   return value.includes("/") ? normalized : `application/${normalized}`;
 }, "normalizeTyp");
-var checkAudiencePresence = /* @__PURE__ */ __name((audPayload, audOption) => typeof audPayload == "string" ? audOption.includes(audPayload) : Array.isArray(audPayload) ? audOption.some((aud) => audPayload.includes(aud)) : false, "checkAudiencePresence");
+var checkAudiencePresence = /* @__PURE__ */ __name((audPayload, audOption) => typeof audPayload == "string" ? audOption.includes(audPayload) : Array.isArray(audPayload) ? audOption.some((aud2) => audPayload.includes(aud2)) : false, "checkAudiencePresence");
 function validateNumericDate(claimsSet, claim3, required = false) {
   const value = claimsSet[claim3];
   if (!(value === void 0 && !required)) {
@@ -1738,6 +1738,43 @@ async function withAppearances(db, claws, records, connectorEnabled = false) {
   }).sort((a, b2) => a.label.localeCompare(b2.label));
 }
 __name(withAppearances, "withAppearances");
+
+// worker/installation-values.ts
+var installationValues = {
+  staffAccount: "c235hc",
+  excludedPayer: "c8g5zq",
+  devAccount: "chqdyg",
+  trialAccount: "cmanat",
+  diagnosticsBox: "cw42km",
+  sandboxCreditType: "876f700e-bb2a-48d4-85e6-aa30f23fa150",
+  sandboxCreditProduct: "b846d824-874b-4071-93c5-d276fc168314",
+  sandboxRateCard: "cdf72c4a-ffd1-436c-8450-280717703301"
+};
+
+// worker/installation.ts
+function validateInstallation(values2) {
+  const accounts = [
+    values2.staffAccount,
+    values2.excludedPayer,
+    values2.devAccount,
+    values2.trialAccount,
+    values2.diagnosticsBox
+  ];
+  const billing = [
+    values2.sandboxCreditType,
+    values2.sandboxCreditProduct,
+    values2.sandboxRateCard
+  ];
+  if (accounts.some(
+    (id5) => typeof id5 !== "string" || !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(id5)
+  ) || billing.some(
+    (id5) => typeof id5 !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id5)
+  ) || new Set(accounts).size !== accounts.length || new Set(billing).size !== billing.length)
+    throw new Error("Invalid Console installation identifiers");
+  return Object.freeze({ ...values2 });
+}
+__name(validateInstallation, "validateInstallation");
+var installation = validateInstallation(installationValues);
 
 // worker/claws.ts
 var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
@@ -4721,7 +4758,7 @@ function receipt(q, row) {
   return json({ order_id: q.order_id, quote_id: q.quote_id, state: state(row) });
 }
 __name(receipt, "receipt");
-var devAccount = "chqdyg";
+var devAccount = installation.devAccount;
 function devCredit(env) {
   const db = devCreditData(env);
   if (!db || !env.DEV_CREDIT_SETTINGS) return;
@@ -25409,7 +25446,8 @@ async function signedBody(request) {
 __name(signedBody, "signedBody");
 
 // worker/billing/credit-sandbox.ts
-var card = "cdf72c4a-ffd1-436c-8450-280717703301";
+var card = installation.sandboxRateCard;
+var aud = installation.sandboxCreditType;
 function unavailable3() {
   throw new Error("Credit sandbox unavailable");
 }
@@ -25442,9 +25480,9 @@ __name(readSandboxProviders, "readSandboxProviders");
 // worker/billing/payg-sandbox.ts
 var sku = "payg-sandbox-20";
 var config = {
-  rate_card_id: "cdf72c4a-ffd1-436c-8450-280717703301",
-  credit_product_id: "b846d824-874b-4071-93c5-d276fc168314",
-  credit_type_id: "876f700e-bb2a-48d4-85e6-aa30f23fa150"
+  rate_card_id: installation.sandboxRateCard,
+  credit_product_id: installation.sandboxCreditProduct,
+  credit_type_id: installation.sandboxCreditType
 };
 function check(value) {
   if (!value) throw Error("Prepaid sandbox unavailable");
@@ -25752,7 +25790,7 @@ function trialOnly(env) {
     env.PAYG_TEST_STRIPE,
     env.PAYG_TEST_SIGNATURE,
     env.PAYG_TEST_METER
-  ].some((x) => x !== void 0) ? "cmanat" : void 0;
+  ].some((x) => x !== void 0) ? installation.trialAccount : void 0;
 }
 __name(trialOnly, "trialOnly");
 function bindTrial(env, orders, trialStore) {
@@ -25776,7 +25814,7 @@ function bindTrial(env, orders, trialStore) {
       "usageProduct"
     ].every((k) => typeof s[k] === "string"))
       return;
-    if (s.account !== "cmanat" || !uuid2.test(s.uid) || !uuid2.test(s.order) || s.uid === s.order || !/^[a-f0-9]{40}$/.test(s.candidate) || !uuid2.test(s.usageProduct) || !/^price_[a-zA-Z0-9]+$/.test(s.price) || !/^acct_[a-zA-Z0-9]+$/.test(s.stripeAccount) || !Number.isSafeInteger(s.start) || !Number.isSafeInteger(s.expires) || s.start % 1e3 !== 0 || s.expires % 1e3 !== 0 || s.start > Date.now() || s.expires <= Date.now() || s.expires - s.start > 36e5 || env.CHECKOUT_ORIGIN !== origin2 || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET || !db || !stripeKey || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(stripeKey) || stripeKey === env.STRIPE_SECRET_KEY || !signingSecret || signingSecret === env.STRIPE_WEBHOOK_SECRET || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(signingSecret) || !metronomeSandboxKey?.trim() || /^(sk|rk|pk|whsec)_/.test(metronomeSandboxKey) || "METRONOME_API_KEY" in env && env.METRONOME_API_KEY === metronomeSandboxKey)
+    if (s.account !== installation.trialAccount || !uuid2.test(s.uid) || !uuid2.test(s.order) || s.uid === s.order || !/^[a-f0-9]{40}$/.test(s.candidate) || !uuid2.test(s.usageProduct) || !/^price_[a-zA-Z0-9]+$/.test(s.price) || !/^acct_[a-zA-Z0-9]+$/.test(s.stripeAccount) || !Number.isSafeInteger(s.start) || !Number.isSafeInteger(s.expires) || s.start % 1e3 !== 0 || s.expires % 1e3 !== 0 || s.start > Date.now() || s.expires <= Date.now() || s.expires - s.start > 36e5 || env.CHECKOUT_ORIGIN !== origin2 || env.CONSOLE_WRITE_FREEZE === "true" || env.SANDBOX_ORDER || env.SANDBOX_CHECKOUT_KEY || env.SANDBOX_WEBHOOK_SECRET || !db || !stripeKey || !/^rk_test_[a-zA-Z0-9]{20,200}$/.test(stripeKey) || stripeKey === env.STRIPE_SECRET_KEY || !signingSecret || signingSecret === env.STRIPE_WEBHOOK_SECRET || !/^whsec_[a-zA-Z0-9]{16,200}$/.test(signingSecret) || !metronomeSandboxKey?.trim() || /^(sk|rk|pk|whsec)_/.test(metronomeSandboxKey) || "METRONOME_API_KEY" in env && env.METRONOME_API_KEY === metronomeSandboxKey)
       return;
     if (!orders || !trialStore) return;
     const {
@@ -29907,7 +29945,7 @@ async function supportReceipt(db, requestId) {
         SELECT id AS request_id, account_id, box_id, kind, state,
                requested_by, requested_at, updated_at
         FROM backup_requests
-        WHERE account_id = 'c235hc' AND box_id = 'c235hc' AND kind = 'support'
+        WHERE account_id = '${installation.staffAccount}' AND box_id = '${installation.staffAccount}' AND kind = 'support'
           AND requested_at >= ?1 AND requested_at < ?2
           AND (CAST(?3 AS TEXT) IS NULL OR id = CAST(?3 AS TEXT))
         LIMIT 2
@@ -29963,12 +30001,12 @@ async function target2Built(env) {
   const p = JSON.parse(env.PAYG_TEST_SETTINGS);
   return !!await db.prepare(
     `SELECT 1 AS ok FROM checkout_orders o JOIN runner_orders r ON o.id=r.order_id
-    WHERE o.id=? AND o.account_id='cmanat' AND o.created_by=? AND o.origin='prepaid-sandbox'
+    WHERE o.id=? AND o.account_id='${installation.trialAccount}' AND o.created_by=? AND o.origin='prepaid-sandbox'
     AND o.request_livemode=0 AND o.sku='personal' AND o.price_id=? AND o.paid_at>=? AND o.paid_at<?
-    AND o.selection=? AND r.box_id='cmanat' AND r.state='built' AND r.stage=9
+    AND o.selection=? AND r.box_id='${installation.trialAccount}' AND r.state='built' AND r.stage=9
     AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
     AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=o.id)
-    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE order_id=o.id OR box_id='cmanat')`
+    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE order_id=o.id OR box_id='${installation.trialAccount}')`
   ).bind(
     p.order,
     p.uid,
@@ -30079,14 +30117,14 @@ async function handleRunner(request, env, deps = {}) {
       const { box: box6, removal: removal2, candidate, expires } = await body2(request);
       const now = Date.now();
       const id5 = new RegExp("^" + UUID3 + "$");
-      if (pin.order !== expiry[1] || pin.account !== "cmanat" || typeof pin.uid !== "string" || !id5.test(pin.uid) || pin.uid === pin.order || typeof candidate !== "string" || !/^[a-f0-9]{40}$/.test(candidate) || candidate !== pin.candidate || typeof box6 !== "string" || !BOX_ID.test(box6) || typeof removal2 !== "string" || !id5.test(removal2) || removal2 === pin.uid || removal2 === pin.order || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || expires !== pin.expires || pin.expires > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5)
+      if (pin.order !== expiry[1] || pin.account !== installation.trialAccount || typeof pin.uid !== "string" || !id5.test(pin.uid) || pin.uid === pin.order || typeof candidate !== "string" || !/^[a-f0-9]{40}$/.test(candidate) || candidate !== pin.candidate || typeof box6 !== "string" || !BOX_ID.test(box6) || typeof removal2 !== "string" || !id5.test(removal2) || removal2 === pin.uid || removal2 === pin.order || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || expires !== pin.expires || pin.expires > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5)
         return json({ error: "not due" }, 409);
       await db.prepare(
         `INSERT INTO box_removals
         (id,account_id,box_id,order_id,requested_by,requested_at,updated_at)
         SELECT ?1,o.account_id,r.box_id,o.id,'target2-expiry',?2,?2
         FROM checkout_orders o JOIN runner_orders r ON r.order_id=o.id
-        WHERE o.id=?3 AND o.account_id='cmanat' AND o.created_by=?4
+        WHERE o.id=?3 AND o.account_id='${installation.trialAccount}' AND o.created_by=?4
         AND o.origin='prepaid-sandbox' AND o.request_livemode=0 AND o.sku='personal'
         AND o.price_id=?5 AND o.paid_at>=?6 AND o.paid_at<?7
         AND r.state='built' AND r.stage=9 AND r.box_id=?8 AND o.selection=?9
@@ -30112,7 +30150,7 @@ async function handleRunner(request, env, deps = {}) {
         ])
       ).run();
       const row = await db.prepare(
-        "SELECT id,requested_by FROM box_removals WHERE order_id=? AND box_id=? AND account_id='cmanat'"
+        `SELECT id,requested_by FROM box_removals WHERE order_id=? AND box_id=? AND account_id='${installation.trialAccount}'`
       ).bind(pin.order, box6).first();
       if (row?.requested_by === pin.uid && row?.id !== removal2)
         return json({ state: "owner-requested" });
@@ -30425,7 +30463,7 @@ async function dueReviews(db) {
   const rows2 = await db.prepare(
     `SELECT id AS removal_id,order_id,account_id,box_id,updated_at AS removed_at FROM box_removals
  WHERE state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
- AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.account_id=box_removals.account_id AND o.account_id='${installation.trialAccount}' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
  AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))
  ORDER BY updated_at,id`
   ).bind(Date.now() - retentionMs).all();
@@ -30444,7 +30482,7 @@ async function reportRemoval(db, id5, value) {
   if (row.state === "removed" && state2 === "removed" && stage === 9) {
     const result = await db.prepare(
       `UPDATE box_removals SET stage=9 WHERE id=? AND state='removed' AND stage=8 AND updated_at>0 AND updated_at<=? AND EXISTS (SELECT 1 FROM checkout_orders o WHERE o.id=box_removals.order_id
- AND o.account_id=box_removals.account_id AND o.account_id='cmanat' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
+ AND o.account_id=box_removals.account_id AND o.account_id='${installation.trialAccount}' AND o.origin='prepaid-sandbox' AND o.request_livemode=0
  AND o.paid_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.order_id=o.id))`
     ).bind(id5, Date.now() - retentionMs).run();
     return result.meta.changes === 1 ? json({ ok: true }) : json({ error: "No due review" }, 409);
@@ -30546,16 +30584,16 @@ async function claimPartial(db, id5, pin, value) {
   const now = Date.now();
   const uuid4 = new RegExp("^" + UUID3 + "$");
   const sha = /^[a-f0-9]{40}$/;
-  if (pin.account !== "cmanat" || pin.order !== id5 || typeof pin.uid !== "string" || !uuid4.test(pin.uid) || typeof pin.candidate !== "string" || !sha.test(pin.candidate) || typeof pin.start !== "number" || typeof pin.expires !== "number" || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || pin.start > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5 || data?.order?.order_id !== id5 || data.order.buyer_uid !== pin.uid || data.order.account_id !== pin.account || data.order.livemode !== false || data.order.sku !== "personal" || data.box !== "cmanat" || data.build !== "standard" || data.cut !== pin.candidate || data.test_candidate !== pin.candidate || typeof data.trial_hold !== "string" || !uuid4.test(data.trial_hold) || [id5, pin.uid].includes(data.trial_hold) || "test_subscription" in data || "trial_dispatch" in data || !Number.isInteger(data.stage) || data.stage < 4 || data.stage >= 9 || (data.done === void 0 ? data.stage !== 4 : !Array.isArray(data.done) || data.done.includes(9)) || now < pin.expires && data.halted !== true || !dispatch || typeof dispatch.provider_id !== "string" || !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) || typeof dispatch.retired_commit !== "string" || !sha.test(dispatch.retired_commit) || dispatch.removal_id !== data.trial_hold || !/^[a-f0-9]{64}$/.test(after.mac) || after.v !== before.v || JSON.stringify({ ...after.data, trial_dispatch: void 0 }) !== JSON.stringify(data))
+  if (pin.account !== installation.trialAccount || pin.order !== id5 || typeof pin.uid !== "string" || !uuid4.test(pin.uid) || typeof pin.candidate !== "string" || !sha.test(pin.candidate) || typeof pin.start !== "number" || typeof pin.expires !== "number" || !Number.isSafeInteger(pin.start) || !Number.isSafeInteger(pin.expires) || pin.start > now || pin.expires - pin.start < 276e4 || pin.expires - pin.start > 36e5 || data?.order?.order_id !== id5 || data.order.buyer_uid !== pin.uid || data.order.account_id !== pin.account || data.order.livemode !== false || data.order.sku !== "personal" || data.box !== installation.trialAccount || data.build !== "standard" || data.cut !== pin.candidate || data.test_candidate !== pin.candidate || typeof data.trial_hold !== "string" || !uuid4.test(data.trial_hold) || [id5, pin.uid].includes(data.trial_hold) || "test_subscription" in data || "trial_dispatch" in data || !Number.isInteger(data.stage) || data.stage < 4 || data.stage >= 9 || (data.done === void 0 ? data.stage !== 4 : !Array.isArray(data.done) || data.done.includes(9)) || now < pin.expires && data.halted !== true || !dispatch || typeof dispatch.provider_id !== "string" || !/^[1-9][0-9]{0,19}$/.test(dispatch.provider_id) || typeof dispatch.retired_commit !== "string" || !sha.test(dispatch.retired_commit) || dispatch.removal_id !== data.trial_hold || !/^[a-f0-9]{64}$/.test(after.mac) || after.v !== before.v || JSON.stringify({ ...after.data, trial_dispatch: void 0 }) !== JSON.stringify(data))
     return json({ error: "claim mismatch" }, 409);
   const result = await db.prepare(
     `UPDATE runner_orders SET state='halted',progress=?1,updated_at=?2
-    WHERE order_id=?3 AND box_id='cmanat' AND progress=?4 AND stage BETWEEN 3 AND 8
+    WHERE order_id=?3 AND box_id='${installation.trialAccount}' AND progress=?4 AND stage BETWEEN 3 AND 8
     AND (state='halted' OR (state='building' AND CAST(?2 AS BIGINT)>=CAST(?7 AS BIGINT)))
     AND NOT EXISTS(SELECT 1 FROM runner_halt WHERE id=1)
-    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE box_id='cmanat' OR order_id=?3)
+    AND NOT EXISTS(SELECT 1 FROM box_removals WHERE box_id='${installation.trialAccount}' OR order_id=?3)
     AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE order_id=?3)
-    AND EXISTS(SELECT 1 FROM checkout_orders WHERE id=?3 AND account_id='cmanat'
+    AND EXISTS(SELECT 1 FROM checkout_orders WHERE id=?3 AND account_id='${installation.trialAccount}'
       AND created_by=?5 AND sku='personal' AND origin='prepaid-sandbox'
       AND request_livemode=0 AND paid_at>=?6 AND paid_at<?7 AND selection=?8 AND price_id=?9)`
   ).bind(
@@ -30906,7 +30944,7 @@ function lease(env) {
   const { account: account2, order, uid: uid2, candidate, start: start2, expires } = JSON.parse(
     env.PAYG_TEST_SETTINGS
   );
-  if (account2 !== "cmanat" || !id.test(order) || !id.test(uid2) || (/* @__PURE__ */ new Set([uid2, order, hold])).size !== 3 || !/^[a-f0-9]{40}$/.test(candidate) || !Number.isSafeInteger(start2) || !Number.isSafeInteger(expires) || start2 > Date.now() || Date.now() >= expires || expires - start2 < 276e4 || expires - start2 > 36e5)
+  if (account2 !== installation.trialAccount || !id.test(order) || !id.test(uid2) || (/* @__PURE__ */ new Set([uid2, order, hold])).size !== 3 || !/^[a-f0-9]{40}$/.test(candidate) || !Number.isSafeInteger(start2) || !Number.isSafeInteger(expires) || start2 > Date.now() || Date.now() >= expires || expires - start2 < 276e4 || expires - start2 > 36e5)
     return;
   return { order, hold, candidate, expires };
 }
@@ -31228,7 +31266,9 @@ async function readImage(db, ticket, id5, request) {
 __name(readImage, "readImage");
 
 // worker/reef-chat.ts
-var invitation = /^(.{1,80}) asks to check channel connections on cw42km for 15 minutes to find missed replies\. No messages or SSH access\. Chat #([1-9][0-9]{0,14})$/;
+var invitation = new RegExp(
+  String.raw`^(.{1,80}) asks to check channel connections on ${installation.diagnosticsBox} for 15 minutes to find missed replies\. No messages or SSH access\. Chat #([1-9][0-9]{0,14})$`
+);
 
 // worker/support-tickets.ts
 var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
@@ -36258,43 +36298,6 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
   };
 }
 __name(gatewayConsole, "gatewayConsole");
-
-// worker/installation-values.ts
-var installationValues = {
-  staffAccount: "c235hc",
-  excludedPayer: "c8g5zq",
-  devAccount: "chqdyg",
-  trialAccount: "cmanat",
-  diagnosticsBox: "cw42km",
-  sandboxCreditType: "876f700e-bb2a-48d4-85e6-aa30f23fa150",
-  sandboxCreditProduct: "b846d824-874b-4071-93c5-d276fc168314",
-  sandboxRateCard: "cdf72c4a-ffd1-436c-8450-280717703301"
-};
-
-// worker/installation.ts
-function validateInstallation(values2) {
-  const accounts = [
-    values2.staffAccount,
-    values2.excludedPayer,
-    values2.devAccount,
-    values2.trialAccount,
-    values2.diagnosticsBox
-  ];
-  const billing = [
-    values2.sandboxCreditType,
-    values2.sandboxCreditProduct,
-    values2.sandboxRateCard
-  ];
-  if (accounts.some(
-    (id5) => typeof id5 !== "string" || !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(id5)
-  ) || billing.some(
-    (id5) => typeof id5 !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id5)
-  ) || new Set(accounts).size !== accounts.length || new Set(billing).size !== billing.length)
-    throw new Error("Invalid Console installation identifiers");
-  return Object.freeze({ ...values2 });
-}
-__name(validateInstallation, "validateInstallation");
-var installation = validateInstallation(installationValues);
 
 // worker/keycloak.ts
 var SIGNIN_RULES = [
@@ -41574,7 +41577,7 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/reef-rpc.ts
 var action2 = "support.channels.status";
-var box3 = "cw42km";
+var box3 = installation.diagnosticsBox;
 var uuid3 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 function requireScope(scope4) {
   if (scope4.box !== box3 || !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(scope4.account))
@@ -43180,7 +43183,7 @@ async function checkChatRequest(db, ctx, id5, previousEnd) {
     `SELECT m.ticket_id,m.chatwoot_message_id,m.body,m.at,m.author_uid
  FROM support_messages m JOIN support_tickets t ON t.id=m.ticket_id
  WHERE m.id=? AND m.author_kind='staff' AND m.chatwoot_message_id IS NOT NULL
- AND t.account_id='cw42km' AND t.box_id='cw42km' AND t.source='console' AND t.origin_box IS NULL
+ AND t.account_id='${installation.diagnosticsBox}' AND t.box_id='${installation.diagnosticsBox}' AND t.source='console' AND t.origin_box IS NULL
  AND t.state<>'closed' AND t.opened_by=?
  AND NOT EXISTS (SELECT 1 FROM support_messages n WHERE n.ticket_id=m.ticket_id AND (n.at,n.id)>(m.at,m.id))`
   ).bind(id5, ctx.identity.uid).first(), "readRequest");
@@ -43205,7 +43208,7 @@ async function checkChatRequest(db, ctx, id5, previousEnd) {
     ...ref2,
     contactId: link.contact_id,
     expectedIdentifier: await platformContactIdentifier(
-      "cw42km",
+      installation.diagnosticsBox,
       ctx.identity.uid
     )
   });
@@ -43225,7 +43228,7 @@ var reasons = /* @__PURE__ */ new Set([
   "call_timeout",
   "setup_failed"
 ]);
-var box4 = "cw42km";
+var box4 = installation.diagnosticsBox;
 var scope3 = { account: box4, box: box4 };
 var hidden3 = /* @__PURE__ */ __name(() => json({ error: "not found" }, 404), "hidden");
 var refused = /* @__PURE__ */ __name(() => json({ error: "Check unavailable. Refresh and try again." }, 409), "refused");
@@ -43260,7 +43263,8 @@ async function grant2(db) {
 }
 __name(grant2, "grant");
 var handleReef = /* @__PURE__ */ __name(async (request, ctx) => {
-  if (ctx.url.pathname !== "/api/claws/cw42km/diagnostics") return null;
+  if (ctx.url.pathname !== `/api/claws/${installation.diagnosticsBox}/diagnostics`)
+    return null;
   return reefRequest(request, ctx);
 }, "handleReef");
 async function reefRequest(request, ctx, staffDb) {
@@ -43335,7 +43339,7 @@ async function reefRequest(request, ctx, staffDb) {
     uid2,
     box4,
     staff ? "support.staff.diagnostics" : request.method === "PUT" ? "support.diagnostics.open" : "support.diagnostics.end",
-    chat ? "cw42km/chat/" + String(body8.chatMessage) : box4
+    chat ? `${installation.diagnosticsBox}/chat/` + String(body8.chatMessage) : box4
   );
   return json({ ok: true });
 }
@@ -45267,7 +45271,7 @@ async function routeApi(request, env, url, identity3, deps) {
     supportDraftBox: env.SUPPORT_DRAFT_BOX,
     draftPortal: env.SUPPORT_DRAFT_PORTAL && env.SUPPORT_DRAFT_LOCALE ? { slug: env.SUPPORT_DRAFT_PORTAL, locale: env.SUPPORT_DRAFT_LOCALE } : void 0,
     staffAccount: env.STAFF_ACCOUNT_ID || void 0,
-    reefDiagnostics: env.REEF_DIAGNOSTICS === "cw42km",
+    reefDiagnostics: env.REEF_DIAGNOSTICS === installation.diagnosticsBox,
     removalsOpen: signInOn(env) && env.BOX_REMOVALS === "on",
     consoleSignIn: signInOn(env),
     resizeSizes: env.BOX_SIZES,
@@ -45539,7 +45543,7 @@ var worker = {
         env,
         () => consoleData(env)?.system()
       ) : url.pathname.startsWith("/auth/") ? await handleConsoleSignIn(request, url, env) ?? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env, {
-        reef: env.REEF_DIAGNOSTICS === "cw42km" ? (db) => runnerReef(
+        reef: env.REEF_DIAGNOSTICS === installation.diagnosticsBox ? (db) => runnerReef(
           request,
           db,
           env.CLAWS,

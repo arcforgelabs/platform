@@ -5,9 +5,14 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import { playwright } from '@vitest/browser-playwright'
+import { installation } from './worker/installation'
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Only the existing browser routing hint belongs in the client bundle.
+  define: {
+    __DIAGNOSTICS_TARGET__: JSON.stringify(installation.diagnosticsBox),
+  },
   build: {
     rolldownOptions: {
       // Single-letter bindings next to other short identifiers can read

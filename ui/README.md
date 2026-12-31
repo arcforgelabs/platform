@@ -173,6 +173,7 @@ The Worker never trusts a header without checking the token.
 
 ```sh
 pnpm install
+node scripts/stage.mjs   # Local sample UI on port 5173, ignores .env files
 pnpm dev                 # UI only, needs VITE_DEMO=1 for sample data
 VITE_DEMO=1 pnpm dev     # UI with synthetic data (no sign-in)
 pnpm build && pnpm dev:worker   # Worker + built UI on wrangler dev

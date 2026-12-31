@@ -1,4 +1,5 @@
 import type { DataEnv } from '../data'
+import { installation } from '../installation'
 import { quickCredits, parseCreditAmount, quoteCredits } from './credit-quote'
 import { creditSandbox } from './credit-sandbox'
 import bindings from './hosted-bindings.json'
@@ -62,7 +63,7 @@ function receiver(env: Env, s: Settings) {
     signingSecret,
     metronomeSandboxKey,
     priceId: s.priceId,
-    creditProductId: 'b846d824-874b-4071-93c5-d276fc168314',
+    creditProductId: installation.sandboxCreditProduct,
     volume: { product: s.product, service: s.service },
   })
 }
