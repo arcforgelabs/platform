@@ -1,6 +1,19 @@
 # Contributing
 
-Agent work lives in GitHub issues and pull requests.
+## Start in Core
+
+Use [Platform Core](https://github.com/arcforgelabs/platform-core) for shared
+console, plugin and Linux desktop work. Start with a
+[Core issue](https://github.com/arcforgelabs/platform-core/issues) and a branch
+from Core `main`. Follow the [Core guide](https://github.com/arcforgelabs/platform-core/blob/main/CONTRIBUTING.md).
+You can [try the console](https://github.com/arcforgelabs/platform-core/blob/main/ui/README.md#try-the-console-locally)
+with sample data. You only need the Core checkout for that preview.
+
+Work here for private settings, customer data rules, infrastructure, live
+services and deployment checks. Agent work lives in GitHub issues and pull requests.
+If a change needs both projects, write a public example with made-up data.
+Keep private steps here. Link to the public issue from here only.
+Never copy a private issue, screenshot or log into a public report.
 
 ## Shared code from Platform Core
 
@@ -12,7 +25,12 @@ Coordinator and Flow build with files from this commit. Platform still
 tracks files needed by release guards, frozen workspace installs, host
 packaging and gateway setup. Keep private inputs out of public releases.
 
-### Build shared code locally
+An hourly Codex task on the maintainer workstation checks Core `main` for
+changes. It can group several merges into one private pull request. It
+needs the workstation online. Check for an open update before starting
+another. The same test and review rules apply to each update.
+
+### Test the private build
 
 Start from the Platform root in a clean checkout with Python 3 and Git.
 Choose the group you need before running its usual development commands.
@@ -39,7 +57,7 @@ assemble mixed source builds. For self-contained binaries, verify the
 published package digest and build provenance before adopting a release.
 A new Core revision never updates an installed package on its own.
 
-### Update the pin
+### Update the pin by hand if needed
 
 1. Change shared code in Core first. Use public examples only. Never copy a
    private diff or production data into a public PR.
@@ -69,7 +87,8 @@ Never export the private tree. Review renames as an addition and a removal.
 The Console and shared plugins use Core's package manifests and lockfiles.
 Review their Dependabot proposals in Core, then import the reviewed revision.
 Use the [grouped SDK refresh](https://github.com/arcforgelabs/platform-core/blob/main/extensions/README.md)
-for OpenClaw changes. The seven ClawHub plugins, including Xero, live only in Core. Never add them to this lock. When adding a plugin, choose
+for OpenClaw changes. The [ClawHub packages](https://github.com/arcforgelabs/platform-core/blob/main/.github/workflows/clawhub.yml),
+including Xero, live in Core. Keep their source out of this lock. When adding a plugin, choose
 one repository for updates and include shared package files in the lock.
 Field is retired. Deputy stays out of routine builds and release choices
 until its dependencies, tests and staging checks have been reviewed.
@@ -87,7 +106,8 @@ A missing source or mismatch stops the PR. CI never pushes to Core.
 
 ## Issue, PR, and contact routing
 
-This follows upstream OpenClaw's routing. Start here before you create a GitHub item:
+We follow [OpenClaw’s guide](https://github.com/openclaw/openclaw/blob/main/CONTRIBUTING.md)
+where it fits. Use these forms for private work.
 
 | Situation | Use | Required evidence |
 | --- | --- | --- |
