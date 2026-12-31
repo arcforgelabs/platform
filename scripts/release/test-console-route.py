@@ -11,6 +11,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+operator_host = runpy.run_path(str(Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/tests/fixtures/operator-host.py"))
+TEAM_BOX = operator_host["roboforge_box"]()
+REHEARSAL_BOX = operator_host["rehearsal_box"]()
+
 r = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("console_route.py"))))
 
 
@@ -37,7 +41,7 @@ class ConsoleTests(unittest.TestCase):
                              42, "00000000-0000-0000-0000-000000000001", "0"*64, "1"*64,
                              "00000000-0000-0000-0000-000000000003", 3)
         listing = dict(account_id=r.ACCOUNT, key_name="claws", namespace_id="kv", id="listing",
-                       value=json.dumps([dict(name="b2ka0z", account="c235hc")]))
+                       value=json.dumps([dict(name=REHEARSAL_BOX, account=TEAM_BOX)]))
         db = dict(id="db", name="arcforge-console-orders", account_id=r.ACCOUNT)
         worker = dict(account_id=r.ACCOUNT, script_name="arcforge-console",
                       content_file="bundle/dist-worker/index.js", content_sha256=old.worker,

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Isolated SSH parser/custody and native kernel-lineage contracts. No login."""
+import runpy
 import copy
 import hashlib
 import importlib.machinery
@@ -17,6 +18,9 @@ import unittest
 from unittest import mock
 
 import jinja2
+
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+REEF_BOX = operator_hosts["reef_box"]()
 
 ROLE = Path(__file__).resolve().parents[1]
 loader = importlib.machinery.SourceFileLoader('native_owner', str(ROLE / 'files/platform-ordinary-provider'))
@@ -397,7 +401,7 @@ class NativePolicy(unittest.TestCase):
                              else ['apply', 'tofu/console', SHA])
         if reef_user:
             account = reef_user
-            argv = ["apply", "tofu/customers@box-cw42km", SHA]
+            argv = ["apply", f"tofu/customers@box-{REEF_BOX}", SHA]
         if fleet_user:
             account = fleet_user
             argv = ["apply", "tofu/grafana", SHA, "--fleet-retire-snapshot"]
@@ -427,7 +431,7 @@ class NativePolicy(unittest.TestCase):
     def test_reef_account_is_observed_not_inherited(self):
         for account in ("fixture", "samuel"):
             rows, floor = self.model(split=True)
-            args = ["apply", "tofu/customers@box-cw42km", SHA]
+            args = ["apply", f"tofu/customers@box-{REEF_BOX}", SHA]
             for pid in (10, 11):
                 rows[pid]["argv"] = ["sudo", "-n", "platform-tofu", *args]
             for pid in (13, 14):
@@ -443,7 +447,7 @@ class NativePolicy(unittest.TestCase):
         self.assertFalse(owner.reef_apply(["apply", "tofu/customers", SHA]))
 
     def test_reef_staging_requires_the_rechecked_operator(self):
-        args = ["apply", "tofu/customers@box-cw42km", SHA]
+        args = ["apply", f"tofu/customers@box-{REEF_BOX}", SHA]
         trusted = mock.MagicMock(LIBEXEC="/fixture", PATH="/usr/bin")
         def checkout(sha, dest):
             staging = Path(dest, "tofu/customers/reef-move.tf")

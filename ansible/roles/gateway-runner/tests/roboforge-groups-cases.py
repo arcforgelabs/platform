@@ -1,4 +1,5 @@
-"""Synthetic fixed c235hc recovery boundary. No production, token reads or services."""
+"""Synthetic fixed team recovery boundary. No production, token reads or services."""
+import runpy
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -13,6 +14,9 @@ import tempfile
 import types
 import unittest
 from unittest.mock import patch
+
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+TEAM_BOX = operator_hosts["roboforge_box"]()
 
 HERE = Path(__file__).resolve().parent
 OWNER = HERE.parent / "files/platform-customer-gateway"
@@ -43,7 +47,7 @@ class SourceIdentity(unittest.TestCase):
             public.unlink()
             public.symlink_to(new)
             namespace = {"__file__": str(public), "__name__": "__main__"}
-            arguments = [str(public), "roboforge-groups-inspect", "c235hc", SHA]
+            arguments = [str(public), "roboforge-groups-inspect", TEAM_BOX, SHA]
             with patch.object(sys, "argv", arguments), patch.object(os, "execv", side_effect=Reexec) as reexec:
                 with self.assertRaises(Reexec):
                     exec(loaded, namespace)
@@ -80,7 +84,7 @@ class Worker(unittest.TestCase):
         def run(argv, **kw):
             calls.append((argv, kw))
             if argv == ["/usr/bin/hostnamectl", "--static"]:
-                out = "wrong-host" if fault == "hostname" else "prod-gw-c235hc-01"
+                out = "wrong-host" if fault == "hostname" else f"prod-gw-{TEAM_BOX}-01"
             elif argv == ["/usr/bin/cloud-init", "query", "instance_id"]:
                 out = "wrong-instance" if fault == "instance" else SERVER
             elif argv[:3] == ["/usr/bin/python3", "-I", "-c"]:
@@ -135,7 +139,7 @@ class Worker(unittest.TestCase):
             stack.enter_context(patch.object(ns["os"], "fstat", side_effect=lambda fd: types.SimpleNamespace(st_uid=0, st_mode=real_stat(fd).st_mode)))
             stack.enter_context(patch.object(ns["pwd"], "getpwnam", side_effect=user))
             stack.enter_context(patch.object(ns["grp"], "getgrnam", side_effect=lambda name: types.SimpleNamespace(gr_gid=986 if name == "openbao-token" else 1002)))
-            stack.enter_context(patch.object(ns["socket"], "gethostname", return_value="prod-gw-c235hc-01"))
+            stack.enter_context(patch.object(ns["socket"], "gethostname", return_value=f"prod-gw-{TEAM_BOX}-01"))
             stack.enter_context(patch.object(ns["subprocess"], "run", side_effect=run))
             stack.enter_context(patch.object(ns["signal"], "signal"))
             if fault == "lock":
@@ -207,8 +211,8 @@ class Transport(unittest.TestCase):
 
     def test_entry_is_fixed_and_named(self):
         for mode in pcg.GROUP_MODES:
-            self.assertEqual(pcg.parse([mode, "c235hc", SHA]), (mode, "c235hc", SHA, ""))
-            for argv in ([mode, "c0test", SHA], [mode, "c235hc", "main"], [mode, "c235hc", SHA, "/tmp/x"]):
+            self.assertEqual(pcg.parse([mode, TEAM_BOX, SHA]), (mode, TEAM_BOX, SHA, ""))
+            for argv in ([mode, "c0test", SHA], [mode, TEAM_BOX, "main"], [mode, TEAM_BOX, SHA, "/tmp/x"]):
                 with self.assertRaises(SystemExit):
                     pcg.parse(argv)
 
@@ -218,9 +222,9 @@ class Transport(unittest.TestCase):
             reviewed = dest / "ansible/roles/gateway-runner/files/platform-customer-gateway"
             reviewed.parent.mkdir(parents=True)
             reviewed.write_bytes(pcg.INSTALLED_SOURCE)
-            enrollment = dest / "hosts/prod-gw-c235hc-01/operator-enrollment.json"
+            enrollment = dest / f"hosts/prod-gw-{TEAM_BOX}-01/operator-enrollment.json"
             enrollment.parent.mkdir(parents=True)
-            manifest = json.loads((ROOT / "hosts/prod-gw-c235hc-01/operator-enrollment.json").read_text())
+            manifest = json.loads((ROOT / f"hosts/prod-gw-{TEAM_BOX}-01/operator-enrollment.json").read_text())
             manifest["server_id"] = SERVER
             enrollment.write_text(json.dumps(manifest))
             receipt = {"state": "refused", "before": None, "after": None,
@@ -244,7 +248,7 @@ class Transport(unittest.TestCase):
                 return types.SimpleNamespace(returncode=1)
             with patch.object(pcg, "roboforge_binding", return_value={"server_id": SERVER}), \
                     patch.object(pcg, "roboforge_provider_id", return_value=SERVER) as provider, \
-                    patch.object(pcg, "pinned_c235hc_env", return_value={"SYNTHETIC-SECRET": "not-in-argv"}), \
+                    patch.object(pcg, "pinned_roboforge_env", return_value={"SYNTHETIC-SECRET": "not-in-argv"}), \
                     patch.object(pcg.subprocess, "run", side_effect=run) as ssh, \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(pcg.run_roboforge_groups(folder, {}, pcg.GROUP_MODES[0], SHA, (11, 12)), 1)
@@ -279,14 +283,14 @@ class Transport(unittest.TestCase):
             reviewed = dest / "ansible/roles/gateway-runner/files/platform-customer-gateway"
             reviewed.parent.mkdir(parents=True)
             reviewed.write_bytes(pcg.INSTALLED_SOURCE)
-            enrollment = dest / "hosts/prod-gw-c235hc-01/operator-enrollment.json"
+            enrollment = dest / f"hosts/prod-gw-{TEAM_BOX}-01/operator-enrollment.json"
             enrollment.parent.mkdir(parents=True)
-            manifest = json.loads((ROOT / "hosts/prod-gw-c235hc-01/operator-enrollment.json").read_text())
+            manifest = json.loads((ROOT / f"hosts/prod-gw-{TEAM_BOX}-01/operator-enrollment.json").read_text())
             manifest["server_id"] = SERVER
             enrollment.write_text(json.dumps(manifest))
             with patch.object(pcg, "roboforge_binding", return_value={"server_id": SERVER}), \
                     patch.object(pcg, "roboforge_provider_id", return_value=SERVER), \
-                    patch.object(pcg, "pinned_c235hc_env", return_value={}), \
+                    patch.object(pcg, "pinned_roboforge_env", return_value={}), \
                     patch.object(pcg.subprocess, "run", side_effect=subprocess.TimeoutExpired("ssh", 270)) as ssh:
                 with self.assertRaisesRegex(ValueError, "transport uncertain"):
                     pcg.run_roboforge_groups(folder, {}, pcg.GROUP_MODES[1], SHA, ())

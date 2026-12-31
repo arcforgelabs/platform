@@ -22,9 +22,12 @@ def load(name, path):
     loader.exec_module(module)
     return module
 client = load("client", ROOT / "scripts/gateway/operator-client.py")
-ROBOFORGE_HOST = load(
+operator_host = load(
     "operator_host", ROOT / "ansible/roles/gateway-runner/tests/fixtures/operator-host.py"
-).roboforge_host()
+)
+ROBOFORGE_HOST = operator_host.roboforge_host()
+TEAM_BOX = operator_host.roboforge_box()
+REHEARSAL_BOX = operator_host.rehearsal_box()
 pickup = load("pickup", ROOT / "ansible/roles/gateway-runner/files/platform-device-pickup")
 forced = load("forced", ROOT / "ansible/roles/gateway-runner/files/platform-operator-command")
 
@@ -40,7 +43,7 @@ def sudo_rows(account, **variables):
 
 class IntegrationTests(unittest.TestCase):
     def test_console_listing_is_an_exact_haven_only_owner_wire(self):
-        mode, sha = "console-list-b2ka0z", "a" * 40
+        mode, sha = f"console-list-{REHEARSAL_BOX}", "a" * 40
         wire = f"{mode} {sha}"
         rows = forced.commands(wire)
         owner = "/usr/local/sbin/platform-reviewed-apply"
@@ -180,9 +183,9 @@ class IntegrationTests(unittest.TestCase):
 
     def test_bwrap_profile_wire_is_exact_arc_only_and_owner_gated(self):
         sha = "a" * 40
-        wire = "customer-bubblewrap-profile c235hc " + sha
+        wire = f"customer-bubblewrap-profile {TEAM_BOX} " + sha
         rows = forced.commands(wire)
-        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "bubblewrap-profile", "c235hc", sha)])
+        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "bubblewrap-profile", TEAM_BOX, sha)])
         self.assertEqual(forced.lane_key(rows), "customer-gateway.bubblewrap-profile")
         self.assertTrue(forced.needs_go(rows))
         self.assertTrue(forced.owner_go(rows))
@@ -192,13 +195,13 @@ class IntegrationTests(unittest.TestCase):
             for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
                 self.assertEqual(forced.admitted(mapped, account), account == "arc-operator")
         for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
-            self.assertEqual("^bubblewrap-profile c235hc" in "\n".join(sudo_rows(account)), account == "arc-operator")
+            self.assertEqual(f"^bubblewrap-profile {TEAM_BOX}" in "\n".join(sudo_rows(account)), account == "arc-operator")
         for form in (wire, "admit " + wire, "job-start-as arc in bwrap-repair " + wire):
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(form, {"machine_identity": "prod-arc-haven"})
             with self.assertRaises(client.Refused):
                 client.request(form, {"machine_identity": ROBOFORGE_HOST})
-        for bad in (wire.replace("c235hc", "c0test"), wire.replace(sha, "main"), wire + " --force", wire + " /tmp/profile"):
+        for bad in (wire.replace(TEAM_BOX, "c0test"), wire.replace(sha, "main"), wire + " --force", wire + " /tmp/profile"):
             with self.assertRaises(ValueError):
                 forced.commands(bad)
             with self.assertRaises(client.Refused):
@@ -218,7 +221,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertIsNone(forced.gate(wire, rows))
         for account in ("arc-operator", "roboforge-operator", "aegis-operator"):
             rules = "\n".join(sudo_rows(account))
-            self.assertEqual("^roboforge-client-refresh c235hc" in rules, account == "arc-operator")
+            self.assertEqual(f"^roboforge-client-refresh {TEAM_BOX}" in rules, account == "arc-operator")
         for form in (wire, "admit " + wire, "job-start-as arc in client-window " + wire):
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(form, {"machine_identity": "prod-arc-haven"})
@@ -234,7 +237,7 @@ class IntegrationTests(unittest.TestCase):
         for mode in ("groups-inspect", "groups-recover-drained"):
             wire = f"1585 roboforge-{mode} {sha}"
             rows = forced.commands(wire)
-            self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "roboforge-" + mode, "c235hc", sha)])
+            self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "roboforge-" + mode, TEAM_BOX, sha)])
             self.assertEqual(forced.needs_go(rows), mode != "groups-inspect")
             for account, permitted in (("arc-operator", True), ("roboforge-operator", True), ("aegis-operator", False)):
                 self.assertEqual(forced.admitted(rows, account), permitted)
@@ -326,7 +329,7 @@ class IntegrationTests(unittest.TestCase):
                 client.request(form, {"machine_identity": "prod-arc-maint-01"})
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(form, {"machine_identity": "prod-arc-haven"})
-        for bad in (wire.replace("c0test", "c235hc"), wire.replace(sha, "main"), wire + " --deep"):
+        for bad in (wire.replace("c0test", TEAM_BOX), wire.replace(sha, "main"), wire + " --deep"):
             with self.assertRaises(ValueError):
                 forced.commands(bad)
             with self.assertRaisesRegex(client.Refused, "invalid command"):
@@ -363,8 +366,8 @@ class IntegrationTests(unittest.TestCase):
 
     def test_own_server_hardware_gate_regression(self):
         sha = "a" * 40
-        for wire in ("role-run " + sha, "tools-run " + sha, "role-check " + sha, "customer-apply c235hc " + sha,
-                     "1585 roboforge-install " + sha, "1534 support-ssh-apply-c235hc " + sha):
+        for wire in ("role-run " + sha, "tools-run " + sha, "role-check " + sha, f"customer-apply {TEAM_BOX} " + sha,
+                     "1585 roboforge-install " + sha, f"1534 support-ssh-apply-{TEAM_BOX} " + sha):
             rows = forced.commands(wire)
             self.assertTrue(forced.admitted(rows, "roboforge-operator"), wire)
             self.assertTrue(forced.needs_go(rows), wire)
@@ -373,7 +376,7 @@ class IntegrationTests(unittest.TestCase):
                 client.request(wire, {"machine_identity": ROBOFORGE_HOST})
 
     def test_own_product_users_are_automatic_not_an_infrastructure_sitting(self):
-        wire = "customer-users c235hc " + "a" * 40
+        wire = f"customer-users {TEAM_BOX} " + "a" * 40
         rows = forced.commands(wire)
         self.assertTrue(forced.admitted(rows, "roboforge-operator"))
         self.assertFalse(forced.needs_go(rows))
@@ -384,9 +387,9 @@ class IntegrationTests(unittest.TestCase):
     def test_roboforge_own_server_admission_preserves_unrelated_arc_targets(self):
         sha = "a" * 40
         config = {"machine_identity": ROBOFORGE_HOST}
-        wires = ("customer-apply c235hc " + sha, "customer-bubblewrap-only c235hc " + sha,
-                 "1585 roboforge-install " + sha, "1585 roboforge-repair-output-c235hc " + sha,
-                 "1534 support-ssh-apply-c235hc " + sha, "customer-check c235hc " + sha,
+        wires = (f"customer-apply {TEAM_BOX} " + sha, f"customer-bubblewrap-only {TEAM_BOX} " + sha,
+                 "1585 roboforge-install " + sha, f"1585 roboforge-repair-output-{TEAM_BOX} " + sha,
+                 f"1534 support-ssh-apply-{TEAM_BOX} " + sha, f"customer-check {TEAM_BOX} " + sha,
                  "1585 roboforge-groups-recover-drained " + sha)
         for wire in wires:
             rows = forced.commands(wire)
@@ -412,7 +415,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertTrue(forced.admitted(rows, "roboforge-operator"))
             self.assertFalse(forced.needs_go(rows))
         for wire in ("job-journal-open roboforge-first-check https://example.test/o",
-                     "job-start-as roboforge in roboforge-first-check customer-check cw42km " + sha):
+                     "job-start-as roboforge in roboforge-first-check customer-check c9v6zy " + sha):
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(wire, config)
 
@@ -420,7 +423,7 @@ class IntegrationTests(unittest.TestCase):
         sha = "a" * 40
         wire = "1585 roboforge-binding " + sha
         rows = forced.commands(wire)
-        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "roboforge-binding", "c235hc", sha)])
+        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "roboforge-binding", TEAM_BOX, sha)])
         self.assertFalse(forced.needs_go(rows))
         self.assertTrue(forced.admitted(rows, "arc-operator"))
         self.assertFalse(forced.admitted(rows, "aegis-operator"))
@@ -438,7 +441,7 @@ class IntegrationTests(unittest.TestCase):
         for mode in ("roboforge-provider-compare", "roboforge-install", "roboforge-withdraw"):
             wire = f"1585 {mode} {sha}"
             rows = forced.commands(wire)
-            self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", mode, "c235hc", sha)])
+            self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", mode, TEAM_BOX, sha)])
             self.assertEqual(forced.gate(wire, rows), None)
             self.assertEqual(forced.needs_go(rows), mode != "roboforge-provider-compare")
             self.assertTrue(forced.admitted(rows, "arc-operator"))
@@ -450,18 +453,18 @@ class IntegrationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     forced.commands(invalid)
 
-    def test_bubblewrap_job_is_fixed_to_c235hc_and_named_go(self):
+    def test_bubblewrap_job_is_fixed_to_team_box_and_named_go(self):
         for mode in ("bubblewrap-only", "bubblewrap-audit"):
             with self.subTest(mode=mode):
                 self.check_bubblewrap_job(mode)
 
     def check_bubblewrap_job(self, mode):
         sha = "a" * 40
-        wire = f"customer-{mode} c235hc " + sha
+        wire = f"customer-{mode} {TEAM_BOX} " + sha
         rows = forced.commands(wire)
-        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", mode, "c235hc", sha)])
+        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", mode, TEAM_BOX, sha)])
         self.assertTrue(forced.needs_go(rows))
-        rule = "arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^" + mode + " c235hc [0-9a-f]{40}$"
+        rule = "arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^" + mode + f" {TEAM_BOX} [0-9a-f]{{40}}$"
         self.assertIn(rule, sudo_rows("arc-operator"))
         self.assertIn(rule.replace("arc-operator", "roboforge-operator", 1), sudo_rows("roboforge-operator"))
         with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
@@ -469,7 +472,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(forced.main(), 5)
             self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", *rows[0]])
             self.assertEqual(run.call_count, 1)  # denial never invokes the root owner
-        for bad in (wire + " --reinstall", wire.replace("c235hc", "c0test"), wire.replace(sha, "main")):
+        for bad in (wire + " --reinstall", wire.replace(TEAM_BOX, "c0test"), wire.replace(sha, "main")):
             with self.assertRaises(ValueError):
                 forced.commands(bad)
             with self.assertRaisesRegex(client.Refused, "invalid command"):
@@ -1045,7 +1048,7 @@ class IntegrationTests(unittest.TestCase):
         class CredentialBoundary(Exception):
             pass
         for mode in ("plan", "apply"):
-            wire = f"1534 support-ssh-{mode}-c235hc {sha}"
+            wire = f"1534 support-ssh-{mode}-{TEAM_BOX} {sha}"
             with patch.object(client, "trusted_file", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
                 client.request(wire, cfg)
             with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
@@ -1053,10 +1056,10 @@ class IntegrationTests(unittest.TestCase):
             read.assert_not_called()
             rows = forced.route(wire)
             self.assertTrue(forced.needs_go(rows))
-            expected = ["support-plan", "tofu/customers@box-c235hc", sha] if mode == "plan" else [
-                "tofu/customers@box-c235hc", sha, "0", "1"]
+            expected = ["support-plan", f"tofu/customers@box-{TEAM_BOX}", sha] if mode == "plan" else [
+                f"tofu/customers@box-{TEAM_BOX}", sha, "0", "1"]
             self.assertEqual(list(rows[0][1:]), expected)
-            for changed in (wire.replace("c235hc", "c0test"), wire + " 0 1", wire.replace(sha, "main")):
+            for changed in (wire.replace(TEAM_BOX, "c0test"), wire + " 0 1", wire.replace(sha, "main")):
                 with self.assertRaises(ValueError):
                     forced.route(changed)
                 with self.assertRaises(client.Refused):
@@ -1163,7 +1166,7 @@ class IntegrationTests(unittest.TestCase):
                  # #812: the standing backup minter's three checks; no caller value but the commit.
                  "order-minter-check": ("/usr/local/sbin/platform-order-setup", "minter-check"),
                  # Stage 7: the box ID is the only caller value; it becomes its own argument.
-                 "order-backup-key-c235hc": ("/usr/local/sbin/platform-order-setup", "backup-key", "c235hc")}
+                 f"order-backup-key-{TEAM_BOX}": ("/usr/local/sbin/platform-order-setup", "backup-key", TEAM_BOX)}
         for name, (owner, *mode) in fixed.items():
             wire = "1166 " + name + " " + sha
             self.assertEqual(forced.commands(wire), [(owner, *mode, sha)])
@@ -1195,16 +1198,16 @@ class IntegrationTests(unittest.TestCase):
                      "order-vultr-keys main", "order-vultr-keys " + sha + " --only customers",
                      "order-vultr-keys " + sha + " --to apply/x.env", "order-place-key " + sha,
                      "order-enable " + sha, "order-vultr-keys " + sha + ";id", "order-vultr-keys " + sha + "\n",
-                     "order-backup-key " + sha, "order-backup-key-c235hc main", "order-backup-key-C235HC " + sha,
+                     "order-backup-key " + sha, f"order-backup-key-{TEAM_BOX} main", f"order-backup-key-{TEAM_BOX.upper()} " + sha,
                      "order-backup-key-c235h " + sha, "order-backup-key-../c0test " + sha,
-                     "order-backup-key-c235hc " + sha + " --any-ip", "order-backup-key c235hc " + sha,
+                     f"order-backup-key-{TEAM_BOX} " + sha + " --any-ip", f"order-backup-key {TEAM_BOX} " + sha,
                      "order-state-buckets " + sha + " stripe", "order-state-buckets-console " + sha,
                      "order-stripe-state-key tofu/console " + sha, "order-bootstrap " + sha,
                      "order-state-setup main", "order-state-setup " + sha + " 4", "order-batch " + sha,
                      "order-console-key-scopes main", "order-console-key-scopes " + sha + " --only-file plan/stripe.env",
                      "order-console-key-scopes-apply " + sha, "order-console-key-scopes plan/console.env " + sha,
                      "order-rotate " + sha, "order-key-scopes " + sha,
-                     "order-minter-check main", "order-minter-check " + sha + " --bucket c235hc-gw-backups",
+                     "order-minter-check main", "order-minter-check " + sha + f" --bucket {TEAM_BOX}-gw-backups",
                      "order-minter-check " + sha + " --allow-ip 0.0.0.0/0"):
             wire = "1166 " + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
@@ -1289,10 +1292,10 @@ class IntegrationTests(unittest.TestCase):
                         foreground_allowed = allowed and row[1] not in forced.KEYCLOAK_TUNNEL_STEPS
                         self.assertEqual(forced.main(), 0 if foreground_allowed else 2)
                         self.assertEqual(sudo.called, foreground_allowed)
-        for wire in ("1287 clawrouter-ensure-box-c0test", "1287 clawrouter-snapshot " + sha, "1287 clawrouter-meter", "1287 clawrouter-ensure-box c235hc",
-                     "1287 clawrouter-ensure-box-c235hc", "1287 clawrouter-ensure-box-c0test " + sha, "1287 clawrouter-ensure-box-c0test team-server",
+        for wire in ("1287 clawrouter-ensure-box-c0test", "1287 clawrouter-snapshot " + sha, "1287 clawrouter-meter", f"1287 clawrouter-ensure-box {TEAM_BOX}",
+                     f"1287 clawrouter-ensure-box-{TEAM_BOX}", "1287 clawrouter-ensure-box-c0test " + sha, "1287 clawrouter-ensure-box-c0test team-server",
                      "clawrouter-rotate-admin-token", "1287 clawrouter-rotate-admin-token --force", "1287 clawrouter-snapshot\n",
-                     "1287 clawrouter-refresh-boxes c235hc", "1287 clawrouter-probe-c235hc", "1287 clawrouter-probe c0test",
+                     f"1287 clawrouter-refresh-boxes {TEAM_BOX}", f"1287 clawrouter-probe-{TEAM_BOX}", "1287 clawrouter-probe c0test",
                      "1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
                      "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
                      "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha,
@@ -1364,10 +1367,10 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(lanes["clawrouter.probe"]["lane"], "no-stop")  # c0test's own key, no admin write
         self.assertEqual(lanes["clawrouter.rotate-admin-token"]["lane"], "yubikey")  # changes the live Worker secret
         for row in (("/usr/local/libexec/platform-runner/platform-clawrouter", "meter"),
-                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c235hc", "c235hc", "team-server"),
+                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", TEAM_BOX, TEAM_BOX, "team-server"),
                     ("/usr/local/libexec/platform-runner/platform-clawrouter", "snapshot", sha),
-                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "probe", "c235hc"),
-                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "probe", "cw42km")):
+                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "probe", TEAM_BOX),
+                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "probe", "c9v6zy")):
             self.assertFalse(sudo_admits("arc-operator", row))
 
     def test_key_input_job_is_one_fixed_slot_arc_only_and_never_a_detached_job(self):
@@ -1796,8 +1799,8 @@ class GoGate(unittest.TestCase):
             "openbao-agent " + sha: False, "wazuh-status": False, "wazuh-alloy-pause": True,
             "wazuh-manager-check " + sha: False, "wazuh-agent-gateway " + sha: False,
             "846 team-apply " + sha: False, "846 team-tunnel-proof " + sha: False,
-            "batch-plan " + sha: False, "batch-run hubspot-cw42km " + sha: False, "batch-status": False, "batch-timer-off": False,
-            "batch-timer-on hubspot-cw42km": True, "781 device-pickup 4321": False,
+            "batch-plan " + sha: False, "batch-run hubspot-c9v6zy " + sha: False, "batch-status": False, "batch-timer-off": False,
+            "batch-timer-on hubspot-c9v6zy": True, "781 device-pickup 4321": False,
         }
 
     def test_installed_owner_gates_override_candidate_lane_rows(self):

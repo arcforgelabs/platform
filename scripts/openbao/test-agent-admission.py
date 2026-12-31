@@ -19,7 +19,10 @@ import time
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 ANSIBLE = os.environ.get('ANSIBLE_PLAYBOOK', 'ansible-playbook')
-HAVEN, AEGIS, ROBOFORGE = 'prod-arc-haven', 'prod-arc-maint-01', 'prod-gw-c235hc-01'
+operator_host = runpy.run_path(str(Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/tests/fixtures/operator-host.py"))
+ROBOFORGE_HOST = operator_host["roboforge_host"]()
+
+HAVEN, AEGIS, ROBOFORGE = 'prod-arc-haven', 'prod-arc-maint-01', ROBOFORGE_HOST
 # Only the gateway may use a dedicated stack reader identity.
 PREVIEW = 'prod-forge-gateway-preview'
 GATEWAY, STACKS = 'prod-forge-gateway', 'prod-forge-gateway-stacks'

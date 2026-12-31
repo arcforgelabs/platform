@@ -5,12 +5,17 @@ import importlib.util
 import io
 import json
 import os
+import runpy
+from pathlib import Path
 import stat
 import sys
 import tempfile
 import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
+
+operator_host = runpy.run_path(str(Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/tests/fixtures/operator-host.py"))
+TEAM_BOX = operator_host["roboforge_box"]()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 loader = importlib.machinery.SourceFileLoader("place_key", os.path.join(HERE, "place-key"))
@@ -1096,16 +1101,16 @@ class PlaceKeyTests(unittest.TestCase):
 
         field = "TF_VAR_box_archive_ids"
         settings = ["apply/console.env", field]
-        code, _, err = self.run_main(settings, '["c235hc"]')
+        code, _, err = self.run_main(settings, f'["{TEAM_BOX}"]')
         self.assertEqual(code, 0, err)
-        for value in ('["c0test"]', '["c235hc","c0test"]', '"c235hc"'):
+        for value in ('["c0test"]', f'["{TEAM_BOX}","c0test"]', f'"{TEAM_BOX}"'):
             code, _, _ = self.run_main([*settings, "--replace"], value)
             self.assertEqual(code, 1, value)
-        code, _, _ = self.run_main(["plan/console.env", field], '["c235hc"]')
+        code, _, _ = self.run_main(["plan/console.env", field], f'["{TEAM_BOX}"]')
         self.assertEqual(code, 1)
         with open(os.path.join(self.dir, "apply", "console.env")) as stream:
             self.assertEqual(stream.read().splitlines(),
-                             ["AWS_ACCESS_KEY_ID=preserved", f'{field}=["c235hc"]'])
+                             ["AWS_ACCESS_KEY_ID=preserved", f'{field}=["{TEAM_BOX}"]'])
         code, _, err = self.run_main([*settings, "--replace"], "[]")
         self.assertEqual(code, 0, err)
         with open(os.path.join(self.dir, "apply", "console.env")) as stream:

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests for platform-role-self: python3 ansible/roles/gateway-runner/tests/test-role-self.py"""
+import runpy
 import fcntl
 import hashlib
 import importlib.machinery
@@ -21,6 +22,11 @@ from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+TEAM_BOX = operator_hosts["roboforge_box"]()
+REEF_BOX = operator_hosts["reef_box"]()
+REHEARSAL_BOX = operator_hosts["rehearsal_box"]()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 loader = importlib.machinery.SourceFileLoader("role_self", os.path.join(HERE, "..", "files", "platform-role-self"))
@@ -462,10 +468,10 @@ class ReefRetirement(unittest.TestCase):
         owner = self.owner
         old = owner.REEF_OLD
         edge = old + "module.edge."
-        move = '.reef_move["cw42km"]'
+        move = f'.reef_move["{REEF_BOX}"]'
         tunnel = "cloudflare_zero_trust_tunnel_cloudflared"
-        ssh, build = "cw42km-ssh.arcforge.space", owner.REEF_SSH
-        names = ["cw42km" + suffix + ".arcforge.space" for suffix in ("-widgets", "-hooks", "")]
+        ssh, build = f"{REEF_BOX}-ssh.arcforge.space", owner.REEF_SSH
+        names = [REEF_BOX + suffix + ".arcforge.space" for suffix in ("-widgets", "-hooks", "")]
         detaching = phase == "detach" and not after
         retired = phase == "retire" and after
         old_host, old_disk = old + "vultr_instance.gateway", old + "vultr_block_storage.worktrees"
@@ -474,7 +480,7 @@ class ReefRetirement(unittest.TestCase):
         for i, slot, machine, disk, plan, ip in (
                 (1, "old", old_host, old_disk, "vx1-m-2c-16g-120s", "8.8.4.4"),
                 (2, "new", "vultr_instance" + move, "vultr_block_storage" + move, "vx1-g-2c-8g-120s", "8.8.8.8")):
-            name = f"prod-gw-cw42km-0{i}"
+            name = f"prod-gw-{REEF_BOX}-0{i}"
             pair[slot] = dict(server_id=uid(i), disk_id=uid(10+i), public_ips=[ip])
             obj[disk] = dict(id=uid(10+i), label=name+"-worktrees", live=True, region="syd", size_gb=40,
                              block_type="high_perf", attached_to_instance=uid(i) if i == 2 or detaching else "")
@@ -489,11 +495,11 @@ class ReefRetirement(unittest.TestCase):
                               description=name+": no inbound rule (tofu/customers)")
             live["firewall_group", uid(20+i)] = dict(obj[group], instance_count=1, rule_count=0)
         obj["vultr_firewall_rule.reef_move[0]"] = dict(firewall_group_id=uid(22))
-        obj[edge+tunnel+".gateway"] = dict(id="old", name="cw42km-gw")
-        obj[tunnel+move] = dict(id="new", name="cw42km-02-build", account_id="account",
+        obj[edge+tunnel+".gateway"] = dict(id="old", name=f"{REEF_BOX}-gw")
+        obj[tunnel+move] = dict(id="new", name=f"{REEF_BOX}-02-build", account_id="account",
                                 connections=[dict(id="one", origin_ip="8.8.8.8")])
         obj["random_bytes"+move] = dict(base64="secret")
-        obj[edge+"cloudflare_r2_bucket.backups"] = dict(name="cw42km-gw-backups")
+        obj[edge+"cloudflare_r2_bucket.backups"] = dict(name=f"{REEF_BOX}-gw-backups")
         obj[edge+"cloudflare_zero_trust_access_application.gateway"] = dict(id="app", aud="aud", domain=names[2])
         for name in [*names, ssh, build]:
             addr = "cloudflare_dns_record"+move if name == build else edge+f'cloudflare_dns_record.gateway["{name}"]'
@@ -517,14 +523,14 @@ class ReefRetirement(unittest.TestCase):
                 change.update(actions=["delete"], after=None)
             rows[addr] = dict(address=addr, mode="managed", change=change)
         def gateway(i):
-            return dict(cw42km=dict(host=f"prod-gw-cw42km-0{i}", account="cw42km", server_id=uid(i),
+            return {REEF_BOX: dict(host=f"prod-gw-{REEF_BOX}-0{i}", account=REEF_BOX, server_id=uid(i),
                                     public_ips=["8.8.4.4" if i == 1 else "8.8.8.8"], ssh_hostname=ssh if i == 1 else build,
                                     tunnel_id="old" if i == 1 else "new", access_app_id="app", access_aud="aud",
-                                    backup_bucket="cw42km-gw-backups"))
+                                    backup_bucket=f"{REEF_BOX}-gw-backups")}
         token = base64.b64encode(json.dumps(dict(a="account", t="new", s="secret")).encode()).decode()
         output = ["update" if detaching else "no-op"]
         outputs = dict(gateways=dict(actions=output, before=gateway(1 if detaching else 2), after=gateway(2)),
-                       host_secrets=dict(actions=output, after_sensitive=True, after=dict(cw42km=dict(tunnel_token=token))))
+                       host_secrets=dict(actions=output, after_sensitive=True, after={REEF_BOX: dict(tunnel_token=token)}))
         plan = dict(format_version="1.2", resource_changes=list(rows.values()), output_changes=outputs)
         def read(kind, identity, absent=False):
             if identity is None:
@@ -549,11 +555,11 @@ class ReefRetirement(unittest.TestCase):
         old = self.owner.REEF_OLD
         for change in (
                 lambda r: r[old+"vultr_block_storage.worktrees"]["change"].update(actions=["delete"]),
-                lambda r: r['vultr_instance.reef_move["cw42km"]']["change"].update(actions=["update"]),
+                lambda r: r[f'vultr_instance.reef_move["{REEF_BOX}"]']["change"].update(actions=["update"]),
                 lambda r: r[old+"vultr_instance.gateway"]["change"].update(actions=["delete", "create"]),
                 lambda r: r[old+"vultr_firewall_group.gateway"].update(previous_address="foreign"),
                 lambda r: r[old+"module.edge.cloudflare_r2_bucket.backups"]["change"].update(actions=["delete"]),
-                lambda r: r['cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]'][
+                lambda r: r[f'cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["{REEF_BOX}"]'][
                     "change"]["before"]["config"]["ingress"][3]["origin_request"]["access"].update(required=False)):
             plan, pair, read, rows, _ = self.fixture("retire", False)
             change(rows)
@@ -574,7 +580,7 @@ class ReefRetirement(unittest.TestCase):
             elif key == "host":
                 pair["old"]["server_id"] = pair["new"]["server_id"]
             elif key == "output":
-                plan["output_changes"]["gateways"]["after"]["cw42km"]["server_id"] = pair["old"]["server_id"]
+                plan["output_changes"]["gateways"]["after"][REEF_BOX]["server_id"] = pair["old"]["server_id"]
             elif key == "secret":
                 plan["output_changes"]["host_secrets"]["after_sensitive"] = False
             elif key == "live":
@@ -1464,9 +1470,9 @@ class RoleSelfTests(unittest.TestCase):
             (folder / "tfplan").write_bytes(b"fixture")
             digest = hashlib.sha256(b"fixture").hexdigest()
             def run(view, key=digest):
-                command = gate + """
-tmp="$1"; workspace=box-cw42km
-tofu() { exit 97; }
+                command = gate + f"""
+tmp="$1"; workspace=box-{REEF_BOX}
+tofu() {{ exit 97; }}
 archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 """
                 return subprocess.run(["bash", "-ec", command, "_", directory, key, view],
@@ -1491,7 +1497,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         old = dict(id="same", kvm="old", tags=["customer", "env:prod"], block_devices=[], features=[{"a": 1}])
         new = dict(old, kvm="new")
         mask = dict(tags=[False, False], block_devices=[], features=[{}])
-        row = dict(mode="managed", address='module.team_cloud["cw42km"].vultr_instance.gateway',
+        row = dict(mode="managed", address=f'module.team_cloud["{REEF_BOX}"].vultr_instance.gateway',
                    change=dict(actions=["update"], before=old, after=new, after_unknown=mask))
         self.assertTrue(direct.reef_refresh(row, False))
         for invalid in ({"tags": [False, True]}, {"tags": [False]}, {"tags": [0, 0]},
@@ -1503,14 +1509,14 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_only_accepts_named_computed_refreshes(self):
         direct = rs.load("reef_refresh", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        row = dict(mode="managed", address='module.team_cloud["cw42km"].vultr_block_storage.worktrees',
+        row = dict(mode="managed", address=f'module.team_cloud["{REEF_BOX}"].vultr_block_storage.worktrees',
                    change=dict(actions=["update"], before=dict(id="same", pending_charges=1),
                                after=dict(id="same", pending_charges=2)))
         self.assertTrue(direct.reef_refresh(row, False))
         for key in ("id", "attached_to_instance", "size_gb", "region", "kvm"):
             with mock.patch.dict(row["change"]["after"], {key: "other"}):
                 self.assertFalse(direct.reef_refresh(row, True))
-        row["address"] = 'vultr_block_storage.reef_move["cw42km"]'
+        row["address"] = f'vultr_block_storage.reef_move["{REEF_BOX}"]'
         self.assertFalse(direct.reef_refresh(row, False))
         self.assertTrue(direct.reef_refresh(row, True))
         row["address"] = 'vultr_block_storage.reef_move["other"]'
@@ -1518,8 +1524,8 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_original_is_separate_and_read_only(self):
         direct = rs.load("reef_original", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        module = 'module.team_cloud["cw42km"]'
-        name = "prod-gw-cw42km-01"
+        module = f'module.team_cloud["{REEF_BOX}"]'
+        name = f"prod-gw-{REEF_BOX}-01"
         host = dict(id="11111111-1111-1111-1111-111111111111", hostname=name, label=name, region="syd",
                     plan="vx1-m-2c-16g-120s", main_ip="192.0.2.1", firewall_group_id="firewall")
         disk = dict(id="22222222-2222-2222-2222-222222222222", label=name + "-worktrees", region="syd",
@@ -1542,8 +1548,8 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_stage_protects_current_writer_and_checks_convergence(self):
         direct = rs.load("reef_plan", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        domain = "cw42km-02-build.arcforge.space"
-        host = "prod-gw-cw42km-02"
+        domain = f"{REEF_BOX}-02-build.arcforge.space"
+        host = f"prod-gw-{REEF_BOX}-02"
         proposed = {
             "random_bytes": {},
             "vultr_instance": dict(label=host, hostname=host, region="syd", backups="disabled",
@@ -1559,12 +1565,12 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             "cloudflare_zero_trust_tunnel_cloudflared_config": dict(config={"ingress": [
                 dict(hostname=domain, service="ssh://localhost:2222"), dict(service="http_status:404")]}),
         }
-        rows = [dict(mode="managed", address='module.team_cloud["cw42km"].vultr_instance.gateway',
+        rows = [dict(mode="managed", address=f'module.team_cloud["{REEF_BOX}"].vultr_instance.gateway',
                      change=dict(actions=["no-op"]))]
-        rows.append(dict(mode="managed", address='module.team_cloud["cw42km"].vultr_block_storage.worktrees',
+        rows.append(dict(mode="managed", address=f'module.team_cloud["{REEF_BOX}"].vultr_block_storage.worktrees',
                          change=dict(actions=["no-op"])))
         for kind, value in proposed.items():
-            key = "[0]" if kind.startswith("vultr_firewall_") else '["cw42km"]'
+            key = "[0]" if kind.startswith("vultr_firewall_") else f'["{REEF_BOX}"]'
             rows.append(dict(mode="managed", address=kind + ".reef_move" + key,
                              change=dict(actions=["create"], before=None, after=value)))
         config = rows[-1]["change"]
@@ -1638,7 +1644,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             row["change"]["actions"] = ["no-op"]
         direct.reef_stage_plan(plan, empty=True)
 
-        rows[0]["change"]["after"] = dict(label="prod-gw-cw42km-01", hostname="prod-gw-cw42km-01",
+        rows[0]["change"]["after"] = dict(label=f"prod-gw-{REEF_BOX}-01", hostname=f"prod-gw-{REEF_BOX}-01",
                                           region="syd", plan="vx1-m-2c-16g-120s", main_ip="1.1.1.1",
                                           id="00000000-0000-4000-8000-000000000001")
         old = rows[0]["change"]["after"]
@@ -1648,7 +1654,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         new, disk = proposed["vultr_instance"], proposed["vultr_block_storage"]
         new.update(main_ip="8.8.8.8", id="00000000-0000-4000-8000-000000000003")
         disk.update(id="00000000-0000-4000-8000-000000000004", attached_to_instance=new["id"])
-        health = dict(mode="managed", address='cloudflare_zero_trust_tunnel_cloudflared.reef_move["cw42km"]',
+        health = dict(mode="managed", address=f'cloudflare_zero_trust_tunnel_cloudflared.reef_move["{REEF_BOX}"]',
                       change=dict(actions=["update"], before=dict(id="t", status="inactive"),
                                   after=dict(id="t", status="healthy")))
         plan["resource_drift"] = [health]
@@ -1676,17 +1682,17 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             snapshot.write_text(json.dumps(dict(completed, serial=1)))
             parsed, _ = guard.state_fingerprint(snapshot)
         self.assertEqual(direct.reef_view(refreshed, "No changes.", parsed, empty=True), binding)
-        addr = 'vultr_instance.reef_move["cw42km"]'
+        addr = f'vultr_instance.reef_move["{REEF_BOX}"]'
         display = ('  # ' + addr + ' has changed\n  ~ resource "vultr_instance" "reef_move" {\n'
                    '      ~ kvm = "old" -> "new"\n    }')
         computed = direct.reef_computed(display)
         drift = dict(type="resource_drift", change=dict(action="update", resource=dict(addr=addr)))
         observed = [*refreshed[:-1], drift, refreshed[-1]]
         self.assertEqual(direct.reef_view(observed, "No changes.", parsed, empty=True, computed=computed), binding)
-        old_edge = 'module.team_cloud["cw42km"].module.edge'
-        prior = old_edge + '.cloudflare_dns_record.gateway["cw42km.arcforge.space"]'
+        old_edge = f'module.team_cloud["{REEF_BOX}"].module.edge'
+        prior = old_edge + f'.cloudflare_dns_record.gateway["{REEF_BOX}.arcforge.space"]'
         edge = dict(module=old_edge, mode="managed", type="cloudflare_dns_record", name="gateway",
-                    instances=[dict(index_key="cw42km.arcforge.space", attributes={})])
+                    instances=[dict(index_key=f"{REEF_BOX}.arcforge.space", attributes={})])
         extra = dict(parsed, resources=[*parsed["resources"], edge])
 
         def notice(address, severity="warning"):
@@ -1697,7 +1703,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         self.assertEqual(direct.reef_view([*observed, notice(prior)], "No changes.", extra,
                                           empty=True, computed=computed), binding)
         for diagnostic in (notice(addr), notice(prior, "error"), notice(prior + "other"),
-                           notice(prior.replace("cw42km", "other"))):
+                           notice(prior.replace(REEF_BOX, "other"))):
             with self.assertRaises(ValueError):
                 direct.reef_view([*observed, diagnostic], "No changes.", extra, empty=True, computed=computed)
         for kind in ("refresh_start", "refresh_complete"):
@@ -1721,7 +1727,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             _, verified = direct.reef_replacement(
                 completed, binding, lambda kind, identity: new if kind == "instance" else dict(disk, **metadata))
             self.assertEqual(verified, metadata)
-            addr = 'vultr_block_storage.reef_move["cw42km"]'
+            addr = f'vultr_block_storage.reef_move["{REEF_BOX}"]'
             attachment = ('  # ' + addr + ' has changed\n  ~ resource "vultr_block_storage" "reef_move" {\n'
                           '      + attached_to_instance_ip = "8.8.8.8"\n    }')
             self.assertEqual(direct.reef_computed(attachment, verified), {addr})
@@ -1751,14 +1757,14 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             with mock.patch.dict(obj, mutation), self.assertRaises(ValueError):
                 direct.reef_handoff(plan)
 
-        prefix = 'module.team_cloud["cw42km"].module.edge.'
+        prefix = f'module.team_cloud["{REEF_BOX}"].module.edge.'
         def row(address, before, after=None):
             rows.append(dict(mode="managed", address=address,
                              change=dict(actions=["update"] if after else ["no-op"],
                                          before=before, after=after or before)))
         row(prefix + "cloudflare_zero_trust_tunnel_cloudflared.gateway", dict(id="source"))
         proposed["cloudflare_zero_trust_tunnel_cloudflared"]["id"] = "replacement"
-        names = ["cw42km.arcforge.space", "cw42km-widgets.arcforge.space", "cw42km-hooks.arcforge.space"]
+        names = [f"{REEF_BOX}.arcforge.space", f"{REEF_BOX}-widgets.arcforge.space", f"{REEF_BOX}-hooks.arcforge.space"]
         for name in names:
             current = dict(id=name, name=name, content="source.cfargotunnel.com", type="CNAME", ttl=1, proxied=True)
             row(prefix + 'cloudflare_dns_record.gateway["' + name + '"]', current,
@@ -1769,7 +1775,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                     dict(hostname=names[2], service="http://localhost:18789", path="^/hubspot/webhook$")]
         row(prefix + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway",
             dict(id="old", tunnel_id="source", config=dict(ingress=services + [
-                dict(hostname="cw42km-ssh.arcforge.space", service="ssh://localhost:2222"),
+                dict(hostname=f"{REEF_BOX}-ssh.arcforge.space", service="ssh://localhost:2222"),
                 dict(service="http_status:404")])))
         retained = rows[-1]["change"]
         original = retained["before"]
@@ -1781,7 +1787,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         config.update(actions=["update"], before=before, after=dict(before, config=dict(ingress=[ssh, *services, deny])))
         self.assertEqual(direct.reef_switch_plan(plan), binding)
         with mock.patch.dict(new, allowed_bandwidth=7):
-            observation = dict(address='vultr_instance.reef_move["cw42km"]', mode="managed",
+            observation = dict(address=f'vultr_instance.reef_move["{REEF_BOX}"]', mode="managed",
                                change=dict(actions=["update"], before=dict(new, allowed_bandwidth=0), after=dict(new)))
             with mock.patch.dict(plan, resource_drift=[observation]), mock.patch.object(
                     direct, "reef_vultr", return_value=dict(new)) as provider:
@@ -2032,7 +2038,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_allowance_requires_state_and_vultr_match(self):
         direct = rs.load("reef_allowance", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        addr = 'vultr_instance.reef_move["cw42km"]'
+        addr = f'vultr_instance.reef_move["{REEF_BOX}"]'
         display = ('  # ' + addr + ' has changed\n  ~ resource "vultr_instance" "reef_move" {\n'
                    '      ~ allowed_bandwidth = 0 -> 7\n    }')
         self.assertEqual(direct.reef_computed(display, {"allowed_bandwidth": (0, 7)}), {addr})
@@ -2041,7 +2047,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                 direct.reef_computed(display, {"allowed_bandwidth": proof})
         for bad in (display.replace("0 -> 7", "0 -> 5121"), display.replace("0 -> 7", "0 -> (known after apply)"),
                     display.replace("~ allowed", "- allowed"), display.replace("allowed_bandwidth", "plan"),
-                    display.replace(addr, 'vultr_block_storage.reef_move["cw42km"]')):
+                    display.replace(addr, f'vultr_block_storage.reef_move["{REEF_BOX}"]')):
             with self.assertRaises(ValueError):
                 direct.reef_computed(bad, {"allowed_bandwidth": (0, 7)})
         with self.assertRaises(ValueError):
@@ -2076,8 +2082,8 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_original_observations_are_bound_to_01(self):
         direct = rs.load("reef_old", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        prefix = 'module.team_cloud["cw42km"].'
-        old = dict(id="old", label="prod-gw-cw42km-01", main_ip="8.8.8.8")
+        prefix = f'module.team_cloud["{REEF_BOX}"].'
+        old = dict(id="old", label=f"prod-gw-{REEF_BOX}-01", main_ip="8.8.8.8")
         before = dict(id="t", connections=[dict(id="stale", origin_ip="8.8.8.8")])
         after = dict(id="t", connections=[dict(id="live", origin_ip="8.8.8.8")])
         row = dict(mode="managed", address=prefix + "module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway",
@@ -2103,12 +2109,12 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
 
     def test_reef_old_disk_date_requires_matching_instant_and_live_identity(self):
         direct = rs.load("reef_date", os.path.join(HERE, "..", "files", "platform-role-direct"))
-        old = dict(id="old", label="prod-gw-cw42km-01")
+        old = dict(id="old", label=f"prod-gw-{REEF_BOX}-01")
         before = dict(id="b" * 8 + "-1111-2222-3333-" + "a" * 12, attached_to_instance="old",
                       region="syd", label=old["label"] + "-worktrees", block_type="high_perf", size_gb=40,
                       date_created="2026-01-01T10:00:00.100+10:00", pending_charges=1)
         after = dict(before, date_created="2026-01-01T00:00:00.1Z", pending_charges=2)
-        row = dict(mode="managed", address='module.team_cloud["cw42km"].vultr_block_storage.worktrees',
+        row = dict(mode="managed", address=f'module.team_cloud["{REEF_BOX}"].vultr_block_storage.worktrees',
                    change=dict(actions=["update"], before=before, after=after))
         with mock.patch.object(direct, "reef_vultr", return_value=dict(after)) as provider:
             self.assertTrue(direct.reef_refresh(row, True, observed_host=old))
@@ -2214,7 +2220,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         before = dict(id="disk", attached_to_instance="host", mount_id="first", date_created="2026-11-24T02:20:00Z")
         after = dict(before, date_created="2026-11-23 21:20:00")
         witness = dict(id=second, attached_to_instance="new", mount_id="second", date_created="2026-12-27 21:51:00",
-                       size_gb=40, block_type="high_perf", label="prod-gw-cw42km-02-worktrees", region="syd")
+                       size_gb=40, block_type="high_perf", label=f"prod-gw-{REEF_BOX}-02-worktrees", region="syd")
         with mock.patch.object(direct, "reef_reconciled", return_value=pair) as receipt, \
                 mock.patch.object(direct, "reef_vultr", return_value=witness) as read:
             def check(old=before):
@@ -2954,10 +2960,10 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             SystemExit(1), {"result": {"id": parent["id"], "status": "active"}},
             {"result": {"accessKeyId": "read", "secretAccessKey": "temporary", "sessionToken": "session"}}]
         customer.customer_backup.return_value = {"backup_passphrase": "synthetic"}
-        prefix = "openclaw/backups/prod-gw-b2ka0z-01/"
+        prefix = f"openclaw/backups/prod-gw-{REHEARSAL_BOX}-01/"
         point = "20261227T060000Z-0123abcd.tar.gz"
         xml = ('<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
-               f'<Name>b2ka0z-gw-backups</Name><Prefix>{prefix}</Prefix><IsTruncated>false</IsTruncated>'
+               f'<Name>{REHEARSAL_BOX}-gw-backups</Name><Prefix>{prefix}</Prefix><IsTruncated>false</IsTruncated>'
                f'<Contents><Key>{prefix}{point}</Key></Contents>'
                f'<Contents><Key>{prefix}20261226T060000Z-0123abcd.tar.gz</Key></Contents>'
                f'<Contents><Key>{prefix}other/20261228T060000Z-0123abcd.tar.gz</Key></Contents>'
@@ -2969,13 +2975,13 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         self.assertEqual(mint.purge_run.call_count, 2)
         mint.purge_run.side_effect = None
         self.assertEqual(result["point"], point)
-        customer.customer_backup.assert_called_once_with("b2ka0z", initialize=False)
-        self.assertEqual(mint.token_body.call_args.args[3], ["b2ka0z-gw-backups"])
+        customer.customer_backup.assert_called_once_with(REHEARSAL_BOX, initialize=False)
+        self.assertEqual(mint.token_body.call_args.args[3], [f"{REHEARSAL_BOX}-gw-backups"])
         request = api.request.call_args.args[2]
         self.assertEqual(request["objects"], ["openclaw/openclaw-storage.json", prefix + point])
         self.assertEqual(request["permission"], "object-read-only")
-        self.assertEqual(request["bucket"], "b2ka0z-gw-backups")
-        for bad in (xml.replace(b"false", b"true"), xml.replace(b"b2ka0z", b"other"), b"<bad"):
+        self.assertEqual(request["bucket"], f"{REHEARSAL_BOX}-gw-backups")
+        for bad in (xml.replace(b"false", b"true"), xml.replace(f"{REHEARSAL_BOX}".encode(), b"other"), b"<bad"):
             mint.purge_run.return_value = bad + b"\n200"
             with self.assertRaises(ValueError):
                 d.arc_point(mint, parent)
@@ -3002,12 +3008,12 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         customer.customer_backup.return_value = {"backup_passphrase": "synthetic"}
         config = direct.roboforge_read_config(mint, customer)["storage"]["locations"]["offsite"]
         self.assertEqual(config["encryption"]["passphrase"], "synthetic")
-        self.assertEqual(config["settings"]["bucket"], "c235hc-gw-backups")
-        customer.customer_backup.assert_called_once_with("c235hc", initialize=False)
+        self.assertEqual(config["settings"]["bucket"], f"{TEAM_BOX}-gw-backups")
+        customer.customer_backup.assert_called_once_with(TEAM_BOX, initialize=False)
         self.assertEqual(mint.token_body.call_args.args[2:4],
-                         (["Workers R2 Storage Bucket Item Read"], ["c235hc-gw-backups"]))
+                         (["Workers R2 Storage Bucket Item Read"], [f"{TEAM_BOX}-gw-backups"]))
         api.request.assert_called_with("POST", f"accounts/{mint.ACCOUNT_ID}/r2/temp-access-credentials", {
-            "bucket": "c235hc-gw-backups",
+            "bucket": f"{TEAM_BOX}-gw-backups",
             "parentAccessKeyId": "b" * 32,
             "ttlSeconds": 10800,
             "permission": "object-read-only",
@@ -3191,7 +3197,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         approval.admitted_session.return_value = approval.session
         approval.trusted.return_value.read_bytes.return_value = b'{"repo":"arcforgelabs/platform"}'
         installed = approval.role.installed_source.return_value
-        request = mock.Mock(BOX="cw42km", ApprovalExpired=TimeoutError, StaffSignInRefused=PermissionError)
+        request = mock.Mock(BOX=REEF_BOX, ApprovalExpired=TimeoutError, StaffSignInRefused=PermissionError)
         source = mock.Mock()
         address = mock.Mock()
         imports = {"reef_native_session": mock.Mock(), "reef_native_approval": request,
@@ -3215,7 +3221,7 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         self.assertEqual(request.approve.call_args.kwargs, {"operation": operation})
         installed.checkout.assert_not_called()
         self.assertEqual(json.loads(output.getvalue()), {
-            "operation": operation, "box": "cw42km", "source": SHA, "journal": "review-reef", "plan_sha256": plan,
+            "operation": operation, "box": REEF_BOX, "source": SHA, "journal": "review-reef", "plan_sha256": plan,
             "result": "checked", "applied": False, "spent_wrap_refused": True, "request_sha256": "c" * 64,
         })
 
@@ -3259,8 +3265,8 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
                     ("the standing minter could not preview a replacement backup key", "backup-minter-preview-failed"),
                     ("Keycloak request failed; nothing deployed", "owner-lookup-unavailable"),
                     ("the archive request must come from an account Owner", "owner-check-failed"),
-                    ("tofu plan in tofu/customers@box-c235hc exited 2", "provider-plan-failed"),
-                    ("the tofu/customers@box-c235hc plan cannot be read", "provider-plan-unreadable"),
+                    (f"tofu plan in tofu/customers@box-{TEAM_BOX} exited 2", "provider-plan-failed"),
+                    (f"the tofu/customers@box-{TEAM_BOX} plan cannot be read", "provider-plan-unreadable"),
                     ("unsupported code and data pair: private fixture path", "unsupported-customer-file"),
                     ("[capture] platform-customer-gateway archive-capture exited 1", "gateway-archive-capture-failed"),
                     ("[source-plan] fixture log data", "archive-source-plan-failed"),

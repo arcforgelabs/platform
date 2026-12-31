@@ -14,6 +14,9 @@ import subprocess
 import tempfile
 import unittest
 
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+REHEARSAL_BOX = operator_hosts["rehearsal_box"]()
+
 SCRIPT = Path(__file__).resolve().parents[1] / "files" / "platform-tofu"
 FUNCTIONS = SCRIPT.read_text().split("# The GitHub stack also owns", 1)[1]
 FUNCTIONS = FUNCTIONS[FUNCTIONS.index("check_clawhub_plan()") :].split("# One resource, by address", 1)[0]
@@ -811,7 +814,7 @@ sha256sum() {
 
     def test_rehearsal_token_is_additive_only(self):
         args = ("tofu/grafana", SHA, "--rehearsal-token-only")
-        host = "prod-gw-b2ka0z-01"
+        host = f"prod-gw-{REHEARSAL_BOX}-01"
         address = f'grafana_cloud_access_policy_token.alloy["{host}"]'
         policy = dict(mode="managed", address="grafana_cloud_access_policy.alloy_push",
                       change=dict(actions=["no-op"], before=dict(name="alloy-push", region="au", policy_id="id",
