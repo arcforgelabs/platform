@@ -19,14 +19,18 @@ ENVIRONMENT = "clawhub-release"
 API = "https://api.github.com/repos/arcforgelabs/platform"
 PACKAGE_NAMES = {
     "artifact-review": "@arcforgelabs/openclaw-artifact-review",
-    "deputy": "@arcforgelabs/openclaw-deputy",
     "fergus": "@arcforgelabs/openclaw-fergus",
-    "field": "@arcforgelabs/openclaw-field",
     "hubspot": "@arcforgelabs/openclaw-hubspot",
     "local-browser": "@arcforgelabs/openclaw-robo-local-browser",
     "maintenance": "@arcforgelabs/agent-maintenance",
     "model-instructions": "@arcforgelabs/model-notes",
     "xero": "@arcforgelabs/openclaw-xero",
+}
+# Historical attempts remain readable without admitting new ClawPacks.
+ATTEMPT_NAMES = {
+    **PACKAGE_NAMES,
+    "deputy": "@arcforgelabs/openclaw-deputy",
+    "field": "@arcforgelabs/openclaw-field",
 }
 
 
@@ -322,7 +326,7 @@ def main():
     if args.mode in ('request', 'status'):
         identity()
         version, _, attempt = args.resume.partition('@')
-        key = attempt_key(PACKAGE_NAMES[args.plugin], version, attempt)
+        key = attempt_key(ATTEMPT_NAMES[args.plugin], version, attempt)
         if args.mode == 'request':
             report(key)
         else:

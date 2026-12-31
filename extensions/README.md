@@ -11,10 +11,9 @@ package with its own lockfile, tests and `openclaw.plugin.json`.
 | [`chatwoot`](chatwoot/README.md) | `@arcforgelabs/openclaw-chatwoot` | `arcforgelabs-chatwoot` | Live named staff replies in verified local Support Lab sessions (receive only) |
 | [`connector`](connector/README.md) | `@arcforgelabs/openclaw-connector` | `arcforgelabs-connector` | The box's line to the Arc Forge console: settings line (agent picture, name, update, telemetry) and support ticket tool (`arcforge_support_ticket`, default off) |
 | [`coordinator`](coordinator/README.md) | `@arcforgelabs/openclaw-coordinator` | `arcforgelabs-coordinator` | Default-off wake for one exact coordinator when a tracked worker run settles |
-| [`deputy`](deputy/README.md) | `@arcforgelabs/openclaw-deputy` | `arcforgelabs-deputy` | Deputy REST tools (`deputy_*`), permanent token |
+| [`deputy`](deputy/README.md) | `@arcforgelabs/openclaw-deputy` | `arcforgelabs-deputy` | Dormant. Deputy REST tools (`deputy_*`), permanent token |
 | [`fergus`](fergus/README.md) | `@arcforgelabs/openclaw-fergus` | `arcforgelabs-fergus` | Fergus REST tools (`fergus_*`), personal access token |
 | [`flow`](flow/README.md) | `@arcforgelabs/openclaw-flow` | `arcforgelabs-flow` | Accounts dashboard page, side panel and tools (`flow_*`); skeleton, no data source yet |
-| [`field`](field/README.md) | `@arcforgelabs/openclaw-field` | `arcforgelabs-field` | Field MCP connector, OAuth |
 | [`hubspot`](hubspot/README.md) | `@arcforgelabs/openclaw-hubspot` | `arcforgelabs-hubspot` | HubSpot tools (`hs_*`) |
 | [`local-browser`](local-browser/README.md) | `@arcforgelabs/openclaw-robo-local-browser` | `arcforgelabs-robo-local-browser` | Inspect, click, and type in a visible Linux desktop browser tab |
 | [`maintenance`](maintenance/README.md) | `@arcforgelabs/agent-maintenance` | `agent-maintenance` | Check for plugin updates and approve them in chat |
@@ -29,7 +28,9 @@ sign-in step did not move: each customer uses their own Xero app.
 
 ## Check a plugin
 
-The `checks-extensions` CI lane runs these steps for every folder. OpenClaw
+Field is retired. Before restoring Deputy, refresh its dependencies and restore its build, staging checks and release eligibility.
+
+The `checks-extensions` CI lane checks active plugins and reuses matching Core results. OpenClaw
 needs Node 24 or newer.
 
 ```bash

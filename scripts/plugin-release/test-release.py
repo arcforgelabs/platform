@@ -83,6 +83,19 @@ class Artifact(unittest.TestCase):
             out.write(b'changed')
         self.run_mode('verify', False)
 
+    def test_inactive_plugin_allows_attempt_lookup_but_no_new_pack(self):
+        for plugin in ('deputy', 'field'):
+            with self.subTest(plugin=plugin):
+                name = f'@arcforgelabs/openclaw-{plugin}'
+                self.pack(name=name)
+                rejection = self.run_mode('prepare', False, plugin=plugin)
+                self.assertIn('unknown plugin', rejection.stderr)
+                result = subprocess.run(
+                    [sys.executable, '-I', str(SCRIPT), 'request', '--plugin', plugin,
+                     '--resume=0.1.4@existing'], env=self.env, text=True, capture_output=True, check=True)
+                self.assertEqual(json.loads(result.stdout),
+                                 dict(name=name, version='0.1.4', attemptId='existing'))
+
     def test_hubspot_release_uses_the_existing_package_and_source(self):
         plugin = 'hubspot'
         name = '@arcforgelabs/openclaw-hubspot'
