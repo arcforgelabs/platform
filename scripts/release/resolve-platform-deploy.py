@@ -301,9 +301,11 @@ def write_summary(record):
                 summary.write(f"- {key}: `{value}`\n")
 
 
-def verify_legal_pages(sha):
-    """Check the selected release's public documents without executing its code."""
-    release = json.loads(run("git", "show", f"{sha}:ui/legal-release.json"))
+def verify_legal_pages():
+    """All console versions link to the same website, including older release candidates.
+    Use the reviewed policy from the workflow checkout for both steps of this run.
+    """
+    release = json.loads((Path(__file__).resolve().parents[2] / "ui/legal-release.json").read_bytes())
     routes = ("terms", "privacy", "legal/use", "legal/dpa", "legal/subprocessors", "legal/choices")
     documents = release.get("documents")
     require(release.get("schema") == 1 and isinstance(documents, dict) and set(documents) == set(routes),
@@ -335,7 +337,7 @@ def main():
             print(published_beta(train))
         case ["prepare", target, choice, dev_commit]:
             record = resolve(target, choice, dev_commit)
-            verify_legal_pages(record["source_sha"])
+            verify_legal_pages()
             output = Path(os.environ["RUNNER_TEMP"]) / "platform-release-cut.json"
             output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
             write_summary(record)
@@ -356,7 +358,7 @@ def main():
                     "production environment changed during approval")
             receipt = dict(record, reviewer=reviewer_for_run(os.environ["GITHUB_RUN_ID"], environment_id),
                            run_id=int(os.environ["GITHUB_RUN_ID"]), workflow_sha=os.environ["GITHUB_SHA"])
-            verify_legal_pages(record["source_sha"])
+            verify_legal_pages()
             output = Path(os.environ["RUNNER_TEMP"]) / "platform-release-confirmation.json"
             output.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
             write_summary(receipt)

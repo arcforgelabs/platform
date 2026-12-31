@@ -262,7 +262,7 @@ activation; defaults stay closed. Recovery and proof boundaries:
 ## Public legal documents
 
 The console links to arcforge.au. The [legal export](https://github.com/arcforgelabs/business/tree/master/legal/public)
-writes ui/legal-release.json. Platform Deploy reads this file from the selected release commit.
+writes ui/legal-release.json. Platform Deploy reads this file from the reviewed workflow checkout on main.
 It checks all six live pages when preparing the release and again before recording approval.
 Publish the matching website first. Missing files, unavailable pages and changed wording stop the release.
-Console builds run offline with respect to the website. This check does not record customer acceptance.
+The console build needs no website access. This check does not record customer acceptance.
