@@ -49,6 +49,38 @@ class Forms(unittest.TestCase):
         (folder / "c9zz00.yaml").unlink()
         self.assertEqual(forms.main(["forms", "check", str(folder)]), 0)
 
+    def test_handoff_requires_complete_matching_commits_and_never_names_customers(self):
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            def commit(repo, text, extra):
+                folder = repo / "customers"
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "c7k2mq.yaml").write_text(text)
+                (folder / "support-ssh.json").write_text(extra)
+                git = ["git", "-C", str(repo)]
+                subprocess.run(git + ["init", "-q"], check=True)
+                subprocess.run(git + ["add", "customers"], check=True)
+                subprocess.run(git + ["-c", "user.name=test", "-c", "user.email=test@example.org",
+                                      "commit", "-qm", "fixture"], check=True)
+                return subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+
+            source, dest = pathlib.Path(tmp, "source"), pathlib.Path(tmp, "dest")
+            pin = commit(source, valid(), "{}")
+            def check(candidate, status):
+                result = subprocess.run([sys.executable, "-BI", str(HERE / "verify-handoff"),
+                                         source, pin, dest, candidate], capture_output=True, text=True)
+                self.assertEqual(result.returncode, status)
+                for field in ("c7k2mq", "support@example.com"):
+                    self.assertNotIn(field, result.stdout + result.stderr)
+            first = commit(dest, valid(), "{}")
+            check(first, 0)
+            check(commit(dest, valid(), "[]"), 1)
+            check(commit(dest, valid().replace("c7k2mq", "cqrs00"), "{}"), 1)
+            check("HEAD", 1)
+            check(first, 0)
+
     def test_the_data_caller_pins_one_commit_twice(self):
         import re
         text = (HERE.parents[1] / ".github" / "workflows" / "data.yml").read_text()

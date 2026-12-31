@@ -89,3 +89,17 @@ A promoted order cut and a users-sync pin select already-installed source.
 Customer data remains a separate exact commit: new customer files do not install
 new playbooks, Python, providers or permission owners. The source approval is
 not a promise that all subsequently downloaded runtime artifacts are protected.
+
+## Verify a customer data handoff
+
+For step 9, compare approved local snapshots before switching readers.
+Use two complete checkouts and full commit IDs. The command reads committed
+files only. It checks the customer forms, filenames and the contents of
+every file under `customers/` without printing customer details.
+
+```sh
+python3 -BI scripts/customers/verify-handoff "$SOURCE" "$SOURCE_SHA" "$DEST" "$DEST_SHA"
+```
+
+This check does not copy files, verify repository access or prove which
+commit a running service reads. Confirm those separately before cutover.
