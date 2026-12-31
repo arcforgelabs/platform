@@ -38391,12 +38391,37 @@ var legal_release_default = {
   }
 };
 
+// legal-versions.json
+var legal_versions_default = [
+  {
+    version: "2027.1.1",
+    documents: {
+      terms: "e5148ac96ab78c3f7cf5b6a7dff9cfbf8bcb589d1070df8e8e3b1e4bcc412927",
+      privacy: "dc283650efff1b13d3cb9376da4b3979b0067f7ae6342efd3f2422e9711ebeb3",
+      "legal/use": "419f970141bb042cbcb8ba41746ea93fcfb5ab5404818d9ba6f04c7bd70e493a",
+      "legal/dpa": "cbd5597f0902114d13d4d0df874fe80a53ddb77f07e1b39ea70a4f99092b9ed7",
+      "legal/subprocessors": "26d12114efb93d9e3e369c1b48ec7b5c11a0b16d032ad1950629da6613a8a404",
+      "legal/choices": "a66a04a12c1b65fb15865644c91bc20d292f03055ce6f188781318e979bc7fe0"
+    }
+  }
+];
+
+// worker/legal-versions.ts
+function versionOf(route3, hash2, releases) {
+  const record4 = releases.find((r) => r.documents[route3] === hash2);
+  if (!record4) throw new Error("Missing Platform legal version for " + route3);
+  return record4.version;
+}
+__name(versionOf, "versionOf");
+
 // worker/legal.ts
 var { terms, "legal/use": use, privacy } = legal_release_default.documents;
 var agreement = {
   terms,
   use,
   privacy,
+  termsVersion: versionOf("terms", terms, legal_versions_default),
+  useVersion: versionOf("legal/use", use, legal_versions_default),
   statement: "I agree to the Terms of Service and the Acceptable Use Policy."
 };
 async function published(path2, expected, read2) {

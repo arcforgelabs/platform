@@ -51,6 +51,8 @@ it('ties each receipt to the signed-in subject and published wording, even on re
       { agree: false },
       { uid: 'bob' },
       { terms: 'old' },
+      { termsVersion: '2026.12.2' },
+      { useVersion: '2026.12.2' },
       { issuer: 'other' },
       { use: 'old' },
       { statement: 'different' },

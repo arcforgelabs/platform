@@ -83,10 +83,10 @@ export function LegalReview({
           <div className='divide-y rounded-xl border'>
             {(
               [
-                ['terms', 'Terms of Service', review.terms],
-                ['legal/use', 'Acceptable Use Policy', review.use],
+                ['terms', 'Terms of Service', review.termsVersion],
+                ['legal/use', 'Acceptable Use Policy', review.useVersion],
               ] as const
-            ).map(([path, title, hash]) => (
+            ).map(([path, title, version]) => (
               <a
                 key={path}
                 href={'https://arcforge.au/' + path}
@@ -97,8 +97,8 @@ export function LegalReview({
                 <FileText className='size-5 text-muted-foreground' />
                 <span className='flex-1 font-medium'>
                   {title}
-                  <span className='mt-1 block font-mono text-xs text-muted-foreground'>
-                    Version {hash.slice(0, 10)}
+                  <span className='mt-1 block text-xs text-muted-foreground tabular-nums'>
+                    Version {version}
                   </span>
                 </span>
                 <ArrowUpRight className='size-4' />
