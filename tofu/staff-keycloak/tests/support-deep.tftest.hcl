@@ -5,20 +5,80 @@ variables {
   state_passphrase = "synthetic-state-passphrase-0000000000000000"
 }
 
-run "no_standing_client" {
-  command = plan
-  plan_options { target = [keycloak_user_roles.support_deep, keycloak_openid_client.support_deep] }
+run "shared_request_only" {
+  command = apply
+  # Exercise the actual private stack setting without a test override.
+  plan_options {
+    target = [
+      keycloak_openid_client.support_deep,
+      keycloak_role.support_deep,
+      keycloak_user_roles.support_deep,
+      keycloak_openid_client_default_scopes.support_deep,
+      keycloak_openid_client_optional_scopes.support_deep,
+      keycloak_openid_audience_protocol_mapper.support_deep,
+      keycloak_openid_user_client_role_protocol_mapper.support_deep,
+      keycloak_generic_role_mapper.support_deep,
+    ]
+  }
   assert {
-    condition     = length(keycloak_openid_client.support_deep) == 0 && length(keycloak_user_roles.support_deep) == 0
-    error_message = "No identity change before attended rollout."
+    condition = (
+      one(keys(keycloak_openid_client.support_deep)) == "request" &&
+      keycloak_openid_client.support_deep["request"].client_id == "staff-support-deep-request" &&
+      !keycloak_openid_client.support_deep["request"].full_scope_allowed &&
+      !keycloak_openid_client.support_deep["request"].use_refresh_tokens &&
+      one(keycloak_openid_client_default_scopes.support_deep["request"].default_scopes) == "basic" &&
+      length(keycloak_openid_client_optional_scopes.support_deep["request"].optional_scopes) == 0 &&
+      !keycloak_user_roles.support_deep["request"].exhaustive &&
+      keycloak_user_roles.support_deep["request"].user_id == keycloak_user.staff["samuel"].id &&
+      one(keycloak_user_roles.support_deep["request"].role_ids) == keycloak_role.support_deep["request"].id &&
+      keycloak_role.support_deep["request"].client_id == keycloak_openid_client.support_deep["request"].id &&
+      keycloak_openid_user_client_role_protocol_mapper.support_deep["request"].client_id_for_role_mappings == "staff-support-deep-request" &&
+      keycloak_openid_audience_protocol_mapper.support_deep["request"].included_custom_audience == "staff-support-deep-request"
+    )
+    error_message = "Use a single request audience with no customer identifier."
+  }
+}
+
+run "disable_request_client" {
+  variables { support_request_client_enabled = false }
+  command = apply
+  plan_options {
+    target = [
+      keycloak_openid_client.support_deep,
+      keycloak_role.support_deep,
+      keycloak_user_roles.support_deep,
+      keycloak_openid_client_default_scopes.support_deep,
+      keycloak_openid_client_optional_scopes.support_deep,
+      keycloak_openid_audience_protocol_mapper.support_deep,
+      keycloak_openid_user_client_role_protocol_mapper.support_deep,
+      keycloak_generic_role_mapper.support_deep,
+    ]
+  }
+  assert {
+    condition = (
+      length(keycloak_openid_client.support_deep) == 0 &&
+      length(keycloak_role.support_deep) == 0 &&
+      length(keycloak_user_roles.support_deep) == 0 &&
+      length(keycloak_openid_client_default_scopes.support_deep) == 0 &&
+      length(keycloak_openid_client_optional_scopes.support_deep) == 0 &&
+      length(keycloak_openid_audience_protocol_mapper.support_deep) == 0 &&
+      length(keycloak_openid_user_client_role_protocol_mapper.support_deep) == 0 &&
+      length(keycloak_generic_role_mapper.support_deep) == 0
+    )
+    error_message = "Disabling request eligibility must leave no support client or assignment."
   }
 }
 
 run "one_person_one_client" {
   command = apply
-  variables { support_deep_identity_enabled = true }
+  variables {
+    support_request_client_enabled = false
+    support_deep_identity_enabled  = true
+  }
   plan_options {
     target = [
+      keycloak_openid_client.support_deep,
+      keycloak_role.support_deep,
       keycloak_user_roles.support_deep,
       keycloak_openid_client_default_scopes.support_deep,
       keycloak_openid_client_optional_scopes.support_deep,
@@ -62,30 +122,6 @@ run "one_person_one_client" {
   }
 }
 
-
-run "shared_request_only" {
-  command = plan
-  variables { support_request_client_enabled = true }
-  plan_options {
-    target = [
-      keycloak_user_roles.support_deep,
-      keycloak_openid_audience_protocol_mapper.support_deep,
-      keycloak_openid_user_client_role_protocol_mapper.support_deep,
-    ]
-  }
-  assert {
-    condition = (
-      one(keys(keycloak_openid_client.support_deep)) == "request" &&
-      keycloak_openid_client.support_deep["request"].client_id == "staff-support-deep-request" &&
-      !keycloak_openid_client.support_deep["request"].full_scope_allowed &&
-      !keycloak_openid_client.support_deep["request"].use_refresh_tokens &&
-      !keycloak_user_roles.support_deep["request"].exhaustive &&
-      keycloak_openid_user_client_role_protocol_mapper.support_deep["request"].client_id_for_role_mappings == "staff-support-deep-request" &&
-      keycloak_openid_audience_protocol_mapper.support_deep["request"].included_custom_audience == "staff-support-deep-request"
-    )
-    error_message = "Use a single request audience with no customer identifier."
-  }
-}
 
 run "reject_parallel_clients" {
   command = plan
