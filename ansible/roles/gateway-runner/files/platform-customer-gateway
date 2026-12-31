@@ -3405,7 +3405,14 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         repos = token_tool.repos(split_data=True)
         repo, data_repo = repos["code"], repos["data"]
         split = repo != data_repo
-        if split and not (maintenance or team) and (not named_source or not data):
+        # The installed backup runner and diagnostics timer already request
+        # main. Keep their installed code and resolve private main once under
+        # the role lock. Never infer data for explicit cuts or operator jobs.
+        timer_data = (split and not (maintenance or team or named_source or data)
+                      and os.geteuid() == 0 and "SUDO_USER" not in os.environ and "SUDO_UID" not in os.environ
+                      and (diagnostics is not None or mode in DEVICE_JOBS
+                           or mode in ("backup-off", "backup-list", "export", "import", "support", "update")))
+        if split and not (maintenance or team or timer_data) and (not named_source or not data):
             raise ValueError("separate customer data requires explicit code and data commits")
         if (health_job or roboforge_job or groups_job or git_job) and repo != "arcforgelabs/platform":
             raise ValueError("health and enrollment source must be arcforgelabs/platform")
@@ -3455,7 +3462,12 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 made.append((dest, True))
         approved.checkout(sha, dest)
         # Identical commit IDs never waive verification in a separate repository.
-        if data and (split or data != sha):
+        if timer_data:
+            if approved.selected() != sha:
+                raise ValueError("installed timer source changed")
+            revision = rs.private_customers(dest, data_repo)
+            print(f"platform-customer-gateway: timer code {sha}, customer files from {revision}", file=sys.stderr)
+        elif data and (split or data != sha):
             data_token = (token_tool.installation_token({"contents": "read"}, data_repo.split("/", 1)[1])
                           if split else token)
             if rs.resolve(token_tool.github, data_repo, data_token, data, trains=False) != data:
