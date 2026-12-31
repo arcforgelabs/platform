@@ -121,15 +121,16 @@ run "staff_only_behind_access" {
   }
   assert {
     condition = (
+      var.staff_account == one(regexall("(?m)^ *internal_account_id *= *\"(c[0-9a-hjkmnp-tv-z]{5})\" *$", file("../keycloak/internal.tf")))[0] &&
       cloudflare_zero_trust_access_policy.staff.decision == "allow" &&
       length(cloudflare_zero_trust_access_policy.staff.include) == 1 &&
       one(cloudflare_zero_trust_access_policy.staff.include).oidc == {
         claim_name           = "organization"
-        claim_value          = "c235hc"
+        claim_value          = var.staff_account
         identity_provider_id = "idp-sign-in"
       }
     )
-    error_message = "Only members of the Arc Forge account (c235hc) get in."
+    error_message = "Only members of the Arc Forge account get in."
   }
   assert {
     condition = (

@@ -51,11 +51,16 @@ run "claw_list_from_customer_files" {
   command = plan
 
   assert {
+    condition     = var.staff_account_id == one(regexall("(?m)^ *internal_account_id *= *\"(c[0-9a-hjkmnp-tv-z]{5})\" *$", file("../keycloak/internal.tf")))[0]
+    error_message = "The default staff account must match the organization Keycloak creates."
+  }
+
+  assert {
     condition = jsondecode(cloudflare_workers_kv.claws.value) == [
       { name = "acme", label = "Acme", hostname = "acme.arcforge.space", account = "acme", groups = ["claw:acme"] },
       { name = "b23456", label = "Acme sales", hostname = "b23456.arcforge.space", account = "acme", groups = ["claw:b23456"] },
       { name = "beta", label = "Beta", hostname = "beta.arcforge.space", emails = ["ann@beta.example"], email_domains = [], groups = ["claw:beta"] },
-      { name = "bvmb6e", label = "team.arcforge.space", hostname = "team.arcforge.space", groups = ["claw:bvmb6e"], account = "c235hc" },
+      { name = "bvmb6e", label = "team.arcforge.space", hostname = "team.arcforge.space", groups = ["claw:bvmb6e"], account = var.staff_account_id },
     ]
     error_message = "The claw list holds one record per box: name, address, group, and the account or the staff."
   }
@@ -835,10 +840,10 @@ run "console_signin_off_keeps_access_on_the_whole_console" {
   assert {
     condition = toset([for d in cloudflare_zero_trust_access_application.console.destinations : d.uri]) == toset([
       "platform.arcforge.au",
-      "platform.arcforge.au/api/high/claws/c235hc/archive",
-      "platform.arcforge.au/api/high/claws/c235hc/archive-ready",
-      "platform.arcforge.au/api/high/claws/c235hc/cancel-archive",
-      "platform.arcforge.au/api/high/claws/c235hc/unarchive",
+      "platform.arcforge.au/api/high/claws/${var.staff_account_id}/archive",
+      "platform.arcforge.au/api/high/claws/${var.staff_account_id}/archive-ready",
+      "platform.arcforge.au/api/high/claws/${var.staff_account_id}/cancel-archive",
+      "platform.arcforge.au/api/high/claws/${var.staff_account_id}/unarchive",
     ])
     error_message = "Robo Forge can use its four Archive paths with normal Console Access even after new requests close."
   }
@@ -876,7 +881,7 @@ run "console_signin_on_leaves_access_on_staff_paths_only" {
   }
 
   assert {
-    condition     = length(cloudflare_zero_trust_access_policy.signed_in.include) == 1 && alltrue([for r in cloudflare_zero_trust_access_policy.signed_in.include : r.oidc.claim_name == "organization" && r.oidc.claim_value == "c235hc" && r.oidc.identity_provider_id == "idp-arcforge"])
+    condition     = length(cloudflare_zero_trust_access_policy.signed_in.include) == 1 && alltrue([for r in cloudflare_zero_trust_access_policy.signed_in.include : r.oidc.claim_name == "organization" && r.oidc.claim_value == var.staff_account_id && r.oidc.identity_provider_id == "idp-arcforge"])
     error_message = "With console_signin, the staff Access app lets in only members of the Arc Forge account, so no customer takes a seat there."
   }
 }

@@ -1,5 +1,6 @@
 #Requires -Version 7.4
 $ErrorActionPreference = 'Stop'
+$rehearsalBox = & "$PSScriptRoot/Get-RehearsalBox.ps1"
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'ArcForgeHost.psm1') -Force
 $repo = Resolve-Path (Join-Path $PSScriptRoot '../..')
@@ -41,7 +42,7 @@ function Assert-Refused($change, $policy, $space) {
     } catch { return }
     throw 'Invalid allocation accepted.'
 }
-Assert-Refused @{ box_id='b2ka0z'; host='prod-gw-b2ka0z-01' } $enrollment $capacity
+Assert-Refused @{ box_id=$rehearsalBox; host="prod-gw-$rehearsalBox-01" } $enrollment $capacity
 Assert-Refused @{ generation=2 } $enrollment $capacity
 Assert-Refused @{ account_id='c7k2mr' } $enrollment $capacity
 Assert-Refused @{ box_id='../bad' } $enrollment $capacity

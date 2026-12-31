@@ -9,6 +9,8 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
+from pathlib import Path
 import shutil
 import sqlite3
 import sys
@@ -808,7 +810,10 @@ class ArchiveCaptureAndStageTests(Fixture):
         root.mkdir()
         (root / ".cache").write_text("keep")
         unit = mock.Mock(returncode=0, stdout="LoadState=not-found\nActiveState=inactive\nMainPID=0\n")
-        with mock.patch.object(rt.socket, "gethostname", return_value="prod-gw-cw42km-02"), \
+        # Exercise the restore guard against the host admitted by the separate backup-off task.
+        task = Path(HERE).parent / "tasks/reef-backup-off.yml"
+        host, = re.findall(r"inventory_hostname == '(prod-gw-[a-z0-9]+-02)'", task.read_text())
+        with mock.patch.object(rt.socket, "gethostname", return_value=host), \
                 mock.patch.object(rt, "gateway_service", return_value=unit):
             before = rt.reef_idle_folder(root)
             folder.mkdir()
