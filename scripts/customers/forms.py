@@ -23,6 +23,7 @@ block or multiline scalars are not customer data.
 """
 import datetime
 import json
+import os
 import pathlib
 import re
 import sys
@@ -372,6 +373,21 @@ def main(argv: list) -> int:
         return 0
     if len(argv) in (2, 3) and argv[1] == "check":
         folder = pathlib.Path(argv[2]) if len(argv) == 3 else pathlib.Path(__file__).resolve().parents[2] / "customers"
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # File names, parser diagnostics and OS errors can identify a customer.
+            try:
+                if not folder.is_dir():
+                    print("forms: missing customer folder", file=sys.stderr)
+                    return 2
+                problems = check_folder(folder)
+            except (OSError, ValueError, RecursionError):
+                print("forms: could not read or parse customer files", file=sys.stderr)
+                return 2
+            if problems:
+                print("forms: validation failed. Run the form check locally for details.", file=sys.stderr)
+                return 1
+            print("forms: validation passed")
+            return 0
         if not folder.is_dir():
             print(f"forms: no folder {folder}", file=sys.stderr)
             return 2
