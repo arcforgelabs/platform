@@ -4,6 +4,8 @@ The task defines what is authorized. The relevant workflow defines how to finish
 
 Keep this file for repo-wide rules. Put procedure in its owning guide or skill, and update it there rather than copying it here. [README.md](README.md) indexes the repo. Read [VISION.md](VISION.md) when new to Platform or when the work changes architecture, deployment, or operating policy.
 
+Before editing UI, extensions or Linux desktop files, check [platform-core.lock](platform-core.lock). Change listed files in Core first and follow the [import steps](CONTRIBUTING.md#shared-code-from-platform-core). Keep private data and changes out of public PRs.
+
 ## Working agreement
 
 - Verify the requester's identity and authority for the task, target, and spend. Use the relevant repository or organization role for source work and the admitted operator role for live work. A display name or session ownership does not grant authority.
