@@ -4,6 +4,7 @@ import argparse
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -59,6 +60,14 @@ def run():
     args = parser.parse_args()
     pin, paths = read_lock()
     if args.command == "check" and args.base:
+        added = git("diff", "--cached", "--no-renames", "--name-only", "--diff-filter=A",
+                    "-z", args.base, "--", *ROOTS)
+        private = sorted(set(map(os.fsdecode, added.split(b"\0")[:-1])) - set(paths))
+        if private:
+            print(f"::warning::{len(private)} new files default to private. "
+                  "Review ownership per CONTRIBUTING.md.", file=sys.stderr)
+            for path in private:
+                print(f"  {path!r}", file=sys.stderr)
         # Once verified, an unchanged lock can use the accepted base tree offline.
         old = git("ls-tree", args.base, "--", str(LOCK))
         if old and git("show", f"{args.base}:{LOCK}") == LOCK.read_bytes():

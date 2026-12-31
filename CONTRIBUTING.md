@@ -27,6 +27,18 @@ any exception in the PR. Keep private deployment settings, migrations,
 dependency automation and release steps here. If a change needs private
 details, separate that logic from the shared file before importing it.
 
+For a new file in a shared directory, the PR warning lists paths that stay
+private. Check whether a public-safe implementation belongs in Core first.
+Never export the private tree. Review renames as an addition and a removal.
+
+Each repo owns its package manifests and lockfiles. Keep Platform Dependabot
+updates here. Check the equivalent Core dependency separately, including
+after bot updates, and test both builds when changing a shared API. Regenerate
+`ui/src/routeTree.gen.ts` with TanStack Router and `ui/theme/src/kc.gen.tsx`
+with Keycloakify in each workspace. Review the generated diff with its inputs.
+For vendor refreshes, use the upstream source and verify notices and checksums
+in Core first. Import the complete reviewed set together.
+
 PR checks compare listed blobs and executable modes with the accepted base
 offline. A changed lock requires a fresh check against Core main history.
 A missing source or mismatch stops the PR. CI never pushes to Core.

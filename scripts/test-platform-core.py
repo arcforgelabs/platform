@@ -51,6 +51,16 @@ class ImportTest(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
 
+        return result.stderr
+
+    def test_private_addition_warns_without_import(self):
+        (self.private / "ui/new").write_text("local")
+        self.git(self.private, "add", ".")
+        output = self.cli("check", "--base", self.base)
+        self.assertIn("default to private", output)
+        self.assertIn("ui/new", output)
+        self.assertNotIn("ui/new", self.lock.read_text())
+
     def test_update_only_listed_paths_and_verify_new_pin(self):
         (self.core / "ui/app").write_text("new")
         (self.core / "ui/config").write_text("example")

@@ -680,7 +680,6 @@ ui/src/lib/theme.ts
 ui/src/lib/utils.test.ts
 ui/src/lib/utils.ts
 ui/src/main.tsx
-ui/src/routeTree.gen.ts
 ui/src/routes/(errors)/401.tsx
 ui/src/routes/(errors)/403.tsx
 ui/src/routes/(errors)/404.tsx
@@ -751,7 +750,6 @@ ui/theme/src/email/text/expiry.ftl
 ui/theme/src/email/text/org-invite.ftl
 ui/theme/src/email/text/password-reset.ftl
 ui/theme/src/email/theme.properties
-ui/theme/src/kc.gen.tsx
 ui/theme/src/login/CodeField.tsx
 ui/theme/src/login/KcContext.ts
 ui/theme/src/login/KcPage.tsx
