@@ -92,6 +92,9 @@ including Xero, live in Core. Keep their source out of this lock. When adding a 
 one repository for updates and include shared package files in the lock.
 Field is retired. Deputy stays out of routine builds and release choices
 until its dependencies, tests and staging checks have been reviewed.
+Run `python3 -BI scripts/platform-core.py materialize plugins` before working
+with Deputy. Staging checks its source against Core and still requires a
+clean Platform checkout for the package, importer and pin.
 
 Regenerate
 `ui/src/routeTree.gen.ts` with TanStack Router and `ui/theme/src/kc.gen.tsx`

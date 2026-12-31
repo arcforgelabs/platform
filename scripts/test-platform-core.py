@@ -89,6 +89,38 @@ class ImportTest(unittest.TestCase):
         self.assertTrue(all(not (self.private / name).exists() for name in self.direct))
         self.assertEqual((self.private / "ui/config").read_text(), "private")
 
+    def test_deputy_staging_requires_clean_pinned_sources(self):
+        path = "extensions/deputy/src/cli.ts"
+        (self.core / path).parent.mkdir(parents=True)
+        (self.core / path).write_text("pinned")
+        self.lock.write_text(f"{self.commit(self.core)}\n{path}\nui/app\n")
+        script = self.private / "scripts/platform-core.py"
+        script.parent.mkdir()
+        script.write_bytes(SCRIPT.read_bytes())
+        stage = self.private / "extensions/deputy/scripts/stage-release.py"
+        stage.parent.mkdir(parents=True)
+        stage.write_bytes((SCRIPT.parents[1] / stage.relative_to(self.private)).read_bytes())
+        self.commit(self.private)
+
+        def check(ok=False):
+            result = subprocess.run([sys.executable, "-BI", "-c",
+                                     "import runpy,sys; runpy.run_path(sys.argv[1])['require_clean_source']()",
+                                     str(stage)], cwd=self.private, env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+        check()
+        self.cli("materialize", "plugins")
+        check(ok=True)
+        (self.private / path).write_text("edited")
+        check()
+        (self.private / path).write_text("pinned")
+        extra = stage.with_name("extra")
+        extra.write_text("untracked")
+        check()
+        extra.unlink()
+        self.lock.write_text(self.lock.read_text() + "ui/other\n")
+        check()
+
     def test_lab_exports_select_only_required_inputs(self):
         lab = {"ui/gateway-placement.ts", "ui/index.html", "ui/tsconfig.app.json",
                "ui/vite.config.ts", "ui/worker/data.ts"}

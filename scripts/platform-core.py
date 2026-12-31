@@ -55,6 +55,7 @@ TRACKED = {
     "ui/worker/billing/credit-sandbox.sql",  # console ledger checks
     "ui/theme/package.json",  # frozen workspace installs and portable kits
     "extensions/connector/src/signed-inventory.ts",  # standalone console tests
+    "extensions/deputy/.gitignore",  # keep node_modules and dist out after cleanup
     "extensions/connector/.gitignore",  # exclude local build outputs after cleanup
 }
 
@@ -70,7 +71,7 @@ def group(path):
             path.startswith("ui/tsconfig") and path.endswith(".json")):
         return "ui"
     if path.startswith(("extensions/flow/", "extensions/coordinator/",
-                        "extensions/connector/", "extensions/chatwoot/")):
+                        "extensions/connector/", "extensions/chatwoot/", "extensions/deputy/")):
         return "plugins"
     if path in ("extensions/bitwarden/src/bitwarden.test.ts", "extensions/bitwarden/vitest.config.ts"):
         return "plugins"
