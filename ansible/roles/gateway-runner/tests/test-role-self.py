@@ -1281,21 +1281,30 @@ class RoleSelfTests(unittest.TestCase):
         row = dict(address="tailscale_acl.policy", mode="managed", type="tailscale_acl", change=change)
         plan = dict(resource_changes=[row])
         with mock.patch.object(direct, "link_policy_digest", side_effect={
-                "old": "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432",
-                "new": "1df0321e4f68174b329ff5faa0e89c146d93656efdd4edf5e2fa833824d4da97",
+                "old": direct.BASE_ACL,
+                "new": direct.CONSOLE_ACL,
                 "other": "f" * 64}.__getitem__):
-            direct.link_plan(plan)
+            direct.link_plan(plan, "console-2059-connect")
             with self.assertRaises(ValueError):
-                direct.link_plan(dict(plan, resource_drift=[row]))
+                direct.link_plan(plan, "console-2059-disconnect")
+            reverse = dict(change, before=change["after"], after=change["before"])
+            removal = dict(resource_changes=[dict(row, change=reverse)])
+            direct.link_plan(removal, "console-2059-disconnect")
             with self.assertRaises(ValueError):
-                direct.link_plan(dict(resource_changes=[row, dict(previous_address="a", change=dict(actions=["no-op"]))]))
+                direct.link_plan(removal, "console-2059-connect")
+            with self.assertRaises(ValueError):
+                direct.link_plan(plan, direct.LINK_ORDER)
+            with self.assertRaises(ValueError):
+                direct.link_plan(dict(plan, resource_drift=[row]), "console-2059-connect")
+            with self.assertRaises(ValueError):
+                direct.link_plan(dict(resource_changes=[row, dict(previous_address="a", change=dict(actions=["no-op"]))]), "console-2059-connect")
             for delta in (dict(actions=["delete"]), dict(before={"acl": "other"}),
                           dict(after={"acl": "other"}), dict(after_unknown={"acl": True}),
                           dict(after={"acl": "new", "other": 1})):
                 with self.assertRaises(ValueError):
-                    direct.link_plan(dict(resource_changes=[dict(row, change=dict(change, **delta))]))
+                    direct.link_plan(dict(resource_changes=[dict(row, change=dict(change, **delta))]), "console-2059-connect")
             with self.assertRaises(ValueError):
-                direct.link_plan(dict(resource_changes=[row, row]))
+                direct.link_plan(dict(resource_changes=[row, row]), "console-2059-connect")
 
     def test_link_refresh_only_same_original_acl(self):
         direct = rs.load("link_refresh_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
@@ -1304,25 +1313,25 @@ class RoleSelfTests(unittest.TestCase):
         change = dict(before=old, after=live, actions=["update"])
         row = dict(mode="managed", address="tailscale_acl.policy", type="tailscale_acl", change=change)
         plan = dict(resource_drift=[row])
-        with mock.patch.object(direct, "LINK_BASE", direct.link_policy_digest(old["acl"])):
-            direct.link_refresh(plan, live)
-            self.assertFalse(direct.link_equal({"field": False}, {"field": 0}))
-            for mask in (None, [], {"acl": 0}, {"acl": ""}, {"acl": None}):
-                self.assertTrue(direct.link_unknown({"after_unknown": mask}))
-            for bad in (dict(resource_drift=[row, row]), dict(resource_drift=None)):
-                with self.assertRaises(ValueError):
-                    direct.link_refresh(bad, live)
+        base = direct.link_policy_digest(old["acl"])
+        direct.link_refresh(plan, live, base)
+        self.assertFalse(direct.link_equal({"field": False}, {"field": 0}))
+        for mask in (None, [], {"acl": 0}, {"acl": ""}, {"acl": None}):
+            self.assertTrue(direct.link_unknown({"after_unknown": mask}))
+        for bad in (dict(resource_drift=[row, row]), dict(resource_drift=None)):
             with self.assertRaises(ValueError):
-                direct.link_refresh(plan, old)
-            for delta in (dict(actions=["delete"]), dict(importing={}), dict(after_unknown={"acl": True}),
-                          dict(before=dict(old, id="other")), dict(before=dict(old, field=False)),
-                          dict(before=dict(old, acl='{"src":["other"],"dst":["two"]}'))):
-                with self.assertRaises(ValueError):
-                    direct.link_refresh(dict(resource_drift=[dict(row, change=dict(change, **delta))]), live)
-            for delta in (dict(address="other"), dict(mode="data"), dict(index=0),
-                          dict(deposed="prior"), dict(previous_address="other")):
-                with self.assertRaises(ValueError):
-                    direct.link_refresh(dict(resource_drift=[dict(row, **delta)]), live)
+                direct.link_refresh(bad, live, base)
+        with self.assertRaises(ValueError):
+            direct.link_refresh(plan, old, base)
+        for delta in (dict(actions=["delete"]), dict(importing={}), dict(after_unknown={"acl": True}),
+                      dict(before=dict(old, id="other")), dict(before=dict(old, field=False)),
+                      dict(before=dict(old, acl='{"src":["other"],"dst":["two"]}'))):
+            with self.assertRaises(ValueError):
+                direct.link_refresh(dict(resource_drift=[dict(row, change=dict(change, **delta))]), live, base)
+        for delta in (dict(address="other"), dict(mode="data"), dict(index=0),
+                      dict(deposed="prior"), dict(previous_address="other")):
+            with self.assertRaises(ValueError):
+                direct.link_refresh(dict(resource_drift=[dict(row, **delta)]), live, base)
 
     def test_workspace_access_preparation(self):
         d = rs.load("access_write", os.path.join(HERE, "..", "files", "platform-role-direct"))
@@ -1415,6 +1424,18 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_link_order_stays_spent(self):
         direct = rs.load("link_journal_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))
+        self.assertEqual(direct.Approval(rs, None, Path(HERE), ["status", direct.LINK_ORDER]).account,
+                         direct.LINK_ACCOUNT)
+        self.assertEqual(len(set(direct.CONSOLE_LINKS.values())), 2)
+        for order, owner in direct.CONSOLE_LINKS.items():
+            self.assertNotEqual(owner, direct.LINK_ACCOUNT)
+            self.assertEqual(direct.Approval(rs, None, Path(HERE), ["status", order]).account, owner)
+        with mock.patch.object(direct, "datetime", wraps=direct.datetime) as clock:
+            clock.now.return_value = direct.datetime(2027, 1, 31, tzinfo=direct.timezone.utc)
+            for event in ("open", "review", "start"):
+                with self.assertRaisesRegex(ValueError, "expired"):
+                    direct.link_receipt(mock.Mock(), "console-2059-connect", event, SHA, "a" * 64, 0)
+        order = "console-2059-disconnect"
         for failure in ("start", "end", "verify", None):
             rows = []
             journal = mock.Mock()
@@ -1422,20 +1443,20 @@ class RoleSelfTests(unittest.TestCase):
 
             def append(account, row, *, durable):
                 self.assertTrue(durable)
-                self.assertEqual(account, direct.LINK_ACCOUNT)
+                self.assertEqual(account, direct.CONSOLE_LINKS[order])
                 rows.append(row)
 
             journal.journal_append.side_effect = append
             for event in ("open", "review", "start", "end", "verify", "close"):
                 if event == "start":
                     with self.assertRaises(ValueError):
-                        direct.link_receipt(journal, event, SHA, "b" * 64, 0)
-                direct.link_receipt(journal, event, SHA, "a" * 64, int(event == failure and event != "start"))
+                        direct.link_receipt(journal, order, event, SHA, "b" * 64, 0)
+                direct.link_receipt(journal, order, event, SHA, "a" * 64, int(event == failure and event != "start"))
                 if event == failure:
                     break
             for replay in ("open", "start", "close"):
                 with self.assertRaises(ValueError):
-                    direct.link_receipt(journal, replay, SHA, "a" * 64, 0)
+                    direct.link_receipt(journal, order, replay, SHA, "a" * 64, 0)
 
     def test_console_order_plan_is_fixed_and_redacts_the_tail(self):
         direct = rs.load("console_plan_fixture", os.path.join(HERE, "..", "files", "platform-role-direct"))

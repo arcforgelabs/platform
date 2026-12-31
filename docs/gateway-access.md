@@ -72,7 +72,30 @@ was applied or still needs a fresh approval. This step reads D1 without
 changing it.
 Deploy the Archive-capable Console Worker after migration 0027 is verified.
 
-### Withdraw the temporary witness policy
+### Console proof network access (#2059)
+
+Use a reviewed full gateway install for the exact policy and journal tools.
+Keep the recovery journals for status only. Before each change check
+`sudo -n /usr/local/sbin/platform-role-direct status JOURNAL` and the active
+source. Stop on a prior entry or a competing policy change.
+
+* For `console-2059-connect`, independently check that only the #3177 tag,
+  OpenBao TCP 8200 grant and tests are added. Confirm no existing device or
+  credential can use the tag. Do not start on or after 31 January 2027 UTC.
+* For `console-2059-disconnect`, retire the device and client first after
+  verification or cancellation. Use a reviewed reversal of #3177 with the
+  same journal tools installed. Check that only that addition is removed.
+  The cutoff does not remove a live rule or block removal.
+
+Use Samuel’s attended hardware route and
+`sudo -n /usr/local/sbin/platform-tofu apply tofu/tailscale FULL_SHA`.
+Compare the saved plan against both reviewed policies before confirming.
+Require one ACL update and no other changes. Verify the same plan digest,
+successful end, empty fresh plan and close in the named journal. Reconcile
+any interruption before further action. Never replay an order. Verify
+removal live and retain both receipts.
+
+### Historical withdrawal of the temporary witness policy
 
 Use the full reviewed gateway role. Preserve the original journal
 `recovery-2059-links-2860`. Confirm no temporary witness client or device

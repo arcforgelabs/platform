@@ -3660,17 +3660,17 @@ PYTHON
 }
 
 link_record() {
-  python3 -I - "$TOOLS" "$@" <<'PYTHON'
+  python3 -I - "$TOOLS" "$link_order" "$@" <<'PYTHON'
 import runpy, sys, types
-root, action, sha, digest, status = sys.argv[1:]
+root, order, action, sha, digest, status = sys.argv[1:]
 owner = runpy.run_path(root + "/sbin/platform-role-direct")
 role = runpy.run_path(root + "/sbin/platform-role-self")
 source = role["installed_source"]()
 if source.selected() != sha or source.verify_install(source.snapshot(sha), sha) != root:
     sys.exit("network source no longer active")
 journal = owner["JournalOwner"](types.SimpleNamespace(load=role["load"]), owner["trusted_file"],
-                                owner["LINK_ACCOUNT"]).journal_owner()
-owner["link_receipt"](journal, action, sha, digest, int(status))
+                                owner["CONSOLE_LINKS"][order]).journal_owner()
+owner["link_receipt"](journal, order, action, sha, digest, int(status))
 PYTHON
 }
 
@@ -4056,7 +4056,7 @@ PY
     target+=("-var-file=$tmp/hosts.tfvars.json")
   fi
   local access_hash= access_exit=0 audience
-  local link_digest= link_exit=0
+  local link_digest= link_order= link_exit=0
   local console_digest= console_exit=0 reef_digest= reef_exit=0 reef_phase=
   if [ "$name" = clawrouter-access ]; then
     tofu plan -input=false -no-color -out="$tmp/tfplan" >"$tmp/access-plan" 2>&1 || die "Access preview failed"
@@ -4147,7 +4147,13 @@ print(owner["stage_effect"](sys.argv[2].split(","), json.load(sys.stdin), target
         [ "$(sha256sum <policy.hujson)" = "90f79b992c3a41f632e6998e097eb496a568320c53699ac9517a1dfbc691c9a6  -" ]; }; then
     die "retired witness policy"
   elif [ "$stack" = tofu/tailscale ] &&
-      [ "$(sha256sum <policy.hujson)" = "149ee4057ced6f57e9d6fed56ac93de018b3255db54129f78a9d672479bc4e43  -" ]; then
+      { [ "$(sha256sum <policy.hujson)" = "149ee4057ced6f57e9d6fed56ac93de018b3255db54129f78a9d672479bc4e43  -" ] ||
+        [ "$(sha256sum <policy.hujson)" = "a42c471be27971d74c6f4a25702aa5687626f5bca493e40473c63a66f058af6c  -" ]; }; then
+    case "$(sha256sum <policy.hujson)" in
+      "a42c471be27971d74c6f4a25702aa5687626f5bca493e40473c63a66f058af6c  -") link_order=console-2059-connect ;;
+      "149ee4057ced6f57e9d6fed56ac93de018b3255db54129f78a9d672479bc4e43  -") link_order=console-2059-disconnect ;;
+      *) die "unreviewed network policy" ;;
+    esac
     [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
       die "attended network operator required"
     exec 6>"$LOCK_DIR/gateway-tools.lock"
@@ -4159,11 +4165,11 @@ print(owner["stage_effect"](sys.argv[2].split(","), json.load(sys.stdin), target
     link_digest="${link_digest%% *}"
     tofu show -json "$tmp/tfplan" 2>/dev/null | python3 -I -c '
 import json, runpy, sys
-runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin))
-' "$TOOLS/sbin/platform-role-direct" || die "network comparison failed"
+runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin), sys.argv[2])
+' "$TOOLS/sbin/platform-role-direct" "$link_order" || die "network comparison failed"
     link_record open "$sha" "$link_digest" 0 || die "network receipt unavailable"
     link_record review "$sha" "$link_digest" 0 || die "network order held"
-    echo "#2059 recovery-2059-retire-2981 $sha 0/1/0 policy only. SHA256 $link_digest"
+    echo "#2059 $link_order $sha 0/1/0 policy only. SHA256 $link_digest"
   elif [ "$console_3045" = 1 ]; then
     console_3045_prior || die "Reconcile the prior Console release"
     tofu plan -input=false -out="$tmp/observed" >/dev/null 2>&1 || die "Console full plan failed"
