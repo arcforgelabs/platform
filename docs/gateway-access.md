@@ -726,11 +726,17 @@ A merge deploys nothing by itself. An agent or a person starts the run.
   role writes its commit to `/etc/arcforge/platform/box-users-sync.ref`),
   so the next batch runs every job. A direct security manager run leaves no
   mark: run a batch after it.
+- After a manager update, the batch checks that Tailscale, the indexer,
+  the manager and the dashboard are active. If that check fails, the
+  last good run stays in place. A retry with a matching manager receipt
+  checks the services again without repeating the update.
 - When every step passes, the commit becomes the last good run
   (`/var/lib/platform-batch/last-good`). Each run writes a receipt in
   `/var/lib/platform-batch/receipts/`.
 - `sudo platform-batch status` shows the last good run, the timer and what a
-  run at main would do. An hourly timer writes it to the journal. It changes
+  run at main would do. The evidence field gives the SHA-256 hashes of
+  the original last-good file and the receipt it names. A missing or
+  unreadable pair gives no proof. An hourly timer writes it to the journal. It changes
   nothing.
 
 The batch timer copies upstream's `update-team-server` cadence: every

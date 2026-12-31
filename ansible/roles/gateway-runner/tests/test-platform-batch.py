@@ -10,6 +10,7 @@ import base64
 import contextlib
 import importlib.machinery
 import importlib.util
+import hashlib
 import io
 import json
 import os
@@ -243,10 +244,13 @@ class Run(unittest.TestCase):
     def good(self, commit, role=""):
         (self.state / "last-good").write_text(json.dumps({"commit": commit, "role": role}))
 
-    def run_batch(self, gh, fail=None):
+    HEALTHY = (b"status: done\ntailscaled: active\nwazuh-indexer: active\n"
+               b"wazuh-manager: active\nwazuh-dashboard: active\n\nlogs\n")
+
+    def run_batch(self, gh, fail=None, status=HEALTHY):
         def owner(row, **kw):
             self.calls.append(row)
-            return subprocess.CompletedProcess(row, 7 if fail and fail in row else 0)
+            return subprocess.CompletedProcess(row, 7 if fail and fail in row else 0, stdout=status)
         with mock.patch.object(batch.subprocess, "run", side_effect=owner), \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
             code = batch.run("hubspot-c9v6zy", SHA, "arc-operator", gh)
@@ -258,10 +262,10 @@ class Run(unittest.TestCase):
         with mock.patch.object(batch, "successful_role", return_value=True), mock.patch.object(batch, "successful_step", return_value=True):
             code, out = self.run_batch(FakeGitHub(paths=["ansible/inventory/hosts.yml"]))
         self.assertEqual(code, 0)
-        self.assertEqual(self.calls, [])
+        self.assertEqual([row[1:] for row in self.calls], [["status"]])
         good = json.loads((self.state / "last-good").read_text())
         self.assertEqual(good["commit"], SHA)
-        self.assertEqual(json.loads(out)["steps"], [])
+        self.assertEqual([step["step"] for step in json.loads(out)["steps"]], ["wazuh-status"])
 
     def test_installed_role_allows_remaining_no_stop_operations(self):
         self.good(BASE)
@@ -276,8 +280,25 @@ class Run(unittest.TestCase):
         Path(batch.ROLE_REF).write_text(SHA + "\n")
         with mock.patch.object(batch, "successful_role", return_value=True), mock.patch.object(batch, "successful_step", return_value=True):
             self.assertEqual(self.run_batch(FakeGitHub())[0], 0)
-        self.assertEqual(self.calls, [])
+        self.assertEqual([row[1:] for row in self.calls], [["status"]])
         self.assertEqual(json.loads((self.state / "last-good").read_text())["commit"], SHA)
+
+    def test_failed_status_retries_only_health_before_advancing(self):
+        self.good(BASE)
+        Path(batch.ROLE_REF).write_text(SHA + "\n")
+        gh = FakeGitHub(paths=["ansible/inventory/hosts.yml"])
+        with mock.patch.object(batch, "successful_role", return_value=True), \
+                mock.patch.object(batch, "successful_step", return_value=False) as complete:
+            self.assertEqual(self.run_batch(gh, fail="status")[0], 7)
+            self.assertEqual(batch.last_good()["commit"], BASE)
+            complete.return_value = True
+            self.calls.clear()
+            for bad in (b"", self.HEALTHY.replace(b"manager: active", b"manager: failed")):
+                self.assertNotEqual(self.run_batch(gh, status=bad)[0], 0)
+                self.assertEqual(batch.last_good()["commit"], BASE)
+            self.assertEqual(self.run_batch(gh)[0], 0)
+            self.assertEqual([row[1:] for row in self.calls], [["status"]] * 3)
+            self.assertEqual(batch.last_good()["commit"], SHA)
 
     def test_failed_or_absent_attended_role_does_not_recover_from_pin_alone(self):
         Path(batch.ROLE_REF).write_text(SHA + "\n")
@@ -347,6 +368,25 @@ class Run(unittest.TestCase):
             self.assertEqual(batch.timer_run(), 0)
             run.assert_called_once()
 
+    def test_status_hashes_original_bytes_only(self):
+        name = "20260101T000000Z-" + BASE[:12] + ".json"
+        good = dict(commit=BASE, role=BASE, receipt=name)
+        marker = (json.dumps(good, indent=2) + "\n").encode()
+        receipt = b'{"result":"good"}\n'
+        (self.state / "last-good").write_bytes(marker)
+        with mock.patch.object(batch.role, "diagnostic_file", side_effect=[marker, receipt]) as read:
+            self.assertEqual(batch.status(FakeGitHub())["evidence"], {
+                "last_good_sha256": hashlib.sha256(marker).hexdigest(),
+                "receipt_sha256": hashlib.sha256(receipt).hexdigest()})
+            self.assertEqual(read.call_args.args[0], str(self.state / "receipts" / name))
+            read.reset_mock()
+            self.assertIsNone(batch.evidence_hashes(dict(good, receipt="../" + name)))
+            read.assert_not_called()
+            read.side_effect = [marker, FileNotFoundError()]
+            self.assertIsNone(batch.evidence_hashes(good))
+            read.side_effect = [b"{}"]
+            self.assertIsNone(batch.evidence_hashes(good))
+
     def test_status_reads_and_changes_nothing(self):
         self.good(BASE)
         before = sorted(p.name for p in self.state.iterdir())
@@ -387,8 +427,9 @@ class Repo(unittest.TestCase):
             self.assertIn("wazuh-manager", batch.rule_for(path, RULES)["jobs"])
 
     def test_batch_rows_are_the_fixed_menu_rows(self):
-        for step in ("role-run", "wazuh-manager-check", "wazuh-manager"):
-            menu = [[os.path.basename(r[0]), *r[1:]] for r in forced.commands(f"{step} {SHA}")]
+        for step in ("role-run", "wazuh-manager-check", "wazuh-manager", "wazuh-status"):
+            wire = step if step == "wazuh-status" else f"{step} {SHA}"
+            menu = [[os.path.basename(r[0]), *r[1:]] for r in forced.commands(wire)]
             self.assertEqual([[os.path.basename(r[0]), *r[1:]] for r in batch.rows(step, SHA)], menu)
 
     def test_each_step_takes_the_shelf_that_is_current_when_it_starts(self):

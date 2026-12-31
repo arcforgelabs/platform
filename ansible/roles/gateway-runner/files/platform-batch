@@ -86,7 +86,8 @@ ENV = {"PATH": role.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR":
 # the fixed menu's rows (platform-operator-command); the test checks that.
 ORDER = ("role-run", "wazuh-manager")
 CHECK = {"wazuh-manager": "wazuh-manager-check"}
-LANE = {"role-run": "role-self.run", "wazuh-manager-check": "wazuh.manager-check", "wazuh-manager": "wazuh.manager"}
+LANE = {"role-run": "role-self.run", "wazuh-manager-check": "wazuh.manager-check", "wazuh-manager": "wazuh.manager",
+        "wazuh-status": "wazuh.status"}
 
 
 def rows(step: str, sha: str) -> list[list[str]]:
@@ -98,6 +99,7 @@ def rows(step: str, sha: str) -> list[list[str]]:
     tool = lambda name: os.path.join(sbin, name)  # noqa: E731
     return {
         "role-run": [[tool("platform-role-self"), sha]],
+        "wazuh-status": [[tool("platform-wazuh"), "status"]],
         "wazuh-manager-check": [[tool("platform-wazuh"), "manager", sha, "--check"]],
         "wazuh-manager": [[tool("platform-wazuh"), "manager", sha], [tool("platform-wazuh"), "status"]],
     }[step]
@@ -293,7 +295,15 @@ def plan(gh, sha: str, start, rules: list[dict], lanes: dict) -> dict:
         needed.discard("role-run")
     result["steps"] = steps_for(needed)
     if role_done:
-        result["steps"] = [step for step in result["steps"] if not successful_step(step, sha)]
+        # The manager writes its receipt before the separate status command.
+        # Skip a completed apply, but always finish its health check.
+        pending = []
+        for step in result["steps"]:
+            if not successful_step(step, sha):
+                pending.append(step)
+            elif step == "wazuh-manager":
+                pending.append("wazuh-status")
+        result["steps"] = pending
     result["outside"] = [{"why": why, "count": len(paths), "paths": paths[:20]} for why, paths in outside.items()]
     # Only the source installation is held regardless of candidate lanes.
     # Once that exact role succeeded, remaining no-stop operations use its
@@ -395,6 +405,23 @@ def run(record: str, ref: str, started_by: str, gh=None) -> int:
         os.close(lock)
 
 
+def run_row(row):
+    if row[1:] != ["status"]:
+        return subprocess.run(row, env=ENV, stdin=subprocess.DEVNULL).returncode
+    # platform-wazuh status prints the four unit states before diagnostic logs.
+    # Its SSH exit code alone does not report an inactive unit.
+    result = subprocess.run(row, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    if result.returncode:
+        return result.returncode
+    units = (b"tailscaled", b"wazuh-indexer", b"wazuh-manager", b"wazuh-dashboard")
+    lines = result.stdout.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith(b"tailscaled:")), None)
+    if start is None or lines[start:start + len(units)] != [u + b": active" for u in units]:
+        say("Wazuh status did not confirm all four services active")
+        return 1
+    return 0
+
+
 def run_locked(record: str, ref: str, started_by: str, gh=None) -> int:
     gh = gh or GitHub()
     sha = gh.resolve(ref)
@@ -416,7 +443,7 @@ def run_locked(record: str, ref: str, started_by: str, gh=None) -> int:
         say(f"step {step} at {sha[:12]}")
         began = time.monotonic()
         for row in rows(step, sha):
-            code = subprocess.run(row, env=ENV, stdin=subprocess.DEVNULL).returncode
+            code = run_row(row)
             if code:
                 code = code if code > 0 else 125
                 break
@@ -435,12 +462,32 @@ def run_locked(record: str, ref: str, started_by: str, gh=None) -> int:
     return code
 
 
+def evidence_hashes(good):
+    """Read only the last successful pair. Never serialize a substitute."""
+    if not good:
+        return None
+    name = good.get("receipt")
+    if not isinstance(name, str) or not re.fullmatch(
+            r"[0-9]{8}T[0-9]{6}Z-" + good["commit"][:12] + r"\.json", name):
+        return None
+    try:
+        marker = role.diagnostic_file(os.path.join(STATE, "last-good"))
+        if json.loads(marker) != good:
+            return None
+        receipt = role.diagnostic_file(os.path.join(STATE, "receipts", name), 1024 * 1024)
+        return {"last_good_sha256": hashlib.sha256(marker).hexdigest(),
+                "receipt_sha256": hashlib.sha256(receipt).hexdigest()}
+    except (OSError, ValueError):
+        return None
+
+
 def status(gh=None) -> dict:
     """The last good run, the timer and what a run at main's newest commit would do. Changes nothing."""
     good = last_good()
     receipts = sorted(os.listdir(os.path.join(STATE, "receipts"))) if os.path.isdir(os.path.join(STATE, "receipts")) else []
     latest = read_json(os.path.join(STATE, "receipts", receipts[-1])) if receipts else None
-    answer = {"last_good": good, "timer": read_json(os.path.join(STATE, "timer-on")) or "off",
+    answer = {"last_good": good, "evidence": evidence_hashes(good),
+              "timer": read_json(os.path.join(STATE, "timer-on")) or "off",
               "latest_run": latest and {k: latest.get(k) for k in ("to", "record", "started_by", "started", "result")}}
     try:
         gh = gh or GitHub()
