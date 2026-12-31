@@ -53,7 +53,14 @@ class ProofTests(unittest.TestCase):
                 job["steps"].append(dict(name="Verify public ClawPacks without publishing", conclusion="success"))
         self.assertEqual(result()[0], 42)
         review = next(j for j in jobs if j["name"] == "Test and build (review and Fergus)")
-        review["name"] = "Test and build (review and field work)"
+        review["name"] = "Test and build (Fergus and Xero)"
+        self.assertIsNone(result())
+        review["name"] = "Test and build (review and Fergus)"
+        self.tree["tree"][0]["sha"] = proof["ACTIVE_PLUGIN_WORKFLOW"]
+        self.assertIsNone(result())
+        review["name"] = "Test and build (Fergus and Xero)"
+        self.assertEqual(result()[0], 42)
+        review["steps"][-1]["conclusion"] = "skipped"
         self.assertIsNone(result())
 
     def test_bad_source_or_step_is_a_miss(self):

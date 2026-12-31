@@ -9,6 +9,7 @@ import urllib.request
 
 REPO = "arcforgelabs/platform-core"
 REPO_ID = 1518809529
+ACTIVE_PLUGIN_WORKFLOW = "0204ae5e945564fcd4067b9394b5428a3d93f485"
 CLAWPACK_WORKFLOW = "c3e3c705b4b6fa2782adeeab30f384d3bd818c72"
 # Workflow ID, file name, reviewed Git blob, hosted runner, required jobs and steps.
 # Review the actual commands and the matching input rules before updating a pin.
@@ -103,6 +104,9 @@ def verified(kind, get, expected=None, tree=None):
             return None
         tree = {entry["path"]: (entry["mode"], entry["sha"]) for entry in snapshot["tree"]}
     packs = kind == "plugins" and tree.get(path) == ("100644", CLAWPACK_WORKFLOW)
+    if kind == "plugins" and tree.get(path) == ("100644", ACTIVE_PLUGIN_WORKFLOW):
+        packs = True
+        required = (required - {"Test and build (review and Fergus)"}) | {"Test and build (Fergus and Xero)"}
     if not packs and tree.get(path) != ("100644", blob):
         return None
     attempt = run["run_attempt"]
