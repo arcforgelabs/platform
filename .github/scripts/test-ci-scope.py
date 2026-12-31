@@ -55,6 +55,21 @@ class Repo(unittest.TestCase):
 
 
 class Changed(Repo):
+    def test_core_drift_blocks_pr_before_any_lane_outputs(self):
+        Path("scripts").mkdir()
+        Path("scripts/platform-core.py").write_text(
+            "import os, sys\n"
+            f"assert sys.argv[1:] == ['check', '--base', '{self.one}']\n"
+            "assert 'GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ\n"
+            "sys.exit('fixture: Core drift')\n")
+        result = subprocess.run([sys.executable, "-I", str(HERE / "ci-scope.py")],
+                                env=dict(os.environ, EVENT="pull_request", BASE=self.one, HEAD=self.two,
+                                         SCOPES="{}", REUSE="off", GH_TOKEN="", GITHUB_TOKEN=""),
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fixture: Core drift", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_push_selects_only_the_changed_paths(self):
         self.assertEqual(s.changed("push", self.one, self.two), ["docs/b.md"])
 

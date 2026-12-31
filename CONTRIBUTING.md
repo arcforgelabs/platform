@@ -2,6 +2,35 @@
 
 Agent work lives in GitHub issues and pull requests.
 
+## Shared code from Platform Core
+
+Check [platform-core.lock](platform-core.lock) before editing the console, plugins
+or Linux desktop. The first line pins a commit in
+[platform-core](https://github.com/arcforgelabs/platform-core). Each remaining
+line names a file owned there. We commit these copies so existing builds,
+releases and offline deployments can read the same paths without GitHub access.
+
+1. Change shared code in Core first. Use public examples only. Never copy a
+   private diff or production data into a public PR.
+2. After review and merge there, start with a clean Platform checkout. Run
+   `python3 -BI scripts/platform-core.py update FULL_CORE_COMMIT_SHA`.
+   This stages the pin and listed files from Core main. Review the whole
+   `git diff --cached`, including any intervening Core changes.
+3. Run `python3 -BI scripts/platform-core.py check` to compare the index
+   with Core. Open a private PR for integration checks and independent review.
+   Revert the import commit to roll back both files and pin together.
+
+New files are private here by default. To adopt another file, stage the exact
+Core copy at the same path and add its path in sorted order to the lock.
+Review deletions, mode changes and ownership removals explicitly. Explain
+any exception in the PR. Keep private deployment settings, migrations,
+dependency automation and release steps here. If a change needs private
+details, separate that logic from the shared file before importing it.
+
+PR checks compare listed blobs and executable modes with the accepted base
+offline. A changed lock requires a fresh check against Core main history.
+A missing source or mismatch stops the PR. CI never pushes to Core.
+
 ## Issue, PR, and contact routing
 
 This follows upstream OpenClaw's routing. Start here before you create a GitHub item:

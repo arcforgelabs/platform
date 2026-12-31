@@ -816,4 +816,14 @@ def main():
 
 
 if __name__ == "__main__":
+    # Reject drift in the PR merge checkout before lane selection or reuse.
+    if os.environ.get("EVENT") == "pull_request":
+        base = os.environ["BASE"]
+        env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_OUTPUT")}
+        subprocess.run([sys.executable, "-BI", "scripts/platform-core.py", "check", "--base", base],
+                       check=True, stdout=sys.stderr, env=env, timeout=120)
+        if not git_ok("diff", "--quiet", base, "HEAD", "--", "scripts/platform-core.py",
+                      "scripts/test-platform-core.py"):
+            subprocess.run([sys.executable, "-BI", "scripts/test-platform-core.py"],
+                           check=True, stdout=sys.stderr, env=env, timeout=60)
     main()
