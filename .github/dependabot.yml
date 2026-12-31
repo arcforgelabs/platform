@@ -38,25 +38,10 @@ updates:
     commit-message:
       prefix: chore(deps)
 
-  # The Platform console front end (ui/), one pnpm workspace with ui/theme.
+  # Shared Console and plugin updates start in platform-core.
+  # Xero is the only private npm plugin.
   - package-ecosystem: npm
-    directory: /ui
-    schedule:
-      interval: weekly
-      day: monday
-      timezone: Australia/Sydney
-    cooldown:
-      default-days: 7
-    groups:
-      minor-and-patch:
-        update-types: ["minor", "patch"]
-    commit-message:
-      prefix: chore(deps)
-
-  # Arc Forge OpenClaw plugins, one npm package per extensions/ folder.
-  - package-ecosystem: npm
-    directories:
-      - /extensions/*
+    directory: /extensions/xero
     schedule:
       interval: weekly
       day: monday

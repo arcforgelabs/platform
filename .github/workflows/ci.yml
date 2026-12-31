@@ -2080,7 +2080,7 @@ jobs:
         CORE_PLUGINS: ${{ needs.preflight.outputs.core_plugins }}
       run: |
         failed=
-        for plugin in artifact-review bitwarden chatwoot connector coordinator deputy fergus field flow hubspot local-browser maintenance model-instructions xero; do
+        for plugin in artifact-review bitwarden chatwoot connector coordinator fergus flow hubspot local-browser maintenance model-instructions xero; do
           if [[ " $CORE_PLUGINS " == *" $plugin "* ]]; then
             echo "Verified platform-core npm test and build for $plugin"
             continue
@@ -2094,7 +2094,7 @@ jobs:
       if: ${{ !cancelled() }}
       run: |
         python3 -I scripts/public-guard/test-denylist.py
-        for plugin in deputy fergus hubspot; do
+        for plugin in fergus hubspot; do
           (cd "extensions/$plugin" && python3 -I scripts/test-stage.py)
         done
     - name: Xero connector tests

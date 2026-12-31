@@ -24,16 +24,22 @@ New files are private here by default. To adopt another file, stage the exact
 Core copy at the same path and add its path in sorted order to the lock.
 Review deletions, mode changes and ownership removals explicitly. Explain
 any exception in the PR. Keep private deployment settings, migrations,
-dependency automation and release steps here. If a change needs private
+private dependency automation and release steps here. If a change needs private
 details, separate that logic from the shared file before importing it.
 
 For a new file in a shared directory, the PR warning lists paths that stay
 private. Check whether a public-safe implementation belongs in Core first.
 Never export the private tree. Review renames as an addition and a removal.
 
-Each repo owns its package manifests and lockfiles. Keep Platform Dependabot
-updates here. Check the equivalent Core dependency separately, including
-after bot updates, and test both builds when changing a shared API. Regenerate
+The Console and shared plugins use Core's package manifests and lockfiles.
+Review their Dependabot proposals in Core, then import the reviewed revision.
+Use the [grouped SDK refresh](https://github.com/arcforgelabs/platform-core/blob/main/extensions/README.md)
+for OpenClaw changes. Keep Xero updates here. When adding a plugin, choose
+one repository for updates and include shared package files in the lock.
+Field is retired. Deputy stays out of routine builds and release choices
+until its dependencies, tests and staging checks have been reviewed.
+
+Regenerate
 `ui/src/routeTree.gen.ts` with TanStack Router and `ui/theme/src/kc.gen.tsx`
 with Keycloakify in each workspace. Review the generated diff with its inputs.
 For vendor refreshes, use the upstream source and verify notices and checksums

@@ -29,9 +29,9 @@ CHECKS = {
               "ubuntu-24.04", {f"Tool shelf (tool-shelf-{i})" for i in range(1, 4)}, {
                   "Install pinned Ansible core",
                   "Exercise local installs and atomic updates in temporary directories"}),
-    "plugins": (475055810, "extensions", "3d3f81374fc17b93497e5bceb1c93b9d7bcac174",
+    "plugins": (475055810, "extensions", "023d93390b5b6205443bee9583e8d865409077b0",
                 "ubuntu-latest", {f"Test and build ({group})" for group in (
-                    "review and field work", "accounts and support", "desktop and tools")}
+                    "review and Fergus", "accounts and support", "desktop and tools")}
                 | {"Autofill with a local test vault"}, set()),
 }
 

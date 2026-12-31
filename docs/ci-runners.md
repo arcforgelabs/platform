@@ -78,8 +78,9 @@ the original public push workflow. They must pass in one attempt. A private
 pass cannot replace a failed Core run.
 
 - Desktop PRs use the public build. Start a private manual build for a package.
-- Nine plugins can skip matching npm work. Changes to dependencies or new
-  private files keep the affected plugin in private tests.
+- Seven plugins can skip matching npm work when Core owns both package
+  files and the imported files match. Changes to private inputs keep the
+  affected plugin in private tests. Deputy is dormant and Field is retired.
 - The console still needs private tests for settings, generated files
   and database changes that differ from Core.
 - The tool shelf and connector belong to Platform. Without a matching
