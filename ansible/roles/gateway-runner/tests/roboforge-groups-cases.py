@@ -224,7 +224,7 @@ class Transport(unittest.TestCase):
             reviewed.write_bytes(pcg.INSTALLED_SOURCE)
             enrollment = dest / f"hosts/prod-gw-{TEAM_BOX}-01/operator-enrollment.json"
             enrollment.parent.mkdir(parents=True)
-            manifest = json.loads((ROOT / f"hosts/prod-gw-{TEAM_BOX}-01/operator-enrollment.json").read_text())
+            manifest = pcg.roboforge_enrollment(ROOT, {"host": f"prod-gw-{TEAM_BOX}-01"})
             manifest["server_id"] = SERVER
             enrollment.write_text(json.dumps(manifest))
             receipt = {"state": "refused", "before": None, "after": None,
@@ -246,7 +246,7 @@ class Transport(unittest.TestCase):
                 compile(kw["input"], "fixed-remote-payload", "exec")
                 kw["stdout"].write(json.dumps(receipt).encode())
                 return types.SimpleNamespace(returncode=1)
-            with patch.object(pcg, "roboforge_binding", return_value={"server_id": SERVER}), \
+            with patch.object(pcg, "roboforge_binding", return_value={"server_id": SERVER, "host": f"prod-gw-{TEAM_BOX}-01"}), \
                     patch.object(pcg, "roboforge_provider_id", return_value=SERVER) as provider, \
                     patch.object(pcg, "pinned_roboforge_env", return_value={"SYNTHETIC-SECRET": "not-in-argv"}), \
                     patch.object(pcg.subprocess, "run", side_effect=run) as ssh, \
@@ -285,10 +285,10 @@ class Transport(unittest.TestCase):
             reviewed.write_bytes(pcg.INSTALLED_SOURCE)
             enrollment = dest / f"hosts/prod-gw-{TEAM_BOX}-01/operator-enrollment.json"
             enrollment.parent.mkdir(parents=True)
-            manifest = json.loads((ROOT / f"hosts/prod-gw-{TEAM_BOX}-01/operator-enrollment.json").read_text())
+            manifest = pcg.roboforge_enrollment(ROOT, {"host": f"prod-gw-{TEAM_BOX}-01"})
             manifest["server_id"] = SERVER
             enrollment.write_text(json.dumps(manifest))
-            with patch.object(pcg, "roboforge_binding", return_value={"server_id": SERVER}), \
+            with patch.object(pcg, "roboforge_binding", return_value={"server_id": SERVER, "host": f"prod-gw-{TEAM_BOX}-01"}), \
                     patch.object(pcg, "roboforge_provider_id", return_value=SERVER), \
                     patch.object(pcg, "pinned_roboforge_env", return_value={}), \
                     patch.object(pcg.subprocess, "run", side_effect=subprocess.TimeoutExpired("ssh", 270)) as ssh:

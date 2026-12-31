@@ -22,7 +22,10 @@ case "$#:${1:-}" in
 esac
 
 roboforge_state="$REPO/scripts/openbao/roboforge-withdrawn"
-roboforge_enrollment="$REPO/hosts/prod-gw-c235hc-01/operator-enrollment.json"
+roboforge_enabled=false
+if [ "$#" = 0 ] && [ ! -e "$roboforge_state" ] && roboforge_enrolled; then
+  roboforge_enabled=true
+fi
 if [ "${1:-}" != --check ]; then
   need_tools bao
   [ -n "${BAO_TOKEN:-}" ] || die "needs a root token in BAO_TOKEN; run staff-setup.sh"
@@ -148,10 +151,6 @@ fi
 
 # The Staff preview has its own three-object enrollment. A general Staff
 # setup must never install or update that identity.
-roboforge_enabled=false
-if [ ! -e "$roboforge_state" ] && [ -f "$roboforge_enrollment" ]; then
-  roboforge_enabled=true
-fi
 for p in "$REPO"/scripts/openbao/policies/*.hcl; do
   if [ "$roboforge_enabled" = false ] && [ "$(basename "$p")" = roboforge-machine.hcl ]; then continue; fi
   bao policy write "$(basename "$p" .hcl)" "$p" >/dev/null

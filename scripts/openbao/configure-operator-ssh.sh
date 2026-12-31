@@ -5,6 +5,10 @@
 [ "$#" = 0 ] || die "use configure-operator-ssh.sh"
 need_tools bao jq
 [ -n "${BAO_TOKEN:-}" ] || die "requires the staff-setup root token"
+roboforge_enabled=false
+if [ ! -e "$REPO/scripts/openbao/roboforge-withdrawn" ] && roboforge_enrolled; then
+  roboforge_enabled=true
+fi
 mounts="$(bao secrets list -format=json)"
 if jq -e 'has("ssh-operators/")' <<<"$mounts" >/dev/null; then
   [ "$(jq -r '."ssh-operators/".type' <<<"$mounts")" = ssh ] || die "ssh-operators has the wrong engine type"
@@ -19,8 +23,7 @@ bao write ssh-operators/roles/openclaw @"$REPO/scripts/openbao/operator-ssh-role
 # Same stock constraints, distinct principal and signing path. Never alias Haven.
 jq '.allowed_users = "aegis-platform-operator" | .default_user = "aegis-platform-operator"' \
   "$REPO/scripts/openbao/operator-ssh-role.json" | bao write ssh-operators/roles/aegis - >/dev/null
-if [ ! -e "$REPO/scripts/openbao/roboforge-withdrawn" ] &&
-   [ -f "$REPO/hosts/prod-gw-c235hc-01/operator-enrollment.json" ]; then
+if [ "$roboforge_enabled" = true ]; then
   jq '.allowed_users = "roboforge-platform-operator" | .default_user = "roboforge-platform-operator"' \
     "$REPO/scripts/openbao/operator-ssh-role.json" | bao write ssh-operators/roles/roboforge - >/dev/null
 fi

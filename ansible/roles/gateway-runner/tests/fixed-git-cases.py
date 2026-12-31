@@ -267,7 +267,7 @@ class OwnerTests(unittest.TestCase):
                 PackageEvidenceRefused=worker.PackageEvidenceRefused, package_evidence=worker.package_evidence,
                 diagnostic_json=lambda path: json.loads(path.read_text()), diagnostic_valid=worker.diagnostic_valid)
             rs = types.SimpleNamespace(load=lambda name, path: helper if name == 'fixed_git_worker' else types.SimpleNamespace(require_owner=claim_boundary))
-            with patch.object(gateway, 'TOOLS', str(root / 'shelf')), patch.object(gateway, 'WORK', str(root / 'work')), patch.object(gateway, 'roboforge_binding', return_value={'server_id': SUBJECT}), patch.object(gateway, 'roboforge_provider_id', return_value=SUBJECT), patch.object(gateway, 'valid_roboforge_host_key', return_value=True), patch.object(gateway, 'pinned_roboforge_env', return_value={}), patch.object(gateway.subprocess, 'run', side_effect=transport):
+            with patch.object(gateway, 'TOOLS', str(root / 'shelf')), patch.object(gateway, 'WORK', str(root / 'work')), patch.object(gateway, 'roboforge_binding', return_value={'server_id': SUBJECT, 'host': f'prod-gw-{TEAM_BOX}-01'}), patch.object(gateway, 'roboforge_provider_id', return_value=SUBJECT), patch.object(gateway, 'valid_roboforge_host_key', return_value=True), patch.object(gateway, 'pinned_roboforge_env', return_value={}), patch.object(gateway.subprocess, 'run', side_effect=transport):
                 (root / 'work').mkdir()
                 yield source, rs, effects, transport_calls, claim_boundary, root
 
