@@ -6,6 +6,9 @@ on:
     paths:
       - .github/workflows/openclaw-linux-desktop.yml
       - components/openclaw-linux-desktop/**
+      - .github/scripts/core-proof.py
+      - .github/scripts/desktop_match.py
+      - .github/scripts/test_desktop_match.py
   workflow_dispatch:
 
 permissions:
@@ -29,10 +32,42 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # A public check is evidence for a PR only. A manual release always
+      # builds the private package and retains its artifacts.
+      - name: Check the proof reader against the trusted base
+        id: trusted
+        if: >-
+          github.event_name == 'pull_request' && github.base_ref == 'main' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          vars.PLATFORM_CI_REUSE != 'off'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]] || exit 0
+          for path in .github/scripts/core-proof.py .github/scripts/desktop_match.py .github/workflows/openclaw-linux-desktop.yml; do
+            expected=$(timeout 10s gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$BASE" --jq .sha) || exit 0
+            [[ -f "$path" && ! -L "$path" && -n "$expected" ]] || exit 0
+            [[ "$(git hash-object --no-filters "$path")" == "$expected" ]] || exit 0
+          done
+          echo "matched=true" >> "$GITHUB_OUTPUT"
+      - name: Check for a matching public desktop build
+        id: proof
+        if: steps.trusted.outputs.matched == 'true'
+        run: |
+          if timeout 25s python3 -BI .github/scripts/core-proof.py desktop; then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No matching public proof. Building here."
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.proof.outputs.reuse != 'true'
         with:
           node-version: 24.22.1
       - name: Install upstream Linux build and test dependencies
+        if: steps.proof.outputs.reuse != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -44,9 +79,11 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal
           rustup default 1.97.1
       - name: Build and exercise the Linux installer
+        if: steps.proof.outputs.reuse != 'true'
         id: package
         run: bash components/openclaw-linux-desktop/build.sh "$RUNNER_TEMP/arcforge-linux-desktop" "${{ matrix.track }}"
       - name: Stage the exact package for review
+        if: steps.proof.outputs.reuse != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arcforge-linux-desktop-${{ matrix.track }}
@@ -56,7 +93,7 @@ jobs:
             ${{ runner.temp }}/arcforge-linux-desktop/build.json
           if-no-files-found: error
       - name: Keep native browser validation logs
-        if: always()
+        if: always() && steps.proof.outputs.reuse != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arcforge-linux-desktop-proof-${{ matrix.track }}

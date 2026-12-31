@@ -629,6 +629,33 @@ def matrix_parts(lane, globs, diff, all_parts):
     return tuple(p for p in all_parts if p in needed) or all_parts
 
 
+def core_allowed(event, repo, base):
+    """PRs changing the proof rules must still run the original private checks."""
+    if repo != "arcforgelabs/platform":
+        return False
+    if event == "push":
+        return os.environ.get("REF") == TRUSTED_REF
+    if event != "pull_request" or os.environ.get("HEAD_REPO") != repo or not SHA.fullmatch(base):
+        return False
+    try:
+        return subprocess.run(["git", "diff", "--quiet", base, "HEAD", "--", WORKFLOW,
+                               *SCRIPT_FILES, ".github/scripts/core-proof.py",
+                               ".github/scripts/*_match.py"], timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def shelf_proven():
+    """A failed or unavailable public proof keeps all private shards."""
+    try:
+        result = subprocess.run(["python3", "-BI", ".github/scripts/core-proof.py", "shelf"],
+                                stdout=sys.stderr, timeout=20,
+                                env={k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")})
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHELF_PARTS):
     parts = [p for p in BASE_PARTS if needed is None or p in needed]
     if "roles-tool-shelf" in selected:
@@ -727,6 +754,8 @@ def main():
     prints = {lane: fingerprint(scopes[lane], files, parts[lane] if parts else None) for lane in reuse_lanes}
     reuse_on = (event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
                 and not release_push)
+    core = bool(reuse_on and core_allowed(event, repo, base))
+    print("core_reuse=" + str(core).lower())
     if event == "push":
         # The entries of the pull requests merged since the last green commit.
         shas = main_commits(base, head) if base else [head]
@@ -788,6 +817,10 @@ def main():
                 else:
                     shelf_parts = ("tool-shelf-list",)
                     keys["tool-shelf-list"] = keys["tool-shelf-1"]
+        # Never let a smoke receipt qualify as a full shard on a later push.
+        if core and "roles-tool-shelf" in selected and shelf_parts == SHELF_PARTS and shelf_proven():
+            shelf_parts = ("tool-shelf-smoke",)
+            keys["tool-shelf-smoke"] = keys["tool-shelf-1"]
         pending = role_matrix(selected, allow, keys, needed, shas if event == "push" else (),
                               shelf_parts) if selected & ROLE_LANES else []
         if pending:
