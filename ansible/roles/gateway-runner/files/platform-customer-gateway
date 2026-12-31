@@ -3401,11 +3401,14 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             raise ValueError("RoboForge withdrawal is latched outside the selected source")
         if roboforge_job and mode == "roboforge-install" and os.path.lexists(ROBOFORGE_ISSUE_RECEIPT):
             raise ValueError("RoboForge issuance was already attempted; reconcile the root-only issuer receipt")
-        with open(rs.CONFIG) as f:
-            repo = json.load(f)["repo"]
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        repos = token_tool.repos(split_data=True)
+        repo, data_repo = repos["code"], repos["data"]
+        split = repo != data_repo
+        if split and not (maintenance or team) and (not named_source or not data):
+            raise ValueError("separate customer data requires explicit code and data commits")
         if (health_job or roboforge_job or groups_job or git_job) and repo != "arcforgelabs/platform":
             raise ValueError("health and enrollment source must be arcforgelabs/platform")
-        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         sha = (rs.resolve(token_tool.github, repo, token, sha, trains=False) if groups_job or git_job or mode == CLIENT_REFRESH
@@ -3450,15 +3453,25 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 # The successful customer job can be rebuilt from the installed
                 # source. Keep failed or interrupted writes for reconciliation.
                 made.append((dest, True))
-        base = repo.replace("/", "-")
         approved.checkout(sha, dest)
-        if data and data != sha:
-            data = rs.resolve(token_tool.github, repo, token, data, trains=False)  # customer files come from main
+        # Identical commit IDs never waive verification in a separate repository.
+        if data and (split or data != sha):
+            data_token = (token_tool.installation_token({"contents": "read"}, data_repo.split("/", 1)[1])
+                          if split else token)
+            if rs.resolve(token_tool.github, data_repo, data_token, data, trains=False) != data:
+                raise ValueError("customer data commit changed")
+            if split:
+                expected_tree = rs.customer_tree(
+                    lambda method, path: token_tool.github(method, path, data_token), data_repo, data)
+            base = data_repo.replace("/", "-")
             other = tempfile.mkdtemp(prefix=f"{data}.data-", dir=target_work)
             made.append((other, False))
-            with plan_source.tarball(repo, token, data) as stream:
+            with plan_source.tarball(data_repo, data_token, data) as stream:
                 rs.unpack(stream, other, (f"{base}-{data}", f"{base}-{data[:7]}"))
-            overlay_customers(dest, other)
+            if split:
+                rs.overlay_customers(dest, other, expected_tree=expected_tree)
+            else:
+                overlay_customers(dest, other)
             print(f"platform-customer-gateway: code {sha}, customer files from {data}", file=sys.stderr)
         check_forms(dest)
         tool = "platform-team-gateway" if team else "platform-maintenance-gateway" if maintenance else "platform-customer-gateway"

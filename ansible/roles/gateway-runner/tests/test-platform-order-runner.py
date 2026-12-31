@@ -778,7 +778,7 @@ class FakeGitHub:
         if method == "POST" and path.endswith("/pulls"):
             self.pr = {"number": 77, "state": "open", "merged_at": None, "head": {"sha": HEAD}, "branch": body["head"]}
             return self.pr
-        if method == "GET" and path.startswith(f"/repos/{r.REPO}/pulls/77/files"):
+        if method == "GET" and path.startswith(f"/repos/{r.DATA}/pulls/77/files"):
             names = sorted({name for (ref, name) in self.files if ref == self.pr["branch"]})
             return [{"filename": n} for n in names + ([self.extra_file] if self.extra_file else [])]
         if "/check-runs" in path:
@@ -923,6 +923,21 @@ class CodeDataContract(unittest.TestCase):
         self.assertNotIn("issues", r.repo_permissions(split, r.REPO))
         with self.assertRaises(Refused):
             r.repo_permissions(split, "arcforgelabs/other")
+
+    def test_split_writes_require_private_data_and_private_journal(self):
+        repos = dict(code=r.REPO, tracker="example/journal", data="example/data")
+        for name in ("tracker", "data"):
+            repo = repos[name]
+            info = dict(full_name=repo, private=True, fork=False, has_issues=True)
+            r.private_write_target(lambda *_: info, repos, repo)
+            for change in (dict(private=False), dict(fork=True), dict(full_name=r.REPO)):
+                with self.assertRaises(Refused):
+                    r.private_write_target(lambda *_: dict(info, **change), repos, repo)
+        with self.assertRaises(Refused):
+            r.private_write_target(lambda *_: dict(info, full_name=repos["tracker"], has_issues=False),
+                                   repos, repos["tracker"])
+        with self.assertRaises(Refused):
+            r.private_write_target(None, repos, r.REPO)
 
     def test_the_deploy_record_goes_to_the_tracker_repo(self):
         calls = []
@@ -1071,6 +1086,161 @@ class DeployRecord(unittest.TestCase):
         gh = FakeGitHub(issues=[{"number": 1, "body": body}, {"number": 2, "body": body}])
         with self.assertRaises(Refused):
             r.find_record(gh, ORDER_A)
+
+
+class SplitCustomerRepo(unittest.TestCase):
+    def setUp(self):
+        self.repo = "arcforgelabs/synthetic-data"
+        patch = mock.patch.object(r, "DATA", self.repo)
+        patch.start()
+        self.addCleanup(patch.stop)
+        role = mock.patch.object(r, "ROLE_SELF", str(FILES / "platform-role-self"))
+        role.start()
+        self.addCleanup(role.stop)
+        self.root = "/repos/" + self.repo
+        self.info = dict(full_name=self.repo, private=True, default_branch="main", fork=False)
+        self.fake = FakeGitHub()
+        self.path = "customers/c7k2mq.yaml"
+        self.calls = []
+
+    def gh(self, method, path, body=None):
+        self.calls.append((method, path))
+        self.assertTrue(path == self.root or path.startswith(self.root + "/"))
+        if method == "GET":
+            if path == self.root:
+                return self.info
+            if path == self.root + "/commits/main":
+                return dict(sha=MAIN)
+            if path == self.root + "/pulls/77":
+                return self.fake.pr
+        result = self.fake(method, path, body)
+        if method == "POST" and path.endswith("/pulls"):
+            result["head"].update(ref=body["head"], repo=self.info.copy())
+            result["base"] = dict(ref="main", repo=self.info.copy())
+        return result
+
+    def test_checkout_uses_data_token_main_only_and_exact_tree(self):
+        rs, source, token, github = (mock.Mock() for _ in range(4))
+        token.return_value = "data-token"
+        source.tarball.return_value = contextlib.nullcontext("stream")
+        rs.customer_tree.return_value = HEAD
+
+        def read(sha):
+            r.customer_snapshot(rs, source, github, self.gh, token, sha, "installed", "scratch")
+
+        for ref in ("main", MAIN[:7], None, ""):
+            self.assertRaises(Refused, read, ref)
+        token.assert_not_called()
+        rs.on_main.side_effect = Refused("not on main")
+        self.assertRaises(Refused, read, MAIN)
+        rs.customer_tree.assert_not_called()
+        rs.on_main.side_effect = None
+        rs.customer_tree.side_effect = Refused("unverified customer commit")
+        self.assertRaises(Refused, read, MAIN)
+        source.tarball.assert_not_called()
+        rs.customer_tree.side_effect = None
+        read(MAIN)
+        rs.on_main.assert_called_with(github, self.repo, "data-token", MAIN, trains=False)
+        token.assert_called_with(self.repo)
+        rs.customer_tree.assert_called_with(self.gh, self.repo, MAIN)
+        source.tarball.assert_called_once_with(self.repo, "data-token", MAIN)
+        base = self.repo.replace("/", "-")
+        rs.unpack.assert_called_once_with("stream", "scratch", (base + "-" + MAIN, base + "-" + MAIN[:7]))
+        rs.overlay_customers.assert_called_once_with("installed", "scratch", expected_tree=HEAD)
+
+    def write(self, sha=MAIN, path=None):
+        return r.pull_request(self.gh, order(), "c7k2mq", path or self.path, "synthetic", sha)
+
+    def test_writer_only_changes_customer_in_private_data_repository(self):
+        self.assertEqual(self.write(), MERGE)
+        self.assertTrue(self.fake.merged)
+        self.assertEqual(self.fake.files[(MERGE, self.path)], "synthetic")
+
+    def interrupted_writer(self):
+        branch = r.BRANCH_PREFIX + ORDER_A
+        blob = "d" * 40
+        self.change = dict(filename=self.path, sha=blob, status="added")
+        self.commit = dict(sha=HEAD, parents=[dict(sha=MAIN)], files=[self.change],
+                           commit=dict(tree=dict(sha=MERGE)))
+        self.entry = dict(path=self.path, type="blob", mode="100644", sha=blob)
+        self.listing = dict(sha=MERGE, truncated=False, tree=[self.entry])
+        self.pending = dict(ref="refs/heads/" + branch, object=dict(type="commit", sha=HEAD))
+        self.written = (branch, self.path)
+        normal = self.gh
+
+        def gh(method, path, body=None):
+            if method == "POST" and path.endswith("/pulls") and not self.interrupted:
+                self.interrupted = True
+                raise r.HTTPError(503)
+            if self.interrupted:
+                if method == "POST" and path.endswith("/git/refs"):
+                    raise r.HTTPError(422)
+                if path == self.root + "/git/ref/heads/" + branch:
+                    return self.pending
+                if path == self.root + "/commits/" + HEAD:
+                    return self.commit
+                if path == self.root + "/git/trees/" + MERGE + "?recursive=1":
+                    return self.listing
+                if path == self.root + "/contents/" + self.path + "?ref=" + HEAD and not self.fake.pr:
+                    return dict(encoding="base64", content=base64.b64encode(
+                        self.fake.files[self.written].encode()).decode())
+            return normal(method, path, body)
+
+        self.interrupted = False
+        self.gh = gh
+        self.assertRaises(r.HTTPError, self.write)
+        self.assertEqual(self.fake.files[self.written], "synthetic")
+        self.assertIsNone(self.fake.pr)
+
+    def test_interrupted_contents_write_recovers_once_with_ci_still_required(self):
+        self.interrupted_writer()
+        self.fake.ci = "running"
+        self.assertRaises(r.Wait, self.write)
+        self.assertFalse(self.fake.merged)
+        self.assertIsNotNone(self.fake.pr)
+        self.fake.ci = "success"
+        self.assertEqual(self.write(), MERGE)
+        self.assertEqual(self.calls.count(("PUT", self.root + "/contents/" + self.path)), 1)
+
+    def test_interrupted_contents_write_rejects_unexpected_branch_without_writing(self):
+        self.interrupted_writer()
+        self.calls.clear()
+        for target, changes in (
+                (self.pending, dict(ref="refs/heads/other")),
+                (self.commit, dict(sha=MERGE)), (self.commit, dict(parents=[dict(sha=MERGE)])),
+                (self.commit, dict(parents=[dict(sha=MAIN), dict(sha=MERGE)])),
+                (self.commit, dict(files=[self.change, self.change])),
+                (self.change, dict(filename="customers/other.yaml")), (self.change, dict(status="renamed")),
+                (self.listing, dict(truncated=True)), (self.listing, dict(tree=[])),
+                (self.entry, dict(mode="100755")), (self.entry, dict(mode="120000")),
+                (self.entry, dict(sha=MERGE)), (self.fake.files, {self.written: "unexpected"})):
+            with self.subTest(changes=changes), mock.patch.dict(target, changes):
+                self.assertRaises(Refused, self.write)
+        self.assertTrue(all(method == "GET" for method, _ in self.calls))
+        self.assertIsNone(self.fake.pr)
+
+    def test_wrong_destination_and_stale_pin_block_all_writes(self):
+        self.assertRaises(r.Wait, self.write, HEAD)
+        for sha in ("main", MAIN[:7], None):
+            self.assertRaises(Refused, self.write, sha)
+        self.assertRaises(Refused, self.write, MAIN, "customers/c12345.yaml")
+        for changes in (dict(private=False), dict(full_name=r.REPO), dict(default_branch="other"), dict(fork=True)):
+            with mock.patch.dict(self.info, changes):
+                self.assertRaises(Refused, self.write)
+                self.assertRaises(Refused, r.close_pending_archive_pr, self.gh, ORDER_A)
+        self.assertTrue(all(method == "GET" for method, _ in self.calls))
+
+    def test_reused_pr_requires_own_branch_and_main_before_merge(self):
+        self.fake.ci = "running"
+        self.assertRaises(r.Wait, self.write)
+        self.fake.ci = "success"
+        self.calls.clear()
+        for side in ("base", "head"):
+            for changes in (dict(ref="other"), dict(repo=dict(full_name=r.REPO))):
+                with mock.patch.dict(self.fake.pr[side], changes):
+                    self.assertRaises(Refused, self.write)
+        self.assertTrue(all(method == "GET" for method, _ in self.calls))
+        self.assertEqual(self.write(), MERGE)
 
 
 class PullRequest(unittest.TestCase):
@@ -2265,6 +2435,56 @@ class FixedGrant(unittest.TestCase):
                         r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), installed, sha, deps,
                                           signed_claim=signed_claim)
         deps["tofu"].assert_not_called()
+
+    def test_split_grant_requires_stable_code_main_and_separate_inventory_main(self):
+        root = Path(self.ledger).parent
+        path = f"config/fixed-grants/{ORDER_B}.json"
+        (root / path).parent.mkdir(parents=True)
+        (root / path).write_text(json.dumps(self.g))
+        req = dict(grant_id=ORDER_B, box=self.box)
+        deps = dict(main=lambda: MAIN, halt=root / "HALT", gh=mock.Mock(), tofu=mock.Mock())
+        with mock.patch.object(r, "DATA", "arcforgelabs/synthetic-data"):
+            deps["code_main"] = mock.Mock(side_effect=[HEAD, MERGE])
+            with self.assertRaisesRegex(Refused, "main moved"):
+                r.run_fixed_grant(req, root, MAIN, deps, installed_code=INSTALLED_SHA)
+            deps["gh"].assert_not_called()
+            deps["code_main"] = lambda: HEAD
+            deps["gh"].return_value = dict(encoding="base64", content=base64.b64encode(b"{}").decode())
+            with self.assertRaisesRegex(Refused, "installed grant differs"):
+                r.run_fixed_grant(req, root, MAIN, deps, installed_code=INSTALLED_SHA)
+            deps["gh"].assert_called_once_with("GET", f"/repos/{r.REPO}/contents/{path}?ref={HEAD}")
+            deps["tofu"].assert_not_called()
+
+    def test_split_grant_pins_installed_source_for_setup_and_inventory_for_gateway(self):
+        root = Path(self.ledger).parent
+        path = f"config/fixed-grants/{ORDER_B}.json"
+        (root / path).parent.mkdir(parents=True)
+        (root / path).write_text(json.dumps(self.g))
+        req = dict(grant_id=ORDER_B, box=self.box)
+
+        def gh(method, request):
+            if request == f"/repos/{r.REPO}/contents/{path}?ref={HEAD}":
+                return dict(encoding="base64", content=base64.b64encode((root / path).read_bytes()).decode())
+            self.assertEqual(request, f"/repos/{r.TRACKER}/issues/123")
+            return dict(state="open", labels=[dict(name="deploy")], body=f"<!-- fixed-grant:{ORDER_B} -->")
+
+        def run(services, dest, data, **kwargs):
+            self.assertEqual(data, MAIN)
+            self.assertEqual(services["grant"]["source_sha"], INSTALLED_SHA)
+            services["grant"]["setup"][3]()
+            services["grant"]["setup"][5]()
+            return 0
+
+        deps = dict(main=lambda: MAIN, code_main=lambda: HEAD, halt=root / "HALT", gh=gh,
+                    state=str(root), backup_key=mock.Mock(), gateway=mock.Mock(return_value=0))
+        with (mock.patch.object(r, "DATA", "arcforgelabs/synthetic-data"),
+              mock.patch.object(r, "staff_claim_record", return_value=None),
+              mock.patch.object(r, "tick", side_effect=run)):
+            with self.assertRaisesRegex(Refused, "installed code commit"):
+                r.run_fixed_grant(req, root, MAIN, deps)
+            r.run_fixed_grant(req, root, MAIN, deps, installed_code=INSTALLED_SHA)
+        deps["backup_key"].assert_called_once_with(self.box, INSTALLED_SHA)
+        deps["gateway"].assert_called_once_with("restore-test", self.box, INSTALLED_SHA, MAIN)
 
     def test_console_grant_check_uses_the_commit_that_supplies_plan_data(self):
         root = Path(self.ledger).parent
