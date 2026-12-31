@@ -159,6 +159,10 @@ why = "Secret register: live dates and places. The form and checker stay public.
 path = "tofu/*staff.auto.tfvars"
 why = "Keep staff settings private across all stacks, including nested stacks."
 
+[[exclude]]
+path = "tofu/*staff.auto.tfvars.json"
+why = "Keep JSON staff settings private too."
+
 # Keep the exact rule so the export warns when public files name this list.
 [[exclude]]
 path = "tofu/staff-keycloak/staff.auto.tfvars"

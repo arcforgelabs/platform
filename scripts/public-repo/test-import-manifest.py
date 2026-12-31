@@ -95,7 +95,8 @@ class Build(unittest.TestCase):
         self.assertTrue(any("customers/c0test.yaml: refused" in b for b in r["blockers"]))
 
     def test_platform_export_keeps_staff_settings_private_in_every_stack(self):
-        private = ("tofu/example/staff.auto.tfvars", "tofu/example/nested/service-staff.auto.tfvars")
+        private = ("tofu/example/staff.auto.tfvars", "tofu/example/nested/service-staff.auto.tfvars",
+                   "tofu/example/staff.auto.tfvars.json")
         files = {name: "# sample" for name in (*private, "tofu/example/main.tf")}
         result = base(**files).build(im.load())
         exported = {row["path"] for row in result["files"]}
