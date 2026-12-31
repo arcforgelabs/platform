@@ -62,7 +62,10 @@ class SupportSSH(unittest.TestCase):
         plays = yaml.safe_load((PLAYBOOKS / 'rehearsal-monitoring.yml').read_text())
         host, = (play['hosts'] for play in plays if play['hosts'] != 'localhost')
         self.assertTrue(re.fullmatch(r'prod-gw-[a-z0-9]+-[0-9]+', host))
-        config = PLAYBOOKS / 'host_vars' / f'{host}.yml'
+        from hashlib import sha256
+        source = PLAYBOOKS / 'vars_plugins'
+        self.assertIn(sha256(host.encode()).hexdigest(), (source / 'inventory_profiles.py').read_text())
+        config = source / 'profile_01.yml'
         self.assertTrue(config.is_file(), 'Missing rehearsal host settings')
         host_vars = yaml.safe_load(config.read_text())
         self.assertTrue('ssh_support_email | default' in host_vars['openclaw_gateway_support_ssh_email'])
