@@ -188,6 +188,28 @@ class Inputs(unittest.TestCase):
             self.assertIn(f'id = "{stack}-stack"', register)
 
 
+    def test_staging_closed_tree_effect(self):
+        import runpy
+        effect = runpy.run_path(str(FILES / "platform-role-direct"))["stage_effect"]
+        def identify(choices, plan):
+            return effect(choices, plan, "a" * 64)
+        closed = ["release", "withdraw"]
+        worker = dict(address="cloudflare_workers_script.stage",
+                      change=dict(actions=["update"], after=dict(content_sha256="a" * 64)))
+        with self.assertRaises(ValueError):
+            effect(["restore"], dict(resource_changes=[worker]), "b" * 64)
+        self.assertEqual(identify(["restore"], dict(resource_changes=[worker])), "restore")
+        domain = dict(address="cloudflare_workers_custom_domain.stage[0]", change=dict(actions=["delete"]))
+        self.assertEqual(identify(closed, dict(resource_changes=[worker])), "release")
+        self.assertEqual(identify(closed, dict(resource_changes=[domain])), "withdraw")
+        for choices, rows in ((closed, []), (closed, [worker, domain]), (["release"], [domain]),
+                              (["release", "restore"], [worker]), (["withdraw"], [worker])):
+            with self.assertRaises(ValueError):
+                identify(choices, dict(resource_changes=rows))
+        for key in ("errored", "deferred_changes", "resource_drift", "output_changes"):
+            with self.assertRaises(ValueError):
+                identify(closed, dict(resource_changes=[worker], **{key: True}))
+
     def test_staging_saved_plan_rejects_production_or_mixed_changes(self):
         script = (FILES / "platform-tofu").read_text()
         start = script.index("check_clawrouter_staging_plan() {")
@@ -242,6 +264,68 @@ class Inputs(unittest.TestCase):
             row["change"]["before"] = dict(row["change"]["after"])
         check(True)  # Closed hostname, six existing resources.
         from copy import deepcopy
+        # Exercise both directions without authorising a fixture in production.
+        original, original_guard = rows, guard
+        old = "ffcafa905d70c6940a409cfd80ab152070767f7793af0e10c08a98f0f95166c6"
+        new = "b" * 64
+        rows = deepcopy(original)
+        c = rows[5]["change"]
+        c["actions"] = ["update"]
+        c["before"] = deepcopy(c["before"])
+        for side, value in (("before", old), ("after", new)):
+            c[side]["content_sha256"] = value
+            next(b for b in c[side]["bindings"] if b["name"] == "STAGE_RELEASE")["text"] = value
+        check(False)
+        pin = next(line for line in guard.splitlines() if line.startswith("new_release = "))
+        guard = guard.replace(pin, "new_release = " + json.dumps(new))
+        check(True)
+        release_rows, release_guard = rows, guard
+        rows = deepcopy(rows)
+        live = rows[5]["change"]
+        live.update(actions=["no-op"], before=deepcopy(live["after"]))
+        rows.append(deepcopy(domain))
+        deletion = rows[-1]["change"]
+        deletion.update(actions=["delete"], before=dict(deletion["after"], id="stage-only"), after=None)
+        check(False)
+        guard = guard.replace("withdraw_id = None", 'withdraw_id = "stage-only"')
+        check(True)
+        for key in ("hostname", "id", "service", "account_id"):
+            saved = deletion["before"][key]
+            deletion["before"][key] = "other"
+            check(False)
+            deletion["before"][key] = saved
+        check(False, output_changes={"extra": {}})
+        rows[-1]["deposed"] = "old"
+        check(False)
+        del rows[-1]["deposed"]
+        rows[0]["change"]["actions"] = ["delete"]
+        check(False)
+        rows, guard = release_rows, release_guard
+        c["before"], c["after"] = c["after"], c["before"]
+        check(True)
+        check(False, output_changes={"other": {"actions": ["update"]}})
+        c["after_unknown"] = {"modified_on": True}
+        check(True)
+        c["after_unknown"] = {"bindings": True}
+        check(False)
+        c["after_unknown"] = {}
+        role = next(b for b in c["after"]["bindings"] if b["name"] == "STAGE_RELEASE")
+        role["text"] = new
+        check(False)
+        role["text"] = old
+        staff = next(b for b in c["after"]["bindings"] if b["name"] == "STAFF_KEY")
+        staff["text"] = "changed"
+        check(False)
+        del staff["text"]
+        c["after"]["migrations"] = {"new_tag": "different"}
+        check(False)
+        del c["after"]["migrations"]
+        rows.append(domain)
+        check(False)
+        rows.pop()
+        c["after"]["content_sha256"] = "d" * 64
+        check(False)
+        rows, guard = original, original_guard
         original = rows
         rows = deepcopy(rows)
         for row in rows:

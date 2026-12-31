@@ -153,6 +153,11 @@ def reef_apply(argv):
             and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
 
 
+def stage_apply(argv):
+    return (len(argv) == 3 and argv[:2] == ["apply", "tofu/clawrouter-staging"]
+            and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
+
+
 def access_apply(argv):
     return (len(argv) == 3 and argv[:2] == ["apply", "tofu/clawrouter-access"]
             and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None)
@@ -415,7 +420,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
         raise ValueError("native authentication floor changed during admission")
     if hashlib.sha256(root_file(SSH_DROPIN).read_bytes()).hexdigest() != policy["ssh_policy_sha256"]:
         raise ValueError("native trust changed during admission")
-    if console_apply(argv) or reef_apply(argv) or link_apply(argv) or access_apply(argv):
+    if console_apply(argv) or reef_apply(argv) or link_apply(argv) or access_apply(argv) or stage_apply(argv):
         # main() requires Samuel when the copied source is the reviewed cut.
         return account.pw_name
     if fleet_snapshot(argv) or security_gate(argv):
@@ -475,7 +480,7 @@ def main(argv):
                 if admitted != "samuel":
                     raise ValueError("network release requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted
-            if access_apply(argv):
+            if access_apply(argv) or stage_apply(argv):
                 if admitted != "samuel":
                     raise ValueError("Access preparation requires Samuel's hardware account")
                 env["SUDO_USER"] = admitted

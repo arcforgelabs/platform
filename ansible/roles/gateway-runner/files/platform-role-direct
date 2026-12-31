@@ -723,6 +723,53 @@ ACCESS_WRITE_ORDER = "clawrouter-2377-groups-apply-01"
 ACCESS_WRITE_ACCOUNT = "samuel-direct-access-2377-write"
 
 
+# A release must pin the complete hosted tree for each independent action.
+STAGING_CUTS = {
+    "release": ("4eb3205b7a4c27fafb2dd88124a4d4dd6b9f964c2cba0d044d0e516e54838b3e", "0/1/0"),
+    "publish": (None, "1/0/0"),
+    "withdraw": (None, "0/0/1"),
+    "restore": ("d6e7536f128ecb9897091a4cf0878329ca2d16c534784a837ff9e4cdb1d3dfa0", "0/1/0"),
+}
+STAGING_JOBS = {"clawrouter-2377-" + cut + "-01": "samuel-direct-stage-2377-" + cut
+                for cut in STAGING_CUTS}
+
+
+def stage_effect(candidates, plan, target_digest):
+    # A closed release and a domain withdrawal have the same source tree.
+    # The validated saved plan must identify exactly one permitted effect.
+    if len(candidates) != 1 and sorted(candidates) != ["release", "withdraw"]:
+        raise ValueError("ambiguous staging tree")
+    if (plan.get("resource_drift") or plan.get("output_changes") or plan.get("errored")
+            or plan.get("deferred_changes") or plan.get("complete") is False
+            or plan.get("applyable") is False):
+        raise ValueError("staging plan differs")
+    ops = [(row["address"], row["change"]["actions"]) for row in plan["resource_changes"]
+           if row["change"]["actions"] != ["no-op"]]
+    worker = "cloudflare_workers_script.stage"
+    domain = "cloudflare_workers_custom_domain.stage[0]"
+    effects = {"release": (worker, ["update"]), "restore": (worker, ["update"]),
+               "publish": (domain, ["create"]), "withdraw": (domain, ["delete"])}
+    matches = [cut for cut in candidates if ops == [effects[cut]]]
+    if len(matches) != 1:
+        raise ValueError("staging effect differs")
+    if matches[0] in ("release", "restore"):
+        change, = [row["change"] for row in plan["resource_changes"] if row["address"] == worker]
+        if not PLAN_SHA.fullmatch(target_digest) or change["after"]["content_sha256"] != target_digest:
+            raise ValueError("staging release direction differs")
+    return matches[0]
+
+
+def stage_record(cut, sha, digest):
+    pin, effect = STAGING_CUTS[cut]
+    if not pin or not PLAN_SHA.fullmatch(pin):
+        raise ValueError("stage release not pinned")
+    order = "clawrouter-2377-" + cut + "-01"
+    return STAGING_JOBS[order], dict(journal=order, order="https://github.com/arcforgelabs/platform/issues/2377",
+          source=sha, caller="samuel", target="tofu/clawrouter-staging", plan_sha256=digest,
+          job=cut, command="platform-tofu apply tofu/clawrouter-staging " + sha,
+          operation="Workspace staging " + cut + " " + effect)
+
+
 def access_changes(plan, *, verify_count=None, verify_inventory=None):
     policy = "cloudflare_zero_trust_access_policy."
     app = "cloudflare_zero_trust_access_application."
@@ -1117,6 +1164,8 @@ class Approval(JournalOwner):
             self.account = "samuel-direct-arc-drill"
         if argv == ["status", "recovery-2059-links-2860"]:
             self.account = "samuel-direct-recovery-links"
+        if argv[0] == "status" and self.journal in STAGING_JOBS:
+            self.account = STAGING_JOBS[self.journal]
         if argv == ["status", ACCESS_WRITE_ORDER]:
             self.account = ACCESS_WRITE_ACCOUNT
         if argv == ["status", LINK_ORDER]:
@@ -1472,7 +1521,7 @@ class Approval(JournalOwner):
         keys = ("at", "event", "source", "target", "journal", "recovery_of", "result", "exit", "operation")
         if self.account == REEF_RETIRE_ACCOUNT and self.journal == REEF_RETIRE_ORDER:
             keys += ("job", "plan_sha256", "binding")
-        if self.journal == ACCESS_WRITE_ORDER:
+        if self.journal == ACCESS_WRITE_ORDER or self.journal in STAGING_JOBS:
             keys += ("plan_sha256",)
         status = {"journal": self.journal,
                   "entries": [{key: entry[key] for key in keys if key in entry} for entry in entries]}
