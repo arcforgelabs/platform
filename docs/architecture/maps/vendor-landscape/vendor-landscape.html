@@ -2111,9 +2111,14 @@ window.AF_SYS = {
     if (m) { var b = document.createElement('b'); b.className = 'vl-gl'; b.textContent = m[1]; out.appendChild(b); t = t.slice(m[0].length); }
     var re = /([^;\[\]]+?)\s\[((?:https?:\/\/|\.\.?\/|#)[^\]\s]+)\]/g, last = 0, r, any = false;
     while ((r = re.exec(t))) {
+      var url;
+      try { url = new URL(r[2], document.baseURI); } catch (_) { continue; }
+      // Offline maps also link to sibling pages and fragments in the same file.
+      if (url.protocol !== 'https:' && url.protocol !== 'http:' &&
+          !(location.protocol === 'file:' && url.protocol === 'file:' && url.host === location.host)) continue;
       any = true;
       out.appendChild(document.createTextNode(t.slice(last, r.index) + (r.index && /;\s*$/.test(t.slice(0, r.index)) ? '' : '')));
-      var a = document.createElement('a'); a.href = r[2]; a.textContent = r[1].trim();
+      var a = document.createElement('a'); a.href = url.href; a.textContent = r[1].trim();
       if (/^https?:/.test(r[2])) { a.target = '_blank'; a.rel = 'noopener'; }
       out.appendChild(document.createTextNode(r[1].match(/^\s*/)[0])); out.appendChild(a); last = re.lastIndex;
     }
@@ -3094,7 +3099,16 @@ window.ExThemes = {
   var LVD = { 1: 'Level 1 shows the vendors a newcomer needs first: the main product in each layer.', 2: 'Level 2 adds the supporting tools inside each layer, such as the sandbox, the web front door and log shipping.', 3: 'Level 3 is the full inventory, retired vendors included, with the supply chain dependency map [../supply-chain-dependency-map.html] and the scanner need assessment [../scanner-need-assessment.html] for the parts underneath.' };
   var drawers = [];
   function onState(f) { drawers.push(f); }
-  function setState(k, v) { M[k] = v; drawers.forEach(function (f) { f(); }); document.dispatchEvent(new CustomEvent('ex:drawn')); }
+  // Render only values from the map's own controls, never raw DOM strings.
+  var choices = { mode: ['current', 'target'], level: [1, 2, 3], prod: Object.keys(PROD), group: ['products', 'providers'] };
+  function setState(k, v) {
+    if (!Object.hasOwn(choices, k)) return;
+    var index = choices[k].indexOf(v);
+    if (index === -1) return;
+    M[k] = choices[k][index];
+    drawers.forEach(function (f) { f(); });
+    document.dispatchEvent(new CustomEvent('ex:drawn'));
+  }
   function linkText(s) { return esc(s).replace(/([^;.\[\]]+?)\s\[([^\]\s]+)\]/g, function (m, a, u) { return ' <a href="' + u + '">' + a.trim() + '</a>'; }); }
   function barHtml(withGroup) {
     function chip(k, v, t) { return '<button type="button" class="vl-chip" data-k="' + k + '" data-val="' + v + '" aria-pressed="' + (String(M[k]) === String(v)) + '">' + esc(t) + '</button>'; }

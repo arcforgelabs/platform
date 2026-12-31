@@ -53,7 +53,7 @@ function bundle(src, out) {
   html = html.replace(/<link rel="stylesheet" href="([^"]+)">/g, (match, href) => (
     local(href) ? `<style data-ex-kit="${path.basename(href)}">\n${load(href)}</style>` : match
   ));
-  html = html.replace(/<script src="([^"]+)"><\/script>/g, (match, href) => (
+  html = html.replace(/<script\s+src="([^"]+)"\s*>\s*<\/script\s*>/gi, (match, href) => (
     local(href)
       ? `<script data-ex-kit="${path.basename(href)}">\n${load(href).replace(/<\/script/gi, '<\\/script')}</script>`
       : match

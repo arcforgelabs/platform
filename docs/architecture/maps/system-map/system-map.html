@@ -1167,9 +1167,14 @@ window.AF_SYS = {
     if (m) { var b = document.createElement('b'); b.className = 'vl-gl'; b.textContent = m[1]; out.appendChild(b); t = t.slice(m[0].length); }
     var re = /([^;\[\]]+?)\s\[((?:https?:\/\/|\.\.?\/|#)[^\]\s]+)\]/g, last = 0, r, any = false;
     while ((r = re.exec(t))) {
+      var url;
+      try { url = new URL(r[2], document.baseURI); } catch (_) { continue; }
+      // Offline maps also link to sibling pages and fragments in the same file.
+      if (url.protocol !== 'https:' && url.protocol !== 'http:' &&
+          !(location.protocol === 'file:' && url.protocol === 'file:' && url.host === location.host)) continue;
       any = true;
       out.appendChild(document.createTextNode(t.slice(last, r.index) + (r.index && /;\s*$/.test(t.slice(0, r.index)) ? '' : '')));
-      var a = document.createElement('a'); a.href = r[2]; a.textContent = r[1].trim();
+      var a = document.createElement('a'); a.href = url.href; a.textContent = r[1].trim();
       if (/^https?:/.test(r[2])) { a.target = '_blank'; a.rel = 'noopener'; }
       out.appendChild(document.createTextNode(r[1].match(/^\s*/)[0])); out.appendChild(a); last = re.lastIndex;
     }

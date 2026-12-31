@@ -29,12 +29,22 @@ const file = path.resolve(page0), url = 'file://' + file;
 const fails = [];
 
 /* ---- No literal colours in the page (kit files inlined by scripts/bundle are skipped). ---- */
-function literals(html) {
-  const src = html.replace(/<(style|script)[^>]*data-ex-kit[^>]*>[\s\S]*?<\/\1>/g, '').replace(/<link[^>]*>/g, '');
+function colourSources(html) {
+  // Parse the original markup, before theme scripts add their own colours.
+  const doc = new DOMParser().parseFromString(html, 'text/html');
   const parts = [];
-  src.replace(/<style[^>]*>([\s\S]*?)<\/style>/g, (m, css) => parts.push(['style', css]));
-  src.replace(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g, (m, js) => parts.push(['script', js]));
-  src.replace(/\s(style|fill|stroke|color|stop-color|bgcolor)="([^"]*)"/g, (m, a, v) => parts.push([a, v]));
+  for (const el of doc.querySelectorAll('style:not([data-ex-kit]), script:not([data-ex-kit]):not([src])')) {
+    parts.push([el.localName, el.textContent]);
+  }
+  for (const attr of ['style', 'fill', 'stroke', 'color', 'stop-color', 'bgcolor']) {
+    for (const el of doc.querySelectorAll('[' + attr + ']:not(link):not([data-ex-kit])')) {
+      parts.push([attr, el.getAttribute(attr)]);
+    }
+  }
+  return parts;
+}
+
+function literals(parts) {
   const named = 'red|green|blue|white|black|grey|gray|orange|yellow|purple|pink|navy|teal|silver|maroon|olive|lime|aqua|fuchsia';
   const bad = [
     /(^|[\s:,("'=])#[0-9a-f]{3,8}\b(?![-\w])/i,
@@ -50,7 +60,6 @@ function literals(html) {
   }
   return found;
 }
-for (const l of literals(fs.readFileSync(file, 'utf8'))) fails.push('literal colour in the page (use a token): ' + l);
 
 /* ---- Token pairs: [name, foreground, surface layers (bottom first), minimum]. 4.5 text, 3 marks (WCAG 1.4.3, 1.4.11). ---- */
 const PAIRS = [
@@ -104,6 +113,8 @@ async function pickTheme(page, id) {
 (async () => {
   const browser = await pw.chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   const probe = await (await browser.newContext()).newPage();
+  const parts = await probe.evaluate(colourSources, fs.readFileSync(file, 'utf8'));
+  for (const l of literals(parts)) fails.push('literal colour in the page (use a token): ' + l);
   await probe.goto(url, { waitUntil: 'load' });
   const reg = await probe.evaluate(() => ({ themes: window.ExThemes ? window.ExThemes.themes.map((t) => t.id) : [], fallback: window.ExThemes && window.ExThemes.fallback, api: !!window.ExTheme }));
   if (!reg.themes.length) fails.push('no themes: load kit/themes.js before kit/explainer.js');
