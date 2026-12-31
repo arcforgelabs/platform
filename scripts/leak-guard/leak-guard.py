@@ -602,6 +602,58 @@ def actor_trusted(repo: str, actor: str, token: str) -> bool:
     return answer.get("permission") in TRUSTED_PERMISSIONS
 
 
+PLATFORM = "arcforgelabs/platform"
+PLATFORM_ID = 1409878220
+
+
+def ci_target(token: str) -> dict:
+    """Resolve an authentic completed PR run from the trusted workflow event."""
+    run_id = os.environ.get("CI_RUN", "")
+    sha = os.environ.get("CI_HEAD", "")
+    if not re.fullmatch("[1-9][0-9]*", run_id) or not re.fullmatch("[a-f0-9]{40}", sha):
+        raise Refusal("invalid CI run or commit")
+    run = github_get(f"repos/{PLATFORM}/actions/runs/{run_id}", token)[0]
+    repo = run.get("repository") or {}
+    actor = run.get("actor") or {}
+    head_repo = run.get("head_repository") or {}
+    if not (repo.get("id") == PLATFORM_ID and repo.get("full_name") == PLATFORM
+            and repo.get("private") is False and run.get("id") == int(run_id)
+            and run.get("run_attempt") and str(run["run_attempt"]) == os.environ.get("CI_ATTEMPT")
+            and run.get("workflow_id") == 413289633 and run.get("path") == ".github/workflows/ci.yml"
+            and run.get("event") == "pull_request" and run.get("status") == "completed"
+            and run.get("conclusion") in {"success", "failure", "cancelled", "timed_out"}
+            and run.get("head_sha") == sha and head_repo.get("id") and head_repo.get("full_name")
+            and actor.get("id") and str(actor["id"]) == os.environ.get("GITHUB_ACTOR_ID")
+            and actor.get("login") == os.environ.get("GITHUB_ACTOR")):
+        raise Refusal("unexpected CI origin, attempt, actor or head")
+    links = run.get("pull_requests")
+    if not isinstance(links, list) or len(links) != 1:
+        raise Refusal("CI must identify exactly one pull request")
+    link = links[0]
+    base = link.get("base") or {}
+    head = link.get("head") or {}
+    if not (type(link.get("number")) is int and link["number"] > 0 and link.get("id")
+            and (base.get("repo") or {}).get("id") == PLATFORM_ID and base.get("ref") == "main"
+            and re.fullmatch("[a-f0-9]{40}", base.get("sha") or "")
+            and (head.get("repo") or {}).get("id") == head_repo["id"]
+            and head.get("ref") and head["ref"] == run.get("head_branch") and head.get("sha") == sha):
+        raise Refusal("CI pull request association changed")
+    return run
+
+
+def verify_target(run: dict, pr: dict) -> None:
+    link = run["pull_requests"][0]
+    base = pr.get("base") or {}
+    head = pr.get("head") or {}
+    if not (pr.get("id") == link["id"] and pr.get("number") == link["number"] and pr.get("state") == "open"
+            and (base.get("repo") or {}).get("id") == PLATFORM_ID and base["repo"].get("full_name") == PLATFORM
+            and base.get("ref") == "main" and base.get("sha") == link["base"]["sha"]
+            and (head.get("repo") or {}).get("id") == run["head_repository"]["id"]
+            and head["repo"].get("full_name") == run["head_repository"]["full_name"]
+            and head.get("ref") == run["head_branch"] and head.get("sha") == run["head_sha"]):
+        raise Refusal("pull request no longer matches the completed run")
+
+
 def github_guard(args, rules: Rules) -> int:
     """6b in one step: rate limit, then read the pull request, then check it."""
     import datetime
@@ -609,6 +661,13 @@ def github_guard(args, rules: Rules) -> int:
     token = os.environ.get("GITHUB_TOKEN") or ""
     if not token:
         raise Refusal("GITHUB_TOKEN is empty")
+    run = None
+    if args.command == "ci-guard":
+        run = ci_target(token)
+        args.repo = PLATFORM
+        args.pr = run["pull_requests"][0]["number"]
+        args.actor = run["actor"]["login"]
+        args.workflow = "leak-guard-ci.yml"
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo):
         raise Refusal("bad --repo")
     if not re.fullmatch(r"[A-Za-z0-9-]+(?:\[bot\])?", args.actor):
@@ -618,13 +677,23 @@ def github_guard(args, rules: Rules) -> int:
     limit = min(args.limit, HARD_LIMIT)
     since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     trusted = actor_trusted(args.repo, args.actor, token)
-    allowed, count = rate_limit(actor_runs(args.repo, args.workflow, args.actor, since, token), limit, trusted)
+    runs = actor_runs(args.repo, args.workflow, args.actor, since, token)
+    if run and not (type(runs.get("total_count")) is int and runs["total_count"] > 0):
+        raise Refusal("missing run count for CI actor")
+    allowed, count = rate_limit(runs, limit, trusted)
     print(f"leak-guard rate limit: {count} run(s) by this person in 24 hours, limit {limit}, "
           f"{'write access' if trusted else 'outside person'}: {'allowed' if allowed else 'refused'}")
     deny = Names.ready(args.deny_list) if allowed else None
     scanner = Scanner(rules, deny, args.public_runners)
     pr, files, commits = fetch_pull_request(args.repo, args.pr, token)
+    if run:
+        verify_target(run, pr)
     scan_pull_request(scanner, pr, files, commits, head_fetcher(pr, token))
+    if run:
+        latest = github_get(f"repos/{args.repo}/pulls/{args.pr}", token)[0]
+        verify_target(run, latest)
+        if any(pr.get(k) != latest.get(k) for k in ("title", "body", "updated_at")):
+            raise Refusal("pull request changed during review")
     code = report(scanner, hide_name_place=True)
     if not allowed:
         print("leak-guard: over the rate limit, so the name check did not run. "
@@ -708,6 +777,11 @@ def main(argv: list[str]) -> int:
     gg.add_argument("--workflow", required=True)
     gg.add_argument("--limit", type=int, required=True)
 
+    ci = sub.add_parser("ci-guard", help="check only the public PR attached to a completed CI run")
+    ci.add_argument("--limit", type=int, required=True)
+    ci.add_argument("--deny-list", type=Path)
+    ci.add_argument("--public-runners", action="store_true", required=True)
+
     ft = sub.add_parser("fetch-pr-text", help="write pull request text and comments as metadata JSON")
     ft.add_argument("--repo", required=True)
     ft.add_argument("--pr", type=int, required=True)
@@ -728,7 +802,7 @@ def main(argv: list[str]) -> int:
             args.out.write_text(json.dumps(fetch_pull_request_text(args.repo, args.pr, token)))
             return 0
         rules = load_rules()
-        if args.command == "github-guard":
+        if args.command in ("github-guard", "ci-guard"):
             return github_guard(args, rules)
         if args.command == "pr-scan":
             if args.names == args.skip_names:
