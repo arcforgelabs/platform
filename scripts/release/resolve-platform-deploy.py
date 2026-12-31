@@ -301,6 +301,27 @@ def write_summary(record):
                 summary.write(f"- {key}: `{value}`\n")
 
 
+def verify_legal_pages(sha):
+    """Check the selected release's public documents without executing its code."""
+    release = json.loads(run("git", "show", f"{sha}:ui/legal-release.json"))
+    routes = ("terms", "privacy", "legal/use", "legal/dpa", "legal/subprocessors", "legal/choices")
+    documents = release.get("documents")
+    require(release.get("schema") == 1 and isinstance(documents, dict) and set(documents) == set(routes),
+            "invalid Console legal release")
+    for route in routes:
+        response = run("curl", "--fail", "--silent", "--max-time", "15", "--write-out", "%{http_code}",
+                       f"https://arcforge.au/{route}")
+        require(response.endswith(b"200"), f"cannot read /{route}")
+        bodies = re.findall(rb'<main id="main">\n(.*?)</main>', response[:-3], flags=re.S)
+        require(len(bodies) == 1, f"unexpected page layout at /{route}")
+        body = bodies[0]
+        if route == "legal/choices":
+            # The website owns the privacy switch script after the exported text.
+            body = re.sub(rb"<script>.*?</script>\s*$", b"", body, count=1, flags=re.S)
+        digest = hashlib.sha256(body.rstrip() + b"\n").hexdigest()
+        require(digest == documents[route], f"published /{route} differs from the Console legal release")
+
+
 def main():
     require(os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/main",
             "run from arcforgelabs/platform main only")
@@ -314,6 +335,7 @@ def main():
             print(published_beta(train))
         case ["prepare", target, choice, dev_commit]:
             record = resolve(target, choice, dev_commit)
+            verify_legal_pages(record["source_sha"])
             output = Path(os.environ["RUNNER_TEMP"]) / "platform-release-cut.json"
             output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
             write_summary(record)
@@ -334,6 +356,7 @@ def main():
                     "production environment changed during approval")
             receipt = dict(record, reviewer=reviewer_for_run(os.environ["GITHUB_RUN_ID"], environment_id),
                            run_id=int(os.environ["GITHUB_RUN_ID"]), workflow_sha=os.environ["GITHUB_SHA"])
+            verify_legal_pages(record["source_sha"])
             output = Path(os.environ["RUNNER_TEMP"]) / "platform-release-confirmation.json"
             output.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
             write_summary(receipt)

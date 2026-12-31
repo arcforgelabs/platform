@@ -20,6 +20,33 @@ def release(tag, *, draft=False, prerelease=False):
 
 
 class ReleaseCutTests(unittest.TestCase):
+    def test_legal_release_uses_selected_source_and_checks_published_bodies(self):
+        verify = tool["verify_legal_pages"]
+        sha = "a" * 40
+        routes = ("terms", "privacy", "legal/use", "legal/dpa", "legal/subprocessors", "legal/choices")
+        docs = {name: hashlib.sha256(name.encode() + b"\n").hexdigest() for name in routes}
+        pages = {name: f'<main id="main">\n{name}\n    </main>200'.encode() for name in routes}
+        pages["legal/choices"] = b'<main id="main">\nlegal/choices\n<script>switch()</script></main>200'
+
+        def command(*args):
+            if args[0] == "git":
+                self.assertEqual(args, ("git", "show", f"{sha}:ui/legal-release.json"))
+                return json.dumps({"schema": 1, "documents": docs}).encode()
+            self.assertTrue(args[-1].startswith("https://arcforge.au/"))
+            return pages[args[-1].removeprefix("https://arcforge.au/")]
+
+        with patch.dict(verify.__globals__, {"run": command}):
+            verify(sha)
+            for route in routes:
+                with self.subTest(route=route), patch.dict(pages, {route: pages[route].replace(b"\n", b"\nnew ", 1)}):
+                    with self.assertRaisesRegex(ValueError, "differs"):
+                        verify(sha)
+            with patch.dict(pages, {"terms": b"redirect301"}), self.assertRaisesRegex(ValueError, "cannot read"):
+                verify(sha)
+            del docs["terms"]
+            with self.assertRaisesRegex(ValueError, "invalid Console legal release"):
+                verify(sha)
+
     def test_read_exact_hosted_confirmation(self):
         reader = runpy.run_path(str(Path(__file__).with_name("read-confirmation.py")))
         read = reader["confirmation"]
