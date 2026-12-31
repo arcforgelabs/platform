@@ -9,7 +9,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 WF = ".github/workflows/"
-PIN = "ed793ff869c67db447975e8bf42096d77800762f"
+PIN = "95e2ddc812f8822e3161591112b054672d525ea0"
 LABELS = "    runs-on: [self-hosted, linux, x64, platform-build, \"google-${{ github.run_id }}\"]\n"
 
 
