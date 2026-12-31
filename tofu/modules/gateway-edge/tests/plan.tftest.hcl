@@ -540,7 +540,7 @@ run "group_support_cannot_attach_the_legacy_policy" {
 run "reef_preserves_legacy_group_without_an_email_mark" {
   command = plan
   variables {
-    name = "cw42km"
+    name = one(regexall("inventory_hostname == 'prod-gw-([a-z0-9]+)-02'", file("../../../ansible/roles/openclaw-gateway/tasks/reef-backup-off.yml")))[0]
   }
   assert {
     condition     = !issensitive(cloudflare_zero_trust_access_policy.support.include) && one(cloudflare_zero_trust_access_policy.support.include).group.id == "grp-support"

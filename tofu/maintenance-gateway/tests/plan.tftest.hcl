@@ -187,7 +187,7 @@ run "account_access_admits_the_arc_forge_account" {
   variables { account_access = true }
 
   assert {
-    condition     = length(output.gateway_config.staff.emails) == 0 && output.gateway_config.box.account == "c235hc" && output.gateway_config.box.id == "bhkbde"
+    condition     = length(output.gateway_config.staff.emails) == 0 && output.gateway_config.box.account == one(regexall("(?m)^ *internal_account_id *= *\"(c[0-9a-hjkmnp-tv-z]{5})\" *$", file("../keycloak/internal.tf")))[0] && output.gateway_config.box.id == "bhkbde"
     error_message = "The run reads the user list from the box's Keycloak groups, not from this stack."
   }
 }

@@ -374,6 +374,15 @@ jobs:
 
 
 class Workflow(unittest.TestCase):
+    def test_account_policy_selects_consumers(self):
+        text = (HERE.parent / "workflows/ci.yml").read_text()
+        _, _, scopes, _ = s.split_workflow(text)
+        for lane in ("checks-console", "checks-customers-tofu-test",
+                     "checks-estate-tofu-test", "checks-security-monitoring"):
+            self.assertIn("scripts/ci-test-summary", scopes[lane])
+            self.assertTrue(any(s.regex(g).match("tofu/keycloak/internal.tf")
+                                for g in scopes[lane]), lane)
+
     def test_policy_proof_must_run_with_security_fast(self):
         text = (HERE.parent / "workflows/ci.yml").read_text()
         _, jobs, scopes, _ = s.split_workflow(text)
