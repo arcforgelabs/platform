@@ -97,6 +97,14 @@ PYTHON
 }
 
 fail=0
+# Core validates both memory variants, the router, sign-in and meeting capture.
+# Keep private voice hosts, HubSpot, Target 2 and the memory policy here.
+reuse=false
+if [[ ${GITHUB_ACTIONS:-} == true && ${CORE_GATEWAY:-} == true ]]; then
+  reuse=true
+  echo "Using verified Core gateway scenarios"
+fi
+if [[ $reuse != true ]]; then
 for openai in false true; do
   home="$work/home-$openai"
   mkdir -p "$home/.openclaw"
@@ -169,6 +177,8 @@ else
   fail=1
 fi
 
+fi
+
 # A box with a phone block and its Twilio sub-account
 # (docs/plans/customer-phone-numbers.md): the stock voice-call plugin entry must
 # pass the release too, with the token as a SecretRef and the box's voice host.
@@ -196,6 +206,7 @@ else
   fail=1
 fi
 
+if [[ $reuse != true ]]; then
 # An Arc Forge sign-in box (customers/README.md, version 2): exact allowUsers,
 # box administrators and member as the default role must pass the release too.
 home="$work/home-arcforge"
@@ -250,6 +261,8 @@ else
   echo "FAIL meeting capture box"
   grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
   fail=1
+fi
+
 fi
 
 # A HubSpot box with Limited Access, like the first Team customer's

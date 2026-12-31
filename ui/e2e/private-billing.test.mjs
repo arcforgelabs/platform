@@ -46,6 +46,7 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
   const card = 'cdf72c4a-ffd1-436c-8450-280717703301'
   const price = {
     id: config.priceId,
+    product: 'prod_fixture',
     active: true,
     currency: 'aud',
     type: 'one_time',
@@ -108,6 +109,18 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
           form.get('success_url'),
           config.origin + '/?topup=' + topup_id
         )
+        // The checkout charges the credit and service fee separately.
+        assert.equal(form.get('line_items[0][price_data][unit_amount]'), '5000')
+        assert.equal(form.get('line_items[1][price_data][unit_amount]'), '1250')
+        const line = (amount, product) => ({
+          price: { ...price, unit_amount: amount, product },
+          currency: 'aud',
+          quantity: 1,
+          amount_subtotal: amount,
+          amount_discount: 0,
+          amount_tax: amount / 10,
+          amount_total: amount + amount / 10,
+        })
         session = {
           id: 'cs_test_session',
           object: 'checkout.session',
@@ -118,18 +131,19 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
           status: 'complete',
           payment_status: 'paid',
           currency: 'aud',
-          amount_subtotal: 5000,
-          amount_total: 5500,
+          amount_subtotal: 6250,
+          amount_total: 6875,
           automatic_tax: { enabled: true, status: 'complete' },
           total_details: {
             amount_discount: 0,
-            amount_tax: 500,
+            amount_tax: 625,
             amount_shipping: 0,
           },
           line_items: {
             has_more: false,
             data: [
-              { price, quantity: 1, amount_subtotal: 5000, amount_total: 5500 },
+              line(5000, { id: price.product }),
+              line(1250, { id: 'prod_fee', metadata: { credit_fee: topup_id } }),
             ],
           },
           invoice: {
@@ -137,7 +151,7 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
             number: 'INV-TEST',
             livemode: false,
             currency: 'aud',
-            amount_paid: 5500,
+            amount_paid: 6875,
             status: 'paid',
           },
         }
@@ -395,7 +409,7 @@ test('private checkout isolates aliases, resumes after restart and settles a ver
   assert.deepEqual(await service.statement(), {
     cents: 3909, balanceE8: 3909000000,
     invoices: [
-      { reference: 'INV-TEST', issuedAt: 1700000000000, amountPaidMinor: 5500 },
+      { reference: 'INV-TEST', issuedAt: 1700000000000, amountPaidMinor: 6875 },
     ],
   })
   assert.deepEqual(await service.status(), {

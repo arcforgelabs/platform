@@ -68,7 +68,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@1bc78288408caeaad47364156b4df8713b5b75f1
+    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@9292456eda81a70b89c190bd93620d9d5bcea275
   disposable-verdict:
     needs: disposable
     if: >-
@@ -81,7 +81,7 @@ jobs:
           ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
           ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
     permissions: {}
-    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@1bc78288408caeaad47364156b4df8713b5b75f1
+    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@9292456eda81a70b89c190bd93620d9d5bcea275
     with:
       graph: ${{ needs.disposable.result }}
       gate: ${{ needs.disposable.outputs.gate }}
@@ -205,6 +205,7 @@ jobs:
       customer_full: ${{ steps.scope.outputs.customer_full }}
       core_plugins: ${{ steps.scope.outputs.core_plugins }}
       core_reuse: ${{ steps.scope.outputs.core_reuse }}
+      core_gateway: ${{ steps.scope.outputs.core_gateway }}
       role_parts: ${{ steps.scope.outputs.role_parts }}
       role_keys: ${{ steps.scope.outputs.role_keys }}
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
@@ -335,10 +336,10 @@ jobs:
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"checks-c0test-native": ["scripts/c0test-package/**", "scripts/c0test-native/**", ".github/scripts/c0test-native-ci.py", ".github/scripts/test-c0test-native-ci.py", ".github/scripts/c0test-parallel.py", ".github/scripts/c0test-route.py", ".github/workflows/native-boat.yml"], "check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": [".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": [".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "scripts/billing/daily_fx.py", "scripts/billing/target2_pair.py", "scripts/billing/target2_day.py", "ansible/files/c235hc-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
-          ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["platform-core.lock", "scripts/platform-core.py", "ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["platform-core.lock", "scripts/platform-core.py", ".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "extensions/**", "scripts/public-guard/**", "scripts/support-lab/**"], "checks-bitwarden-e2e": ["extensions/bitwarden/**", "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "ansible/roles/openclaw-gateway/defaults/main.yml"], "checks-ui-sign-in": ["platform-core.lock", "scripts/platform-core.py", "ui/theme/**", "ui/src/styles/**", "ui/public/themes/knot.css", "ui/e2e/**", "ui/worker/keycloak.ts", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
+          ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["extensions/connector/src/signed-inventory.ts", "scripts/billing/bedrock-meter.mjs", "scripts/clawrouter/bedrock-au.mjs", "scripts/clawrouter/token-rates.mjs", "platform-core.lock", "scripts/platform-core.py", "ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["platform-core.lock", "scripts/platform-core.py", ".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "extensions/**", "scripts/public-guard/**", "scripts/support-lab/**"], "checks-bitwarden-e2e": ["extensions/bitwarden/**", "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "ansible/roles/openclaw-gateway/defaults/main.yml"], "checks-ui-sign-in": ["platform-core.lock", "scripts/platform-core.py", "ui/theme/**", "ui/src/styles/**", "ui/public/themes/knot.css", "ui/e2e/**", "ui/worker/keycloak.ts", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
-          "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**",
+          "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": [".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "versions.yaml", "scripts/install-ansible", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**",
           "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
           "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml", "ansible/playbooks/openclaw-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
           "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/chatwoot-host/**", "tofu/sure-host/**", "tofu/box-images/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/writer-restore/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
@@ -1974,6 +1975,9 @@ jobs:
     - run: pnpm install --frozen-lockfile
     - run: node --experimental-strip-types --test scripts/ci-worker.test.mjs
       if: matrix.part == 'build'
+    - name: Run private Console fixtures as Node tests
+      run: node --test e2e/*.test.mjs e2e/fixtures/*.test.mjs
+      if: matrix.part == 'build'
     - run: pnpm lint
       if: matrix.part == 'build'
     - run: pnpm format:check
@@ -2274,6 +2278,8 @@ jobs:
   checks-customers-recommended-setup:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_customers_recommended_setup == 'true') }}
+    env:
+      CORE_GATEWAY: ${{ needs.preflight.outputs.core_gateway }}
     strategy:
       fail-fast: false
       matrix:
@@ -2362,7 +2368,9 @@ jobs:
       if: matrix.part == 'profiles'
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
-        python3 -I ansible/roles/openclaw-gateway/tests/test-merge-secrets.py
+        if [[ "$CORE_GATEWAY" != true ]]; then
+          python3 -I ansible/roles/openclaw-gateway/tests/test-merge-secrets.py
+        fi
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-meeting-capture.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-desktop.py
@@ -2376,14 +2384,20 @@ jobs:
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-config-candidate.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-layout.py
-        python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
+        if [[ "$CORE_GATEWAY" != true ]]; then
+          python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
+        fi
     - name: Customer checks for settings
       if: matrix.part == 'settings'
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-settings.py
-        node --test ansible/roles/openclaw-gateway/tests/agent-maintenance.test.mjs
         python3 -I ansible/roles/openclaw-gateway/tests/test-plugin-drift.py
+    # With matching Core settings tests, run the private Node check on
+    # the internal worker and save the separate settings worker.
+    - name: Agent maintenance keeps private settings
+      if: matrix.part == 'settings' || (matrix.part == 'internal' && env.CORE_GATEWAY == 'true')
+      run: node --test ansible/roles/openclaw-gateway/tests/agent-maintenance.test.mjs
     - name: Customer checks for internal
       if: matrix.part == 'internal'
       run: |
@@ -2391,13 +2405,17 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-audit-repair.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
-        python3 -I ansible/roles/openclaw-gateway/tests/test-default-model.py
+        if [[ "$CORE_GATEWAY" != true ]]; then
+          python3 -I ansible/roles/openclaw-gateway/tests/test-default-model.py
+        fi
         python3 -I ansible/roles/openclaw-gateway/tests/test-first-setup.py
     - name: Customer checks for sandbox
       if: matrix.part == 'sandbox'
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
-        python3 -I ansible/roles/openclaw-gateway/tests/test-sandbox-choice.py
+        if [[ "$CORE_GATEWAY" != true ]]; then
+          python3 -I ansible/roles/openclaw-gateway/tests/test-sandbox-choice.py
+        fi
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-stats.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-memory-scope.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py

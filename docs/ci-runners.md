@@ -85,8 +85,16 @@ pass cannot replace a failed Core run.
 - Seven plugins can skip matching npm work when Core owns both package
   files and the imported files match. Changes to private inputs keep the
   affected plugin in private tests. Deputy is dormant and Field is retired.
-- The console still needs private tests for settings, generated files
-  and database changes that differ from Core.
+- Core runs the browser and desktop and phone sign-in tests. Platform
+  checks the shared files and the reviewed differences in settings and
+  test data. If they change, Platform runs the affected tests too.
+  Database tests, private Node fixtures and the release build stay here.
+- Core checks gateway settings, plugin updates and shared setup cases.
+  When all four public jobs match, the private internal job also checks
+  agent maintenance. Private setup still tests voice, HubSpot, Target 2
+  and memory policy. Missing gateway proof restores the private suite.
+  Platform saves a separate result for the remaining private tests.
+  It can use that result only after checking Core again.
 - The tool shelf and connector belong to Platform. Without a matching
   public result, run their tests here. Always check real tool paths and
   connector setup here.
@@ -95,6 +103,11 @@ pass cannot replace a failed Core run.
 Core check. Keep releases and customer deployments private. Review changes
 to public workflows and inputs before updating the pins in
 [the checker](../.github/scripts/core-proof.py).
+
+After a merge, Platform can reuse matching role and native build results
+from one passing PR run. A cancelled draft only counts as empty when the
+full job list shows one failed gate and every other job skipped. If any
+test started or the list is incomplete, Platform runs the checks again.
 
 ## Boat notes
 

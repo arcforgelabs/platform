@@ -33,7 +33,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-    uses: arcforgelabs/platform/.github/workflows/disposable-native-boat.yml@1bc78288408caeaad47364156b4df8713b5b75f1
+    uses: arcforgelabs/platform/.github/workflows/disposable-native-boat.yml@9292456eda81a70b89c190bd93620d9d5bcea275
   request:
     needs: disposable
     if: ${{ !cancelled() && needs.disposable.result == 'skipped' && (vars.PLATFORM_NATIVE_BOAT != 'off' && (github.event_name == 'push' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository))) }}

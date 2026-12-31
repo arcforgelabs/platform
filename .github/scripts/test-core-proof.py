@@ -119,7 +119,7 @@ class ProofTests(unittest.TestCase):
             run.return_value.returncode = 0
             self.assertFalse(allowed("pull_request", repo, "a" * 40))
             run.side_effect = subprocess.TimeoutExpired([], 20)
-            self.assertFalse(scope["shelf_proven"]())
+            self.assertFalse(scope["fixture_proven"]("shelf"))
 
 
 if __name__ == "__main__":
