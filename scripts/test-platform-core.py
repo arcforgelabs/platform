@@ -89,6 +89,59 @@ class ImportTest(unittest.TestCase):
         self.assertTrue(all(not (self.private / name).exists() for name in self.direct))
         self.assertEqual((self.private / "ui/config").read_text(), "private")
 
+    def test_deputy_staging_requires_clean_pinned_sources(self):
+        path = "extensions/deputy/src/cli.ts"
+        (self.core / path).parent.mkdir(parents=True)
+        (self.core / path).write_text("pinned")
+        self.lock.write_text(f"{self.commit(self.core)}\n{path}\nui/app\n")
+        script = self.private / "scripts/platform-core.py"
+        script.parent.mkdir()
+        script.write_bytes(SCRIPT.read_bytes())
+        stage = self.private / "extensions/deputy/scripts/stage-release.py"
+        stage.parent.mkdir(parents=True)
+        stage.write_bytes((SCRIPT.parents[1] / stage.relative_to(self.private)).read_bytes())
+        self.commit(self.private)
+
+        def check(ok=False):
+            result = subprocess.run([sys.executable, "-BI", "-c",
+                                     "import runpy,sys; runpy.run_path(sys.argv[1])['require_clean_source']()",
+                                     str(stage)], cwd=self.private, env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+        check()
+        self.cli("materialize", "plugins")
+        check(ok=True)
+        (self.private / path).write_text("edited")
+        check()
+        (self.private / path).write_text("pinned")
+        extra = stage.with_name("extra")
+        extra.write_text("untracked")
+        check()
+        extra.unlink()
+        self.lock.write_text(self.lock.read_text() + "ui/other\n")
+        check()
+
+    def test_console_and_plugin_tests_can_each_assemble_their_own_inputs(self):
+        shared = {"ui/src/components/mascots.json", "extensions/connector/src/signed-inventory.ts"}
+        console = {"ui/.prettierrc", "ui/.prettierignore"}
+        plugins = {"extensions/bitwarden/scripts/augment-manifest.mjs"}
+        tracked = {"extensions/bitwarden/package.json", "extensions/bitwarden/src/index.ts"}
+        for name in shared | console | plugins | tracked:
+            for repo in ([self.core, self.private] if name in tracked else [self.core]):
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+        self.lock.write_text("\n".join([self.commit(self.core), *sorted(shared | console | plugins | tracked), ""]))
+        self.commit(self.private)
+        for group, expected in (("ui", shared | console), ("plugins", shared | plugins),
+                                ("lab", {"ui/src/components/mascots.json"})):
+            self.cli("materialize", group)
+            for path in shared | console | plugins | tracked:
+                self.assertEqual((self.private / path).exists(), path in expected | tracked, (group, path))
+            self.cli("clean", group)
+            for path in tracked:
+                self.assertEqual((self.private / path).read_text(), path)
+
     def test_lab_exports_select_only_required_inputs(self):
         lab = {"ui/gateway-placement.ts", "ui/index.html", "ui/tsconfig.app.json",
                "ui/vite.config.ts", "ui/worker/data.ts"}

@@ -49,12 +49,11 @@ def entries(raw):
 # Consumers that need files before Core assembly or read a private Git revision.
 TRACKED = {
     "ui/public/icon-192.png",  # Windows Host packager
-    "ui/src/components/mascots.json",  # Connector test
     "ui/e2e/realm-arcforge.json",  # release archive
     "ui/worker/pg/backup.ts",  # offline gateway contract
     "ui/worker/billing/credit-sandbox.sql",  # console ledger checks
     "ui/theme/package.json",  # frozen workspace installs and portable kits
-    "extensions/connector/src/signed-inventory.ts",  # standalone console tests
+    "extensions/deputy/.gitignore",  # keep node_modules and dist out after cleanup
     "extensions/connector/.gitignore",  # exclude local build outputs after cleanup
 }
 
@@ -65,14 +64,17 @@ def group(path):
     if path.startswith(("ui/src/", "ui/public/", "ui/vendor/", "ui/worker/", "ui/e2e/",
                         "ui/theme/", "ui/support-broker/", "ui/scripts/")):
         return "ui"
-    if path in ("ui/index.html", "ui/gateway-placement.ts", "ui/components.json",
+    if path in ("ui/.prettierrc", "ui/.prettierignore", "ui/index.html", "ui/gateway-placement.ts", "ui/components.json",
                 "ui/eslint.config.js", "ui/knip.config.ts", "ui/vite.config.ts") or (
             path.startswith("ui/tsconfig") and path.endswith(".json")):
         return "ui"
     if path.startswith(("extensions/flow/", "extensions/coordinator/",
-                        "extensions/connector/", "extensions/chatwoot/")):
+                        "extensions/connector/", "extensions/chatwoot/", "extensions/deputy/")):
         return "plugins"
-    if path in ("extensions/bitwarden/src/bitwarden.test.ts", "extensions/bitwarden/vitest.config.ts"):
+    # Ansible packs Bitwarden from the checkout. Only the development tools
+    # and tests can be assembled separately.
+    if path in ("extensions/bitwarden/src/bitwarden.test.ts", "extensions/bitwarden/vitest.config.ts",
+                "extensions/bitwarden/scripts/augment-manifest.mjs"):
         return "plugins"
     if path.startswith("components/openclaw-linux-desktop/"):
         return "desktop"
@@ -87,6 +89,11 @@ def selected_for(name, path):
                 or (path.startswith("ui/tsconfig") and path.endswith(".json")))
     if name == "chatwoot":
         return path.startswith("extensions/chatwoot/")
+    # The Connector test reads the Console mascots. The Console agent lab
+    # test imports signedInventory. Either group must work on its own.
+    if name in ("ui", "plugins") and path in (
+            "ui/src/components/mascots.json", "extensions/connector/src/signed-inventory.ts"):
+        return True
     return name in ("all", group(path))
 
 

@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Compare the complete customers/ tree at two local commits. No checkout or writes."""
+import argparse
+import os
+import pathlib
+import re
+import runpy
+import subprocess
+import sys
+
+forms = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("forms.py")))
+
+
+def git(repo, *args):
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "--no-lazy-fetch", "-C", str(repo), *args],
+        env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        stderr=subprocess.DEVNULL, timeout=15)
+
+
+def snapshot(repo, commit):
+    if not re.fullmatch("[a-f0-9]{40}", commit) or git(repo, "cat-file", "-t", commit) != b"commit\n":
+        raise ValueError
+    entries = git(repo, "ls-tree", "-r", "-z", commit, "--", "customers/")
+    count = 0
+    for entry in entries.split(b"\0")[:-1]:
+        meta, name = entry.split(b"\t", 1)
+        mode, kind, oid = meta.split()
+        if mode != b"100644" or kind != b"blob":
+            raise ValueError
+        data = git(repo, "cat-file", "blob", oid.decode("ascii"))
+        if name.endswith(b".yaml"):
+            text = data.decode("utf-8")
+            forms["check"](text)
+            if name != ("customers/" + forms["parse"](text)["id"] + ".yaml").encode():
+                raise ValueError
+            count += 1
+    if not count:
+        raise ValueError
+    return entries
+
+
+def main(args):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("source")
+    p.add_argument("source_commit")
+    p.add_argument("destination")
+    p.add_argument("destination_commit")
+    a = p.parse_args(args)
+    try:
+        source = snapshot(a.source, a.source_commit)
+        target = snapshot(a.destination, a.destination_commit)
+        if source != target:
+            raise ValueError
+    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
+        print("Customer handoff not verified. Keep the source intact.", file=sys.stderr)
+        return 1
+    print("Customer snapshots match. Verify private access and all readers before cutover.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

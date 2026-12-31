@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ('package.json', 'openclaw.plugin.json', 'README.md', 'LICENSE',
@@ -39,14 +41,35 @@ def validate(root, deny=None):
             if deny.hit(text) or re.search(r'BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9_]{30,}', text):
                 raise ValueError(f'Client/credential marker in {rel}; content withheld')
 
+def require_clean_source():
+    """Only pristine inputs assembled from the committed Core pin may be untracked."""
+    repo = ROOT.parents[1]
+    relative = ROOT.relative_to(repo)
+    importer = 'scripts/platform-core.py'
+    dirty = subprocess.check_output(
+        ['git', 'status', '--porcelain', '-z', '--untracked-files=all', '--',
+         str(relative), importer, 'platform-core.lock'], cwd=repo).split(b'\0')[:-1]
+    if any(not row.startswith(b'?? ') for row in dirty):
+        raise ValueError('Commit package source, importer and pin changes before staging')
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([sys.executable, '-BI', importer, 'materialize', 'plugins', '--dest', tmp],
+                       cwd=repo, check=True)
+        pinned = Path(tmp) / relative
+        expected = {p.relative_to(tmp) for p in pinned.rglob('*') if p.is_file()}
+        if not expected or {Path(row[3:].decode()) for row in dirty} != expected:
+            raise ValueError('Expected only the complete Core inputs. Run scripts/platform-core.py materialize plugins')
+        for path in expected:
+            source = repo / path
+            if (source.is_symlink() or any(p.is_symlink() for p in source.parents if p != repo)
+                    or not source.is_file() or source.stat().st_mode & 0o111
+                    or source.read_bytes() != (Path(tmp) / path).read_bytes()):
+                raise ValueError('Deputy inputs differ from the committed Core pin')
+
+
 def stage(output):
     if output.exists():
         raise ValueError('Output must be new; never overwrite a checkout or private profile')
-    dirty = subprocess.check_output(
-        ['git', 'status', '--porcelain', '--untracked-files=all', '--', '.'],
-        cwd=ROOT, text=True).strip()
-    if dirty:
-        raise ValueError('Commit package source and generated build changes before staging')
+    require_clean_source()
     output.mkdir(parents=True)
     for relative in PAYLOAD:
         source = ROOT / relative

@@ -41,6 +41,11 @@ python3 -BI scripts/platform-core.py materialize plugins
 python3 -BI scripts/platform-core.py materialize desktop
 ```
 
+Both `ui` and `plugins` include the two files their tests share. Cleaning
+either group removes both shared inputs. Assemble the group you need again
+before running its tests. Gateway installs still read the Bitwarden package
+from the checkout. Use `plugins` for local Bitwarden tests and manifest checks.
+
 The first fetch caches the exact public revision in your user cache.
 Later builds can read that source offline. Use `all` to prepare every group.
 These are untracked build inputs. Stage private changes by name, never with
@@ -92,6 +97,9 @@ including Xero, live in Core. Keep their source out of this lock. When adding a 
 one repository for updates and include shared package files in the lock.
 Field is retired. Deputy stays out of routine builds and release choices
 until its dependencies, tests and staging checks have been reviewed.
+Run `python3 -BI scripts/platform-core.py materialize plugins` before working
+with Deputy. Staging checks its source against Core and still requires a
+clean Platform checkout for the package, importer and pin.
 
 Regenerate
 `ui/src/routeTree.gen.ts` with TanStack Router and `ui/theme/src/kc.gen.tsx`

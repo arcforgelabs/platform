@@ -94,6 +94,15 @@ class Build(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertTrue(any("customers/c0test.yaml: refused" in b for b in r["blockers"]))
 
+    def test_platform_export_keeps_staff_settings_private_in_every_stack(self):
+        private = ("tofu/example/staff.auto.tfvars", "tofu/example/nested/service-staff.auto.tfvars",
+                   "tofu/example/staff.auto.tfvars.json")
+        files = {name: "# sample" for name in (*private, "tofu/example/main.tf")}
+        result = base(**files).build(im.load())
+        exported = {row["path"] for row in result["files"]}
+        self.assertIn("tofu/example/main.tf", exported)
+        self.assertFalse(exported.intersection(private))
+
     def test_self_hosted_and_expression_runners_block(self):
         for runs_on in ("[self-hosted, arcforge-ci]", "${{ inputs.box && 'self-hosted' || 'ubuntu-latest' }}",
                         "${{ matrix.os }}", "my-runner", ""):
