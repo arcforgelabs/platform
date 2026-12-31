@@ -54,3 +54,4 @@
         mode: '0644'
         directory_mode: '0755'
       register: maintenance_adapter
+      when: maintenance_public | bool

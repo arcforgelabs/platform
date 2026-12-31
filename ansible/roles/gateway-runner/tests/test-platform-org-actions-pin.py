@@ -89,12 +89,10 @@ class OrgActionsPin(unittest.TestCase):
             private.assert_not_called()
 
     def test_named_pattern_and_immutable_release_source(self):
-        workflow = WORKFLOW.read_text()
+        self.assertFalse(WORKFLOW.exists())
         prefix = "openclaw/clawhub/.github/workflows/package-publish.yml@"
         self.assertEqual(pin.PATTERN, prefix + "*")
-        sha = re.search(re.escape(prefix) + r"([a-f0-9]{40})(?:\s|$)", workflow)[1]
-        cli = workflow.split("repository: openclaw/clawhub", 1)[1]
-        self.assertEqual(re.search(r"ref: ([a-f0-9]{40})(?:\s|$)", cli)[1], sha)
+        sha = "a" * 40
         policy = (SCRIPT.parents[4] / "tofu/github/clawhub-actions.tf").read_text()
         self.assertIn('"' + pin.PATTERN + '"', policy)
         self.assertNotIn(prefix + sha, policy)

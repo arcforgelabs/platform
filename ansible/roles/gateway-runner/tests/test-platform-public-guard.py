@@ -52,11 +52,16 @@ def stored(key=KEY):
 
 
 class ReleaseSource(unittest.TestCase):
-    def test_reviewed_workflow(self):
-        actual = hashlib.sha256((ROOT / pg.PROOF_PATH).read_bytes()).hexdigest()
-        self.assertEqual(actual, pg.PROOF_SOURCES[pg.PROOF_PATH],
-                         "ClawHub workflow changed. Review the release change and its "
-                         "platform-public-guard pin together before retrying CI.")
+    def test_core_is_the_only_plugin_publisher(self):
+        for name in ('artifact-review', 'fergus', 'hubspot', 'local-browser',
+                     'maintenance', 'model-instructions', 'xero'):
+            self.assertFalse((ROOT / 'extensions' / name).exists(), name)
+        self.assertFalse((ROOT / pg.PROOF_PATH).exists())
+        for workflow in (ROOT / '.github/workflows').glob('*.y*ml'):
+            source = workflow.read_text()
+            for marker in ('clawhub package publish', 'clawhub/.github/workflows/package-publish.yml',
+                           'CLAWHUB_RELEASE_TOKEN'):
+                self.assertNotIn(marker, source, workflow.name)
 
 
 class Custody(unittest.TestCase):
@@ -163,7 +168,10 @@ class EntryPoint(unittest.TestCase):
         def fixture_receipt(name, value=None):
             with mock.patch.object(pg.os, "geteuid", return_value=actual_uid):
                 return real_receipt(name, value)
-        for patch in (mock.patch.object(pg, "WORK", self.base / "artifacts"),
+        # Exercise the historical receipt checks with a synthetic retired source.
+        sources = {name: hashlib.sha256(b"historical fixture").hexdigest() for name in pg.PROOF_SOURCES}
+        for patch in (mock.patch.object(pg, "PROOF_SOURCES", sources),
+                      mock.patch.object(pg, "WORK", self.base / "artifacts"),
                       mock.patch.object(pg, "TOOLS", str(shelf.parent)),
                       mock.patch.object(pg, "api", return_value=self.api_request),
                       mock.patch.object(pg, "load", return_value=self.rs),
@@ -207,7 +215,7 @@ class EntryPoint(unittest.TestCase):
             for relative in pg.PROOF_SOURCES:
                 proof = root / relative
                 proof.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / relative, proof)
+                proof.write_bytes(b"historical fixture")
 
     def release_api(self, method, path, body=None):
         self.release_calls.append((method, path, copy.deepcopy(body)))

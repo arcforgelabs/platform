@@ -1,4 +1,4 @@
-import {updateCommand} from '../files/agent-maintenance/command.mjs'
+import {updateCommand} from '../files/agent-maintenance/public/command.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import plugin,{maintain} from '../files/agent-maintenance/index.mjs'
@@ -279,7 +279,7 @@ test('a channel owner gets the final result in the originating thread only',asyn
 
 test('Platform adds the private operations without changing the public tool or approval boundary',async()=>{
   const {managed}=await import('../files/agent-maintenance/policy.mjs')
-  const release=await import('../../../../extensions/maintenance/index.mjs')
+  const release=await import('../files/agent-maintenance/public/index.mjs')
   const {plugin:adapter,maintain:managedAction}=managed(release)
   function register(entry) {
     let tool,command

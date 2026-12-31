@@ -41,29 +41,18 @@ class HubSpot(unittest.TestCase):
         self.assertNotIn('pat-', json.dumps(config))
         self.assertEqual(config['plugins']['slots'], {'contextEngine': 'lossless-claw', 'memory': 'knowledge'})
 
-    def test_install_runs_only_when_on_and_from_the_packed_archive(self):
+    def test_only_opted_in_boxes_install_the_existing_clawhub_listing(self):
         plugins = yaml.safe_load((ROLE / 'tasks/plugins.yml').read_text())
         wire = next(t for t in plugins if t.get('ansible.builtin.import_tasks') == 'hubspot.yml')
         self.assertEqual(wire['when'], 'openclaw_gateway_hubspot | bool')
         tasks = yaml.safe_load((ROLE / 'tasks/hubspot.yml').read_text())
-        block = next(t for t in tasks if 'block' in t)
-        names = [t['name'] for t in block['block']]
-        self.assertLess(names.index('Pack the HubSpot plugin'), names.index('Install the HubSpot plugin archive'))
-        install = next(t for t in block['block'] if t['name'] == 'Install the HubSpot plugin archive')
-        self.assertIn("'--no-enable'", install['ansible.builtin.command']['argv'])
-        self.assertIn('/pkg/', install['ansible.builtin.command']['argv'])
-        npm = next(t for t in block['block'] if t['name'] == 'Install the HubSpot build tools from its lockfile')
-        self.assertEqual(npm['ansible.builtin.command']['argv'][:3], ['npm', 'ci', '--ignore-scripts'])
-        self.assertIn('Remove the HubSpot build folder', [t['name'] for t in block['always']])
-
-    def test_source_is_the_reviewed_package(self):
-        defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
-        source = Path(defaults['openclaw_gateway_hubspot_source'].replace('{{ role_path }}', str(ROLE))).resolve()
-        package = json.loads((source / 'package.json').read_text())
-        self.assertEqual(package['name'], '@arcforgelabs/openclaw-hubspot')
-        for name in defaults['openclaw_gateway_hubspot_files']:
-            self.assertTrue((source / name).exists(), name)
-        self.assertNotIn('node_modules', defaults['openclaw_gateway_hubspot_files'])
+        install, inspect, verify = tasks[1]['block']
+        argv = install['ansible.builtin.command']['argv']
+        self.assertIn("'--no-enable'", argv)
+        self.assertIn('clawhub:@arcforgelabs/openclaw-hubspot@', argv)
+        self.assertIn('inspect', inspect['ansible.builtin.command']['argv'])
+        self.assertIn('record.version == openclaw_gateway_hubspot_version',
+                      verify['ansible.builtin.assert']['that'])
 
 
 class LimitedAccess(unittest.TestCase):

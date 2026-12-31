@@ -267,7 +267,7 @@ fi
 
 # A HubSpot box with Limited Access, like the first Team customer's
 # (customer file hubspot: true, access: limited, Arc Forge sign-in): the
-# reviewed HubSpot archive installed as tasks/hubspot.yml does, its store
+# pinned HubSpot release installed as tasks/hubspot.yml does, its store
 # SecretRefs and webhook, and the role sandbox rules must pass the release.
 home="$work/home-hubspot"
 mkdir -p "$home/.openclaw"
@@ -278,14 +278,9 @@ ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
   -e '{"openclaw_gateway_customer": {"id": "b4x9tz", "login": "arcforge", "hubspot": true, "access": "limited"}, "openclaw_gateway_identity": {"id": "b4x9tz", "login": "arcforge", "agent_name": "Test", "support_email": "support@example.com"}, "openclaw_gateway_box_users": {"users": ["ann@example.com"], "administrators": ["bob@example.com"]}}' \
   -e ansible_python_interpreter=auto_silent >/dev/null
 with_plugins "$home"
-hubspot_src="$role/../../../extensions/hubspot"
-build="$work/hubspot-build"
-mkdir -p "$build/pkg"
-cp -r "$hubspot_src"/{package.json,package-lock.json,tsconfig.json,openclaw.plugin.json,README.md,LICENSE,src,skills} "$build/"
-if (cd "$build" && npm ci --ignore-scripts --no-audit --no-fund --silent && npm run build --silent >/dev/null &&
-    cp -r package.json openclaw.plugin.json README.md LICENSE lib skills pkg/ && cd pkg && npm pack --silent >"$work/tgz") >>"$work/out" 2>&1 &&
-  HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" \
-    "${openclaw[@]}" plugins install "$build/pkg/$(tail -n 1 "$work/tgz")" --force --accept-capabilities --acknowledge-install-policy-warning --no-enable >>"$work/out" 2>&1 &&
+hubspot_version="$(awk '$1 == "openclaw_gateway_hubspot_version:" {gsub(/"/,"",$2); print $2}' "$role/defaults/main.yml")"
+if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" \
+    "${openclaw[@]}" plugins install "clawhub:@arcforgelabs/openclaw-hubspot@$hubspot_version" --force --accept-capabilities --acknowledge-install-policy-warning --no-enable >>"$work/out" 2>&1 &&
   HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1 &&
   HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" plugins inspect arcforgelabs-hubspot --runtime --json >"$work/inspect" 2>>"$work/out" &&
   HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>>"$work/out" &&

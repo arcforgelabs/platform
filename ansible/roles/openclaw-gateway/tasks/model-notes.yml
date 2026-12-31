@@ -1,10 +1,11 @@
 ---
-# The managed local extension uses this checkout's source and shared skill.
+# The managed local extension uses only the compatible hooks and the shared skill.
 # The separately published ClawHub package has its own runtime requirements.
 - name: Seed Model Notes once during onboarding
   vars:
     notes_dir: /opt/arcforge-model-notes
-    notes_src: "{{ role_path }}/../../../extensions/model-instructions"
+    notes_url: https://clawhub.ai/api/v1/packages/%40arcforgelabs%2Fmodel-notes/versions/0.1.0/artifact/download
+    notes_sha: 810fd45caf2193ce44e92ed36b887febff8c5191d297f50dcc26fcdc65ca9c0c
     notes_plugins: "{{ openclaw_gateway_config_want.plugins | default({}) }}"
     notes_catalog:
       model-instructions:
@@ -29,20 +30,35 @@
         mode: '0644'
         directory_mode: '0755'
 
-    - name: Install the hook and local editor from the reviewed Platform source
-      ansible.builtin.copy:
-        src: "{{ notes_src }}/{{ item }}"
-        dest: "{{ notes_dir }}/{{ item }}"
+    - name: Fetch the pinned Model Notes ClawPack
+      ansible.builtin.get_url:
+        url: "{{ notes_url }}"
+        dest: "{{ notes_dir }}.tgz"
+        checksum: "sha256:{{ notes_sha }}"
+        use_netrc: false
+        mode: '0644'
+        timeout: 60
+
+    - name: Extract only the hooks compatible with the local adapter
+      ansible.builtin.unarchive:
+        remote_src: true
+        src: "{{ notes_dir }}.tgz"
+        dest: "{{ notes_dir }}"
+        extra_opts: [--strip-components=1]
+        include: [package/index.mjs, package/picker.mjs, package/cli-input.mjs, package/README.md, package/LICENSE]
         owner: root
         group: root
-        mode: '0644'
-      loop: [index.mjs, picker.mjs, cli-input.mjs, README.md, LICENSE]
+
+    - name: Read the packaged manifest without replacing the managed manifest
+      ansible.builtin.command:
+        argv: [tar, -xOf, "{{ notes_dir }}.tgz", package/openclaw.plugin.json]
+      changed_when: false
+      register: notes_manifest
 
     - name: Expose the bundled skill through the local extension manifest
       ansible.builtin.copy:
         content: >-
-          {{ lookup('ansible.builtin.file', notes_src ~ '/openclaw.plugin.json')
-             | from_json | combine({'skills': ['./skills']}) | to_nice_json }}
+          {{ notes_manifest.stdout | from_json | combine({'skills': ['./skills']}) | to_nice_json }}
         dest: "{{ notes_dir }}/openclaw.plugin.json"
         owner: root
         group: root

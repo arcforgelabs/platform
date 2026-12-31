@@ -1,5 +1,5 @@
-import {updateCommand} from './command.mjs'
-import {updates} from './updates.mjs'
+import {updateCommand} from './public/command.mjs'
+import {updates} from './public/updates.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 
