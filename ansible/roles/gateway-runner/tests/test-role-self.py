@@ -551,6 +551,96 @@ class ReefRetirement(unittest.TestCase):
                 self.owner.reef_retire_plan(plan, "detach", pair, read=read)
 
 
+class CustomerSnapshotTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.code = Path(tmp.name) / "code"
+        self.old = self.code / "customers" / "prior"
+        self.old.parent.mkdir(parents=True)
+        self.old.write_text("keep")
+        self.data = Path(tmp.name) / "data"
+        self.src = self.data / "customers"
+        self.src.mkdir(parents=True)
+        for name in ("README.md", "support-ssh.json", "deny-terms.txt", "c00001.yaml", "c00002.yaml"):
+            (self.src / name).write_text(Path(name).stem if name.endswith(".yaml") else "synthetic")
+        self.forms = Path(tmp.name) / "forms.py"
+        self.forms.write_text("def check(text): pass\ndef parse(text): return {'id': text}\n")
+        reader = mock.patch.object(rs, "installed_source")
+        reader.start().return_value.reader.return_value = str(self.forms)
+        self.addCleanup(reader.stop)
+        def git(*args):
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            return subprocess.check_output(["git", *args], cwd=self.data, env=env, text=True).strip()
+        git("init", "-q")
+        git("add", "-f", "customers")
+        self.tree = git("rev-parse", git("write-tree") + ":customers")
+
+    def overlay(self):
+        rs.overlay_customers(self.code, self.data, expected_tree=self.tree)
+
+    def test_complete_replaces_prior_or_missing_copy(self):
+        for prior in (True, False):
+            if not prior:
+                shutil.rmtree(self.old.parent)
+            self.overlay()
+            self.assertFalse(self.old.exists())
+            self.assertEqual(sorted(p.name for p in self.src.iterdir()),
+                             sorted(p.name for p in self.old.parent.iterdir()))
+
+    def test_missing_changed_or_linked_preserves_prior(self):
+        for path in list(self.src.iterdir()):
+            path.unlink()
+            with self.subTest(path=path.name), self.assertRaises(rs.Refused):
+                self.overlay()
+            path.write_text(path.stem if path.suffix == ".yaml" else "synthetic")
+        row = self.src / "c00001.yaml"
+        row.write_text("changed")
+        with self.assertRaises(rs.Refused):
+            self.overlay()
+        row.unlink()
+        row.symlink_to(self.src / "c00002.yaml")
+        with self.assertRaises(rs.Refused):
+            self.overlay()
+        shutil.rmtree(self.src)
+        self.src.mkdir()
+        with self.assertRaises(rs.Refused):
+            self.overlay()
+        self.assertEqual(self.old.read_text(), "keep")
+
+    def test_even_matching_tree_requires_approved_forms_and_matching_ids(self):
+        for body in ("raise ValueError('sensitive')", "pass"):
+            self.forms.write_text(f"def check(text): {body}\ndef parse(text): return {{'id': 'other'}}\n")
+            with self.assertRaisesRegex(rs.Refused, "^invalid customer record or filename$"):
+                self.overlay()
+            self.assertEqual(self.old.read_text(), "keep")
+
+    def test_failed_install_restores_prior(self):
+        replace = os.replace
+        def install(source, target):
+            if Path(source).name == "checked":
+                raise OSError("test install failure")
+            replace(source, target)
+        with mock.patch.object(os, "replace", side_effect=install), self.assertRaises(OSError):
+            self.overlay()
+        self.assertEqual(self.old.read_text(), "keep")
+
+    def test_only_exact_complete_tree_from_private_main(self):
+        repo = "example/data"
+        info = dict(full_name=repo, private=True, default_branch="main", fork=False)
+        commit = dict(sha="a"*40, tree=dict(sha="b"*40))
+        entry = dict(path="customers", type="tree", mode="040000", sha=self.tree)
+        tree = dict(sha="b"*40, truncated=False, tree=[entry])
+        def read(*answers):
+            return rs.customer_tree(mock.Mock(side_effect=answers), repo, commit["sha"])
+        self.assertEqual(read(info, commit, tree), self.tree)
+        for answers in ([dict(info, private=False)], [info, dict(commit, sha="d"*40)],
+                        [info, commit, dict(tree, truncated=True)], [info, commit, dict(tree, tree=[])],
+                        [info, commit, dict(tree, tree=[entry, entry])]):
+            with self.assertRaises(rs.Refused):
+                read(*answers)
+
+
 class RoleSelfTests(unittest.TestCase):
     def setUp(self):
         self.dest = tempfile.mkdtemp()

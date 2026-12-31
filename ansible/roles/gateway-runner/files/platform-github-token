@@ -101,7 +101,7 @@ REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 FULL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
-def repos(config: dict | None = None) -> dict:
+def repos(config: dict | None = None, *, split_data: bool = False) -> dict:
     """{"code", "tracker", "data"}: the three repos of runner.json, as owner/name.
 
     code is repo: the code the gateway runs. tracker is tracker_repo: where
@@ -109,10 +109,8 @@ def repos(config: dict | None = None) -> dict:
     missing key is the code repo (a runner.json from before #1306 step 7a).
     All three have one owner, because one App installation serves them.
 
-    The data repo is the code repo until the gateway fetches the data commit
-    apart from the code commit (#1306 step 9). Until then a tool that reads
-    customers/ reads it from the code checkout, so another data repo is
-    refused here, not half used.
+    Only callers that check out and verify an independent data commit
+    may opt into split_data. Other callers still require a single repo.
     """
     if config is None:
         with open(CONFIG) as f:
@@ -124,7 +122,7 @@ def repos(config: dict | None = None) -> dict:
             raise ValueError(f"runner.json has an invalid {role} repo")
     if len({name.split("/")[0].lower() for name in out.values()}) != 1:
         raise ValueError("runner.json names repos of more than one owner")
-    if out["data"] != code:
+    if out["data"] != code and split_data is not True:
         raise ValueError("a data repo apart from the code repo needs the data checkout (#1306 step 9)")
     return out
 

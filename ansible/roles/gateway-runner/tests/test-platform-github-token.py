@@ -41,6 +41,12 @@ class Repos(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "step 9"):
             tool.repos({"repo": CODE, "data_repo": "arcforgelabs/platform-private"})
 
+    def test_split_data_requires_same_owner_and_explicit_reader_support(self):
+        config = {"repo": CODE, "data_repo": "arcforgelabs/example-data"}
+        self.assertEqual(tool.repos(config, split_data=True)["data"], config["data_repo"])
+        with self.assertRaises(ValueError):
+            tool.repos(dict(config, data_repo="another/example-data"), split_data=True)
+
     def test_repos_reads_runner_json_by_default(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
             json.dump({"repo": CODE}, f)

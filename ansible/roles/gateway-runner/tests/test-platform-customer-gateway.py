@@ -80,6 +80,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                     roster.write_text(roster.read_text().replace("test@arcforge.example", "new@arcforge.example"))
             rs.unpack = with_host
             commands, data_seen = [], []
+            rs.resolve = mock.Mock(wraps=rs.resolve)
             def effect(cmd, **kwargs):
                 commands.append(cmd)
                 if cmd[0] == "ansible-playbook" and not team:
@@ -90,7 +91,58 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             self.assertEqual(result, 0)
             rs.require_owner_go.assert_not_called()
             self.assertTrue(any("ansible-playbook" in cmd for cmd in commands))
-            if not team: self.assertIn("new@arcforge.example", data_seen[0])
+            if not team:
+                self.assertIn("new@arcforge.example", data_seen[0])
+                rs.resolve.assert_called_with(rs.load("", "").github, "arcforgelabs/platform", "t", "b" * 40, trains=False)
+
+    def test_split_requires_explicit_pins_before_fetching(self):
+        rs, work, secrets = self.fake()
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        tools = rs.load("platform_github_token", "")
+        tools.repos.return_value["data"] = "arcforgelabs/sample-data"
+        tools.installation_token = mock.Mock()
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
+            for code, data in ((SHA, ""), ("main", SHA)):
+                self.assertEqual(pcg.run_gateway("users", "c0test", code, data=data), 1)
+        tools.installation_token.assert_not_called()
+        run.assert_not_called()
+
+    def test_split_reads_only_pinned_main_data_even_when_code_sha_matches(self):
+        rs, work, secrets = self.fake()
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        tools = rs.load("platform_github_token", "")
+        data_repo = "arcforgelabs/sample-data"
+        tools.repos.return_value["data"] = data_repo
+        tools.installation_token = mock.Mock(side_effect=["code-read", "data-read"])
+        tools.github = mock.Mock(return_value={"private": True})
+        tools.tarball = mock.Mock(return_value=contextlib.nullcontext(None))
+        rs.resolve = mock.Mock(wraps=rs.resolve)
+        rs.unpack = mock.Mock(wraps=rs.unpack)
+        def tree(gh, repo, sha):
+            self.assertEqual((repo, sha), (data_repo, SHA))
+            gh("GET", "/repos/" + repo)
+            return "b" * 40
+        rs.customer_tree = tree
+        # A rejected tree must stop before checking forms or starting providers.
+        rs.overlay_customers = mock.Mock(side_effect=rs.Refused("different customer tree"))
+        with self.patched(rs, work, secrets), mock.patch.object(pcg, "check_forms") as forms, \
+                mock.patch.object(pcg.subprocess, "run") as run:
+            self.assertEqual(pcg.main(["users", "c0test", SHA, "--data", SHA]), 1)
+        tools.repos.assert_called_once_with(split_data=True)
+        tools.installation_token.assert_has_calls([mock.call({"contents": "read"}),
+                                                 mock.call({"contents": "read"}, "sample-data")])
+        rs.resolve.assert_called_with(tools.github, data_repo, "data-read", SHA, trains=False)
+        tools.github.assert_called_once_with("GET", "/repos/" + data_repo, "data-read")
+        tools.tarball.assert_called_once_with(data_repo, "data-read", SHA)
+        self.assertEqual(rs.unpack.call_args.args[2], ("arcforgelabs-sample-data-" + SHA,
+                                                       "arcforgelabs-sample-data-" + SHA[:7]))
+        rs.overlay_customers.assert_called_once_with(rs.installed_source().checkout.call_args.args[1],
+                                                     rs.unpack.call_args.args[1], expected_tree="b" * 40)
+        self.assertFalse(Path(rs.unpack.call_args.args[1]).exists())
+        forms.assert_not_called()
+        run.assert_not_called()
 
     def test_installed_code_reaches_ansible_without_a_new_owner_key(self):
         rs, work, secrets = self.fake()
@@ -2609,6 +2661,7 @@ tofu() {
                             os.path.join(dest, "scripts", "customers", "forms.py"))
 
         tools = types.SimpleNamespace(
+            repos=mock.Mock(return_value={"code": "arcforgelabs/platform", "data": "arcforgelabs/platform"}),
             installation_token=lambda perms: "t",
             github=lambda *a: {},
             tarball=lambda repo, token, sha: contextlib.nullcontext(None),
@@ -3107,8 +3160,6 @@ class DataCommit(unittest.TestCase):
         self.assertEqual(pcg.split_data(["backup-now", "bx4k9t", code, "--data", data]), (["backup-now", "bx4k9t", code], data))
         with self.assertRaises(SystemExit):
             pcg.split_data(["backup-now", "bx4k9t", code, "--data", "main"])
-        # Customer files come from main only, never from a release branch.
-        self.assertIn("rs.resolve(token_tool.github, repo, token, data, trains=False)", open(os.path.join(FILES, "platform-customer-gateway")).read())
         self.assertEqual(pcg.split_data(["restore-test", "bx4k9t", code]), (["restore-test", "bx4k9t", code], ""))
         for bad in (["check", "bx4k9t", code, "--data", data], ["apply", "bx4k9t", "main", "--data", data],
                     ["apply", "bx4k9t", code, "--data", "main"], ["apply", "nobox", code, "--data", data]):

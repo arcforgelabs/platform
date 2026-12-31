@@ -516,6 +516,103 @@ def say(line: str) -> None:
         pass
 
 
+def private_customer_repo(gh, repo: str) -> None:
+    root = f"/repos/{repo}"
+    info = gh("GET", root)
+    if (not isinstance(info, dict) or info.get("private") is not True or info.get("full_name") != repo
+            or info.get("default_branch") != "main" or info.get("fork") is not False):
+        raise Refused("customer data requires the configured private repository")
+
+
+def customer_tree(gh, repo: str, sha: str) -> str:
+    """Read the exact customers tree for a commit already checked against data main."""
+    if not SHA.fullmatch(sha):
+        raise Refused("customer data needs an exact revision")
+    private_customer_repo(gh, repo)
+    root = f"/repos/{repo}"
+    commit = gh("GET", f"{root}/git/commits/{sha}")
+    if not isinstance(commit, dict) or not isinstance(commit.get("tree"), dict):
+        raise Refused("missing customer commit")
+    tree = commit["tree"].get("sha")
+    if commit.get("sha") != sha or not isinstance(tree, str) or not SHA.fullmatch(tree):
+        raise Refused("unverified customer commit")
+    listing = gh("GET", f"{root}/git/trees/{tree}")
+    if not isinstance(listing, dict) or not isinstance(listing.get("tree"), list):
+        raise Refused("missing customer tree")
+    entries = [e for e in listing["tree"] if isinstance(e, dict) and e.get("path") == "customers"]
+    if (listing.get("sha") != tree or listing.get("truncated") is not False
+            or len(entries) != 1 or entries[0].get("type") != "tree"
+            or entries[0].get("mode") != "040000"
+            or not isinstance(entries[0].get("sha"), str) or not SHA.fullmatch(entries[0]["sha"])):
+        raise Refused("missing or incomplete customer tree")
+    return entries[0]["sha"]
+
+
+def overlay_customers(code, data, *, expected_tree):
+    """Stage regular files only. Match the approved Git tree before replacing the scratch copy."""
+    import tempfile
+
+    def oid(kind, raw):
+        return hashlib.sha1(kind + b" " + str(len(raw)).encode() + b"\0" + raw).digest()
+
+    source = os.path.join(data, "customers")
+    target = os.path.join(code, "customers")
+    if (not isinstance(expected_tree, str) or not SHA.fullmatch(expected_tree)
+            or os.path.islink(source) or not os.path.isdir(source)
+            or os.path.islink(target) or os.path.realpath(source) == os.path.realpath(target)):
+        raise Refused("invalid customer snapshot")
+    names = sorted(os.listdir(source), key=os.fsencode)
+    if (not {"README.md", "deny-terms.txt", "support-ssh.json"}.issubset(names)
+            or not any(re.fullmatch(r"c[0-9a-hjkmnp-tv-z]{5}\.yaml", n) for n in names)):
+        raise Refused("incomplete customer snapshot")
+    with tempfile.TemporaryDirectory(dir=code, prefix=".data-") as tmp:
+        staged = os.path.join(tmp, "checked")
+        os.mkdir(staged, 0o700)
+        entries = bytearray()
+        for name in names:
+            path = os.path.join(source, name)
+            saved = os.path.join(staged, name)
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o111:
+                raise Refused("expected plain customer files")
+            with open(path, "rb") as stream:
+                raw = stream.read()
+            with open(saved, "xb") as out:
+                out.write(raw)
+            entries.extend(b"100644 " + os.fsencode(name) + b"\0" + oid(b"blob", raw))
+        if oid(b"tree", entries).hex() != expected_tree:
+            raise Refused("customer snapshot differs from approved tree")
+        # Only installed code may interpret data. Do not expose a rejected row in logs.
+        import types
+        path = installed_source().reader(code, "scripts/customers/forms.py")
+        forms = types.ModuleType("approved_customer_forms")
+        forms.__file__ = path
+        with open(path) as stream:
+            exec(compile(stream.read(), path, "exec"), forms.__dict__)
+        for name in names:
+            if not name.endswith((".yml", ".yaml")):
+                continue
+            try:
+                with open(os.path.join(staged, name), encoding="utf-8") as stream:
+                    text = stream.read()
+                forms.check(text)
+                if name != forms.parse(text)["id"] + ".yaml":
+                    raise ValueError
+            except (ValueError, KeyError, TypeError):
+                raise Refused("invalid customer record or filename") from None
+        previous = os.path.join(tmp, "previous")
+        if os.path.exists(target):
+            if not os.path.isdir(target):
+                raise Refused("invalid customer destination")
+            os.replace(target, previous)
+        try:
+            os.replace(staged, target)
+        except OSError:
+            if os.path.exists(previous):
+                os.replace(previous, target)
+            raise
+
+
 def unpack(stream, dest: str, tops) -> None:
     """The tar's members, without the top directory, into dest. The top is
     the first directory in the tar and must be one of tops."""

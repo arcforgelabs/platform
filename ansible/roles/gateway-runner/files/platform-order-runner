@@ -1559,6 +1559,64 @@ def soon(call, deps: dict):
             sleep(SOON_EVERY)
 
 
+def exact_data_commit(sha):
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Refused("expected an exact customer data commit")
+
+
+def private_destination(gh, main_sha=None):
+    rs = load_module("platform_role_self", ROLE_SELF)
+    try:
+        rs.private_customer_repo(gh, DATA)
+    except rs.Refused as error:
+        raise Refused("unexpected customer repository") from error
+    if main_sha is not None and gh("GET", f"/repos/{DATA}/commits/main").get("sha") != main_sha:
+        raise Wait("customer data main moved; retry on the next tick")
+
+
+def check_destination(pr, branch):
+    if DATA == REPO:
+        return
+    if not isinstance(pr, dict) or type(pr.get("number")) is not int or pr["number"] <= 0:
+        raise Refused("invalid customer pull request")
+    for side, ref in (("base", "main"), ("head", branch)):
+        row = pr.get(side)
+        if (not isinstance(row, dict) or row.get("ref") != ref
+                or not isinstance(row.get("repo"), dict) or row["repo"].get("full_name") != DATA):
+            raise Refused("unexpected customer pull request destination")
+
+
+def pending_customer_commit(gh, branch, main_sha, path, rendered):
+    """Recover a tick interrupted before or just after its one contents PUT."""
+    root = f"/repos/{DATA}"
+    ref = gh("GET", f"{root}/git/ref/heads/{branch}")
+    target = ref.get("object") or {}
+    if ref.get("ref") != f"refs/heads/{branch}" or target.get("type") != "commit":
+        raise Refused("unexpected pending customer branch")
+    head = target.get("sha")
+    exact_data_commit(head)
+    if head == main_sha:
+        return None  # The branch was created, but its customer file was not written.
+    commit = gh("GET", f"{root}/commits/{head}")
+    parents = commit.get("parents")
+    files = commit.get("files")
+    if (commit.get("sha") != head or not isinstance(parents, list) or len(parents) != 1
+            or parents[0].get("sha") != main_sha or not isinstance(files, list) or len(files) != 1
+            or files[0].get("filename") != path or files[0].get("status") not in ("added", "modified")
+            or "previous_filename" in files[0]):
+        raise Refused("pending branch is not one customer change from pinned main")
+    tree = commit.get("commit", {}).get("tree", {}).get("sha")
+    exact_data_commit(tree)
+    listing = gh("GET", f"{root}/git/trees/{tree}?recursive=1")
+    matches = [entry for entry in listing.get("tree", []) if entry.get("path") == path]
+    if (listing.get("sha") != tree or listing.get("truncated") is not False or len(matches) != 1
+            or matches[0].get("type") != "blob" or matches[0].get("mode") != "100644"
+            or not matches[0].get("sha") or matches[0]["sha"] != files[0].get("sha")):
+        raise Refused("pending customer file is not a verified regular file")
+    check_merge([path], path, blob_at(gh, path, head), rendered)
+    return head
+
+
 def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: str, title: str | None = None) -> str:
     """Open (or find) the order's one-file pull request, and squash-merge it
     once platform/ci-gate passes on its head. Returns the merge commit.
@@ -1570,6 +1628,13 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
     """
     import base64
 
+    if DATA != REPO:
+        exact_data_commit(main_sha)
+        account = order["account_id"]
+        if (not ACCOUNT_ID.fullmatch(account) or path != f"{CUSTOMERS}/{account}.yaml"
+                or not re.fullmatch(r"[a-z0-9-]+", order["order_id"])):
+            raise Refused("unexpected customer change target")
+        private_destination(gh, main_sha)
     branch = BRANCH_PREFIX + order["order_id"]
     owner = DATA.split("/")[0]
     pulls = gh("GET", f"/repos/{DATA}/pulls?state=all&head={owner}:{branch}&per_page=10")
@@ -1579,6 +1644,7 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         raise Refused("more than one pull request for this order")
     if pulls:
         pr = pulls[0]
+        check_destination(pr, branch)
         if pr.get("merged_at"):
             merge_sha = str(pr.get("merge_commit_sha") or "")
         elif pr.get("state") != "open":
@@ -1586,31 +1652,42 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         else:
             merge_sha = ""
     else:
+        pending = None
         try:
             gh("POST", f"/repos/{DATA}/git/refs", {"ref": f"refs/heads/{branch}", "sha": main_sha})
         except HTTPError as error:
             if error.status != 422:  # 422: the branch is there from a stopped tick
                 raise
+            if DATA != REPO:
+                pending = pending_customer_commit(gh, branch, main_sha, path, rendered)
         title = title or f"feat(customers): box {box} for account {order['account_id']} (order runner)"
-        put = {
-            "message": title,
-            "content": base64.b64encode(rendered.encode()).decode(),
-            "branch": branch,
-        }
-        try:
-            current = gh("GET", f"/repos/{DATA}/contents/{path}?ref={branch}")
-            if isinstance(current, dict) and isinstance(current.get("sha"), str):
-                put["sha"] = current["sha"]
-        except HTTPError as error:
-            if error.status != 404:
-                raise
-        gh("PUT", f"/repos/{DATA}/contents/{path}", put)
+        if pending is None:
+            put = {
+                "message": title,
+                "content": base64.b64encode(rendered.encode()).decode(),
+                "branch": branch,
+            }
+            try:
+                current = gh("GET", f"/repos/{DATA}/contents/{path}?ref={branch}")
+                if isinstance(current, dict) and isinstance(current.get("sha"), str):
+                    put["sha"] = current["sha"]
+            except HTTPError as error:
+                if error.status != 404:
+                    raise
+            if DATA != REPO:
+                private_destination(gh, main_sha)
+            gh("PUT", f"/repos/{DATA}/contents/{path}", put)
+        else:
+            private_destination(gh, main_sha)
         pr = gh("POST", f"/repos/{DATA}/pulls", {
             "title": title,
             "head": branch,
             "base": "main",
             "body": record_marker(order["order_id"]) + "\nOrder runner: one customer file. Merged by the runner when platform/ci-gate passes.",
         })
+        check_destination(pr, branch)
+        if pending is not None and pr["head"].get("sha") != pending:
+            raise Refused("pending customer branch moved before the pull request opened")
         merge_sha = ""
     if not merge_sha:
         head = str(pr.get("head", {}).get("sha", "")) if isinstance(pr.get("head"), dict) else ""
@@ -1632,6 +1709,9 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
             raise Soon("platform/ci-gate has not finished")
         if any(c.get("conclusion") != "success" for c in found):
             raise Refused("platform/ci-gate failed on the order's pull request")
+        if DATA != REPO:
+            private_destination(gh, main_sha)
+            check_destination(gh("GET", f"/repos/{DATA}/pulls/{pr['number']}"), branch)
         try:
             merged = gh("PUT", f"/repos/{DATA}/pulls/{pr['number']}/merge", {"merge_method": "squash", "sha": head})
         except HTTPError as error:
@@ -1647,11 +1727,13 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
     return merge_sha
 
 
-def blob_at(gh, path: str, ref: str) -> bytes:
+def blob_at(gh, path: str, ref: str, *, repo=None) -> bytes:
     """The file's bytes at a commit, or b"" when it cannot be read."""
     import base64
     try:
-        blob = gh("GET", f"/repos/{DATA}/contents/{path}?ref={ref}")
+        if DATA != REPO:
+            exact_data_commit(ref)
+        blob = gh("GET", f"/repos/{repo or DATA}/contents/{path}?ref={ref}")
         return base64.b64decode(blob["content"]) if blob.get("encoding") == "base64" else b""
     except (HTTPError, KeyError, TypeError, ValueError, AttributeError):
         return b""
@@ -2521,7 +2603,8 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
         mark(state, "3", deps)
         save_state(deps, order["order_id"], state)
         comment(gh, state["record"], f"Stage 3: `{path}` merged at {state['merge']}, one file, the rendered bytes.\n"
-                + pair_line(state["merge"]))
+                + (pair_line(state["merge"]) if DATA == REPO else
+                   f"Customer data: {DATA}@{state['merge']}. Stage 4 pins the installed code."))
     return state
 
 
@@ -2665,6 +2748,22 @@ def read_commit(path: str):
     except OSError:
         return None
     return text if re.fullmatch(r"[0-9a-f]{40}", text) else None
+
+
+def customer_snapshot(rs, plan_source, github, gh, fresh_token, sha, dest, other):
+    """Only overlay verified inventory onto a separately approved code checkout."""
+    expected_tree = None
+    if DATA != REPO:
+        exact_data_commit(sha)
+        rs.on_main(github, DATA, fresh_token(DATA), sha, trains=False)
+        expected_tree = rs.customer_tree(gh, DATA, sha)
+    with plan_source.tarball(DATA, fresh_token(DATA), sha) as stream:
+        base = DATA.replace("/", "-")
+        rs.unpack(stream, other, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+    if DATA != REPO:
+        rs.overlay_customers(dest, other, expected_tree=expected_tree)
+    else:
+        overlay_customers(dest, other)
 
 
 def overlay_customers(code: str, data: str) -> None:
@@ -4383,7 +4482,7 @@ class InstalledTrial:
         path = CUSTOMERS + "/cmanat.yaml"
         existing = blob_at(gh, path, retired)
         if current != retired:
-            comparison = gh("GET", f"/repos/{REPO}/compare/{retired}...{current}?per_page=1")
+            comparison = gh("GET", f"/repos/{DATA}/compare/{retired}...{current}?per_page=1")
             trial_require(comparison["status"] == "ahead" and blob_at(gh, path, current) == existing)
         trial_require(render_removal(existing.decode(), "cmanat", "cmanat", p["order_id"], p["hold"])[1] is False)
         self.api.orders()
@@ -5661,11 +5760,14 @@ def archive_journal(gh, row):
 
 
 def close_pending_archive_pr(gh, archive_id):
+    if DATA != REPO:
+        private_destination(gh)
     branch = f'{DATA.split("/")[0]}:{BRANCH_PREFIX}archive-{archive_id}'
     pulls = gh("GET", f"/repos/{DATA}/pulls?state=open&head={branch}&per_page=10")
     if not isinstance(pulls, list) or len(pulls) > 1:
         raise Refused("the pending Archive customer-file change could not be identified")
     if pulls:
+        check_destination(pulls[0], f"{BRANCH_PREFIX}archive-{archive_id}")
         number = pulls[0]["number"]
         try:
             gh("PATCH", f"/repos/{DATA}/pulls/{number}", {"state": "closed"})
@@ -6143,6 +6245,20 @@ def repo_permissions(repos: dict, repo: str) -> dict:
     return out
 
 
+def private_write_target(gh, repos, repo):
+    """Split mode keeps both the journal and customer changes off the code repo."""
+    if repos["data"] == repos["code"]:
+        return
+    if repo == repos["code"] or repo not in (repos["tracker"], repos["data"]):
+        raise Refused("split customer writes require a separate private destination")
+    info = gh("GET", f"/repos/{repo}")
+    if (not isinstance(info, dict) or info.get("full_name") != repo
+            or info.get("private") is not True or info.get("fork") is not False):
+        raise Refused("split customer writes require a verified private repository")
+    if repo == repos["tracker"] and info.get("has_issues") is not True:
+        raise Refused("private order journal requires issues")
+
+
 def configure(repos: dict) -> None:
     """Point the journal and the customer file at runner.json's repos."""
     global TRACKER, DATA
@@ -6219,7 +6335,7 @@ def grant_digest(plan):
                                      separators=(",", ":")).encode()).hexdigest()
 
 
-def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None):
+def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None, installed_code=None):
     """Use only grant terms and inventory already reviewed onto main.
 
     A per-slot full change-set digest binds the operator's total monthly
@@ -6240,10 +6356,21 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
             raise Refused("missing or invalid reviewed grant")
         return result
 
-    if deps["main"]() != sha or os.path.exists(deps["halt"]):
+    source = staff_code if staff_code is not None else installed_code
+    if DATA != REPO:
+        if not isinstance(source, str) or not re.fullmatch(r"[0-9a-f]{40}", source):
+            raise Refused("split grant requires the installed code commit")
+        exact_data_commit(sha)
+    # Grants belong to reviewed code, never to the inventory repository.
+    code_main = deps["code_main"]() if DATA != REPO else sha
+
+    def moved():
+        return deps["main"]() != sha or (DATA != REPO and deps["code_main"]() != code_main)
+
+    if moved() or os.path.exists(deps["halt"]):
         raise Refused("main moved or runner halted")
     installed_grant = read_grant((Path(dest) / grant_path).read_bytes())
-    main_grant = read_grant(blob_at(deps["gh"], grant_path, sha))
+    main_grant = read_grant(blob_at(deps["gh"], grant_path, code_main, repo=REPO))
     if (installed_grant.get("write_owner", "prod-forge-gateway") != "prod-forge-gateway"
             or main_grant.get("write_owner", "prod-forge-gateway") != "prod-forge-gateway"):
         raise Refused("grant is assigned outside the gateway")
@@ -6264,7 +6391,7 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
 
 
     def reviewed(_):
-        if deps["main"]() != sha or os.path.exists(deps["halt"]):
+        if moved() or os.path.exists(deps["halt"]):
             raise Refused("main moved or runner halted")
         grant = installed_grant
         if type(grant["deploy"]) is not int or grant["deploy"] < 1:
@@ -6293,7 +6420,7 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
     if signed_claim is not None:
         claim = signed_claim[0]
         if (staff_request is not True or claim["grant_id"] != gid or claim["box"] != box
-                or claim["source"] != sha or claim["changes_sha256"] != grant["quotes"][box]["changes_sha256"]):
+                or claim["source"] != (source or sha) or claim["changes_sha256"] != grant["quotes"][box]["changes_sha256"]):
             raise Refused("runner claim does not match the reviewed grant and plan")
     guard = lambda: staff_claim_guard(deps["state"], gid, signed_claim)
     with guard():
@@ -6333,7 +6460,7 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
         check = guard if command == "apply" else contextlib.nullcontext
         with check():
             if (command == "apply" and selected_stack == stack
-                    and (deps["main"]() != sha or os.path.exists(deps["halt"]))):
+                    and (moved() or os.path.exists(deps["halt"]))):
                 raise Refused("main moved or runner halted")
             if from_database:
                 if selected_stack != stack or command not in ("init", "plan", "show"):
@@ -6377,7 +6504,8 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
     def list_current():
         with deps["console_lock"]():
             with console_tree(deps) as (tree, code, data):
-                latest = read_grant(blob_at(deps["gh"], grant_path, data))
+                grant_sha = code_main if DATA != REPO else data
+                latest = read_grant(blob_at(deps["gh"], grant_path, grant_sha, repo=REPO))
                 if json.dumps(latest, sort_keys=True) != installed_binding:
                     raise Refused("grant changed at console plan data commit")
                 path = Path(tree) / CUSTOMERS / (grant["account"] + ".yaml")
@@ -6385,20 +6513,21 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
                     raise Refused("slot changed at console plan data commit")
 
                 def still():
-                    if deps["main"]() != data or os.path.exists(deps["halt"]):
+                    if (deps["main"]() != data or os.path.exists(deps["halt"])
+                            or DATA != REPO and deps["code_main"]() != code_main):
                         raise Refused("main moved or runner halted during console plan")
                     return "console_applied" not in deps or deps["console_applied"]() == code
 
                 list_box(tofu, tree, f"grant-{gid}-{box}", box, grant["account"], deps["state"], still)
     def gateway(mode):
         with guard():
-            args = (mode, box, staff_code, sha) if staff_code else (mode, box, sha)
+            args = (mode, box, source, sha) if source else (mode, box, sha)
             if deps["gateway"](*args):
                 raise Refused("grant gateway build or restore test failed")
     grafana_deps = dict(deps, tofu=tofu)
     setup = (verify_host, list_current,
              lambda: deps["keycloak_new_box"](grant["account"], box, grant["recipient"]),
-             lambda: deps["backup_key"](box, staff_code or sha),
+             lambda: deps["backup_key"](box, source or sha),
              # One step with the role apply: the ledger saves step positions,
              # so a new step must not move the later ones.
              lambda: (grafana_step(grafana_deps, f"grant-{gid}-{box}", box), gateway("apply")),
@@ -6409,7 +6538,7 @@ def run_fixed_grant(req, dest, sha, deps, *, signed_claim=None, staff_code=None)
                                reviewed=reviewed, owner=lambda account: grant["recipient"]
                                if deps["owner"](account, grant["recipient"]) is True else None,
                                inventory=inventory, clock=time.time, prepare=prepare, apply=apply, setup=setup,
-                               source_sha=staff_code or sha, effect_guard=guard,
+                               source_sha=source or sha, effect_guard=guard,
                                preview=publish_preview if preview_only else None,
                                ledger=os.path.join(deps["state"], "grant-reservations.sqlite"))},
                 dest, sha, grant_request=req)
@@ -6439,7 +6568,7 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         pcg = load_module("platform_customer_gateway", GATEWAY_JOB)
         try:
-            repos = token_tool.repos()
+            repos = token_tool.repos(split_data=True)
         except ValueError as error:
             raise Refused(str(error)) from None
         configure(repos)
@@ -6456,19 +6585,19 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
             return held["token"]
 
         def gh(method, path, body=None):
-            m = re.match(r"/repos/([^/?]+/[^/?]+)/", path)
+            m = re.match(r"/repos/([^/?]+/[^/?]+)(?:/|$)", path)
             if not m:
                 raise Refused("a GitHub call outside the named repos")
             try:
+                if method != "GET":
+                    private_write_target(gh, repos, m.group(1))
                 return token_tool.github(method, path, fresh_token(m.group(1)), body)
             except urllib.error.HTTPError as error:
                 raise HTTPError(error.code) from None
 
-        def unpack(sha, dest):
-            with plan_source.tarball(REPO, fresh_token(), sha) as stream:
-                base = REPO.replace("/", "-")
-                rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
-
+        if DATA != REPO:
+            private_write_target(gh, repos, TRACKER)
+            rs.private_customer_repo(gh, DATA)
         approved = rs.installed_source()
         job_context = rs.load("platform_job_context", f"{rs.LIBEXEC}/platform-job-context")
         jobs = {}
@@ -6494,12 +6623,11 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
                 approved.snapshot(code)
             except (OSError, ValueError, KeyError):
                 raise Wait("selected stack code has no verified successful source installation") from None
-            data = data or sha
+            data = sha if data is None else data
             with tempfile.TemporaryDirectory(prefix="order-runner-", dir=job_folder) as dest:
                 approved.checkout(code, dest)
                 with tempfile.TemporaryDirectory(prefix="order-runner-data-", dir=rs.LOCK_DIR) as other:
-                    unpack(data, other)
-                    overlay_customers(dest, other)
+                    customer_snapshot(rs, plan_source, token_tool.github, gh, fresh_token, data, dest, other)
                 check_data(dest)
                 # The first Staff checkout can gain one validated private
                 # customer file. Bind once after rendering, before any child.
@@ -6583,7 +6711,11 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
                 if handoff is None:
                     raise Refused("Target 2 lease unavailable")
                 wallet.private_route(wallet.pin["hold"], box, "prepared")
-            more = ["--data", data] if data and data != sha else []
+            if DATA != REPO:
+                if data is None:
+                    sha, data = approved_cut(), sha
+                exact_data_commit(data)
+            more = ["--data", data] if DATA != REPO or data and data != sha else []
             return gateway_run([GATEWAY_JOB, mode, box, sha, *more], env, mode, slowest, handoff=handoff)
 
         def archive_gateway(mode, box, code, data, point):
@@ -6669,6 +6801,11 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
                 os.close(fd)
 
         def newest_main():
+            if DATA != REPO:
+                rs.private_customer_repo(gh, DATA)
+            return rs.resolve(token_tool.github, DATA, fresh_token(DATA), "main")
+
+        def code_main():
             return rs.resolve(token_tool.github, REPO, fresh_token(), "main")
 
         alphabet = ALPHABET
@@ -6685,7 +6822,7 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
             "retire_router": retire_router,
             "archive_server": archive_server, "archive_source": approved.selected,
             "archive_role_waiting": lambda: archive_role_waiting(rs.LOCK_DIR),
-            "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
+            "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main, "code_main": code_main,
             "cut": approved_cut, "console_applied": lambda: read_commit(CONSOLE_APPLIED),
             "grafana_applied": lambda: read_commit(GRAFANA_APPLIED), "grafana_lock": grafana_lock,
             "soon_for": SOON_FOR, "sleep": time.sleep, "clock": time.monotonic, "slowest": lambda: list(slowest),
@@ -6708,6 +6845,11 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
                 deps["bind_staff"] = lambda: jobs[dest].bind_source(dest)
                 return run_fixed_grant(grant_request, dest, main_sha, deps, staff_code=code)
             if grant_request is not None:
+                if DATA != REPO:
+                    code = approved_cut()
+                    dest = stack.enter_context(checkout(code, data=main_sha))
+                    return run_fixed_grant(grant_request, dest, main_sha, deps,
+                                           signed_claim=signed_claim, installed_code=code)
                 return run_fixed_grant(grant_request, root(), main_sha, deps, signed_claim=signed_claim)
             if archive_only:
                 return archive_tick(deps, main_sha)
