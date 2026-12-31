@@ -610,6 +610,24 @@ CUSTOMER_TESTS = {
 }
 
 
+GATEWAY_ROLE = "ansible/roles/openclaw-gateway/"
+AGENT_TEST = GATEWAY_ROLE + "tests/agent-maintenance.test.mjs"
+
+
+def narrow_customer_checks(selected, diff):
+    """Only split reviewed leaves. Source edits, new inputs and moves keep both jobs."""
+    if not diff:
+        return
+    docs = {GATEWAY_ROLE + name for name in ("README.md", "managed-plugins.md")}
+    # The team-profile test imports the restore fixture, so it needs both jobs.
+    setup = {GATEWAY_ROLE + "tests/test-" + name for tests in CUSTOMER_TESTS.values()
+             for name in tests if name != "restore-test.py"}
+    if set(diff) <= docs | setup | {AGENT_TEST}:
+        selected.discard("checks-customers-tofu-test")
+    if set(diff) <= docs | {GATEWAY_ROLE + "tests/test-isolation-test.py"}:
+        selected.discard("checks-customers-recommended-setup")
+
+
 def matrix_parts(lane, globs, diff, all_parts):
     """Only audited leaf inputs may narrow a matrix. Include both sides of moves."""
     if not diff or WORKFLOW in diff:
@@ -630,6 +648,9 @@ def matrix_parts(lane, globs, diff, all_parts):
             if path.startswith(("tofu/customers/", "tofu/modules/", "tofu/bootstrap/",
                                 "tofu/maintenance-gateway/", "scripts/customers/")):
                 needed.update(("profiles", "config"))
+                continue
+            if path == AGENT_TEST:
+                needed.add("settings")
                 continue
             parts = {part for part, tests in CUSTOMER_TESTS.items() for test in tests
                      if path == "ansible/roles/openclaw-gateway/tests/test-" + test}
@@ -904,6 +925,8 @@ def main(console=()):
             reused.append(lane)
         else:
             selected.add(lane)
+    if not every:
+        narrow_customer_checks(selected, diff)
     text = read(WORKFLOW)
     covered = core_parts(text, selected, console) if core else set()
     if covered:
