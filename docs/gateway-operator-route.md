@@ -1080,12 +1080,10 @@ Record the installed helper fingerprints with the shared role installation.
 The coordinator must separately admit final status after both agent jobs.
 Do not rerun manager configuration to obtain status.
 
-The existing helper calls trust_rebuilt_host before status.
-A rebuilt device can change its local marker and root known_hosts.
-SSH can also add a new host key through the existing accept-new policy.
-This route preserves that behavior; it is not a zero-effect operation.
-Runtime admission must cover it and existing diagnostic output handling.
-No status call or trust change ran as part of this source correction.
+Status, manager previews and manager updates require the recorded device
+and a known SSH key. They open a fresh connection without updating host keys.
+If the device or its key changes, stop and review the separate host setup
+before retrying. Keep diagnostic output private.
 Grafana evidence uses a separately authorized viewer; this command grants no query access.
 
 ### Team lifecycle scope (#846)
