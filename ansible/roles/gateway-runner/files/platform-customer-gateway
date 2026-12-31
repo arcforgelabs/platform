@@ -1261,7 +1261,7 @@ def run_octopool(dest: str, env: dict, mode: str, lock_fds: tuple[int, int]) -> 
     binding = roboforge_binding(dest, env)
     run_env = pinned_c235hc_env(dest, env)
     with pinned_c235hc_inventory(dest, binding["server_id"]) as inventory:
-        cmd = ["ansible-playbook", "-i", inventory, "playbooks/c235hc-octopool.yml"]
+        cmd = ["ansible-playbook", "-i", inventory, "playbooks/pinned-octopool.yml"]
         if mode == "check":
             cmd += ["--check", "--diff"]
         # Keep both locks for the lifetime of the play, even if its wrapper exits.

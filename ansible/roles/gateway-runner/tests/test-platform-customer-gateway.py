@@ -1202,7 +1202,7 @@ tofu() {
                 if cmd == [pcg.PLATFORM_TOFU, "roboforge-build-transport"]:
                     return subprocess.CompletedProcess(cmd, 0, json.dumps(OUTPUTS["build_service_token"]["value"]))
                 self.assertEqual(cmd[:2], ["ansible-playbook", "-i"])
-                self.assertEqual(cmd[3:], ["playbooks/c235hc-octopool.yml", *flags])
+                self.assertEqual(cmd[3:], ["playbooks/pinned-octopool.yml", *flags])
                 hosts = json.loads(Path(cmd[2]).read_text())["all"]["hosts"]
                 self.assertEqual(hosts, {box["host"]: {"ansible_host": box["ssh_hostname"], "ansible_user": "arcforge",
                                  "ansible_ssh_private_key_file": "/root/.ssh/customers-deploy", "roboforge_server_id": box["server_id"]}})
