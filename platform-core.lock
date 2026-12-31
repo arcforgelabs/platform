@@ -1,4 +1,4 @@
-26d15b49fb5b9fafe7dc495ebf2876b0dec10d35
+379c5f227815c1cde9cafb4f0f04119c78294164
 components/openclaw-linux-desktop/.gitattributes
 components/openclaw-linux-desktop/build.sh
 components/openclaw-linux-desktop/desktop-cli-version.patch
@@ -743,6 +743,7 @@ ui/worker/gateways/storage.ts
 ui/worker/gateways/systems.ts
 ui/worker/home-agent.ts
 ui/worker/installation.ts
+ui/worker/keycloak.ts
 ui/worker/local-gateway-proof.ts
 ui/worker/pg/access.ts
 ui/worker/pg/backup.ts

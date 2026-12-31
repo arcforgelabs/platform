@@ -36259,6 +36259,43 @@ function gatewayConsole({ enabled: enabled2, access, load: load2 }) {
 }
 __name(gatewayConsole, "gatewayConsole");
 
+// worker/installation-values.ts
+var installationValues = {
+  staffAccount: "c235hc",
+  excludedPayer: "c8g5zq",
+  devAccount: "chqdyg",
+  trialAccount: "cmanat",
+  diagnosticsBox: "cw42km",
+  sandboxCreditType: "876f700e-bb2a-48d4-85e6-aa30f23fa150",
+  sandboxCreditProduct: "b846d824-874b-4071-93c5-d276fc168314",
+  sandboxRateCard: "cdf72c4a-ffd1-436c-8450-280717703301"
+};
+
+// worker/installation.ts
+function validateInstallation(values2) {
+  const accounts = [
+    values2.staffAccount,
+    values2.excludedPayer,
+    values2.devAccount,
+    values2.trialAccount,
+    values2.diagnosticsBox
+  ];
+  const billing = [
+    values2.sandboxCreditType,
+    values2.sandboxCreditProduct,
+    values2.sandboxRateCard
+  ];
+  if (accounts.some(
+    (id5) => typeof id5 !== "string" || !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(id5)
+  ) || billing.some(
+    (id5) => typeof id5 !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id5)
+  ) || new Set(accounts).size !== accounts.length || new Set(billing).size !== billing.length)
+    throw new Error("Invalid Console installation identifiers");
+  return Object.freeze({ ...values2 });
+}
+__name(validateInstallation, "validateInstallation");
+var installation = validateInstallation(installationValues);
+
 // worker/keycloak.ts
 var SIGNIN_RULES = [
   "none",
@@ -36303,7 +36340,7 @@ function directoryFrom(env, fetcher = globalFetch) {
   return new KeycloakDirectory(env, fetcher);
 }
 __name(directoryFrom, "directoryFrom");
-var ARC_FORGE_ACCOUNT = "c235hc";
+var ARC_FORGE_ACCOUNT = installation.staffAccount;
 var KeycloakDirectory = class _KeycloakDirectory {
   constructor(env, fetcher = globalFetch, now = Date.now) {
     this.env = env;
@@ -37102,7 +37139,7 @@ function accountName(org) {
 }
 __name(accountName, "accountName");
 function newAccountId(random2 = randomBytes) {
-  return "c" + [...random2(5)].map((b2) => ID_LETTERS[b2 % ID_LETTERS.length]).join("");
+  return "c" + [...random2(5)].map((b2) => ID_LETTERS[b2 & 31]).join("");
 }
 __name(newAccountId, "newAccountId");
 function randomBytes(n) {
