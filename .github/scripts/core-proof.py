@@ -65,13 +65,15 @@ def required_steps(job):
     if job.startswith("checks-ui (worker-"):
         return {"Run both Worker database projects"}
     if job.startswith("checks-ui-sign-in"):
-        return {'Run pnpm test:sign-in --project="$PROJECT"'}
+        return {"Run pnpm --filter @arcforgelabs/accounts-theme build:jar",
+                "Start pinned Keycloak with the theme, the test realm and a mail catcher",
+                "Run pnpm test:browser:install", 'Run pnpm test:sign-in --project="$PROJECT"'}
     return {
         "Gateway setup (profiles)": {"Validate template output and simulated user changes"},
         "Gateway setup (settings)": {"Apply settings to synthetic saved configurations"},
         "Gateway setup (plugins)": {"Exercise plugin lifecycle against a simulated CLI"},
         "Gateway setup (release)": {"Check rendered configurations with stock OpenClaw and pinned plugins"},
-        "checks-ui (browser)": {"Run pnpm test:ui", "Run pnpm test:demo-state"},
+        "checks-ui (browser)": {"Run pnpm test:browser:install", "Run pnpm test:ui", "Run pnpm test:demo-state"},
         "checks-ui (build)": {"Run pnpm lint", "Run pnpm build", "Run pnpm build:worker"},
     }.get(job, set())
 
@@ -135,7 +137,7 @@ def import_proof(upstream, pin, owned, private, get=read_public):
     public = local_tree(*upstream, ref=pin)
     if not matcher("desktop")["matches"](private, public):
         raise SystemExit("Desktop inputs differ from Core. Review the desktop import.")
-    plugins = []
+    covered = []
     owned = set(owned)
     for kind, inputs in INPUTS.items():
         workflow = f".github/workflows/{CHECKS[kind][1]}.yml"
@@ -159,8 +161,10 @@ def import_proof(upstream, pin, owned, private, get=read_public):
         print(f"Core {kind} {commit}: https://github.com/{REPO}/actions/runs/{run_id}", file=sys.stderr)
         if kind == "plugins":
             matches = matcher(kind)["matches"]
-            plugins = sorted(p for group in groups for p in matches(private, public, owned, group))
-    return plugins
+            covered.extend(sorted(p for group in groups for p in matches(private, public, owned, group)))
+        elif kind == "console":
+            covered.extend(matcher(kind)["matches"](private, public, owned))
+    return covered
 
 
 def check(kind, get=read_public, local=local_tree):
