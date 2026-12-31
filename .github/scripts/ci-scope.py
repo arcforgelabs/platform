@@ -649,10 +649,10 @@ def core_allowed(event, repo, base):
         return False
 
 
-def shelf_proven():
+def fixture_proven(kind):
     """A failed or unavailable public proof keeps all private shards."""
     try:
-        result = subprocess.run(["python3", "-BI", ".github/scripts/core-proof.py", "shelf"],
+        result = subprocess.run(["python3", "-BI", ".github/scripts/core-proof.py", kind],
                                 stdout=sys.stderr, timeout=20,
                                 env={k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")})
         return result.returncode == 0
@@ -727,7 +727,32 @@ def worker_changes(diff, base, head):
     return [f[3:] for f in diff]
 
 
-def main():
+# Pin private commands too. A new step needs private coverage until reviewed.
+REVIEWED_JOBS = {
+    "checks-ui": "3a15149bd60d59f14adaa59008d96367a09c3f2e473b4e06928e5ab6c0a7b9d6",
+    "checks-ui-sign-in": "6c7e5ca5152c5794209cd3572a44c6c761b0f25034463550a7b5c9e67ba4263e",
+    "checks-customers-recommended-setup": "b52362f276fa8a7eacf3dff0980b1cdefe35cd28ba611a14fb7fdf331acf8649",
+}
+
+
+def core_parts(text, selected, console):
+    workflow = split_workflow(text)
+    if not workflow:
+        return set()
+    jobs = workflow[1]
+    reviewed = {lane for lane, pin in REVIEWED_JOBS.items()
+                if lane in selected and hashlib.sha256(jobs.get(lane, "").encode()).hexdigest() == pin}
+    covered = set()
+    if "checks-ui" in reviewed and "console-browser" in console:
+        covered.add("browser")
+    if "checks-ui-sign-in" in reviewed and "console-signin" in console:
+        covered.add("signin")
+    if "checks-customers-recommended-setup" in reviewed and fixture_proven("gateway"):
+        covered.add("gateway")
+    return covered
+
+
+def main(console=()):
     scopes = json.loads(os.environ["SCOPES"])
     event = os.environ.get("EVENT")
     base, head = os.environ.get("BASE", ""), os.environ.get("HEAD", "")
@@ -780,6 +805,12 @@ def main():
         else:
             selected.add(lane)
     text = read(WORKFLOW)
+    covered = core_parts(text, selected, console) if core else set()
+    if covered:
+        print("Verified Core coverage: " + ", ".join(sorted(covered)), file=sys.stderr)
+    if "signin" in covered:
+        selected.remove("checks-ui-sign-in")
+        reused.append("checks-ui-sign-in")
     back = unreuse(lane_jobs(text, scopes), reused, selected)
     selected |= back
     reused = [lane for lane in reused if lane not in back]
@@ -822,7 +853,7 @@ def main():
                     shelf_parts = ("tool-shelf-list",)
                     keys["tool-shelf-list"] = keys["tool-shelf-1"]
         # Never let a smoke receipt qualify as a full shard on a later push.
-        if core and "roles-tool-shelf" in selected and shelf_parts == SHELF_PARTS and shelf_proven():
+        if core and "roles-tool-shelf" in selected and shelf_parts == SHELF_PARTS and fixture_proven("shelf"):
             shelf_parts = ("tool-shelf-smoke",)
             keys["tool-shelf-smoke"] = keys["tool-shelf-1"]
         pending = role_matrix(selected, allow, keys, needed, shas if event == "push" else (),
@@ -841,6 +872,14 @@ def main():
     for key, lane, full in (("ui", "checks-ui", UI_PARTS),
                             ("customer", "checks-customers-recommended-setup", CUSTOMER_PARTS)):
         subset = matrix_parts(lane, scopes.get(lane, []), None if every else diff, full)
+        if key == "ui" and "browser" in covered:
+            subset = tuple(p for p in subset if p != "browser")
+        if key == "customer":
+            # The internal job also runs agent maintenance in this mode.
+            gateway = "gateway" in covered and "internal" in subset
+            print("core_gateway=" + str(gateway).lower())
+            if gateway:
+                subset = tuple(p for p in subset if p != "settings")
         print(key + "_parts=" + json.dumps(longest_first(lane, subset), separators=(",", ":")))
         print(key + "_full=" + str(subset == full and not (key == "ui" and inputs)).lower())
     for lane in scopes:
@@ -870,7 +909,9 @@ def core_preflight():
     if live:
         command.append("--ci")
     result = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, env=env, timeout=120)
-    plugins = result.stdout.split() if live else []
+    proofs = result.stdout.split() if live else []
+    console = {"console-browser", "console-signin"}.intersection(proofs)
+    plugins = [name for name in proofs if name not in console]
     if any(not re.fullmatch("[a-z][a-z-]*", name) for name in plugins):
         sys.exit("Unexpected Core check output")
     if base and not git_ok("diff", "--quiet", base, "HEAD", "--", "scripts/platform-core.py",
@@ -879,8 +920,8 @@ def core_preflight():
                        check=True, stdout=sys.stderr, env=env, timeout=60)
     # Operators can force additional private tests but cannot waive Core proof.
     print("core_plugins=" + (" ".join(plugins) if os.environ.get("REUSE") != "off" else ""))
+    return console
 
 
 if __name__ == "__main__":
-    core_preflight()
-    main()
+    main(core_preflight())
