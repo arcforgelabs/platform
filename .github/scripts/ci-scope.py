@@ -908,9 +908,9 @@ def merged_lanes(scopes, text):
 
 # Each step in these jobs has its own lane condition. Recheck after any edit.
 INDEPENDENT = {
-    "check-additional": "9280d5fbe21a47c483c9a0a5bf579416fde00c9cedb2bfd1de0723a80007c735",
-    "checks-services": "2300c64d546d093fc370bde1fb1038aed0467db7a04b835886379ddbac080433",
-    "checks-edge": "791c1a57946231929aa7d70e0700259cb8ae0cc2f55362574eac65f3f3f443bb",
+    "check-additional": "21acac22185006feb2d9d12b9fd283b6b275425eb19a7fb4b8a95cd4f39eed2c",
+    "checks-services": "4de7b794c634b2aa9382c235188aff9774fba9af32f4b1fee551f9aed39a57c7",
+    "checks-edge": "5496c54b8fd47f464a5db48fb92054c903d58da02df384c5c8adf758ce3ff0c5",
 }
 
 

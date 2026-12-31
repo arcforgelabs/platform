@@ -17,34 +17,27 @@ spec.loader.exec_module(ci)
 
 
 class HostedLanes(unittest.TestCase):
-    def test_disposable_result_requires_all_three_successes(self):
-        from itertools import product
-        import subprocess
+    def test_public_ci_has_only_standard_hosted_jobs(self):
+        import re
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
-        result = text.split("  disposable-result:\n")[1].split("  pr-local:\n")[0]
-        self.assertIn("|| 'platform/ci-gate' }}", result)
-        self.assertIn("needs: [disposable, disposable-verdict]", result)
-        self.assertIn("permissions: {}", result)
-        self.assertIn("VERDICT: ${{ needs.disposable-verdict.result }}", result)
-        self.assertIn("GATE: ${{ needs.disposable.outputs.gate }}", result)
-        self.assertIn("GRAPH: ${{ needs.disposable.result }}", result)
-        script = result.split("      run: |\n", 1)[1].strip()
-        for states in product(("success", "failure", "cancelled", "skipped", ""), repeat=3):
-            env = dict(zip(("GRAPH", "GATE", "VERDICT"), states))
-            rc = subprocess.run(["bash", "-ec", script], env=env).returncode
-            self.assertEqual(rc == 0, states == ("success",) * 3, states)
+        jobs = re.split(r"^  [a-z0-9-]+:$", text.split("\njobs:\n", 1)[1], flags=re.M)[1:]
+        self.assertGreater(len(jobs), 1)
+        for job in jobs:
+            labels = re.findall(r"^    runs-on: (.*)$", job, re.M)
+            self.assertEqual(len(labels), 1)
+            self.assertIn(labels[0], {"ubuntu-latest", "ubuntu-slim", "ubuntu-24.04"})
+            self.assertNotRegex(job, r"(?m)^    uses:")
+        self.assertNotIn("self-hosted", text)
+        self.assertNotIn("vars.PLATFORM_CI_RUNNER", text)
+        self.assertNotIn("secrets.", text)
+        self.assertIn("    name: platform/ci-gate\n", text)
+        self.assertIn("    if: ${{ always() }}", text.split("  ci-gate:", 1)[1])
 
     def test_runner_labels_stay_in_unprivileged_routes(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
         target = """fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id))"""
-        for name, count in (("ci", 20), ("workflow-sanity", 1), ("native-boat", 1)):
+        for name, count in (("workflow-sanity", 1), ("native-boat", 1)):
             text = (root / (name + ".yml")).read_text()
-            native = target.replace("google-", "google-native-")
-            self.assertEqual(text.count(native), int(name == "ci"))
-            if name == "ci":
-                native_job = text.split("\n  native-build:", 1)[1].split("\n    steps:", 1)[0]
-                self.assertIn(native, native_job)
-            text = text.replace(native, target)
             self.assertEqual(text.count(target), count)
             for route in text.split("    runs-on: >-")[1:]:
                 if target in route:
@@ -68,7 +61,7 @@ class HostedLanes(unittest.TestCase):
         import re
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
         pins = set()
-        for flow in ("ci", "native-boat", "workflow-sanity"):
+        for flow in ("native-boat", "workflow-sanity"):
             workflow = (root / (flow + ".yml")).read_text()
             wrapper = workflow.split("  disposable:\n", 1)[1].split("    uses:", 1)[0]
             for clause in ("github.event_name == 'pull_request'", "github.run_attempt == 1",
@@ -79,22 +72,14 @@ class HostedLanes(unittest.TestCase):
                 self.assertIn(clause, wrapper)
             self.assertNotIn(": write", wrapper)
             matches = re.findall(r"uses: arcforgelabs/platform/.github/workflows/disposable-[a-z-]+\.yml@([a-f0-9]{40})\n", workflow)
-            self.assertEqual(len(matches), 2 if flow == "ci" else 1)
+            self.assertEqual(len(matches), 1)
             pins.update(matches)
         self.assertEqual(len(pins), 1)
-        ci = (root / "ci.yml").read_text()
-        verdict = ci.split("  disposable-verdict:\n")[1].split("  pr-local:\n")[0]
-        self.assertIn("always() &&", verdict)
-        self.assertIn("permissions: {}", verdict)
-        self.assertIn("graph: ${{ needs.disposable.result }}", verdict)
-        self.assertIn("gate: ${{ needs.disposable.outputs.gate }}", verdict)
-        self.assertIn("needs.disposable.result == 'skipped' && 'platform/ci-gate'", ci)
-        self.assertIn("always() && needs.disposable.result == 'skipped'", ci)
 
     def test_disposable_route_is_separate_and_pinned(self):
         import re
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
-        for name in ("ci", "native-boat", "workflow-sanity", "security-review", "leak-guard-private", "labeler"):
+        for name in ("native-boat", "workflow-sanity", "security-review", "leak-guard-private", "labeler"):
             workflow = (root / (name + ".yml")).read_text()
             security = name in ("security-review", "leak-guard-private", "labeler")
             group = ('[self-hosted, linux, x64, platform-security, "google-${{ github.run_id }}"]' if name == 'leak-guard-private'
@@ -113,9 +98,6 @@ class HostedLanes(unittest.TestCase):
                     continue
                 guard = route.split('fromJSON(', 1)[0]
                 self.assertIn("github.run_attempt == 1", guard)
-                if "needs.preflight.outputs.disposable == 'true'" in guard:
-                    self.assertEqual(name, "ci")
-                    continue
                 for rule in ("github.repository_id == '1409878220'", "github.event.repository.private",
                              "head.repo.id == github.event.repository.id", "base.ref == 'main'",
                              "head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH",
@@ -146,7 +128,7 @@ class HostedLanes(unittest.TestCase):
         private = "vars.PLATFORM_CI_GOOGLE == 'on'"
         extra = {"console-release-staging", "cato-runtime"}
         selected = {f.stem for f in root.glob("*.yml") if private in f.read_text()}
-        self.assertEqual(selected, extra | {"ci", "labeler", "leak-guard", "leak-guard-private",
+        self.assertEqual(selected, extra | {"labeler", "leak-guard", "leak-guard-private",
                                            "native-boat", "workflow-sanity", "security-review"})
         for name in extra:
             text = (root / (name + ".yml")).read_text()
@@ -174,14 +156,9 @@ class HostedLanes(unittest.TestCase):
     def test_only_publish_reusable_markers(self):
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         marker = text.split("\n  lane-pass-markers:\n", 1)[1].split("\n  pr-failure-report:", 1)[0]
-        guard, route = marker.split("    runs-on: >-", 1)
-        # Match the Blacksmith retry selector in runs-on, including the exact run and attempt.
-        retry = route.split("(needs.preflight.outputs.retry_eligible", 1)[1].split(" &&\n          'blacksmith-", 1)[0]
-        self.assertIn("!(needs.preflight.outputs.retry_eligible " + " ".join(retry.split()), guard)
-        self.assertIn("!(github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && "
-                      "needs.preflight.outputs.boat_all == '')", guard)
-        self.assertIn("needs.preflight.outputs.disposable != 'true'", guard)
-        self.assertIn("'ubuntu-slim'", route)
+        self.assertIn("    runs-on: ubuntu-slim\n", marker)
+        self.assertIn("needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true'", marker)
+        self.assertIn("needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true'", marker)
         self.assertNotIn("checks-extensions", marker)
         self.assertEqual(text.count("key: ci-lane-pass-v1-checks-extensions-"), 1)
         plugin = text.split("\n  checks-extensions:\n", 1)[1].split("\n  checks-customers-recommended-setup:", 1)[0]
@@ -348,63 +325,6 @@ class Selector(unittest.TestCase):
 
 
 @unittest.skipUnless(sys.platform == "linux", "CI uses Bash on Linux")
-class WorkflowRetry(unittest.TestCase):
-    def test_local_pr_proof_and_hosted_fallback(self):
-        root = Path(__file__).resolve().parents[1] / ".github/workflows"
-        caller = (root / "ci.yml").read_text()
-        worker = (root / "ci-pr-local.yml").read_text()
-        local, pre = caller.split("  pr-local:\n", 1)[1].split("  preflight:\n", 1)
-        pre = pre.split("  check-additional:\n", 1)[0]
-        for clause in ("github.run_attempt == 1", "github.event_name == 'pull_request'",
-                       "!github.event.pull_request.draft", "github.event.repository.private",
-                       "github.event.pull_request.base.ref == 'main'",
-                       "github.event.pull_request.head.repo.id == github.event.repository.id",
-                       "vars.PLATFORM_CI_PR_LOCAL == 'on'"):
-            self.assertIn(clause, local)
-            self.assertIn(clause, worker)
-        self.assertIn("ci-pr-local.yml@6f40e664decdffa1005522b10893aa67a9a9a774", local)
-        self.assertIn("needs.pr-local.result == 'skipped'", pre)
-        self.assertEqual(pre.count("needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha"), 3)
-        self.assertNotIn("secrets:", local + worker)
-        self.assertIn("persist-credentials: false", worker)
-        self.assertIn("group: platform-workstation-pr", worker)
-        suites = [line.strip() for line in worker.splitlines() if line.strip().startswith("python3 -I ")]
-        self.assertEqual(len(suites), 4)
-        for suite in suites:
-            self.assertIn('if [ "${{ needs.pr-local.result }}" != success ]; then ' + suite, pre)
-        script = textwrap.dedent(pre.split("      id: runner\n", 1)[1].split("    - name:", 1)[0].split("      run: |\n", 1)[1])
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "out"
-            for local_result, expected in (("true", "false"), ("false", "true")):
-                output.write_text("")
-                subprocess.run(["bash", "-ec", script], check=True, stdout=subprocess.PIPE,
-                               env={"GITHUB_OUTPUT": str(output), "ATTEMPT": "1", "EVENT": "pull_request",
-                                    "REPO": "arcforgelabs/platform", "HEAD_REPO": "arcforgelabs/platform",
-                                    "RUNNER": "blacksmith", "PR_LOCAL": local_result,
-                                    "BOAT_UNTIL": str(int(time.time()) + 300)})
-                values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-                self.assertEqual(values["blacksmith"], expected)
-                if local_result == "true":
-                    self.assertEqual((values["box"], values["boat"]), ("false", ""))
-
-    def test_retry_provider_used_for_role_reuse_without_boat(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
-        runner = workflow.split("      id: runner\n", 1)[1].split("    - name:", 1)[0]
-        script = textwrap.dedent(runner.split("      run: |\n", 1)[1])
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "output"
-            for pinned in ("true", "false"):
-                output.write_text("")
-                subprocess.run(["bash", "-ec", script], check=True, stdout=subprocess.PIPE,
-                               env={"GITHUB_OUTPUT": str(output), "ATTEMPT": "2",
-                                    "RUNNER": "blacksmith", "RETRY_BLACKSMITH": pinned,
-                                    "BOAT_UNTIL": str(int(time.time()) + 300)})
-                values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-                self.assertEqual(values["blacksmith"], pinned)
-                self.assertEqual(values["boat"], "")
-                self.assertEqual(values["box"], "false")
-
-
 class Recovery(unittest.TestCase):
     def setUp(self):
         self.run = dict(status="completed", conclusion="failure", run_attempt=2,
@@ -440,7 +360,10 @@ class Recovery(unittest.TestCase):
         return output.getvalue()
 
     def test_exact_next_attempt_and_failed_only(self):
-        self.assertIn("PLATFORM_CI_RETRY=33:3 and retry failed jobs only", self.report())
+        self.assertNotIn("PLATFORM_CI_RETRY=", self.report())
+        # Exercise the operator's legacy diagnostic with a synthetic old workflow.
+        with patch.object(Path, "read_bytes", return_value=b"vars.PLATFORM_CI_RETRY"):
+            self.assertIn("PLATFORM_CI_RETRY=33:3 and retry failed jobs only", self.report())
         self.run["head_repository"]["full_name"] = "fork/platform"
         self.assertNotIn("PLATFORM_CI_RETRY", self.report())
         self.run["conclusion"] = "success"
@@ -475,6 +398,89 @@ class Recovery(unittest.TestCase):
             self.job["name"] = "resolve"
             self.assertIn("Outside the retry route", self.report())
 
+
+
+@unittest.skipUnless(sys.platform == "linux", "CI uses Bash on Linux")
+class PublicOutput(unittest.TestCase):
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+
+    def run_step(self, script, cwd, **env):
+        import os
+        result = subprocess.run(["bash", "-eo", "pipefail", "-c", textwrap.dedent(script)],
+                                cwd=cwd, env={**os.environ, **env}, text=True, capture_output=True)
+        self.assertNotIn("c0test", result.stdout + result.stderr)
+        return result
+
+    def test_preflight_loads_ancestors_without_listing_other_branches(self):
+        job = self.workflow.split("  preflight:\n", 1)[1].split("    - name: Reject a second", 1)[0]
+        self.assertIn("fetch-depth: ${{ github.event.repository.private && '0' || '1' }}\n", job)
+        step = job.split("      run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c",
+                    "user.email=test@example.invalid", *args], cwd=root, text=True).strip()
+            git("init", "-q", "-b", "main", "source")
+            git("-C", "source", "commit", "--allow-empty", "-qm", "base")
+            base = git("-C", "source", "rev-parse", "HEAD")
+            git("-C", "source", "branch", "c0test")
+            git("-C", "source", "commit", "--allow-empty", "-qm", "head")
+            sha = git("-C", "source", "rev-parse", "HEAD")
+            git("-c", "protocol.file.allow=always", "clone", "-q", "--depth=1",
+                (root / "source").as_uri(), "copy")
+            self.assertEqual(self.run_step(step, root / "copy", GITHUB_SHA=sha,
+                                           GIT_ALLOW_PROTOCOL="file").returncode, 0)
+            self.assertEqual(git("-C", "copy", "rev-parse", "HEAD^"), base)
+            self.assertNotIn("c0test", git("-C", "copy", "branch", "-r"))
+            self.assertNotEqual(self.run_step(step, root / "copy", GITHUB_SHA=base).returncode, 0)
+
+    def test_failed_suites_and_subprocesses_cannot_replay_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = root / "agent-venv/bin/python3"
+            runner.parent.mkdir(parents=True)
+            runner.write_text("#!/bin/bash\necho c0test\nbash -c 'echo c0test >&2'\nexit 7\n")
+            runner.chmod(0o755)
+            for name in ("test-queue-check", "test-platform-reviewed-apply.py",
+                         "test-platform-billing-watch.py", "test-platform-customer-gateway.py"):
+                command = next(line for line in self.workflow.splitlines() if "/" + name + " " in line)
+                step = command + self.workflow.split(command, 1)[1].split("\n        }", 1)[0] + "\n        }"
+                result = self.run_step(step, root, RUNNER_TEMP=tmp, PATH=str(runner.parent) + ":/usr/bin:/bin")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("::error::" + name, result.stdout)
+
+    def test_workspace_failures_are_aggregated_and_still_block(self):
+        job = self.workflow.split("      name: One state for each box", 1)[1]
+        step = job.split("      run: |\n", 1)[1].split("\n    - ", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stub = 'tofu() { echo "$TF_WORKSPACE"; echo "$*" >&2; echo ran >>calls; return "$FAIL"; }\n'
+            script = stub + textwrap.dedent(step)
+            self.assertNotEqual(self.run_step(script, root, FAIL="0").returncode, 0)
+            for name in ("c0test", "other"):
+                (root / "tofu/customers/tests/state" / name).mkdir(parents=True)
+            self.assertNotEqual(self.run_step(script, root, FAIL="1").returncode, 0)
+            self.assertEqual((root / "calls").read_text().splitlines(), ["ran", "ran"])
+            self.assertEqual(self.run_step(script, root, FAIL="0").returncode, 0)
+
+    def test_profile_command_requires_one_suite_and_propagates_failure(self):
+        step = "        profiles=(" + self.workflow.split("        profiles=(", 1)[1].split("\n        python3 -I ", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = root / "agent-venv/bin/python3"
+            runner.parent.mkdir(parents=True)
+            runner.symlink_to(sys.executable)
+            suite = root / "ansible/roles/gateway-runner/tests/test-c0test-bwrap-profile.py"
+            suite.parent.mkdir(parents=True)
+            def check():
+                return self.run_step(step, root, RUNNER_TEMP=tmp).returncode
+            self.assertNotEqual(check(), 0)
+            suite.write_text("import sys; print(__file__); sys.exit('c0test')")
+            self.assertNotEqual(check(), 0)
+            suite.write_text("print(__file__)")
+            self.assertEqual(check(), 0)
+            suite.with_name("test-second-bwrap-profile.py").touch()
+            self.assertNotEqual(check(), 0)
 
 if __name__ == "__main__":
     unittest.main()

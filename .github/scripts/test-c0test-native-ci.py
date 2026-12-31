@@ -145,15 +145,8 @@ class ScopeAndProof(unittest.TestCase):
   with self.assertRaises(c.Refused):c.hosted(env|dict(GH_TOKEN='SYNTHETIC'))
  def test_job_is_hosted_or_restricted_readonly_no_shared_cache_or_secrets(self):
   for job in (self.parts[1][self.lane],self.parts[1]['native-build']):
-   route=job.split('    runs-on: >-',1)[1].split('    timeout-minutes:',1)[0]
-   self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected",route)
-   self.assertIn("github.event.before == vars.PLATFORM_CI_GCE_BASE",route)
-   label='google-native-{0}' if job==self.parts[1]['native-build'] else 'google-{0}'
-   self.assertIn("""fromJSON(format('["self-hosted","linux","x64","platform-gce-main","%s"]', github.run_id))"""%label,route)
-   self.assertIn("vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor",route)
-   self.assertIn("github.event.repository.private && github.run_attempt == 1",route)
-   self.assertTrue(route.strip().endswith("'ubuntu-latest' }}"))
-   job=job.replace(route,'')
+   self.assertIn('    runs-on: ubuntu-latest\n',job)
+   self.assertNotIn('self-hosted',job)
    self.assertNotIn("platform-disposable-build",job)
    self.assertIn('persist-credentials: false',job);self.assertIn('contents: read',job)
    for forbidden in ['secrets.','self-hosted\",','actions/cache','GH_TOKEN:','GITHUB_TOKEN:','id-token:']:self.assertNotIn(forbidden,job)

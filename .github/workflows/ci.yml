@@ -25,22 +25,6 @@ on:
     - main
     - release/*
   workflow_dispatch:
-    inputs:
-      fallback_sha:
-        description: Protected main SHA for a quota recovery run from the workstation
-        type: string
-        required: false
-      recovery_provider:
-        description: Provider for a quota recovery on the exact protected main revision
-        type: choice
-        options: [auto, blacksmith, local]
-        default: auto
-        required: false
-      hybrid_slots:
-        description: Connected workstation slots reserved by the launcher (leave at 0 for normal CI)
-        type: number
-        default: 0
-        required: false
 permissions:
   contents: read
 # A newer push to a pull request cancels its run in progress. A push to main
@@ -53,143 +37,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  disposable:
-    # GitHub matches the reusable workflow ref before a guest connects.
-    if: >-
-      ${{ !github.event.pull_request.draft && github.actor_id == '7961255' &&
-          (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
-          github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
-          github.event.pull_request.base.ref == 'main' &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@8a5f025655e7444b360a806f565c5a1675958897
-  disposable-verdict:
-    needs: disposable
-    if: >-
-      ${{ always() && !github.event.pull_request.draft && github.actor_id == '7961255' &&
-          (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
-          github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
-          github.event.pull_request.base.ref == 'main' &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
-    permissions: {}
-    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@8a5f025655e7444b360a806f565c5a1675958897
-    with:
-      graph: ${{ needs.disposable.result }}
-      gate: ${{ needs.disposable.outputs.gate }}
-  disposable-result:
-    # Security Review looks up exactly one unprefixed check in this attempt.
-    name: ${{ needs.disposable.result == 'skipped' && 'Disposable gate (inactive)' || 'platform/ci-gate' }}
-    needs: [disposable, disposable-verdict]
-    if: >-
-      ${{ always() && needs.disposable.result != 'skipped' &&
-          github.event_name == 'pull_request' && github.run_attempt == 1 &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.actor_id == '7961255' &&
-          github.event.pull_request.head.repo.id == github.event.repository.id &&
-          github.event.pull_request.base.ref == 'main' && !github.event.pull_request.draft &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.triggering_actor == github.actor) || (vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
-          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
-          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
-    permissions: {}
-    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
-    timeout-minutes: 2
-    steps:
-    - name: Require the complete graph, selected lanes and independent verdict
-      env:
-        GRAPH: ${{ needs.disposable.result }}
-        GATE: ${{ needs.disposable.outputs.gate }}
-        VERDICT: ${{ needs.disposable-verdict.result }}
-      run: |
-        test "$GRAPH" = success && test "$GATE" = success && test "$VERDICT" = success
-  pr-local:
-    # A skipped ancestor suppresses implicit success() downstream. Each selected lane checks its direct prerequisites explicitly.
-    if: >-
-      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-      github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.id == github.event.repository.id &&
-      !(vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) &&
-      (github.event.pull_request.head.sha != vars.PLATFORM_CI_DISPOSABLE_SHA ||
-       github.event.pull_request.head.ref != vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
-      github.run_attempt == 1 && vars.PLATFORM_CI_PR_LOCAL == 'on' &&
-      vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on'
-    permissions:
-      contents: read
-    uses: arcforgelabs/platform/.github/workflows/ci-pr-local.yml@6f40e664decdffa1005522b10893aa67a9a9a774
   preflight:
-    needs: [pr-local, disposable]
-    # A draft pull request starts no lane: each lane needs preflight.
-    if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
-      needs.disposable.result == 'skipped' &&
-      (needs.pr-local.result == 'skipped' ||
-       (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha)) }}
-    # Recovery has to start before any hosted job can run. Only the
-    # operator can request it, on this exact main revision. No writes.
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha) &&
-          'ubuntu-slim' ||
-          (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-           github.event.repository.private &&
-           ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected) ||
-            (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-             github.event.pull_request.head.repo.full_name == github.repository)) &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          (vars.PLATFORM_CI_RUNNER == 'blacksmith' && vars.PLATFORM_CI_BOX != 'on' &&
-           github.run_attempt == 1 && (github.event_name == 'push' ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          (github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
-           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda' &&
-           inputs.fallback_sha == github.sha &&
-           (inputs.hybrid_slots == 0 || (vars.PLATFORM_CI_RUNNER == 'blacksmith' &&
-            contains(fromJSON('[1,2,3,4]'), inputs.hybrid_slots))) &&
-           (vars.PLATFORM_CI_BOX == 'off' || vars.PLATFORM_CI_BOX == '')) &&
-          (vars.PLATFORM_CI_RUNNER == 'blacksmith' && inputs.hybrid_slots == 0 && inputs.recovery_provider != 'local' &&
-           'blacksmith-2vcpu-ubuntu-2604' ||
-           (vars.PLATFORM_CI_RUNNER == 'off' || vars.PLATFORM_CI_RUNNER == '' ||
-            vars.PLATFORM_CI_RUNNER == 'blacksmith') &&
-           fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}')) ||
-          'ubuntu-slim' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read  # list lane-pass cache entries (unchanged-input reuse)
       pull-requests: read  # a main push finds the pull request it merged (reuse of its passes)
     outputs:
-      # Failed-only retries can reuse a successful preflight. Keep the run and
-      # attempt check in runs-on, where it sees the operator's current pin.
-      retry_eligible: >-
-        ${{ github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-           github.event.repository.private &&
-           ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected) ||
-            (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-             github.event.pull_request.head.repo.full_name == github.repository)) && steps.runner.outputs.box != 'true' }}
-      disposable: ${{ steps.runner.outputs.disposable }}
-      recovery: ${{ steps.runner.outputs.recovery }}
-      box: ${{ steps.runner.outputs.box }}
-      blacksmith: ${{ steps.runner.outputs.blacksmith }}
-      boat: ${{ steps.runner.outputs.boat }}
-      boat_all: ${{ steps.runner.outputs.blacksmith == 'true' && steps.runner.outputs.boat || '' }}
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       reused: ${{ steps.scope.outputs.reused }}
       selected_jobs: ${{ steps.scope.outputs.selected_jobs }}
@@ -235,83 +91,27 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-        fetch-depth: 0
+        # Private origins need checkout's authenticated full fetch. Public CI fetches no unrelated refs.
+        fetch-depth: ${{ github.event.repository.private && '0' || '1' }}
+    - name: Load only the event commit history
+      run: |
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          git fetch --quiet --no-tags --no-recurse-submodules --unshallow origin "$GITHUB_SHA" 2>/dev/null || {
+            echo "::error::Could not load the event commit history"
+            exit 1
+          }
+        fi
+        test "$(git rev-parse --is-shallow-repository)" = false
     - name: Reject a second plugin source or publisher
       run: python3 -BI ansible/roles/gateway-runner/tests/test-platform-public-guard.py ReleaseSource
-    - name: Pick the runner of the heavy lanes
-      id: runner
-      # The own box ci-runner-1 (tofu/ci-runner) when the repository variable
-      # PLATFORM_CI_BOX is on, for the first attempt of a run from this
-      # repository. A re-run (attempt 2 or more) and a fork pull request go to
-      # GitHub's runners: a stuck or broken box never blocks a merge, as in
-      # upstream's hybrid mode. This is routing, not a wall: a fork pull
-      # request runs its own ci.yml. The fork wall is on the box (ci-slot
-      # starts no runner while the repository allows forks).
-      #
-      # Bridge to go-public: when the repository variable PLATFORM_CI_RUNNER is
-      # blacksmith, preflight checks the allowance before routing downstream jobs.
-      # Without fresh Boat credit, each Blacksmith lane takes the
-      # Ubuntu release of its GitHub fallback (ubuntu-latest is 26.04: 2604;
-      # ubuntu-24.04: 2404), so tool versions match on both. Unpinned retries and fork pull requests stay on GitHub,
-      # independent of any Blacksmith pause. The own box wins when both
-      # are on. Turn the variable off on go-public day.
-      #
-      # PLATFORM_CI_RUNNER can instead name a Boat VM size, boat-small or boat.
-      # Only the lanes with a big setup (sign-in and security monitoring) move
-      # there, on first attempts; every other lane stays on GitHub
-      # (docs/ci-runners.md). Boat runs Ubuntu 24.04. If Boat refuses a job it
-      # stays queued. Check provider admission before taking recovery action.
-      env:
-        RECOVERY: ${{ inputs.fallback_sha == github.sha && inputs.hybrid_slots == 0 && github.event_name == 'workflow_dispatch' && runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-slot-') }}
-        SKIP_BOAT: ${{ github.event_name == 'workflow_dispatch' && inputs.fallback_sha == github.sha && inputs.recovery_provider == 'blacksmith' }}
-        BOAT_UNTIL: ${{ vars.PLATFORM_CI_BOAT_UNTIL }}
-        BOX: ${{ vars.PLATFORM_CI_BOX }}
-        RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
-        ATTEMPT: ${{ github.run_attempt }}
-        # Bind role reuse to the actual preflight host, never a stale Boat lease.
-        DISPOSABLE: ${{ runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-build-') && github.event_name == 'pull_request' && ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) || (runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-gce-main-') && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 && ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) }}
-        PR_LOCAL: ${{ needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha }}
-        RETRY_BLACKSMITH: ${{ github.run_attempt > 1 && startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2604-') }}
-        EVENT: ${{ github.event_name }}
-        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-        REPO: ${{ github.repository }}
-      run: |
-        first=false
-        if [ "$ATTEMPT" = 1 ]; then
-          case "$EVENT" in
-            push | workflow_dispatch) first=true ;;
-            pull_request) [ "$HEAD_REPO" = "$REPO" ] && first=true ;;
-          esac
-        fi
-        box=false; blacksmith=false; boat=
-        if [ "$PR_LOCAL" = true ] || [ "${DISPOSABLE:-false}" = true ]; then first=false
-        elif [ "$RETRY_BLACKSMITH" = true ]; then blacksmith=true
-        elif [ "$first" = true ] && [ "$BOX" = on ]; then box=true
-        elif [ "$first" = true ] && [ "$RUNNER" = blacksmith ]; then
-          # A verified local preflight must never send work back to a blocked provider.
-          if [ "$RECOVERY" != true ]; then blacksmith=true; fi
-          # A fresh allowance gives Boat priority over Blacksmith after preflight.
-          now=$(date +%s)
-          if [[ "$SKIP_BOAT" != true && "$BOAT_UNTIL" =~ ^[1-9][0-9]{9}$ ]] && (( BOAT_UNTIL > now && BOAT_UNTIL <= now + 600 )); then
-            boat=boat
-          fi
-        elif [ "$first" = true ] && { [ "$RUNNER" = boat-small ] || [ "$RUNNER" = boat ]; }; then boat=$RUNNER
-        fi
-        {
-          echo "disposable=${DISPOSABLE:-false}"
-          echo "recovery=$RECOVERY"
-          echo "box=$box"
-          echo "blacksmith=$blacksmith"
-          echo "boat=$boat"
-        } >> "$GITHUB_OUTPUT"
-        echo "heavy lanes on the own box: $box; on Blacksmith: $blacksmith; Boat preference: ${boat:-false}"
     - name: Select lanes from changed paths
       id: scope
       env:
-        ROLE_RUNNER: ${{ steps.runner.outputs.disposable == 'true' && 'platform-build' || steps.runner.outputs.box == 'true' && 'box' || steps.runner.outputs.blacksmith == 'true' && steps.runner.outputs.boat || steps.runner.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+        ROLE_RUNNER: ubuntu-latest
         CORE_PROOF_VERSION: "1"
         REUSE_LANES: checks-ui,checks-extensions,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
-        REUSE: ${{ steps.runner.outputs.disposable == 'true' && vars.PLATFORM_CI_GOOGLE != 'on' && 'off' || vars.PLATFORM_CI_REUSE }}
+        REUSE: ${{ vars.PLATFORM_CI_REUSE }}
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         PR_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
@@ -321,7 +121,7 @@ jobs:
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"checks-c0test-native": ["scripts/c0test-package/**", "scripts/c0test-native/**", ".github/scripts/c0test-native-ci.py", ".github/scripts/test-c0test-native-ci.py", ".github/scripts/c0test-parallel.py", ".github/scripts/c0test-route.py", ".github/workflows/native-boat.yml"], "check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": ["scripts/billing/daily_fx.py", "scripts/billing/target2_pair.py", "scripts/billing/target2_day.py", "ansible/files/c235hc-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/architecture/maps/**", "docs/secrets/register.toml", "scripts/secrets/expiry-watch", "docs/package.json", "docs/architecture/package.json", "package.json", "docs/.gitattributes", "docs/architecture/.gitattributes", "docs/secrets/.gitattributes", ".gitattributes"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": ["scripts/billing/daily_fx.py", "scripts/billing/target2_pair.py", "scripts/billing/target2_day.py", "ansible/files/*-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/architecture/maps/**", "docs/secrets/register.toml", "scripts/secrets/expiry-watch", "docs/package.json", "docs/architecture/package.json", "package.json", "docs/.gitattributes", "docs/architecture/.gitattributes", "docs/secrets/.gitattributes", ".gitattributes"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["extensions/connector/src/signed-inventory.ts", "scripts/billing/bedrock-meter.mjs", "scripts/clawrouter/bedrock-au.mjs", "scripts/clawrouter/token-rates.mjs", "platform-core.lock", "scripts/platform-core.py", "ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": [".github/scripts/*core-proof.py", ".github/scripts/*_match.py", "scripts/platform-core.py", "extensions/**", "scripts/public-guard/**", "scripts/support-lab/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
@@ -336,17 +136,16 @@ jobs:
           "tofu/grafana/**"], "checks-workstation": ["versions.yaml", "scripts/install-ansible", "tofu/tailscale/devices.*", "tofu/tailscale/policy.hujson", "tofu/tailscale/test-devices.py", "ansible/inventory/hosts.yml",
           "ansible/playbooks/workstation.yml", "ansible/roles/workstation/**", "ansible/playbooks/workstation-audit.yml", "scripts/workstation/**", "workstations/**"], "checks-zone-security": ["tofu/zone-security/**"], "checks-website": ["tofu/website/**"]}'
       run: |
-        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I scripts/test-ci-runner.py >&2; fi
-        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I .github/scripts/test-ci-scope.py >&2; fi
+        python3 -I scripts/test-ci-runner.py >&2
+        python3 -I .github/scripts/test-ci-scope.py >&2
         python3 -I .github/scripts/ci-scope.py >> "$GITHUB_OUTPUT"
     - name: An order runner pull request changes only one customer file
       env:
         EVENT: ${{ github.event_name }}
         BASE: ${{ github.event.pull_request.base.sha }}
         HEAD: ${{ github.event.pull_request.head.sha }}
-        HEAD_REF: ${{ github.head_ref }}
       run: |
-        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I .github/scripts/test-order-runner-scope.py; fi
+        python3 -I .github/scripts/test-order-runner-scope.py
         python3 -I .github/scripts/order-runner-scope.py
     - name: Test-line budget, 400 net test lines a change (a warning, upstream's ratchet)
       if: github.event_name == 'pull_request'
@@ -354,47 +153,14 @@ jobs:
         BASE: ${{ github.event.pull_request.base.sha }}
         HEAD: ${{ github.event.pull_request.head.sha }}
       run: |
-        if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I .github/scripts/test-test-lines-budget.py; fi
+        python3 -I .github/scripts/test-test-lines-budget.py
         python3 -I .github/scripts/test-lines-budget.py "$BASE" "$HEAD"
   check-additional:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true') }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
-          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
-           vars.PLATFORM_CI_BOX != 'on' &&
-           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # check-shard (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
       env:
@@ -534,42 +300,9 @@ jobs:
   checks-services:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_website == 'true') }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
-          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
-           vars.PLATFORM_CI_BOX != 'on' &&
-           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # checks-console (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -704,42 +437,9 @@ jobs:
   checks-edge:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true') }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
-          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
-           vars.PLATFORM_CI_BOX != 'on' &&
-           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # checks-edge-logs (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -849,42 +549,9 @@ jobs:
   checks-identity:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_keycloak == 'true') }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
-          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
-           vars.PLATFORM_CI_BOX != 'on' &&
-           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # checks-keycloak (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -924,42 +591,9 @@ jobs:
   checks-customer-stacks:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_customers_tofu_test == 'true') }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
-          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
-           vars.PLATFORM_CI_BOX != 'on' &&
-           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # checks-customers-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -995,17 +629,27 @@ jobs:
         for stack in tofu/bootstrap tofu/modules/gateway-host tofu/modules/gateway-edge tofu/maintenance-gateway tofu/customers; do
           tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
           tofu -chdir="$stack" validate
-          if ! tofu -chdir="$stack" test -json -verbose > "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"; then
-            cat "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"
+          if ! tofu -chdir="$stack" test -json -verbose > "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl" 2>/dev/null; then
+            echo "::error::OpenTofu mock plan failed for $stack"
             exit 1
           fi
         done
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       name: One state for each box (tofu/customers in the workspace of each tests/state folder)
       run: |
-        for dir in tofu/customers/tests/state/*/; do
-          TF_WORKSPACE="$(basename "$dir")" tofu -chdir=tofu/customers test -test-directory="tests/state/$(basename "$dir")"
+        shopt -s nullglob
+        suites=(tofu/customers/tests/state/*/)
+        if (( ${#suites[@]} == 0 )); then
+          echo "::error::No workspace suites found"
+          exit 1
+        fi
+        failed=0
+        for dir in "${suites[@]}"; do
+          workspace=$(basename "$dir")
+          TF_WORKSPACE="$workspace" tofu -chdir=tofu/customers test -test-directory="tests/state/$workspace" >/dev/null 2>&1 || failed=$((failed + 1))
         done
+        echo "Workspace suites: ${#suites[@]}, failed: $failed"
+        test "$failed" = 0
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       name: Internal edge assembly and retained customer state moves
       run: |
@@ -1015,42 +659,9 @@ jobs:
   checks-estate:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_estate_tofu_test == 'true') }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
-          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
-           vars.PLATFORM_CI_BOX != 'on' &&
-           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     # checks-estate-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1108,8 +719,8 @@ jobs:
       run: |
         tofu -chdir=tofu/work-gateway init -backend=false -input=false -lockfile=readonly
         tofu -chdir=tofu/work-gateway validate
-        if ! tofu -chdir=tofu/work-gateway test -json -verbose > "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"; then
-          cat "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
+        if ! tofu -chdir=tofu/work-gateway test -json -verbose > "$RUNNER_TEMP/work-gateway-mock-plan.jsonl" 2>/dev/null; then
+          echo "::error::OpenTofu work gateway mock plan failed"
           exit 1
         fi
         python3 -I tofu/work-gateway/tests/edge-contract.py "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
@@ -1188,7 +799,10 @@ jobs:
       name: Test the gateway key placement, queue check and release tag scripts
       run: |
         python3 scripts/gateway/test-place-key
-        python3 scripts/gateway/test-queue-check
+        python3 scripts/gateway/test-queue-check >/dev/null 2>&1 || {
+          echo "::error::test-queue-check failed"
+          exit 1
+        }
         python3 scripts/release/test-next-tag
         python3 -I scripts/release/test-resolve-platform-deploy.py
         bash scripts/gateway/test-place-copied
@@ -1199,33 +813,9 @@ jobs:
     needs: [preflight, security-policy]
     # Run the other scans even when the separate policy proof fails.
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.security_fast == 'true' }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -1274,20 +864,7 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.security_fast == 'true') }}
     permissions:
       contents: read
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' &&
-          github.event.repository.private && github.repository == 'arcforgelabs/platform' &&
-          'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1344,13 +921,7 @@ jobs:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_c0test_native == 'true') }}
     # Keep the gate and the artifact handoff on GitHub. The worker has no credentials injected
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-native-{0}"]', github.run_id)) ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
@@ -1371,7 +942,7 @@ jobs:
         READ_ACTIONS: ${{ github.token }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        DISABLED: ${{ startsWith(runner.name, 'platform-build-') && 'off' || vars.PLATFORM_NATIVE_BOAT }}
+        DISABLED: 'off'
         COPY: ${{ matrix.copy }}
       run: python3 -I .github/scripts/c0test-route.py receive
     - name: Fetch this run's verified Boat copy
@@ -1413,13 +984,7 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.native-build.result == 'success' && (needs.preflight.outputs.checks_c0test_native == 'true') }}
     # GitHub or isolated build VMs only. Never route this secretless build
     # to the box, a production Gateway or another supplier. No shared cache.
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
@@ -1455,61 +1020,11 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.role_parts) }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          (github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
-           github.repository == 'arcforgelabs/platform' && github.ref == 'refs/heads/main' &&
-           github.ref_protected && github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda' &&
-           (vars.PLATFORM_CI_BOX == 'off' || vars.PLATFORM_CI_BOX == '') &&
-           contains(fromJSON('[1,2,3,4]'), inputs.hybrid_slots) &&
-           ((vars.PLATFORM_CI_RUNNER == 'blacksmith' && needs.preflight.outputs.blacksmith == 'true' &&
-             inputs.fallback_sha == github.sha &&
-             ((matrix.part == 'plans' && inputs.hybrid_slots >= 2) ||
-              (matrix.part == 'reset' && inputs.hybrid_slots >= 3) ||
-              (matrix.part == 'contracts' && inputs.hybrid_slots == 4))) ||
-            ((vars.PLATFORM_CI_RUNNER == 'off' || vars.PLATFORM_CI_RUNNER == '') &&
-           ((matrix.part == 'plans' && inputs.hybrid_slots >= 1) ||
-            (matrix.part == 'reset' && inputs.hybrid_slots >= 2) ||
-            (matrix.part == 'contracts' && inputs.hybrid_slots >= 3) ||
-            (matrix.part == 'snapshots' && inputs.hybrid_slots == 4))))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
-          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
-           vars.PLATFORM_CI_BOX != 'on' &&
-           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           contains(fromJSON('["contracts","reset","plans","snapshots","openbao-server","openbao-agent","openbao-runner"]'), matrix.part) &&
-           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     # 30: on a slow runner the apt step (7 min) and the tool shelf test
     # (12 min, "about 5" normally) alone passed 20 (PR #1699, 23 Nov 2026).
     timeout-minutes: 30
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -1539,7 +1054,7 @@ jobs:
     # against versions.yaml, including on a hit. Only main seeds the cache.
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: role-downloads
-      if: needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+      if: (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/role-downloads/pip/http-v2
@@ -1578,7 +1093,7 @@ jobs:
         XDG_CACHE_HOME="$RUNNER_TEMP/role-downloads" python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.preflight.outputs.disposable != 'true' && (github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'snapshots' && steps.role-downloads.outputs.cache-hit != 'true' && steps.role-downloads.outputs.cache-primary-key != '')
+      if: (github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'snapshots' && steps.role-downloads.outputs.cache-hit != 'true' && steps.role-downloads.outputs.cache-primary-key != '')
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/role-downloads/pip/http-v2
@@ -1649,7 +1164,10 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
         python3 -I ansible/roles/gateway-runner/tests/test-retire-state.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reef-plan.py
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py >/dev/null 2>&1 || {
+          echo "::error::test-platform-reviewed-apply.py failed"
+          exit 1
+        }
         python3 -I ansible/roles/gateway-runner/tests/test-platform-console-listing.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-check-proof.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-purge-caller.py
@@ -1672,7 +1190,10 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-github-token.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-billing-watch.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-billing-watch.py >/dev/null 2>&1 || {
+          echo "::error::test-platform-billing-watch.py failed"
+          exit 1
+        }
         python3 -I ansible/roles/gateway-runner/tests/test-platform-backup-runner.py
         python3 -I ansible/roles/gateway-runner/tests/test-reef-diagnostics.py
     - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
@@ -1759,8 +1280,19 @@ jobs:
       if: matrix.part == 'deployment'
       run: |
         # Reuse the pinned Jinja/PyYAML environment for operator admission rendering.
-        "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
-        "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-c235hc-bwrap-profile.py
+        "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py >/dev/null 2>&1 || {
+          echo "::error::test-platform-customer-gateway.py failed"
+          exit 1
+        }
+        profiles=(ansible/roles/gateway-runner/tests/test-??????-bwrap-profile.py)
+        if [[ "${#profiles[@]}" != 1 || ! -f "${profiles[0]}" ]]; then
+          echo "::error::Expected exactly one deployment profile suite"
+          exit 1
+        fi
+        "$RUNNER_TEMP/agent-venv/bin/python3" -I "${profiles[0]}" >/dev/null 2>&1 || {
+          echo "::error::Deployment profile suite failed"
+          exit 1
+        }
         python3 -I ansible/roles/gateway-runner/tests/test-internal-backup-custody.py
         python3 -I scripts/cloudflare/test-team-tunnel-proof.py
     - name: platform-testbox runs one test-box sweep from a commit on main
@@ -1821,7 +1353,7 @@ jobs:
           echo "version=$version"
         } >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.preflight.outputs.disposable != 'true' && (matrix.part == 'snapshots')
+      if: (matrix.part == 'snapshots')
       id: promtool-cache
       with:
         path: ${{ runner.temp }}/promtool.deb
@@ -1845,7 +1377,7 @@ jobs:
         test -x "$promtool_dir/usr/bin/promtool"
         PATH="$promtool_dir/usr/bin:$PATH" python3 -I scripts/openbao/test-snapshot-alert.py
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.preflight.outputs.disposable != 'true' && (matrix.part == 'snapshots' && steps.promtool-cache.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main'))
+      if: (matrix.part == 'snapshots' && steps.promtool-cache.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main'))
       with:
         path: ${{ runner.temp }}/promtool.deb
         key: ${{ steps.promtool-cache.outputs.cache-primary-key }}
@@ -1872,46 +1404,12 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.ui_parts) }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
-          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
-           vars.PLATFORM_CI_BOX != 'on' &&
-           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           matrix.part == 'build' &&
-           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
         working-directory: ui
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -1949,42 +1447,9 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_extensions == 'true') }}
     # A workstation gets only this read-only job on reviewed main. Its group
     # must independently restrict admission to this workflow on refs/heads/main.
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
-          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
-           vars.PLATFORM_CI_BOX != 'on' &&
-           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -2006,7 +1471,7 @@ jobs:
         python3 -BI extensions/deputy/scripts/test-stage.py
     - name: Mark these lane inputs as passed (unchanged-input reuse)
       id: extension-marker
-      if: ${{ success() && needs.preflight.outputs.disposable != 'true' && !startsWith(runner.name, 'blacksmith-') && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      if: ${{ success() && !startsWith(runner.name, 'blacksmith-') && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
       working-directory: .
       run: ': > "$RUNNER_TEMP/lane-pass"'
     - if: steps.extension-marker.outcome == 'success'
@@ -2021,44 +1486,10 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.customer_parts) }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') ||
-          ((vars.PLATFORM_CI_RUNNER == 'local' || needs.preflight.outputs.recovery == 'true') &&
-           vars.PLATFORM_CI_BOX != 'on' &&
-           github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
-           github.ref == 'refs/heads/main' && github.ref_protected &&
-           contains(fromJSON('["setup","profiles","config","settings","internal","sandbox","beta"]'), matrix.part) &&
-           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
-          fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     # 20: the apt step alone passed 10 on a slow runner mirror (PR #1697).
     timeout-minutes: 20
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -2147,36 +1578,12 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.monitoring_parts) }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2404' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || github.run_attempt == 1 && needs.preflight.outputs.boat || github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145
       GRAFANA_KEY_FPR: B53AE77BADB630A683046005963FA27710458545
     steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat != ''
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
@@ -2205,7 +1612,7 @@ jobs:
     # The package files are cached. apt checks each cached file against the
     # signed package index before it uses it, and downloads it again on a mismatch.
     - id: debs
-      if: needs.preflight.outputs.disposable != 'true' && (matrix.part == 'events')
+      if: (matrix.part == 'events')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ci-apt-archives
@@ -2220,7 +1627,7 @@ jobs:
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o "Dir::Cache::Archives=$archives" "wazuh-manager=$wazuh" "alloy=$alloy"
         sudo rm -rf "$archives/partial" "$archives/lock"
         sudo chown -R "$(id -u):$(id -g)" "$archives"
-    - if: needs.preflight.outputs.disposable != 'true' && (matrix.part == 'events' && steps.debs.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main'))
+    - if: (matrix.part == 'events' && steps.debs.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main'))
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ci-apt-archives
@@ -2325,13 +1732,7 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_workstation == 'true') }}
     # Only GitHub or a dedicated isolated guest with a real IPv6 firewall.
     # Blacksmith's VM kernel has no ip6tables rt module for ufw's IPv6 rules.
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2412,7 +1813,7 @@ jobs:
       if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
       working-directory: .
       run: ': > "$RUNNER_TEMP/lane-pass"'
-    - if: needs.preflight.outputs.disposable != 'true' && (success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main'))
+    - if: (success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main'))
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/lane-pass
@@ -2422,19 +1823,8 @@ jobs:
     # that worker on first attempts and pinned retries. Other runners still
     # save a marker only after the full matrix passes. Single jobs save their own.
     needs: [preflight, checks-ui, checks-customers-recommended-setup, checks-security-monitoring]
-    if: ${{ always() && !(github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && needs.preflight.outputs.boat_all == '') && !(needs.preflight.outputs.retry_eligible == 'true' && github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' && vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') && vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) && needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') || 'ubuntu-slim' }}
+    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
     - name: Marker file
@@ -2460,7 +1850,6 @@ jobs:
       actions: read
       pull-requests: read
     needs:
-    - disposable
     - preflight
     - check-additional
     - checks-services
@@ -2478,19 +1867,8 @@ jobs:
     - checks-customers-recommended-setup
     - checks-security-monitoring
     - checks-workstation
-    if: ${{ always() && needs.disposable.result == 'skipped' && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') || 'ubuntu-slim' }}
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-slim
     timeout-minutes: 15
     outputs:
       failure_job_id: ${{ steps.report.outputs.failure_job_id }}
@@ -2522,9 +1900,8 @@ jobs:
         OPENCLAW_CI_PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
       run: node scripts/ci-pr-failure-report.mjs
   ci-gate:
-    name: ${{ needs.disposable.result == 'skipped' && 'platform/ci-gate' || 'Hosted gate (inactive)' }}
+    name: platform/ci-gate
     needs:
-    - disposable
     - preflight
     - check-additional
     - checks-services
@@ -2543,19 +1920,8 @@ jobs:
     - checks-security-monitoring
     - checks-workstation
     - pr-failure-report
-    if: ${{ always() && needs.disposable.result == 'skipped' }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2404' ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2404') || 'ubuntu-slim' }}
+    if: ${{ always() }}
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
     - name: Report PR failure classification

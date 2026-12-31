@@ -338,4 +338,5 @@ class QueueCheckTests(unittest.TestCase):
         self.assertEqual(sorted(qc.KEY_JOBS), sorted(re.findall(r'"([a-z0-9-]+)":', block)))
 
 if __name__ == "__main__":
-    unittest.main()
+    # Keep passing fixture output out of public logs. Show diagnostics on failure.
+    unittest.main(buffer=True)
