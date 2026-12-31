@@ -10,7 +10,7 @@ on:
         description: Folder under extensions/ to publish
         required: true
         type: choice
-        options: [artifact-review, deputy, fergus, field, hubspot, local-browser, maintenance, model-instructions, xero]
+        options: [artifact-review, fergus, hubspot, local-browser, maintenance, model-instructions, xero]
       resume:
         description: Read an existing VERSION@ATTEMPT_ID without uploading (leave dry_run enabled)
         required: false
@@ -61,7 +61,7 @@ jobs:
             cp -R dist "$RUNNER_TEMP/build/dist"
             cp openclaw.plugin.json "$RUNNER_TEMP/build/openclaw.plugin.json"
             ;;
-          deputy|fergus|field|hubspot|local-browser|maintenance|model-instructions|xero)
+          fergus|hubspot|local-browser|maintenance|model-instructions|xero)
             if [ -d lib ]; then cp -R lib "$RUNNER_TEMP/build/lib"; fi
             ;;
           *) echo "::error::unknown plugin"; exit 1 ;;
@@ -110,7 +110,7 @@ jobs:
             cp -R "$RUNNER_TEMP/build/dist" dist
             cp "$RUNNER_TEMP/build/openclaw.plugin.json" openclaw.plugin.json
             ;;
-          deputy|fergus|field|hubspot|local-browser|maintenance|model-instructions|xero)
+          fergus|hubspot|local-browser|maintenance|model-instructions|xero)
             if [ -d "$RUNNER_TEMP/build/lib" ]; then cp -R "$RUNNER_TEMP/build/lib" lib; fi
             ;;
           *) echo "::error::unknown plugin"; exit 1 ;;

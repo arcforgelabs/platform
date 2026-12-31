@@ -23,6 +23,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      - name: Verify Core checks and fetch the pinned desktop recipe
+        run: |
+          python3 -BI scripts/platform-core.py check --ci
+          python3 -BI scripts/platform-core.py materialize desktop
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.22.1
@@ -40,6 +44,15 @@ jobs:
       - name: Build and exercise the Linux installer
         id: package
         run: bash components/openclaw-linux-desktop/build.sh "$RUNNER_TEMP/arcforge-linux-desktop" "${{ matrix.track }}"
+      - name: Verify the Platform revision and record the Core revision
+        shell: bash
+        run: |
+          receipt="$RUNNER_TEMP/arcforge-linux-desktop/build.json"
+          core=$(git show "$GITHUB_SHA:platform-core.lock" | sed -n '1p')
+          jq -e --arg platform "$GITHUB_SHA" --arg core "$core" \
+            'select(.platformCommit == $platform and ($core | test("^[0-9a-f]{40}$"))) | .coreCommit = $core' \
+            "$receipt" > "$receipt.new"
+          mv "$receipt.new" "$receipt"
       - name: Stage the exact package for review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -7,40 +7,73 @@ Agent work lives in GitHub issues and pull requests.
 Check [platform-core.lock](platform-core.lock) before editing the console, plugins
 or Linux desktop. The first line pins a commit in
 [platform-core](https://github.com/arcforgelabs/platform-core). Each remaining
-line names a file owned there. We commit these copies so existing builds,
-releases and offline deployments can read the same paths without GitHub access.
+line names a file owned there. The desktop recipe, Flow, Coordinator and much
+of the console come directly from this commit. The remaining listed files
+stay in Git for callers such as gateway setup and release packaging.
+
+### Build shared code locally
+
+Start from the Platform root in a clean checkout with Python 3 and Git.
+Choose the group you need before running its usual development commands.
+
+```sh
+python3 -BI scripts/platform-core.py materialize ui
+python3 -BI scripts/platform-core.py materialize plugins
+python3 -BI scripts/platform-core.py materialize desktop
+```
+
+The first fetch caches the exact public revision in your user cache.
+Later builds can read that source offline. Use `all` to prepare every group.
+These are untracked build inputs. Stage private changes by name, never with
+`git add .`. To remove the inputs before switching pins or branches, run
+`python3 -BI scripts/platform-core.py clean all`. The tool stops on local
+edits. Save them separately and resolve them before retrying. Bundle builds
+and portable lab packaging assemble their own temporary copies.
+
+### Update the pin
 
 1. Change shared code in Core first. Use public examples only. Never copy a
    private diff or production data into a public PR.
 2. After review and merge there, start with a clean Platform checkout. Run
    `python3 -BI scripts/platform-core.py update FULL_CORE_COMMIT_SHA`.
-   This stages the pin and listed files from Core main. Review the whole
-   `git diff --cached`, including any intervening Core changes.
+   This stages the pin and refreshes tracked copies only. Review both
+   `git diff --cached` and the complete public diff between the old and new
+   commits. Direct files do not appear in the private diff. Reassemble
+   local inputs before building. Check the console bundle if inputs changed.
 3. Run `python3 -BI scripts/platform-core.py check` to compare the index
    with Core. Open a private PR for integration checks and independent review.
    Revert the import commit to roll back both files and pin together.
 
-New files are private here by default. To adopt another file, stage the exact
-Core copy at the same path and add its path in sorted order to the lock.
+New files are private by default. To adopt one, add its path to the sorted
+lock. Check `group()` in [the importer](scripts/platform-core.py). Direct
+paths must be absent from the private index. For other paths stage the exact
+Core copy at the same path.
 Review deletions, mode changes and ownership removals explicitly. Explain
 any exception in the PR. Keep private deployment settings, migrations,
-dependency automation and release steps here. If a change needs private
+private dependency automation and release steps here. If a change needs private
 details, separate that logic from the shared file before importing it.
 
 For a new file in a shared directory, the PR warning lists paths that stay
 private. Check whether a public-safe implementation belongs in Core first.
 Never export the private tree. Review renames as an addition and a removal.
 
-Each repo owns its package manifests and lockfiles. Keep Platform Dependabot
-updates here. Check the equivalent Core dependency separately, including
-after bot updates, and test both builds when changing a shared API. Regenerate
+The Console and shared plugins use Core's package manifests and lockfiles.
+Review their Dependabot proposals in Core, then import the reviewed revision.
+Use the [grouped SDK refresh](https://github.com/arcforgelabs/platform-core/blob/main/extensions/README.md)
+for OpenClaw changes. Keep Xero updates here. When adding a plugin, choose
+one repository for updates and include shared package files in the lock.
+Field is retired. Deputy stays out of routine builds and release choices
+until its dependencies, tests and staging checks have been reviewed.
+
+Regenerate
 `ui/src/routeTree.gen.ts` with TanStack Router and `ui/theme/src/kc.gen.tsx`
 with Keycloakify in each workspace. Review the generated diff with its inputs.
 For vendor refreshes, use the upstream source and verify notices and checksums
 in Core first. Import the complete reviewed set together.
 
-PR checks compare listed blobs and executable modes with the accepted base
-offline. A changed lock requires a fresh check against Core main history.
+Unrelated PRs can check tracked copies and reject private shadows offline.
+A changed lock requires a fresh check against Core main history and passing
+public test results. Releases still use the private approval process.
 A missing source or mismatch stops the PR. CI never pushes to Core.
 
 ## Issue, PR, and contact routing

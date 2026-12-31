@@ -17,7 +17,8 @@ class ImportTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.private = self.root / "private"
         self.core = self.root / "public"
-        self.env = {**os.environ, "GIT_CONFIG_GLOBAL": str(self.root / "config"),
+        self.env = {**os.environ, "XDG_CACHE_HOME": str(self.root / "cache"),
+                    "GIT_CONFIG_GLOBAL": str(self.root / "config"),
                     "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file"}
         for repo in (self.private, self.core):
             repo.mkdir()
@@ -52,6 +53,102 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
         return result.stderr
+
+    def add_direct(self):
+        self.ui = "ui/src/index.ts"
+        self.desktop = "components/openclaw-linux-desktop/build.sh"
+        self.plugin = "extensions/flow/package.json"
+        self.direct = {self.desktop: b"echo desktop\n", self.plugin: b"{}", self.ui: b"app\0\n"}
+        for name, data in self.direct.items():
+            path = self.core / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.pin = self.commit(self.core)
+        self.lock.write_text("\n".join([self.pin, *sorted(["ui/app", *self.direct]), ""]))
+        self.base = self.commit(self.private)
+
+    def test_direct_groups_destination_and_cached_pin(self):
+        self.add_direct()
+        (self.core / self.ui).write_text("newer upstream")
+        self.commit(self.core)
+        dest = self.root / "build"
+        dest.mkdir()
+        self.cli("materialize", "ui", "--dest", dest)
+        self.assertEqual((dest / self.ui).read_bytes(), self.direct[self.ui])
+        self.assertFalse((dest / self.desktop).exists())
+        self.assertFalse((dest / self.plugin).exists())
+        self.assertFalse((dest / "ui/app").exists())
+        self.assertFalse((self.private / self.ui).exists())
+        self.core.rename(self.root / "offline")
+        for group, name in [("desktop", self.desktop), ("plugins", self.plugin), ("ui", self.ui)]:
+            self.cli("materialize", group)
+            self.assertEqual((self.private / name).read_bytes(), self.direct[name])
+        self.cli("materialize", "all")
+        self.cli("check", "--base", self.base)
+        self.cli("clean", "all")
+        self.assertTrue(all(not (self.private / name).exists() for name in self.direct))
+        self.assertEqual((self.private / "ui/config").read_text(), "private")
+
+    def test_modified_and_staged_direct_files_are_preserved(self):
+        self.add_direct()
+        self.cli("materialize", "all")
+        app = self.private / self.ui
+        app.write_text("mine")
+        for command in ("clean", "materialize"):
+            self.cli(command, "all", error="local changes")
+            self.assertEqual(app.read_text(), "mine")
+            self.assertTrue((self.private / self.desktop).is_file())
+        app.write_bytes(self.direct[self.ui])
+        self.git(self.private, "add", "-f", self.ui)
+        self.cli("check", "--base", self.base, error="shadowed")
+        self.cli("clean", "all", error="shadowed")
+        self.assertTrue(app.is_file())
+
+    def test_direct_pin_upgrade_and_rollback(self):
+        self.add_direct()
+        (self.core / self.ui).write_bytes(b"updated")
+        newer = self.commit(self.core)
+        self.cli("materialize", "ui")
+        self.cli("update", newer, error="clean all")
+        self.cli("clean", "ui")
+        for pin, expected in [(newer, b"updated"), (self.pin, self.direct[self.ui])]:
+            self.cli("update", pin)
+            self.assertEqual(self.git(self.private, "diff", "--cached", "--name-only"), self.lock.name)
+            self.commit(self.private)
+            self.cli("materialize", "ui")
+            self.assertEqual((self.private / self.ui).read_bytes(), expected)
+            self.cli("clean", "ui")
+
+    def test_direct_symlink_parent_and_missing_or_executable_source(self):
+        self.add_direct()
+        parent = self.private / "ui/src"
+        parent.symlink_to(self.root, target_is_directory=True)
+        self.cli("materialize", "all", error="symlink")
+        self.assertFalse((self.root / "index.ts").exists())
+        self.assertFalse((self.private / self.desktop).exists())
+        parent.unlink()
+        source = self.core / self.ui
+        source.chmod(0o755)
+        self.cli("update", self.commit(self.core), error="unexpected mode")
+        source.unlink()
+        self.cli("update", self.commit(self.core), error="Missing")
+        self.assertEqual(self.lock.read_text().splitlines()[0], self.pin)
+
+    def test_ci_receives_full_pinned_tree_without_staging_direct_files(self):
+        self.add_direct()
+        checker = self.private / ".github/scripts/core-proof.py"
+        checker.parent.mkdir(parents=True)
+        expected = {name: ("100644", self.git(self.core, "rev-parse", f"HEAD:{name}"))
+                    for name in self.direct}
+        checker.write_text(
+            "def import_proof(upstream, pin, owned, private):\n"
+            f"    assert pin == {self.pin!r}\n"
+            f"    for path, entry in {expected!r}.items():\n"
+            "        assert path in owned and private[path] == entry\n"
+            "    raise SystemExit('fixture: verified direct blobs')\n")
+        self.cli("check", "--ci", error="fixture: verified direct blobs")
+        self.assertEqual(self.git(self.private, "ls-files", "--", *self.direct), "")
+        self.assertTrue(all(not (self.private / name).exists() for name in self.direct))
 
     def test_private_addition_warns_without_import(self):
         (self.private / "ui/new").write_text("local")

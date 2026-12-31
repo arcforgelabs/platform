@@ -34,6 +34,22 @@ class ProofTests(unittest.TestCase):
         self.jobs.pop()
         self.assertIsNone(self.result())
 
+    def test_plugin_receipt_requires_current_matrix(self):
+        wid, name, blob, runner, names, _ = proof["CHECKS"]["plugins"]
+        self.run.update(workflow_id=wid, path=f".github/workflows/{name}.yml")
+        self.tree["tree"][0].update(path=self.run["path"], sha=blob)
+        jobs = [dict(self.jobs[0], name=n, labels=[runner], steps=[
+            dict(name=s, conclusion="success") for s in proof["required_steps"](n)]) for n in names]
+
+        def result():
+            data = iter([{"workflow_runs": [self.run]}, self.tree, {"jobs": jobs}])
+            return proof["verified"]("plugins", lambda _: next(data))
+
+        self.assertEqual(result()[0], 42)
+        review = next(j for j in jobs if j["name"] == "Test and build (review and Fergus)")
+        review["name"] = "Test and build (review and field work)"
+        self.assertIsNone(result())
+
     def test_bad_source_or_step_is_a_miss(self):
         for obj, change in [
             (self.run, dict(event="pull_request")), (self.run, dict(run_attempt=2)),
@@ -70,7 +86,7 @@ class ProofTests(unittest.TestCase):
                     BASE="b" * 40, REUSE="off", GH_TOKEN="unused", GITHUB_TOKEN="unused"), \
                     patch.dict(scope["core_preflight"].__globals__, git_ok=lambda *a: quiet), \
                     patch("subprocess.run") as run, contextlib.redirect_stdout(io.StringIO()) as out:
-                run.return_value.stdout = "deputy"
+                run.return_value.stdout = "flow"
                 scope["core_preflight"]()
                 command = run.call_args_list[0]
                 self.assertEqual("--ci" in command.args[0], live)
@@ -103,7 +119,7 @@ class ProofTests(unittest.TestCase):
             run.return_value.returncode = 0
             self.assertFalse(allowed("pull_request", repo, "a" * 40))
             run.side_effect = subprocess.TimeoutExpired([], 20)
-            self.assertFalse(scope["shelf_proven"]())
+            self.assertFalse(scope["fixture_proven"]("shelf"))
 
 
 if __name__ == "__main__":

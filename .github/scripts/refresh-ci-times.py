@@ -45,6 +45,11 @@ def snapshot(run_id, sha):
             ms[file] = ms.get(file, 0) + int(duration)
     tests = {str(f.relative_to(ROOT / "ui")).replace("\\", "/")
              for f in (ROOT / "ui/worker").rglob("*.test.ts")}
+    # A clean checkout has only private tests. Include all pinned Worker tests
+    # without downloading source or trusting an earlier timing snapshot.
+    tests.update(path.removeprefix("ui/") for path in
+                 (ROOT / "platform-core.lock").read_text(encoding="utf-8").splitlines()[1:]
+                 if path.startswith("ui/worker/") and path.endswith(".test.ts"))
     if len(ids) != 3 or not tests or tests != set(ms) or not all(
             ("worker", f) in seen for f in tests):
         raise ValueError("Missing worker measurements. Keep previous snapshot")
