@@ -1,9 +1,13 @@
 # Reef (Arc Forge): HubSpot project app for box cw42km
 
-Eli's HubSpot (Embark Earthworks, portal 443706372) has no legacy private apps,
+This portal has no legacy private apps,
 and service keys cannot send webhooks. This is a private, static-auth
 project app (HubSpot developer platform 2026.09) that sends call and note
 events to `https://cw42km-hooks.arcforge.space/hubspot/webhook` (Deploy #1722).
+
+Set `HUBSPOT_SUPPORT_EMAIL` to the approved support address for the installer.
+For manual validation or upload, use a temporary copy and fill in
+`config.support.supportEmail` there. Keep the contact out of Git.
 
 Run `hs project validate --debug` first and report its error lines (they hold
 no secret). Then upload from this folder with the HubSpot CLI (`hs project upload`), install

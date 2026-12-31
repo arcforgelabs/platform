@@ -3,7 +3,7 @@
   "type": "app",
   "config": {
     "name": "Reef (Arc Forge)",
-    "description": "Eli's Arc Forge agent: full CRM, files, forms, conversations and settings access for the box owner's agent.",
+    "description": "Arc Forge agent: full CRM, files, forms, conversations and settings access for the box owner's agent.",
     "distribution": "private",
     "auth": {
       "type": "static",
@@ -80,7 +80,6 @@
       "img": []
     },
     "support": {
-      "supportEmail": "support@arcforge.au",
       "documentationUrl": "https://arcforge.au",
       "supportUrl": "https://arcforge.au"
     }

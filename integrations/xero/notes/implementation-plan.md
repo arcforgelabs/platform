@@ -136,7 +136,7 @@ Validation:
 
 ## Phase 4: `xero-audit`
 
-Goal: extract Lab Flow's useful audit and dedup patterns into generic helpers.
+Goal: extract The earlier prototype's useful audit and dedup patterns into generic helpers.
 
 Deliverables:
 

@@ -64,7 +64,7 @@ bounded `last_observed_pressure` object with parsed remaining-count values.
 If Xero reports `X-Rate-Limit-Problem: DayLimit` or
 `X-DayLimit-Remaining <= 0`, the wrapper treats Xero as authoritative and opens
 the local day-limit circuit even when the in-process `day_count` has not reached
-the configured limit. This handles the Lab Flow failure mode where other
+the configured limit. This handles the earlier prototype failure mode where other
 processes, manual usage, or an app-tier limit consume tenant budget outside the
 current MCP process. On HTTP 429 responses with `Retry-After`, the wrapper
 releases its local slot, sleeps up to `ARC_FORGE_XERO_MAX_RETRY_SLEEP_MS`, and

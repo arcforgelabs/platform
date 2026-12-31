@@ -155,7 +155,7 @@ bookkeeping into the generic connector. The layer should provide:
 - `[planned]` Fuzzy matching helpers with explicit confidence thresholds.
 - `[planned]` Live write flows that emit audit logs automatically.
 
-Lab Flow is the source of the first lessons:
+The earlier prototype is the source of the first lessons:
 
 - Pre-dispatch Xero rate governor.
 - Per-tenant minute/day/concurrency accounting.
@@ -187,7 +187,7 @@ JSON budget store:
 - `[prototype]` DayLimit circuit breaker with explicit unblock file workflow.
 - `[planned]` Live tenant smoke for header observation and retry behavior.
 
-Lab Flow's governor is the implementation precedent. The plugin should port the
+The earlier prototype's governor is the implementation precedent. The plugin should port the
 behavior, not the project-specific invoice lane.
 
 ## Runtime Topology

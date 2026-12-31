@@ -8,8 +8,6 @@ Reviewed sources:
 - `~/repos/SKILLS/using-xero/SKILL.md`
 - `components/mcp/xero`
 - `components/skills/xero` (renamed from `components/skills/using-xero`)
-- `~/repos/lab-flow/server/src/xero`
-- `~/repos/lab-flow/docs/adrs/0012-xero-draft-writer-boundary.md`
 - `XeroAPI/xero-mcp-server`
 
 ## Source Assessment
@@ -36,7 +34,7 @@ it expects either Custom Connection client credentials or an externally supplied
 bearer token. The target product requires users to sign in with their own Xero
 account without bringing developer credentials.
 
-Lab Flow is the implementation precedent for rate-limit and audit design, not a
+The earlier prototype is the implementation precedent for rate-limit and audit design, not a
 source to copy wholesale. The reusable lessons are:
 
 - pre-dispatch rate governor
@@ -81,7 +79,7 @@ Implement the first core MVP slice:
 3. `[done]` Add a local token-store abstraction with redaction tests.
 4. `[prototype]` Wrap/fork the official MCP client so it obtains bearer tokens and tenant IDs
    from the local token provider.
-5. `[prototype]` Port the Lab Flow rate governor shape before large write/batch
+5. `[prototype]` Port the earlier prototype rate governor shape before large write/batch
    tools are treated as production-ready. The wrapper has in-process
    pre-dispatch limits, visible status, and a JSON-backed FIFO operation lock;
    safe header observation and bounded one-shot Retry-After behavior exist in

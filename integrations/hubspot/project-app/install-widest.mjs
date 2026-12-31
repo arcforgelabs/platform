@@ -56,6 +56,9 @@ function main() {
   const src = resolve(process.argv[2] ?? "cw42km");
   const meta = join("src", "app", "app-hsmeta.json");
   const app = JSON.parse(readFileSync(join(src, meta), "utf8"));
+  const email = process.env.HUBSPOT_SUPPORT_EMAIL?.trim();
+  if (!email) throw Error("Set HUBSPOT_SUPPORT_EMAIL to the approved support address.");
+  app.config.support.supportEmail = email;
   for (const [name, scopes] of TIERS) {
     const dir = mkdtempSync(join(tmpdir(), `hs-${name}-`));
     try {
