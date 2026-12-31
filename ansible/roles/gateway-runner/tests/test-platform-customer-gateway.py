@@ -3243,4 +3243,5 @@ class DataCommit(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # Keep passing fixture output out of public logs. Show diagnostics on failure.
+    unittest.main(buffer=True)
