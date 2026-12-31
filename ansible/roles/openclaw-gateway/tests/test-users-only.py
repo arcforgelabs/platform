@@ -30,10 +30,10 @@ def baseline():
         'agents': {'defaults': {'model': 'private/model'}}, 'storage': {'private': True}}
 
 
-CUSTOMER = {'login': 'arcforge', 'support_email': 'support@arcforge.au'}
+CUSTOMER = {'login': 'arcforge', 'support_email': 'support@example.invalid'}
 LISTS = {'users': ['member@example.com'], 'administrators': ['admin@example.com']}
-TEAM = {'support_email': 'support@arcforge.au',
-        'staff': {'emails': ['support@arcforge.au', 'member@arcforge.au', 'admin@arcforge.au']},
+TEAM = {'support_email': 'fixture-helper@arcforge.au',
+        'staff': {'emails': ['fixture-helper@arcforge.au', 'member@arcforge.au', 'admin@arcforge.au']},
         'administrators': ['admin@arcforge.au']}
 
 
@@ -46,7 +46,7 @@ class Merge(unittest.TestCase):
         expected = copy.deepcopy(original)
         expected['gateway']['auth']['trustedProxy']['allowUsers'] = ['admin@example.com', 'member@example.com']
         expected['gateway']['auth']['identityScopes'] = {
-            'admin@example.com': ['operator.admin'], 'support@arcforge.au': ['operator.admin']}
+            'admin@example.com': ['operator.admin'], 'support@example.invalid': ['operator.admin']}
         expected['gateway']['roles']['default'] = 'member'
         self.assertEqual(want, expected)
 
@@ -67,7 +67,7 @@ class Merge(unittest.TestCase):
         self.assertEqual(want['gateway']['roles']['default'], 'unassigned')
         self.assertEqual(want['gateway']['roles']['definitions'], now['gateway']['roles']['definitions'])
         scopes = want['gateway']['auth']['identityScopes']
-        self.assertEqual(scopes['support@arcforge.au'], ['operator.admin'])
+        self.assertEqual(scopes['fixture-helper@arcforge.au'], ['operator.admin'])
         self.assertEqual(scopes['admin@arcforge.au'], ['operator.admin'])
         self.assertEqual(scopes['member@arcforge.au'],
                          ['operator.read', 'operator.write', 'operator.approvals', 'operator.questions'])
@@ -88,8 +88,8 @@ class Merge(unittest.TestCase):
             access.user_access_merge(baseline(), 'customer', dict(CUSTOMER, login='email_code'), LISTS)
 
     def test_team_refuses_guest_service_and_missing_support_lists(self):
-        for staff in ([], ['guest@example.com', 'support@arcforge.au'],
-                      ['identity@arcforge.au', 'support@arcforge.au'], ['member@arcforge.au']):
+        for staff in ([], ['guest@example.com', 'fixture-helper@arcforge.au'],
+                      ['identity@arcforge.au', 'fixture-helper@arcforge.au'], ['member@arcforge.au']):
             with self.subTest(staff=staff), self.assertRaises(ValueError):
                 access.user_access_merge(baseline(), 'team', dict(TEAM, staff={'emails': staff}), {})
         with self.assertRaises(ValueError):

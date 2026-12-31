@@ -255,10 +255,10 @@ run "staff_account_only_with_the_account_routes" {
     keycloak_client_secret        = "synthetic"
     keycloak_access_client_id     = "synthetic"
     keycloak_access_client_secret = "synthetic"
-    staff_account_id              = "c235hc"
+    staff_account_id              = "c2t2pv"
   }
   assert {
-    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "STAFF_ACCOUNT_ID"]) == "c235hc"
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "STAFF_ACCOUNT_ID"]) == "c2t2pv"
     error_message = "The Worker learns the Arc Forge account ID from staff_account_id."
   }
 }
@@ -885,7 +885,7 @@ run "archive_step_up_keeps_access_on_the_whole_console" {
   command = plan
 
   variables {
-    box_archive_ids               = ["c235hc"]
+    box_archive_ids               = ["c2t2pv"]
     order_db                      = true
     order_db_bound                = true
     console_bundle_dir            = "tests/fixtures/bundle"
@@ -901,7 +901,7 @@ run "archive_step_up_keeps_access_on_the_whole_console" {
   }
 
   assert {
-    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "BOX_ARCHIVE_IDS"]) == "c235hc" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "AUTH_LIMITER"]) == "ratelimit"
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "BOX_ARCHIVE_IDS"]) == "c2t2pv" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "AUTH_LIMITER"]) == "ratelimit"
     error_message = "Archive gets the named pilot box and the sign-in rate limit."
   }
 }
