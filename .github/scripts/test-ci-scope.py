@@ -71,7 +71,7 @@ class Changed(Repo):
     def test_no_importer_needed_for_preflight(self):
         result = subprocess.run([sys.executable, "-I", str(HERE / "ci-scope.py")],
                                 env=dict(os.environ, EVENT="pull_request", BASE=self.one, HEAD=self.two,
-                                         SCOPES="{}", REUSE="off", GH_TOKEN="", GITHUB_TOKEN=""),
+                                         SCOPES="{}", REPO="", REUSE_LANES="", REUSE="off", GH_TOKEN="", GITHUB_TOKEN=""),
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("selected_jobs=", result.stdout)
