@@ -1,0 +1,48 @@
+name: Public Leak Guard after CI
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] Only protected main code. Read the PR as API data. No artifacts or caches.
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  check:
+    if: >-
+      github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+      github.event.repository.private == false && vars.LEAK_GUARD == 'on' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.workflow_ref == 'arcforgelabs/platform/.github/workflows/leak-guard-ci.yml@refs/heads/main' &&
+      github.event.workflow_run.workflow_id == 413289633 &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.status == 'completed'
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    environment: leak-guard
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Check out only the trusted checker on main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/leak-guard/leak-guard.py
+            /scripts/leak-guard/rules.toml
+            /scripts/public-guard/denylist.py
+            /scripts/public-guard/deny-hashes.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Verify the completed CI run and scan that exact pull request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLATFORM_DENY_KEY: ${{ secrets.PLATFORM_DENY_KEY }}
+          CI_RUN: ${{ github.event.workflow_run.id }}
+          CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CI_HEAD: ${{ github.event.workflow_run.head_sha }}
+          LIMIT: ${{ vars.LEAK_GUARD_DAILY_LIMIT || '12' }}
+        run: python3 -I scripts/leak-guard/leak-guard.py ci-guard --limit "$LIMIT" --public-runners

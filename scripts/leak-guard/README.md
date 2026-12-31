@@ -35,6 +35,28 @@ is the second line on the public repo.
 A finding shows its kind, rule and place, never the matched text. The public
 guard also does not show where a name matched: it gives a count only.
 
+## Public Platform after CI
+
+GitHub can block the original `pull_request_target` event in a public
+repository. Keep that policy in place. When `LEAK_GUARD` is on,
+`leak-guard-ci.yml` also checks a completed Platform pull request run
+from the protected default branch. The checker has read access only.
+It uses no downloaded artifacts or PR checkout.
+
+The checker verifies the original CI workflow, repository, actor and
+attempt through GitHub. It requires one linked, open PR. Both ends must
+match, including the source repository, branches and exact commits.
+It checks again before reporting. A missing link, stale head, changed
+base or edit during the scan fails the check. The public runner rules
+still apply to each changed workflow. Outside contributors have a daily
+limit based on this workflow's runs by the original actor.
+
+Look for **Public Leak Guard after CI** in Actions. This report cannot
+set a status on the PR or replace the required CI gate. The blocked
+original event can still show a startup failure. A title or body edit
+alone does not start CI, so it needs another completed run for a new
+check. Private repositories keep their original event handling.
+
 ## Trust model
 
 - The key `PLATFORM_DENY_KEY` is a secret of the GitHub environment

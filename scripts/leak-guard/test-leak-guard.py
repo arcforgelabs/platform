@@ -227,7 +227,7 @@ class Runners(unittest.TestCase):
         self.assertEqual(rules_of(s), [])
 
     def test_this_repo_guard_workflows_pass_the_public_rule(self):
-        for name in ["leak-guard.yml", "prepublish-check.yml"]:
+        for name in ["leak-guard.yml", "leak-guard-ci.yml", "prepublish-check.yml"]:
             with self.subTest(name=name):
                 s = scanner(public_runners=True, names=False)
                 path = REPO / ".github" / "workflows" / name
@@ -357,6 +357,81 @@ class GitHubGuard(unittest.TestCase):
             "github-guard", "--repo", "o/r", "--pr", "4242", "--actor", actor, "--workflow",
             "leak-guard.yml", "--limit", limit, "--deny-list", str(DENY_LIST), env=self.env,
         )
+
+    def public_ci(self):
+        pr = self.answers["repos/o/r/pulls/4242"]
+        pr.update(id=81, state="open")
+        repo = dict(id=lg.PLATFORM_ID, full_name=lg.PLATFORM, private=False)
+        pr["base"]["repo"] = repo
+        pr["head"]["repo"]["id"] = 22
+        run = dict(id=7, run_attempt=1, workflow_id=413289633, path=".github/workflows/ci.yml",
+                   repository=repo, event="pull_request", status="completed", conclusion="success",
+                   actor=dict(login="made-up-outside-person", id=44), head_sha=pr["head"]["sha"],
+                   head_branch=pr["head"]["ref"], head_repository=pr["head"]["repo"].copy(),
+                   pull_requests=[json.loads(json.dumps(pr))])
+        root = "repos/" + lg.PLATFORM
+        self.answers.update({path.replace("repos/o/r", root): value for path, value in self.answers.items()})
+        self.answers[root + "/actions/runs/7"] = run
+        self.answers[root + "/actions/workflows/leak-guard-ci.yml/runs"] = {"total_count": 1}
+        self.env.update(CI_RUN="7", CI_ATTEMPT="1", CI_HEAD=run["head_sha"],
+                        GITHUB_ACTOR_ID="44", GITHUB_ACTOR=run["actor"]["login"])
+        return run, pr
+
+    def ci_result(self):
+        return run_cli("ci-guard", "--public-runners", "--limit", "12",
+                       "--deny-list", str(DENY_LIST), env=self.env)
+
+    def test_public_ci_reads_trusted_pr_data_and_counts_original_actor(self):
+        self.public_ci()
+        code, out, _ = self.ci_result()
+        self.assertEqual(code, 1)
+        self.assertIn("name/deny-list: 6 match(es)", out)
+        self.assertTrue(any("leak-guard-ci.yml/runs?actor=made-up-outside-person&" in p for p in self.asked))
+        self.assertEqual(sum(p.endswith("/pulls/4242") for p in self.asked), 2)
+        for total in (0, 13):
+            self.answers["repos/" + lg.PLATFORM + "/actions/workflows/leak-guard-ci.yml/runs"] = {"total_count": total}
+            code, out, _ = self.ci_result()
+            self.assertEqual(code, 2)
+            self.assertNotIn("name/deny-list", out)
+
+    def test_public_ci_refuses_other_workflows_actors_and_unlinked_heads(self):
+        run, _ = self.public_ci()
+        for key, other in (("event", "push"), ("status", "queued"), ("workflow_id", 10),
+                           ("path", "unrelated.yml"), ("id", 77), ("run_attempt", 2),
+                           ("actor", dict(login="other", id=44)), ("actor", dict(id=33)),
+                           ("repository", dict(run["repository"], private=True)),
+                           ("repository", dict(run["repository"], id=21)),
+                           ("head_sha", "c" * 40), ("head_repository", dict(id=74)),
+                           ("pull_requests", []), ("pull_requests", run["pull_requests"] * 2)):
+            with self.subTest(key=key):
+                old, run[key] = run[key], other
+                self.assertEqual(self.ci_result()[0], 2)
+                run[key] = old
+        self.assertTrue(all(p.endswith("/actions/runs/7") for p in self.asked))
+
+    def test_public_ci_refuses_changed_pr_before_and_after_reading_files(self):
+        _, pr = self.public_ci()
+        for fields, key, other in ((pr, "number", 84), (pr, "state", "closed"),
+                                   (pr["head"], "sha", "c" * 40), (pr["head"], "ref", "other"),
+                                   (pr["head"]["repo"], "id", 19), (pr["head"]["repo"], "full_name", "else/r"),
+                                   (pr["base"], "ref", "other"), (pr["base"], "sha", "d" * 40),
+                                   (pr["base"], "repo", dict(id=42))):
+            with self.subTest(key=key):
+                old, fields[key] = fields[key], other
+                self.assertEqual(self.ci_result()[0], 2)
+                fields[key] = old
+        initial = lg.github_get
+        seen = []
+        def changed(path, *args, **kwargs):
+            if path.endswith("/pulls/4242"):
+                if seen:
+                    return [dict(pr, title="later edit")]
+                seen.append(path)
+            return initial(path, *args, **kwargs)
+        lg.github_get = changed
+        code, out, _ = self.ci_result()
+        self.assertEqual(code, 2)
+        self.assertNotIn("name/deny-list", out)
 
     def test_under_the_limit_names_are_counted_but_not_placed(self):
         code, out, _ = self.guard(3)
