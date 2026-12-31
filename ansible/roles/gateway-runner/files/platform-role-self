@@ -840,6 +840,47 @@ def replacement_update_status(sha):
         return dict(state="pending-reconcile")
 
 
+def order_readiness(sha):
+    """Read only fixed local receipts. No order, payment or provider request."""
+    lock = host_lock(ROLE_LOCK, shared=True, lock_dir=LOCK_DIR, wait=0)
+    try:
+        approved = installed_source()
+        if approved.selected() != sha:
+            raise Refused("current source differs")
+        def receipt(path):
+            try:
+                pin = diagnostic_file(path, 64).decode("ascii").strip()
+                if not SHA.fullmatch(pin):
+                    raise ValueError
+            except FileNotFoundError:
+                return {"status": "missing"}
+            except (OSError, ValueError):
+                return {"status": "invalid"}
+            try:
+                approved.snapshot(pin)
+            except (OSError, ValueError, KeyError):
+                return {"source": pin, "status": "unverified"}
+            return {"source": pin, "status": "installed"}
+
+        def present(path):
+            try:
+                info = os.lstat(path)
+            except FileNotFoundError:
+                return "absent"
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+                return "invalid"
+            return "present"
+
+        return dict(console=receipt("/var/lib/platform-tofu-applied/console"),
+                    grafana=receipt("/var/lib/platform-tofu-applied/grafana"),
+                    promoted=receipt("/etc/arcforge/platform/order-cut"),
+                    binding=present("/etc/arcforge/platform/order-candidate"),
+                    sandbox_read=present("/etc/arcforge/secrets/platform/order-runner/stripe-sandbox-read"),
+                    sandbox_cancel=present("/etc/arcforge/secrets/platform/order-runner/stripe-sandbox-cancel"))
+    finally:
+        os.close(lock)
+
+
 def customer_handoff(sha):
     """Attended #1306 status. Check live readers and writer scope without submitting an order."""
     lock = host_lock(ROLE_LOCK, shared=True, lock_dir=LOCK_DIR, wait=0)
