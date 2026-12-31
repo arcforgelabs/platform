@@ -1829,7 +1829,7 @@ A fix found here goes into the job's own files and runs under the same order
 ### Attended support order ledger (v0)
 
 Record the installation request on the gateway with
-`job-journal-support <target> <source>`. Use `brtnrg` for Gandalf or
+`job-journal-support <target> <source>`. Use `brtnrg` for the pilot or
 `new-customer-vps` for the new build template. Supply the full reviewed
 main commit. The command records the stated source. It does not verify Git.
 The ledger needs no chat link or transcript. It records the operator
