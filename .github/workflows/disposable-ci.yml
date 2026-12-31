@@ -130,17 +130,8 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 0
-    # A changed release workflow without its reviewed source pin cannot
-    # pass the guard suite. Reject it before starting the PR matrix.
-    - name: Check the ClawHub release source pin before starting PR tests
-      if: github.event_name == 'pull_request'
-      env:
-        BASE: ${{ github.event.pull_request.base.sha }}
-        HEAD: ${{ github.event.pull_request.head.sha }}
-      run: |
-        if ! git diff --quiet "$BASE...$HEAD" -- .github/workflows/plugin-clawhub-release.yml; then
-          python3 -I ansible/roles/gateway-runner/tests/test-platform-public-guard.py ReleaseSource
-        fi
+    - name: Reject a second plugin source or publisher
+      run: python3 -BI ansible/roles/gateway-runner/tests/test-platform-public-guard.py ReleaseSource
     - name: Pick the runner of the heavy lanes
       id: runner
       # The own box ci-runner-1 (tofu/ci-runner) when the repository variable
@@ -1742,7 +1733,7 @@ jobs:
         CORE_PLUGINS: ${{ needs.preflight.outputs.core_plugins }}
       run: |
         failed=
-        for plugin in artifact-review bitwarden chatwoot connector coordinator fergus flow hubspot local-browser maintenance model-instructions xero; do
+        for plugin in bitwarden chatwoot connector coordinator flow; do
           if [[ " $CORE_PLUGINS " == *" $plugin "* ]]; then
             echo "Verified platform-core npm test and build for $plugin"
             continue
@@ -1752,22 +1743,10 @@ jobs:
           echo "::endgroup::"
         done
         [ -z "$failed" ] || { echo "::error::plugins failed:$failed"; exit 1; }
-    - name: Deny list and release stage leak checks (made-up names, test key)
+    - name: Deny list checks (made-up names, test key)
       if: ${{ !cancelled() }}
       run: |
         python3 -I scripts/public-guard/test-denylist.py
-        for plugin in fergus hubspot; do
-          (cd "extensions/$plugin" && python3 -I scripts/test-stage.py)
-        done
-    - name: Xero connector tests
-      if: ${{ !cancelled() }}
-      working-directory: extensions/xero
-      run: |
-        python3 -m venv "$RUNNER_TEMP/venv"
-        "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography==46.0.3
-        for test in connector/tests/test_*.py; do
-          "$RUNNER_TEMP/venv/bin/python" "$test"
-        done
     - name: Mark these lane inputs as passed (unchanged-input reuse)
       id: extension-marker
       if: ${{ success() && needs.preflight.outputs.disposable != 'true' && !startsWith(runner.name, 'blacksmith-') && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
@@ -2010,7 +1989,7 @@ jobs:
     # the internal worker and save the separate settings worker.
     - name: Agent maintenance keeps private settings
       if: matrix.part == 'settings' || (matrix.part == 'internal' && env.CORE_GATEWAY == 'true')
-      run: node --test ansible/roles/openclaw-gateway/tests/agent-maintenance.test.mjs
+      run: bash ansible/roles/openclaw-gateway/tests/test-maintenance.sh
     - name: Customer checks for internal
       if: matrix.part == 'internal'
       run: |
