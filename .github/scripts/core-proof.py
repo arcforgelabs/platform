@@ -22,6 +22,10 @@ CHECKS = {
                                   ("worker-1", "worker-2", "worker-3", "build", "browser")}
                 | {"checks-ui-sign-in (desktop)", "checks-ui-sign-in (phone)"},
                 {"Run pnpm install --frozen-lockfile"}),
+    "gateway": (475055812, "gateway-setup", "c766b2864472fd511e8ad259f70e1ac6c7093476",
+                "ubuntu-24.04", {f"Gateway setup ({part})" for part in
+                                 ("profiles", "settings", "plugins", "release")},
+                {"Install pinned Ansible core"}),
     "connector": (475057757, "connector-package", "7ff19506e73ea8fafa350b535cb4f07cdba826d6",
                   "ubuntu-24.04", {"package"}, {
                       "Test the vendor package in a disposable Ubuntu container"}),
@@ -63,6 +67,10 @@ def required_steps(job):
     if job.startswith("checks-ui-sign-in"):
         return {'Run pnpm test:sign-in --project="$PROJECT"'}
     return {
+        "Gateway setup (profiles)": {"Validate template output and simulated user changes"},
+        "Gateway setup (settings)": {"Apply settings to synthetic saved configurations"},
+        "Gateway setup (plugins)": {"Exercise plugin lifecycle against a simulated CLI"},
+        "Gateway setup (release)": {"Check rendered configurations with stock OpenClaw and pinned plugins"},
         "checks-ui (browser)": {"Run pnpm test:ui", "Run pnpm test:demo-state"},
         "checks-ui (build)": {"Run pnpm lint", "Run pnpm build", "Run pnpm build:worker"},
     }.get(job, set())
@@ -172,4 +180,4 @@ def check(kind, get=read_public, local=local_tree):
 
 
 if __name__ == "__main__":
-    sys.exit(0 if sys.argv[1] in ("connector", "shelf") and check(sys.argv[1]) else 1)
+    sys.exit(0 if sys.argv[1] in ("connector", "shelf", "gateway") and check(sys.argv[1]) else 1)
