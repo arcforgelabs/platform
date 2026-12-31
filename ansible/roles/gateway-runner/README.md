@@ -145,14 +145,14 @@ required gate, separate from actual gateway installation and live acceptance.
    `backup-now` on a customer box run only their area of the playbook
    (`MODE_TAGS`); team and maintenance runs always run the whole playbook.
 
-### Octopool-only source for c235hc
+### Octopool-only source for the team server
 
 No selector ships with the runner. Install and verify the reviewed runner
 before selecting a source for the customer check. A separately reviewed main
 commit can select Octopool with the single line `octopool-only` (ending in a
-newline) in `hosts/prod-gw-c235hc-01/octopool-only`. Without that file,
+newline) in the pinned team host’s directory under `hosts/`, in the file `octopool-only`. Without that file,
 ordinary check and apply still run the full playbook. The marked source is
-not a full deployment source for c235hc, including with an older runner.
+not a full deployment source for the team server, including with an older runner.
 
 At the exact selected SHA, check and apply use the same pinned transport,
 verify the remote hostname and instance against the box's own state, and run
@@ -438,7 +438,7 @@ command. Deploy the GitHub allowlist separately after verifying the tool.
 The `bubblewrap-audit-1628` selection starts from the verified ClawHub shelf
 `9a68d104aa262c526dcb5e37db71aff693dbec54`. It changes only the customer
 helper on the shelf and selects `63038a8c37e3e59c8bce2a93946ccd5e35e4f3ae`.
-The fixed operator selector and sudo rule add only the c235hc audit route.
+The fixed operator selector and sudo rule add only the team server audit route.
 The tools-only command cannot install those two files. Rehearse the full role
 against the installed state under Deploy #1628. Stop if the rehearsal shows
 unrelated changes. Preserve the box user-sync pin and the ClawHub wrapper.
@@ -457,22 +457,22 @@ Do not roll back to #1643 to install this package. Rehearse the full role
 before selection for deployment. Installation does not run the repair,
 enroll RoboForge, or enable the private route.
 
-The `docs-site-openbao-combined` selection starts from the installed c235hc
+The `docs-site-openbao-combined` selection starts from the installed team server
 shelf `4f3756885dd5bd32b006fc556fd146a20b93b61f` (queue #1674). It adds the
 root-only `platform-stack-keys` reader and the reviewed `place-key` and
 `mint-token` from the `docs-site-openbao-install` pilot, and selects
 `5b266e5c5a298cdc675f89abe4ac564219d128db`. Nothing else on the shelf, the
 fixed operator files, sudo rules or the box user-sync pin changes. The
 OpenBao Agent and every stack switch stay off. It replaces the older pilot
-selection, which starts from the ClawHub shelf and would roll c235hc back.
+selection, which starts from the ClawHub shelf and would roll the team server back.
 Install it with `tools-run` under Deploy #1648 and queue #1649.
 
 The `bubblewrap-probe-1628` patch is staged, not selected. It applies to the
-customer helper of the installed c235hc shelf (`4f375688…`) and only changes
+customer helper of the installed team server shelf (`4f375688…`) and only changes
 the audit worker: the worker runs the ordinary-user Codex read-only probe
 before its journal read and adds `probe_exit` to the counts. Expected helper
 SHA-256 after the patch: `b49504fd24b318acabca14e78e62b59fed3473846cc6fb8aecaa489e0ec7b720`.
-Include it in the next combined release, after the c235hc patches.
+Include it in the next combined release, after the team server patches.
 
 ### Independent recovery before Archive removal
 

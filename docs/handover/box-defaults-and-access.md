@@ -5,7 +5,7 @@ State on 18 November 2026, 00:10 UTC. For the Arc session that takes over this t
 ## Top priority (Samuel, 18 Nov 00:19 UTC)
 
 Build the support access grant (#1534) first, before every other item here.
-It must work on our own team server (c235hc, build `team-server`) as well as
+It must work on our own team server (build `team-server`) as well as
 on customer boxes. Reason: Arc Forge support must reach the team server
 reliably, so that we can support it and start to move this work onto the
 team server (Arc runs it there, not cloud sessions).
@@ -39,7 +39,7 @@ allows it.
 | 17 Nov 23:53 | Offer two modes at install: Limited Access (sandbox, with a minimum usable default: internet, summarize, Knowledge working) and Full Access (guardrails off). Not yet built; see "Open". |
 | 18 Nov 00:08 | Default access mode for new boxes: Limited Access (admin chats on the host; member chats sandboxed with internet). Full Access is an install option. |
 | 18 Nov 00:10 | The mode is an account setting (toggle in platform settings). The first box creation asks for it with two big cards (Limited left, selected first; Full right; a simple graphic, almost no words), then Next or Finish. The pick becomes the account default. Issue #1542. |
-| 18 Nov 00:19 | Support access grants are the top priority, so we can support the team server and start to move this work onto it. The team server (c235hc) is in scope for #1534. |
+| 18 Nov 00:19 | Support access grants are the top priority, so we can support the team server and start to move this work onto it. The team server is in scope for #1534. |
 | 17 Nov 23:58 to 18 Nov 00:00 | A support lane that opens the support grant from a simple console UI is V0 and first priority: Samuel must help other people's boxes and his own. |
 
 ## Done
@@ -49,7 +49,7 @@ allows it.
   `memory: knowledge` and `contextEngine: lossless-claw`, memory-core off,
   notes-only memory search. Router embedding memory search removed (the memory
   slot is exclusive).
-- Cause found for Knowledge being off on c235hc: the role gave these plugins
+- Cause found for Knowledge being off on the team server: the role gave these plugins
   only to internal profiles.
 
 ## In flight
@@ -79,7 +79,7 @@ allows it.
   `openclaw` is in the docker group, so a host chat can become root on its box.
 - Support paths today: Control UI = box users only (support refused on
   customer boxes, `tofu/modules/gateway-edge/access.tf`); support SSH = only
-  with `support_access` in the customer file (c235hc has none); gateway runner
+  with `support_access` in the customer file (the team server has none); gateway runner
   = always on, fixed jobs only. Access sign-ins are not sent to Wazuh
   (Cloudflare refused the `access_requests` Logpush job, error 1004); SSH
   session start and end stay in the box sshd log.
@@ -90,11 +90,11 @@ allows it.
 
 ## Open, in order
 
-1. TOP PRIORITY: V0 support grant lane (#1534). The team server (c235hc) is
+1. TOP PRIORITY: V0 support grant lane (#1534). The team server is
    the first box to prove it on. Done means: Samuel opens a grant for the
    team server from the console, support reaches it, the grant ends on time
-   or on "End now", and the record shows each step. Interim for c235hc: add `support_access:
-   {until, granted_by, record}` to `customers/c235hc.yaml`, plan and apply
+   or on "End now", and the record shows each step. Interim for the team server: add `support_access:
+   {until, granted_by, record}` to the private team server record, plan and apply
    `tofu/customers`, then a role run.
 2. Merge #1533 when its CI is green.
 3. Access modes: Samuel chose Limited Access as the default (18 Nov 00:08). Build it:
@@ -105,7 +105,7 @@ allows it.
    the role writes and `checks.yml` follows; then tell the #1532 thread the rule.
    Draft page source: project files `box-access/box-access.source.html`
    (passes every check except phone-width reflow).
-4. Read the failed scribe conversation on c235hc (Samuel, Control UI >
+4. Read the failed scribe conversation on the team server (Samuel, Control UI >
    Knowledge > Scribes > Open conversation) to confirm the sandbox cause.
 5. V1: per-box "who accessed, when, how long" report (Access sign-ins + box
    sshd and job logs into Wazuh).

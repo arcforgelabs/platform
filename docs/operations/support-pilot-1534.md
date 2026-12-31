@@ -1,4 +1,6 @@
-# c235hc support pilot: trust and grant ordering
+# Team server support pilot and grant order
+
+Replace `TEAM_ID` with the pinned team server ID from private inventory before comparing any exact value.
 
 Decision packet for [#1534](https://github.com/arcforgelabs/platform/issues/1534).
 Proposed, not approved for installation or use. This change has no production
@@ -8,9 +10,9 @@ entry point. The existing human support, build and deployment paths stay intact.
 
 | Field | Proposed contract |
 | --- | --- |
-| Workload subject | `arc-support-c235hc-inspect`, issued only to the isolated Arc inspection client. Bind the subject to its enrollment, not to a caller-supplied label or the general Arc agent. |
-| Attestation audience | Exact `arcforge:platform:support-pilot:c235hc`; the approval/signing broker is the only relying party. Require the designated issuer, exact subject and audience, freshness, and proof tied to this operation and its ephemeral public key. |
-| Signer and host trust | A dedicated, default-off OpenBao pilot CA and fixed signing role. Only the broker may invoke it. Only the pinned c235hc instance's pilot inspection account accepts that CA. No use of the Cloudflare human CA or the deployment operator CA. |
+| Workload subject | `arc-support-TEAM_ID-inspect`, issued only to the isolated Arc inspection client. Bind the subject to its enrollment, not to a caller-supplied label or the general Arc agent. |
+| Attestation audience | Exact `arcforge:platform:support-pilot:TEAM_ID`; the approval/signing broker is the only relying party. Require the designated issuer, exact subject and audience, freshness, and proof tied to this operation and its ephemeral public key. |
+| Signer and host trust | A dedicated, default-off OpenBao pilot CA and fixed signing role. Only the broker may invoke it. Only the pinned team server instance's pilot inspection account accepts that CA. No use of the Cloudflare human CA or the deployment operator CA. |
 | Key custody | Arc's isolated client creates, uses and retires the ephemeral private key; the agent does not receive it. The CA private key stays with the designated custodian. Neither designation is made here. |
 | Host acknowledgment | Authenticate the enrolled host separately from the workload. Bind confirmation to account, box, pinned instance and exact generation. Only the trusted host apply path may confirm after installation; a runner exit code or queued receipt is not confirmation. |
 
@@ -118,11 +120,11 @@ current kernel boot ID, separated by one space and ending in a newline.
 The existing `customer-gateway.apply` owner can stage only this credential at
 `/run/arc-support-host/host-instance` (root-owned, mode `0600`). It requires a
 named reviewed Platform commit with the exact `stage-only` line in
-`hosts/prod-gw-c235hc-01/support-host-stage`. Main ships no selection file. If
+`hosts/prod-gw-TEAM_ID-01/support-host-stage`. Main ships no selection file. If
 selected, the job requires the fixed box's own state and the maintained
 provider lookup to agree. It uses the existing build transport and strict SSH
 pin and runs only the host-credential play after the maintained check. The
-playbook refuses ordinary c235hc apply from stage-only source, including with
+playbook refuses ordinary team server apply from stage-only source, including with
 an older installed runner. This job does not change any grants or install or
 start the support units.
 

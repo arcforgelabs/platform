@@ -1,14 +1,14 @@
 # Request Reef channel diagnostics in Chatwoot
 
 Use the existing Console API inbox and a conversation opened by the signed-in
-customer for Reef (cw42km). Keep HMAC verification on. Do not use an anonymous
+customer for Reef. Keep HMAC verification on. Do not use an anonymous
 website conversation, email, a forwarded message or a private note.
 
 In Chatwoot Settings, use Canned Responses to add the shortcut
-`reefchannels` for the pilot. Use this exact single line.
+`reefchannels` for the pilot. Replace `PILOT_ID` with the exact box ID from the private Reef record before saving this line.
 
 ```text
-{{agent.name}} asks to check channel connections on cw42km for 15 minutes to find missed replies. No messages or SSH access. Chat #{{conversation.id}}
+{{agent.name}} asks to check channel connections on PILOT_ID for 15 minutes to find missed replies. No messages or SSH access. Chat #{{conversation.id}}
 ```
 
 In the assigned conversation, use the standard slash menu. Check the agent

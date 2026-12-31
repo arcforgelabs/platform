@@ -264,7 +264,7 @@ real operator plan, runtime deployment or restore.
 
 ## Console-driven access (account_access)
 
-This stack's host is box `bvmb6e` of the Arc Forge account `c235hc`
+This stack's host is box `bvmb6e` of the Arc Forge account
 (tofu/keycloak internal.tf). RoboForge is the agent on the box, not the box.
 The Platform console lists the box under that account by its address
 (tofu/console internal.tf holds no name: a box's name is the Owner's choice), and the account's Owner and Admins set its user
@@ -275,7 +275,7 @@ list to that list:
 
 | | `account_access = false` | `account_access = true` |
 |---|---|---|
-| Cloudflare Access admits | each address in `staff.emails` | members of account `c235hc`, by the `organization` claim |
+| Cloudflare Access admits | each address in `staff.emails` | members of account, by the `organization` claim |
 | OpenClaw `allowUsers` | `staff.emails` | the box's Keycloak groups, read by `platform-customer-gateway` at each run |
 | Administrator role | `support_email` | `support_email` and the `administer` group |
 | `gateway_config` | `staff = { emails }` | `staff = { emails = [] }` and `box = { account, id }` |

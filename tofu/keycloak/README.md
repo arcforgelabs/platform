@@ -441,7 +441,7 @@ sign-in that first adds a security key names only `pwd`; the next one names
 ## The Arc Forge account (internal.tf)
 
 Arc Forge runs its own boxes in the Platform console as an ordinary account:
-Keycloak Organization `c235hc`, the same kind a purchase makes. It is made
+the Keycloak Organization identified by `internal_account_id`, the same kind a purchase makes. It is made
 here, so it has no price. Its members are the enabled `application_staff`
 roster, authoritatively: a console invite or a hand change is put back at the
 next apply, and `enabled = false` takes a person out. Its Owner is

@@ -185,7 +185,7 @@ Review the deployment in this order.
    a wrong account, another job, an expired request, and reuse are refused.
    The gateway must show and bind the operation, stable box ID, source commit,
    job ID, saved-plan checksum, and deadline. The support client serves this
-   workflow across boxes. Reef (`cw42km`) is the pilot. Each approval applies
+   workflow across boxes. Reef is the pilot. Each approval applies
    to one saved plan for one box. The box's display name can change.
 
 If the support route needs to be closed, disable its approver role, remove its
@@ -224,15 +224,17 @@ Ordinary minters retain outside batch approval; --job-approval is explicit.
 No client secret/new signing key or live Keycloak change is introduced by source.
 Activation follows docs/gateway-operator-route-acceptance.md in a reviewed Deploy.
 
-### Fixed c235hc Git action
+### Fixed team server Git action
+
+Use the pinned team server ID from private inventory for `TEAM_ID`.
 
 The separate public device client `openbao-git-repair` uses the existing
 passkey-only flow and ES256 key. It has no group mapper or generic staff policy.
 Its signed configured holder comes from `keycloak_user.staff["samuel"].id`.
 The gateway requires the authenticated subject to equal that holder.
-The only action is `c235hc/git-repair`; no email or customer identity mapping applies.
+The only action is `TEAM_ID/git-repair`; no email or customer identity mapping applies.
 The nonsecret `fixed_git_repair_entitlement` output records this contract.
-See [the support runbook](../../docs/support-access.md#one-fixed-c235hc-git-repair-source-only).
+See [the support runbook](../../docs/support-access.md#one-fixed-team-server-git-repair-source-only).
 
 ### One-box runner approval (#2059)
 

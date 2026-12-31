@@ -4,7 +4,7 @@ Status: 18 November 2026, 00:10 UTC. Written for the next agent (an Arc session 
 
 ## 1. Goal
 
-Samuel's goal (17 Nov 2026): the team server **c235hc** is set up, works, and can be changed from the Platform console. A box Owner or Admin sets box admin, update and backup controls in the console, and a proper job applies them. New boxes get the newest stable OpenClaw.
+Samuel's goal (17 Nov 2026): the team server is set up, works, and can be changed from the Platform console. A box Owner or Admin sets box admin, update and backup controls in the console, and a proper job applies them. New boxes get the newest stable OpenClaw.
 
 ## 2. What is live
 
@@ -19,11 +19,11 @@ All four steps of [Deploy #1530](https://github.com/arcforgelabs/platform/issues
 | New-box user sync | A box that the order runner built after the last role run is synced at its own build commit. | #1521 |
 | Newest stable for new boxes | The role installs OpenClaw on the first install only. | #1514 |
 
-c235hc: Samuel is box Admin (17 Nov 22:21 UTC). Samuel ran the OpenClaw Update button himself: 2026.10.9 to 2026.11.5, 7 of 7 phases, 19 warnings. The channel shows **Beta**. Automatic updates are off.
+On the team server, Samuel is box Admin (17 Nov 22:21 UTC). Samuel ran the OpenClaw Update button himself: 2026.10.9 to 2026.11.5, 7 of 7 phases, 19 warnings. The channel shows **Beta**. Automatic updates are off.
 
 ## 3. Open checks
 
-1. Deploy #1530 check: in the console, press **Back up now** once for c235hc. The ask goes to running, then done, and a new backup shows. Do not press Update OpenClaw for this check. Arc's browser needed consent and sign-in at seat 1.
+1. Deploy #1530 check: in the console, press **Back up now** once for the team server. The ask goes to running, then done, and a new backup shows. Do not press Update OpenClaw for this check. Arc's browser needed consent and sign-in at seat 1.
 2. Keep #1530 open until that check passes.
 
 ## 4. Decisions to keep
@@ -38,14 +38,14 @@ c235hc: Samuel is box Admin (17 Nov 22:21 UTC). Samuel ran the OpenClaw Update b
 
 | PR | What | Advice |
 |---|---|---|
-| [#1529](https://github.com/arcforgelabs/platform/pull/1529) | The box `check` job prints a read-only memory report: `/proc/meminfo` lines, the 15 largest processes (name only), and each sandbox container's memory. | **Keep.** Samuel asked why c235hc idles at 7.9 GB. After "Merge 1529", one `customer-check c235hc <sha>` gives the real list. |
+| [#1529](https://github.com/arcforgelabs/platform/pull/1529) | The box `check` job prints a read-only memory report: `/proc/meminfo` lines, the 15 largest processes (name only), and each sandbox container's memory. | **Keep.** Samuel asked why the team server idles at 7.9 GB. After "Merge 1529", one `customer-check TEAM_ID <sha>` gives the real list. Use the private team server ID for `TEAM_ID`. |
 | [#1532](https://github.com/arcforgelabs/platform/pull/1532) | Our jobs keep a box Admin's sandbox when mode is `all`, and the checks stop pinning scope and workspace access. | **On hold.** It conflicts with Full Access. Close it when the Knowledge thread's design covers "our jobs keep the box's own choice", or change it to that design's rule. |
 
 Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) for PRs.
 
 ## 6. Facts found
 
-- **Disk (c235hc, Vultr vbm-6c-32gb-amd):** Vultr mirrors the two 960 GB NVMe disks (RAID 1) under root, about 838 GB usable. The worktrees are a 400 GiB Btrfs file on root (`/var/lib/openclaw-worktrees.img`, mounted at `/srv/openclaw-worktrees`), reserved with fallocate. So root shows about 379 GB free. This is the reviewed team layout ([team-layout.yml](../../ansible/roles/openclaw-gateway/tasks/team-layout.yml)).
+- **Disk (Vultr vbm-6c-32gb-amd):** Vultr mirrors the two 960 GB NVMe disks (RAID 1) under root, about 838 GB usable. The worktrees are a 400 GiB Btrfs file on root (`/var/lib/openclaw-worktrees.img`, mounted at `/srv/openclaw-worktrees`), reserved with fallocate. So root shows about 379 GB free. This is the reviewed team layout ([team-layout.yml](../../ansible/roles/openclaw-gateway/tasks/team-layout.yml)).
 - **Memory:** 7.9 of 30 GB at idle is not explained yet. Measure with #1529. The customer profile has no Lossless or Knowledge plugins. Each chat has its own Docker sandbox container.
 - **Sandbox today:** `recommended-setup.json.j2` sets mode `all`, scope `session`, workspace `rw`, network `none`, `tools.elevated` off, for every box the role builds. Upstream's default is off. Docker is upstream's default backend. `recommended-setup.yml` merges our block over the box's config on every job with the `config` tag, so a user's sandbox change is reset today.
 - **Podman option:** the `openclaw` user is in the `docker` group, which equals root on the box. Rootless Podman (an upstream backend, same settings) removes that. Try it on c0test with the sandbox and restore tests before any customer box.
@@ -56,7 +56,7 @@ Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) 
 
 1. The #1530 Back up now check.
 2. Console settings page with **Apply**: update channel (stock `update.channel`) and automatic updates (`update.auto.enabled`), written to the box by a box job that changes only those keys. Never reset a user's own pick.
-3. After "Merge 1529": one check job on c235hc, then explain the memory to Samuel with the real list.
+3. After "Merge 1529": one check job on the team server, then explain the memory to Samuel with the real list.
 4. Podman trial on c0test (a pull request and a journal).
 5. V2 issue [#1524](https://github.com/arcforgelabs/platform/issues/1524): send an error to the user's own agent with one button.
 

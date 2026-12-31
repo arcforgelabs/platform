@@ -70,7 +70,7 @@ host's plan, up only (Vultr restarts the box once).
 
 ## Reef after the move
 
-For `box-cw42km`, the root `reef_move` resources own the active server and
+For the Reef workspace, the root `reef_move` resources own the active server and
 disk. The original Team Cloud module owns shared Access, DNS, backup storage
 and the 01 disk definition. The operator manually terminated 01. Its instance
 and firewall are disabled by default in code. Verify the disk, firewall and
@@ -187,18 +187,18 @@ It preserves the c0test staging hold and reports its deferred tunnel rename.
 It does not change customer source or hide that difference from the full plan.
 
 Samuel, 27 Nov 2026: X Forge (his workstation) connects to RoboForge on the
-internal team box c235hc as an OpenClaw node, through this WARP route, with
+internal team box as an OpenClaw node, through this WARP route, with
 no approval for each command. He is the only user of that box for now, and
 one or two high-trust staff would also be acceptable. This is a convenience
 exception, not the target:
 
-- The node gives the agent on c235hc command access to X Forge, and through
+- The node gives the agent on the team server command access to X Forge, and through
   it to what X Forge can reach (the tailnet, its Bitwarden SSH agent). That
-  goes around the `tag:deploy-lane` ACL of c235hc
+  goes around the `tag:deploy-lane` ACL of the team server
   ([tag exceptions](../../docs/tag-exceptions.md)).
 - The pairing leaves one device token on X Forge (the "nothing on
   workstation" rule allows it only as a temporary session).
-- End it when a second person who is not high-trust gets access to c235hc,
+- End it when a second person who is not high-trust gets access to the team server,
   or when deploys move to their own agent, whichever comes first: remove the
   device in the console, sign X Forge out of the Cloudflare One client.
 
@@ -277,7 +277,7 @@ that same private list. Placement and removal require infrastructure
 approval. The list drives the dedicated Access group and membership Worker. Remove an address, revoke
 the old Access sessions and wait for already issued certificates to expire
 before adding a reassigned address. The pilot list accepts boxes using Arc
-Forge sign-in. Keep the named b2ka0z exception until the replacement is
+Forge sign-in. Keep the named Haven exception until the replacement is
 proven and Arc no longer needs it. Both inputs start empty.
 
 The shared state installs the membership Worker and a read-only lookup
@@ -335,8 +335,8 @@ does not restore the old static principal.
 
 Use this for the approved Reef pilot. For routine support, use it on a box
 that has passed the rollout and has an open timed grant. Choose the box ID
-shown in Console. Reef is `cw42km`, so its SSH host
-is `cw42km-ssh.arcforge.space`. The host address stays the same if the
+shown in Console. The SSH hostname is `BOX_ID-ssh.arcforge.space`,
+where `BOX_ID` is that exact ID. The host address stays the same if the
 customer renames the agent. Wait for the host receipt that says its grant
 is active.
 
@@ -349,7 +349,7 @@ missing or the server presents a different key, stop and verify the host
 before changing the file.
 
 ```bash
-box_id=cw42km
+box_id="${BOX_ID:?Set BOX_ID to the approved box ID from Console}"
 host="$box_id-ssh.arcforge.space"
 pins="$HOME/.ssh/support-known-hosts"
 key="$HOME/.cloudflared/$host-cf_key"

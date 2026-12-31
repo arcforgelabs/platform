@@ -55,7 +55,7 @@ the wrong account or box. Use a separate test fixture. Leave Arc unchanged.
    enabling the Worker. Install the reviewed bundle with diagnostics off.
 2. Review the gateway role plan for that same source. Stop on unrelated
    permissions or changes to other boxes. Check the existing deployment
-   host key for cw42km, owner mapping, runner service identity, and that
+   host key for the approved Reef box, owner mapping, runner service identity, and that
    the installed gateway and tools both match the approved source.
 3. Enable platform_reef_diagnostics_enabled for the gateway timer and
    reef_diagnostics for the Console through reviewed changes. Verify the
@@ -166,10 +166,12 @@ Open proof: whether Cloudflare Access matches one value in the
 `group_paths` array claim. A read-only box mirror needs the OpenClaw
 observer role set with `users.setRole`, so it comes after `box.user`.
 
-Known gap: `support@arcforge.au` has `operator.admin` on every box today.
+Known gap: the shared support account has `operator.admin` on every box today.
 The design removes it from customer boxes.
 
-## One fixed c235hc Git repair (source only)
+## One fixed team server Git repair (source only)
+
+Replace `TEAM_ID` with the pinned team server ID from the private inventory in every command, route and client name below.
 
 This action is not a support pilot or a `box.root` grant. It opens no shell.
 Samuel remains the named holder through his existing private staff identity.
@@ -177,9 +179,9 @@ The managed machine certificate and build SSH key supply transport only.
 
 The maintained holder is `keycloak_user.staff["samuel"].id` in
 `tofu/staff-keycloak`. The dedicated device client is `openbao-git-repair`.
-Its signed claims name that holder and only `c235hc/git-repair`.
+Its signed claims name that holder and only `TEAM_ID/git-repair`.
 OpenBao validates the issuer, ES256 signature, audience and client on the
-separate `jwt-git-repair/c235hc-git-repair` route. The installed sign-in owner
+separate `jwt-git-repair/TEAM_ID-git-repair` route. The installed sign-in owner
 compares the authenticated private subject with the signed configured holder.
 No email, public identity, caller UUID or `staff-approve` policy supplies authority.
 The short-lived authentication token has only self-revocation rights.
@@ -206,7 +208,7 @@ Source tests neither install these commands nor qualify a production identity.
    Prove actual private link delivery, fresh passkey authentication and token revocation.
    Keep every existing runtime refusal. Source support does not override one.
 
-No package command ran on c235hc during source development.
+No package command ran on the team server during source development.
 The installed OS, Git version, archive candidate and wrapper remain unverified.
 The read-only command below supplies those facts through the admitted route.
 Missing stock `python3-apt`, official metadata, rollback package, managed service,
@@ -220,18 +222,18 @@ Replace `SHA` with the full reviewed main commit. Replace `PLANID` with the
 64-character `plan_id` from the check. `JOURNAL` names an existing open journal.
 
 ```text
-support-git-check c235hc SHA
-job-start in JOURNAL sitting - PLANID | support-git-repair c235hc SHA PLANID
-job-start in JOURNAL support-git-repair c235hc SHA PLANID
+support-git-check TEAM_ID SHA
+job-start in JOURNAL sitting - PLANID | support-git-repair TEAM_ID SHA PLANID
+job-start in JOURNAL support-git-repair TEAM_ID SHA PLANID
 ```
 
 Deliver the sitting's approval privately through the installed helper:
 
 ```text
-arc-operator-deliver --job SITTING_JOB_ID --path c235hc/git-repair
+arc-operator-deliver --job SITTING_JOB_ID --path TEAM_ID/git-repair
 ```
 
-Compare the code and the client name, `c235hc fixed Git repair - Samuel only`.
+Compare the code and the client name, `TEAM_ID fixed Git repair - Samuel only`.
 The page does not independently prove the source or job: check the private
 message's exact wire and plan digest too. The agent controls that message.
 No new trusted display or approval service is introduced here.
@@ -291,7 +293,7 @@ Rollback packages are recovery material, not approval for an automatic rollback.
 
 ### Evidence after a consumed repair
 
-Use the same exact wire, `support-git-check c235hc SHA`, after a failed or uncertain repair.
+Use the same exact wire, `support-git-check TEAM_ID SHA`, after a failed or uncertain repair.
 There is no new selector, operation argument or caller path.
 The controller derives the operation from its consumed action intent and original retained plan.
 It checks custody, the plan digest, the original source and the pinned instance binding.

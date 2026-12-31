@@ -159,13 +159,13 @@ R2 data. No destructive rollback, credential rewind or automated data restore.
 
 ## Team Gateway host routing
 
-The c235hc role installs the verified Octopool client at
+The team server role installs the verified Octopool client at
 `/opt/arcforge/octopool/octopool` and manages one marked block in the existing
 agent workspace AGENTS.md. It preserves the rest of the file. The instructions
 select supported public reads in normal host work; no scheduler, PATH change,
 repository-specific launcher, or new credential is required.
 
-After the reviewed c235hc cut, start a fresh host Codex session in the enrolled
+After the reviewed team server cut, start a fresh host Codex session in the enrolled
 agent workspace. Ask for public repository metadata without specifying the
 command, then verify that Codex loaded the managed block and used the stable
 client. Record the successful response and client-filtered route/cache stats.

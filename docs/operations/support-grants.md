@@ -1,7 +1,7 @@
 # Support grants from the console (#1534)
 
-Source implementation; not a production activation receipt. c235hc (the
-catalogue team-server in customers/c235hc.yaml) is the first proof target.
+This guide covers source only. It does not prove activation. The team server
+with build `team-server` in the private inventory is the first proof target.
 It uses the customer playbook, not the separate internal team host profile.
 
 ## Owners and boundaries
@@ -78,14 +78,14 @@ session events are in the box journal/Wazuh path, not falsely one unified log.
 2. Install the reviewed gateway tool shelf so the existing enabled box-job
    runner knows support; retain activation switches, journals and locks.
 3. Cut the selected SSH policy source through the **correct per-box customer
-   state** for c235hc, with an admitted deployment route. Shared customers
+   state** for the team server, with an admitted deployment route. Shared customers
    state is not a substitute. Coordinate the existing #1546/#1547 repair owner;
    do not start a duplicate role run or repeat a failed cut.
 4. Apply only the reviewed SSH/support area and security-agent collector needed
    for this feature. This does not authorize an existing-box defaults rollout.
    Legacy email-code boxes still use their YAML host-expiry input and have no
    console grant route. Their UI is not opened to support.
-5. Prove on c235hc from its administrator's console: grant, one completed job,
+5. Prove on the team server from its administrator's console: grant, one completed job,
    a fresh support certificate connection, End now and a fresh-connection
    refusal; then natural host expiry without a job and retained events. Show
    any pre-existing session separately. No source test substitutes for this.
@@ -93,14 +93,15 @@ session events are in the box journal/Wazuh path, not falsely one unified log.
 ## Bounded first-box Access activation
 
 The shared-state `1118 tofu-apply-customers` route cannot select a box
-workspace. For c235hc only, the existing reviewed-apply owner accepts these
+workspace. Replace `TEAM_ID` with the approved private team server ID.
+For that box only, the existing reviewed-apply owner accepts these
 fixed certificate wires after the reviewed tools are installed:
 
-- `1534 support-ssh-plan-c235hc SHA`: plan with the existing apply keys; prints
+- `1534 support-ssh-plan-TEAM_ID SHA`: plan with the existing apply keys; prints
   addresses/counts only, no apply. This is not the read-only-key plan route.
-- `1534 support-ssh-apply-c235hc SHA`: YubiKey, fixed 0 add / 1 update.
+- `1534 support-ssh-apply-TEAM_ID SHA`: YubiKey, fixed 0 add / 1 update.
 
-Both use `tofu/customers@box-c235hc`, the canonical per-state lock across the
+Both use `tofu/customers@box-TEAM_ID`, the canonical per-state lock across the
 whole saved-plan transaction, reviewed main source, installed-tool floor and
 the existing per-state applied floor. The floor advances before apply, even
 if the provider then fails. No older-commit override is admitted.

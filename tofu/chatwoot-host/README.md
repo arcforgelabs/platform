@@ -12,7 +12,7 @@ staff browser
    |  https://support.arcforge.au
    v
 Cloudflare Access  "Chatwoot support desk"
-   |  Arc Forge sign-in, members of the Arc Forge account (c235hc) only
+   |  Arc Forge sign-in, members of the Arc Forge account only
    v
 tunnel chatwoot-1  (cloudflared checks the Access token again)
    v

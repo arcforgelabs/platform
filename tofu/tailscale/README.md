@@ -176,12 +176,12 @@ the error names, and record it in the Credentials table.
 
 ## RoboForge machine identity prerequisite (#1585)
 
-The current c235hc team server is not on this tailnet:
+The current team server is not on this tailnet:
 modules/team-server explicitly uses Access only, and the customer isolation
 contract (#986) removes customer tailnet enrollment. Machine identity source
 alone must not change that contract. Do not widen tag:customer egress or alias
 Haven/Aegis tags. A dedicated exact-instance enrollment/network owner must be
-reviewed before activating prod-gw-c235hc-01; its proposed least-privilege
+reviewed before activating the team host; its proposed least-privilege
 outbound set is OpenBao TCP 8200 and gateway OpenSSH TCP 2222 only, with no
 inbound SSH change. No tag/grant/device is added speculatively here.
 See [activation gaps](../../docs/roboforge-machine-identity.md).

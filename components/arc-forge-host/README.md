@@ -43,7 +43,7 @@ The preview manifest describes one automatic LocalService process and requires t
 4. The driver checks the image, seed, order and capacity, claims a receipt, creates fixed disks, checks the allocation and boots. A receipt or partial VM requires inspection by operation and VM identity. Never retry by deleting disks. Remove seed media securely after verified first boot. Configure the blank work disk using the existing Gateway role. Publish to Agents only after SSO, management, storage and chat pass.
 5. Before release, prove two live VMs cannot reach each other or host files. Check offline, reconnect, revoked access, power cycle and independent updates. Back up each guest to separate protected storage and restore to an isolated replacement before retiring the source. Check rollback of the driver and guest separately.
 
-Arc/Haven b2ka0z has an existing identity and a larger work disk. This new-machine path must never be used to recreate it. Keep Vultr and its rollback route until migration is separately approved and verified.
+The Arc/Haven host has an existing identity and a larger work disk. This new-machine path must never be used to recreate it. Keep Vultr and its rollback route until migration is separately approved and verified.
 
 ### Device session preview (#1580)
 

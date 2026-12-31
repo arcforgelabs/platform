@@ -42,7 +42,7 @@ The former B2 protections below still apply.
 ## Old Haven edge
 
 The old Linode served `team.arcforge.au` and `widgets.arcforge.au` through
-`arcforge-team-openclaw`. The separate `b2ka0z` host, `team.arcforge.space`,
+`arcforge-team-openclaw`. The separate Haven host, `team.arcforge.space`,
 and the shared identity provider are outside this cut.
 
 1. Open one gateway journal for the retirement order. Recheck Cloudflare from
@@ -75,7 +75,7 @@ and the shared identity provider are outside this cut.
 4. Remove the temporary zone input and credentials from the retirement
    environment. Verify both old DNS records and the three Access apps are
    absent, the tunnel no longer appears as available to connect, and
-   `b2ka0z.arcforge.space` still resolves and serves the new gateway.
+   the new gateway hostname from the private inventory still resolves and serves the new gateway.
 
 The `tofu/arc-a2a` plan uses its own state and credentials. Accept only the
 delete of the known legacy A2A application on `team.arcforge.au/a2a/v1`
