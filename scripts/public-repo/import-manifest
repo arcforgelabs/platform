@@ -35,6 +35,7 @@ import fnmatch
 import hashlib
 import json
 import re
+import runpy
 import subprocess
 import sys
 import tomllib
@@ -209,6 +210,16 @@ def build(repo: Path, commit: str, m: dict) -> dict:
     # Use the source revision, never the checkout. Do not print matching paths or values.
     ids = {Path(path).stem.casefold().encode() for path in paths
            if re.fullmatch(r"customers/c[a-z0-9]{5}\.ya?ml", path, re.I)}
+    parse_customer = runpy.run_path(str(HERE.parent / "customers/forms.py"))["parse"]
+    for _, kind, obj, path in entries:
+        if kind != "blob" or not re.fullmatch(r"customers/c[a-z0-9]{5}\.ya?ml", path, re.I):
+            continue
+        try:
+            data = parse_customer(git(repo, "cat-file", "blob", obj).decode())
+            for section in ("boxes", "removed"):
+                ids.update(key.casefold().encode() for key in data.get(section, {}))
+        except (ValueError, TypeError, AttributeError):
+            raise ManifestError("Cannot read customer identifiers. Review the source privately.") from None
     matched = 0
     files = []
     texts = {}
@@ -235,7 +246,7 @@ def build(repo: Path, commit: str, m: dict) -> dict:
             if wanted:
                 texts[path] = blob_text(raw)
     if matched:
-        blockers.append(f"{matched} candidate files reference customer IDs. Review them privately.")
+        blockers.append(f"Files referencing account or box IDs: {matched}. Review them privately.")
     for path, text in texts.items():
         if text and (path.startswith(".github/workflows/") or path.startswith(".github/actions/")) \
                 and path.endswith((".yml", ".yaml")):

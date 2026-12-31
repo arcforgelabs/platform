@@ -23,8 +23,8 @@ Tests:
 
 Keep the manifest and its reports private. The export tool skips handovers,
 live inventories, host and workstation folders and unreviewed test fixtures.
-It checks candidate file names and contents for customer IDs taken from
-the customer file names at the source commit. A match stops the export.
+It checks candidate file names and contents for account and box IDs taken from
+the customer records at the source commit. A match stops the export.
 This check cannot find every personal detail. It cannot check an ID after
 the source record is gone. Review the final files before sharing them.
 

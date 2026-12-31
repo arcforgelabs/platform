@@ -24,8 +24,18 @@ class Distribution(unittest.TestCase):
         base = runpy.run_path(str(here / "test-import-manifest.py"))["base"]
         result = base(**{"docs/c0test.md": "test", "docs/other.bin": "a\x00C0TEST"}).build()
         self.assertFalse(result["ok"])
-        self.assertIn("2 candidate files", " ".join(result["blockers"]))
+        self.assertIn("account or box IDs: 2", " ".join(result["blockers"]))
         self.assertNotIn("c0test", json.dumps(result).lower())
+
+    def test_box_references_stay_private(self):
+        base = runpy.run_path(str(here / "test-import-manifest.py"))["base"]
+        result = base(**{
+            "customers/c0test.yaml": "id: c0test\nboxes:\n  b12345:\n    agent_name: Demo\n",
+            "docs/sample.md": "B12345",
+        }).build()
+        self.assertFalse(result["ok"])
+        self.assertIn("account or box IDs: 1", " ".join(result["blockers"]))
+        self.assertNotIn("b12345", json.dumps(result).lower())
 
     def test_examples_stay_out_of_live_inputs(self):
         m = rules["load"]()
