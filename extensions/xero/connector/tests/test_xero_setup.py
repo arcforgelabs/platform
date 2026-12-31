@@ -53,6 +53,18 @@ class OperatorSetup(unittest.TestCase):
             setup.connect(self.store, None, None, CALLBACK, level="full", upgrade=True, auto_connect=True)
         self.assertEqual(self.store.load()["active_tenant_id"], "org")
 
+    def test_gateway_localhost_callback(self):
+        redirect = "http://localhost:18789/xero/oauth/callback"
+        for bad in ("http://127.0.0.1:18789", "http://localhost.example:18789",
+                    "http://localhost:0", "http://localhost:65536", "http://user@localhost:18789"):
+            with self.assertRaisesRegex(setup.SetupError, "input"):
+                setup.connect(self.store, CLIENT, EMAIL, bad + "/xero/oauth/callback")
+        setup.connect(self.store, CLIENT, EMAIL, redirect, auto_connect=True)
+        self.assertEqual(parse_qs(urlsplit(self.events[0]["url"]).query)["redirect_uri"], [redirect])
+        self.assertEqual(self.exchange.call_args.kwargs["redirect_uri"], redirect)
+        self.assertEqual(json.loads(self.app.read_text())["redirect_uris"], [redirect])
+        self.assertEqual(self.events[-1]["state"], "ready")
+
     def test_connect(self):
         self.connect()
         url = urlsplit(self.events[0]["url"])

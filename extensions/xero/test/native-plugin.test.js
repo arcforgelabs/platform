@@ -530,3 +530,64 @@ test("desktop opens only the configured HTTPS Xero page without starting OAuth",
     globalThis.location = locationBefore;
   }
 });
+
+test("local desktop setup uses the exact loopback Gateway callback", async (t) => {
+  const { default: ui } = await import("../dist/control-ui/xero-page.js");
+  const callback = "http://localhost:18789/xero/oauth/callback";
+  function handler(gateway) {
+    const api = mockApi();
+    api.config = { gateway };
+    plugin.register(api);
+    const method = api.gatewayMethods.find(m => m.name === "xero.setup");
+    return params => new Promise(resolve => method.handler({ params, respond: (_, data) => resolve(data) }));
+  }
+  const local = { bind: "loopback", port: 18789 };
+  const browser = { action: "browser" };
+  for (const change of [{ bind: "lan" }, { tls: { enabled: true } }, { port: 0 }, { port: 65536 },
+    { publicOrigin: "https://host.test" }]) {
+    assert.equal((await handler({ ...local, ...change })(browser)).localCallback, null);
+  }
+  const rpc = handler(local);
+  t.mock.method(globalThis, "fetch", async () => { throw Error("offline"); });
+  const inputs = { action: "start", client: "A".repeat(32), email: "owner@example.test" };
+  for (const redirect of [callback.replace("18789", "9999"), callback + "?extra", callback + "/"]) {
+    assert.equal((await rpc({ ...inputs, redirect })).reason, "input");
+  }
+  assert.equal((await handler({ ...local, bind: "lan" })({ ...inputs, redirect: callback })).reason, "input");
+  let page;
+  const calls = [], nodes = [];
+  const host = {
+    ui: { registerPage(value) { page = value; }, registerNavigation() {} },
+    request(name, params) {
+      calls.push(params);
+      return params.action === "browser" ? rpc(params) : Promise.resolve({ state: "empty" });
+    },
+  };
+  ui.activate(host);
+  const doc = globalThis.document, loc = globalThis.location;
+  t.after(() => { globalThis.document = doc; globalThis.location = loc; });
+  globalThis.document = { createElement(tag) {
+    const node = { tag, append() {}, remove() {}, replaceChildren() {}, setAttribute() {} };
+    nodes.push(node);
+    return node;
+  } };
+  for (const origin of ["http://tauri.localhost", "tauri://localhost", "http://localhost:18789",
+    "http://localhost:9999", "http://remote.test"]) {
+    globalThis.location = new URL(origin);
+    nodes.length = calls.length = 0;
+    const view = page.mount({ replaceChildren() {} }, { host });
+    await new Promise(resolve => setImmediate(resolve));
+    if (origin.includes("9999") || origin.includes("remote")) {
+      assert.deepEqual(calls, [browser]);
+    } else {
+      assert.deepEqual(calls, [browser, { action: "check", redirect: callback }]);
+      assert.equal(nodes.find(n => n.tag === "code").textContent, callback);
+      const [client, email] = nodes.filter(n => n.tag === "input");
+      client.value = inputs.client;
+      email.value = inputs.email;
+      nodes.find(n => n.tag === "form").onsubmit({ preventDefault() {} });
+      assert.deepEqual(calls.at(-1), { ...inputs, redirect: callback, level: "basic", autoConnect: true });
+    }
+    view.dispose();
+  }
+});

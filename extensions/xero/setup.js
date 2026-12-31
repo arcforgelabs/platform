@@ -4,7 +4,7 @@ import path from "node:path";
 
 // Only operator.admin can start enrolment. Never expose this as an agent tool.
 // The connector owns the verifier, token exchange and encrypted store.
-export function setupHandler(root, env, launch = spawn) {
+export function setupHandler(root, env, launch = spawn, localCallback = null) {
   let active;
   let loginUrl;
   let last = { state: "empty" };
@@ -30,7 +30,7 @@ export function setupHandler(root, env, launch = spawn) {
       const level = params.level === undefined ? "basic" : params.level;
       if (!["basic", "read", "full"].includes(level) ||
           typeof params.redirect !== "string" || params.redirect.length > 512 ||
-          !/^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/xero\/oauth\/callback$/i.test(params.redirect)) {
+          (params.redirect !== localCallback && !/^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/xero\/oauth\/callback$/i.test(params.redirect))) {
         return respond(true, { state: "error", reason: "input" });
       }
       Object.assign(request, { level, redirect: params.redirect, autoConnect: params.autoConnect === true });
