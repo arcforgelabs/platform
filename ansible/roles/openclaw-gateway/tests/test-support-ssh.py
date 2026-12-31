@@ -64,7 +64,8 @@ class SupportSSH(unittest.TestCase):
         self.assertTrue(re.fullmatch(r'prod-gw-[a-z0-9]+-[0-9]+', host))
         from hashlib import sha256
         source = PLAYBOOKS / 'vars_plugins'
-        self.assertIn(sha256(host.encode()).hexdigest(), (source / 'inventory_profiles.py').read_text())
+        entry = f'"{sha256(host.encode()).hexdigest()}": "profile_01.yml"'
+        self.assertTrue(entry in (source / 'inventory_profiles.py').read_text(), 'Wrong rehearsal profile')
         config = source / 'profile_01.yml'
         self.assertTrue(config.is_file(), 'Missing rehearsal host settings')
         host_vars = yaml.safe_load(config.read_text())
