@@ -11,7 +11,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ('package.json', 'openclaw.plugin.json', 'README.md', 'LICENSE',
-           'lib', 'skills', 'src', 'tsconfig.json', 'vitest.config.ts')
+           'assets/icon.png', 'lib', 'skills', 'src', 'tsconfig.json', 'vitest.config.ts')
 
 def _deny_matcher():
     """The keyed-hash deny list (scripts/public-guard/denylist.py). No names here."""
@@ -35,7 +35,7 @@ def validate(root, deny=None):
         if path.is_file():
             if path.name.lower() in {'account.md', '.env', 'config.local.json'}:
                 raise ValueError(f'Account/config payload forbidden: {rel}')
-            text = path.read_text()
+            text = path.read_text(encoding='utf-8', errors='replace' if rel.as_posix() == 'assets/icon.png' else 'strict')
             if deny.hit(text) or re.search(r'BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9_]{30,}', text):
                 raise ValueError(f'Client/credential marker in {rel}; content withheld')
 
@@ -62,7 +62,7 @@ def stage(output):
     (output / 'lib/cli.js').chmod(0o755)
     package = json.loads((output / 'package.json').read_text())
     # The assembler itself is source-repo tooling, not a runtime dependency.
-    package['files'] = ['lib', 'skills', 'src', 'scripts', 'openclaw.plugin.json',
+    package['files'] = ['assets/icon.png', 'lib', 'skills', 'src', 'scripts', 'openclaw.plugin.json',
                         'README.md', 'LICENSE', 'PROVENANCE.json', 'tsconfig.json', 'vitest.config.ts']
     (output / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
     provenance = {

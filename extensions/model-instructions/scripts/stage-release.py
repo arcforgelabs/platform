@@ -8,7 +8,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PATH = 'extensions/model-instructions'
-PAYLOAD = ('package.json', 'index.mjs', 'picker.mjs', 'cli-input.mjs', 'openclaw.plugin.json', 'README.md', 'LICENSE')
+PAYLOAD = ('assets/icon.png', 'package.json', 'index.mjs', 'picker.mjs', 'cli-input.mjs', 'openclaw.plugin.json', 'README.md', 'LICENSE')
 spec = importlib.util.spec_from_file_location(
     'platform_plugin_stage', ROOT.parent / 'fergus/scripts/stage-release.py')
 shared = importlib.util.module_from_spec(spec)
@@ -43,8 +43,11 @@ def stage(output):
         destination.write_bytes(data)
     if shared._hashes(output, PAYLOAD) != hashes:
         raise ValueError('Staged package differs from the tracked source')
+    # The private release adds the tile to the pinned Core package allowlist.
+    package['files'].append('assets/icon.png')
+    (output / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
     (output / 'PROVENANCE.json').write_text(json.dumps({
-        'sourceCommit': commit, 'sourcePath': SOURCE_PATH, 'files': hashes,
+        'sourceCommit': commit, 'sourcePath': SOURCE_PATH, 'files': shared._hashes(output, PAYLOAD),
     }, indent=2) + '\n')
     shared.validate(output)
     print(output)
