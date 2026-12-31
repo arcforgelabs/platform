@@ -70,6 +70,7 @@ def describe(root, plugin):
     require(pack.stat().st_size <= 50 * 1024 * 1024, 'tarball exceeds limit')
     with tarfile.open(pack, 'r:gz') as archive:
         metadata = None
+        icon = (Path(__file__).resolve().parents[2] / 'extensions/local-browser/assets/icon.png').read_bytes()
         seen, size = set(), 0
         for member in archive:
             require(len(seen) < 10000, 'too many tar entries')
@@ -81,9 +82,13 @@ def describe(root, plugin):
             require(member.isfile() or member.isdir(), 'unsafe tar entry')
             size += member.size
             require(size <= 50 * 1024 * 1024, 'unpacked payload exceeds limit')
+            if member.name == 'package/assets/icon.png':
+                require(member.isfile() and member.size == len(icon) and
+                        archive.extractfile(member).read() == icon, 'wrong plugin icon')
             if member.name == 'package/package.json':
                 require(member.isfile() and member.size <= 256 * 1024, 'invalid package metadata')
                 metadata = json.load(archive.extractfile(member), object_pairs_hook=unique)
+    require('package/assets/icon.png' in seen, 'missing plugin icon')
     require(isinstance(metadata, dict), 'missing package metadata')
     require(metadata.get('name') == PACKAGE_NAMES[plugin], 'wrong package name')
     version = metadata.get('version')

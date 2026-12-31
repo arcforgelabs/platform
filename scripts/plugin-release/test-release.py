@@ -45,7 +45,7 @@ class Artifact(unittest.TestCase):
         self.env = dict(os.environ, **ENV, RUNNER_TEMP=str(self.root), GITHUB_STEP_SUMMARY=str(self.root / 'summary'))
         self.pack()
 
-    def pack(self, name='@arcforgelabs/openclaw-fergus', version='0.1.4', extra=None):
+    def pack(self, name='@arcforgelabs/openclaw-fergus', version='0.1.4', extra=None, icon=(ROOT / 'extensions/local-browser/assets/icon.png').read_bytes()):
         with tarfile.open(self.root / 'fergus.tgz', 'w:gz') as out:
             # If package lifecycle ever executes, this fixture fails loudly.
             data = json.dumps(dict(name=name, version=version,
@@ -53,6 +53,10 @@ class Artifact(unittest.TestCase):
             member = tarfile.TarInfo('package/package.json')
             member.size = len(data)
             out.addfile(member, io.BytesIO(data))
+            if icon is not None:
+                member = tarfile.TarInfo('package/assets/icon.png')
+                member.size = len(icon)
+                out.addfile(member, io.BytesIO(icon))
             if extra:
                 member = tarfile.TarInfo(extra)
                 member.type = tarfile.SYMTYPE
@@ -153,7 +157,8 @@ class Artifact(unittest.TestCase):
         self.run_mode('verify', plugin=plugin)
 
     def test_reject_wrong_metadata_ambiguous_and_symlink_artifacts(self):
-        for kwargs in [dict(name='other'), dict(version='not-semver'), dict(extra='package/evil')]:
+        for kwargs in [dict(name='other'), dict(version='not-semver'), dict(extra='package/evil'),
+                       dict(icon=None), dict(icon=b'wrong')]:
             self.pack(**kwargs)
             self.run_mode('prepare', False)
         self.pack()
