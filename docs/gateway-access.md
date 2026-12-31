@@ -1826,6 +1826,21 @@ gateway keeps its result. A fault then shows before the run.
 A fix found here goes into the job's own files and runs under the same order
 (see "The order and the journal").
 
+### Attended support order ledger (v0)
+
+Record the installation request on the gateway with
+`job-journal-support <target> <source>`. Use `brtnrg` for Gandalf or
+`new-customer-vps` for the new build template. Supply the full reviewed
+main commit. The command records the stated source. It does not verify Git.
+The ledger needs no chat link or transcript. It records the operator
+certificate identity when available, time, target, purpose and source.
+Use `job-journal-list` and `job-journal-read` to see the entry.
+
+A recorded request has zero jobs. It cannot open an ordinary deployment
+journal, admit a command, start SSH or stand in for a YubiKey decision.
+Installation and live session receipts are separate. Until a dedicated
+installer is admitted, the ordinary deployment rules below still apply.
+
 ### The order and the journal
 
 There is no go line, and Samuel never types one (Samuel, 26 Nov 2026). His

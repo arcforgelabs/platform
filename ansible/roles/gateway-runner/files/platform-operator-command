@@ -30,6 +30,7 @@ JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 # when it ends, its exit code and the last lines of its output (the receipt).
 JOURNAL = Path("/var/lib/platform-operator-journal")
 JOURNAL_NAME = r"[a-z0-9][a-z0-9-]{2,63}"
+SUPPORT_RECORD = r"job-journal-support (brtnrg|new-customer-vps) ([a-f0-9]{40})"
 ORDER_LINK = r"https://[!-~]{1,500}"
 JOURNAL_LIMIT = 16 * 1048576
 TAIL_LINES = 40
@@ -748,9 +749,11 @@ def journal_running(account, name):
 
 
 def journal_state(account, name):
-    """open, closed or None (never opened) for one journal name."""
+    """open, closed, recorded (support note only) or None for one journal name."""
     state = None
     for entry in journal_entries(account):
+        if entry.get("journal") == name and entry.get("event") == "support-order":
+            return "recorded"
         if entry.get("journal") == name and entry.get("event") in ("open", "close"):
             state = "open" if entry["event"] == "open" else "closed"
     return state
@@ -932,6 +935,17 @@ def list_jobs(account):
 
 def journal_route(original, account):
     """job-journal-open <name> <order link>, -close <name> done|stopped, -read <name>, -list."""
+    # A support order is evidence only. Never create an open deploy journal.
+    support = re.fullmatch(SUPPORT_RECORD, original)
+    if support:
+        target, source = support.groups()
+        name = "v0-" + target + "-" + source
+        if any(e.get("journal") == name for e in journal_entries(account, strict=True)):
+            raise ValueError("support order already recorded")
+        journal_append(account, {"journal": name, "event": "support-order", "target": target,
+                                 "order": "install-attended-support", "source": source,
+                                 **(certificate_identity() or {"key_id": None, "serial": None})})
+        return {"journal": name, "state": "recorded", "target": target, "source": source}
     opened = re.fullmatch(r"job-journal-open (" + JOURNAL_NAME + r") (" + ORDER_LINK + r")", original)
     if opened:
         if journal_state(account, opened[1]) is not None:
@@ -958,6 +972,9 @@ def journal_route(original, account):
                                                           "state": None, "jobs": 0, "failed": 0})
             if entry.get("event") == "open":
                 row.update(opened=entry.get("at"), order=entry.get("order"), state="open")
+            elif entry.get("event") == "support-order":
+                row.update(opened=entry.get("at"), order=entry.get("order"), state="recorded",
+                           target=entry.get("target"), source=entry.get("source"))
             elif entry.get("event") == "close":
                 row["state"] = "closed"
             elif entry.get("event") == "start":
