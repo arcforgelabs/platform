@@ -58,8 +58,8 @@ def boxes(folder: pathlib.Path) -> dict:
     return out
 
 
-def new(folder: pathlib.Path, prefix: str = "c", *, retired=()) -> str:
-    used = set(files(folder)) | RESERVED | set(retired) | {b for bs in boxes(folder).values() for b in bs}
+def new(folder: pathlib.Path, prefix: str = "c", *, reserved=()) -> str:
+    used = set(files(folder)) | RESERVED | set(reserved) | {b for bs in boxes(folder).values() for b in bs}
     while True:
         cid = prefix + "".join(secrets.choice(ALPHABET) for _ in range(5))
         if cid not in used:
@@ -80,7 +80,7 @@ def main(argv: list) -> int:
             print("Supply a private customer folder.", file=sys.stderr)
             return 2
         folder, argv = pathlib.Path(argv[1]), argv[2:]
-    retired = set()
+    reserved = set()
     if argv and argv[0] in ("new", "whois"):
         forms = runpy.run_path(str(pathlib.Path(__file__).with_name("forms.py")))
         try:
@@ -95,12 +95,13 @@ def main(argv: list) -> int:
                 row = forms["parse"](text)
                 if row["id"] != path.stem:
                     raise ValueError
-                retired.update(row.get("removed", {}))
+                reserved.update(row.get("boxes", {}))
+                reserved.update(row.get("removed", {}))
         except (OSError, ValueError, KeyError, TypeError):
             print("Use --dir with the complete private customer folder.", file=sys.stderr)
             return 2
     if argv in (["new"], ["new", "--box"]):
-        print(new(folder, "b" if "--box" in argv else "c", retired=retired))
+        print(new(folder, "b" if "--box" in argv else "c", reserved=reserved))
         return 0
     if len(argv) == 2 and argv[0] == "whois":
         hits = whois(folder, argv[1])

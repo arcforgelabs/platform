@@ -38,7 +38,16 @@ class ClientId(unittest.TestCase):
     def test_retired_box_is_never_reissued(self):
         from unittest.mock import patch
         with patch.object(tool.secrets, "choice", side_effect=iter("4x9tz4x9tw")):
-            self.assertEqual(tool.new(self.dir, "b", retired={"b4x9tz"}), "b4x9tw")
+            self.assertEqual(tool.new(self.dir, "b", reserved={"b4x9tz"}), "b4x9tw")
+
+    def test_cli_reserves_active_boxes_after_a_comment(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            (pathlib.Path(folder) / "c7k2mq.yaml").write_text(
+                "id: c7k2mq\nlogin: arcforge\nsupport_email: support@example.com\nboxes:\n# Example\n  b4x9tz:\n    agent_name: Demo\n")
+            with patch.object(tool.secrets, "choice", side_effect=iter("4x9tz4x9tw")), patch("builtins.print") as emit:
+                self.assertEqual(tool.main(["--dir", folder, "new", "--box"]), 0)
+                emit.assert_called_once_with("b4x9tw")
 
     def test_new_id_has_the_shape_and_is_unused(self):
         for _ in range(200):
