@@ -214,3 +214,20 @@ Deploy and verify the shared wallet separately. A running legacy box meter
 or a Console statement does not establish wallet coverage. Compare the full
 eligible inventory with current statuses, pending deliveries, exact event
 readbacks and reflected debits before reporting coverage. Keep IDs private.
+
+For both current flags, use `credit_signals.signals(wallet).get(account_id)`.
+A missing or unknown result is `None`. Otherwise `low` means usable credit
+is at most A$5 (500,000,000 wallet units), and `depleted` means exactly zero.
+Both are true at zero. No display rounding applies. Current amounts above
+zero remain available under the original availability-only interface.
+
+Read the separate threshold history with its own cursor:
+
+```sql
+SELECT seq, low, checked, observed, usable
+FROM low_credit_events WHERE account=? AND grant_id=? AND seq>? ORDER BY seq;
+```
+
+A first verified low observation records 1. Recovery above A$5 records 0.
+A later drop records another 1. An upgrade starts this history on the next
+fresh observation and does not reconstruct past crossings.
