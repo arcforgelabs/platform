@@ -17,7 +17,7 @@ package with its own lockfile, tests and `openclaw.plugin.json`.
 
 ## ClawHub plugins
 
-Develop, test and publish the seven public extensions in
+Develop, test and publish the active public extensions in
 [Platform Core](https://github.com/arcforgelabs/platform-core/tree/main/extensions).
 Use the existing ClawHub listings for installs. Keep deployment settings and
 organisation-specific policy here. Never import the release packages as source.
