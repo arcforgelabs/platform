@@ -211,6 +211,53 @@ class PrivateResumeAdmission(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.direct["parse_request"](cmd[:2]+["stage-2835-engine"])
 
+    def test_host_enrollment_requires_completed_comparison(self):
+        source = self.direct["HOST_PROOF_SOURCE"]
+        same = dict(job="fixture", staff_subject="holder", proof_sha256="a"*64, target=self.direct["TARGET"],
+                    operation="stage-host-proof", journal="stage-2835-host-proof", source=source)
+        start = dict(same, event="start", command="stage-host-proof "+source)
+        end = dict(same, event="end", result="done", exit=0)
+        check = self.direct["completed_host_proof"]
+        self.assertEqual(check([start,end]), "holder")
+        for rows in ([], [start], [start,end,end], [end,start], [dict(start,exit=0),end],
+                     [dict(start,command="other"),end], [start,dict(end,exit=False)]):
+            with self.assertRaises(ValueError):
+                check(rows)
+        for name in (*same, "result", "retry_of", "recovery_of"):
+            with self.subTest(field=name), self.assertRaises(ValueError):
+                check([start,dict(end, **{name:"other"})])
+
+    def test_host_enrollment_private_receipt(self):
+        cmd = ["stage-host-enroll","a"*40,"stage-2835-host-enroll"]
+        owner = self.direct["Approval"](None,None,None,cmd)
+        self.assertEqual(owner.account, "samuel-direct-host-proof")
+        self.assertEqual(self.direct["Approval"](None,None,None,["status",cmd[-1]]).account,owner.account)
+        with self.assertRaises(ValueError):
+            self.direct["parse_request"](cmd[:2]+["stage-2835-host-proof"])
+        owner.journal_owner = Mock()
+        owner.journal_owner.return_value.journal_entries.return_value = [
+            {"event":"start","job":"used","journal":cmd[-1]}]
+        with self.assertRaisesRegex(ValueError, "already used"):
+            owner.qualify(None,None,None)
+        journals = Mock()
+        owner.approved = journals, {"journal":cmd[-1]}
+        owner.host_observation = ("invalid","b"*64)
+        with self.assertRaises(ValueError):
+            owner.finish(0)
+        journals.journal_append.assert_not_called()
+        source = Mock()
+        source.selected.return_value = cmd[1]
+        owner.admitted_session = Mock(return_value=1)
+        owner.session = 1
+        observe = stage["observe_stage_host"]
+        with patch.dict(observe.__globals__, compare_stage_host=Mock(return_value=("a"*64,"b"*64))), redirect_stdout(io.StringIO()) as output:
+            observe(owner, source, cmd[1], None, Mock(), {}, {})
+            owner.finish(0)
+        self.assertEqual(output.getvalue(),"")
+        journals.journal_append.assert_called_once_with(owner.account, dict(
+            journal=cmd[-1], event="end",result="done",exit=0,
+            machine_sha256="a"*64,boot_sha256="b"*64),durable=True)
+
     def test_machine_proof_is_separate(self):
         cmd = ["stage-host-proof", "d"*40, "stage-2835-host-proof"]
         for argv in (cmd, ["status", cmd[-1]]):
@@ -256,8 +303,14 @@ class PrivateResumeAdmission(unittest.TestCase):
             customer.bounded_observation.side_effect = [
                 (stage["HOST"]+"\n"+server+"\n").encode(), "\n".join(lines).encode()]
             with patch.object(subprocess, "check_output", return_value=known):
-                stage["compare_stage_host"](customer, {"server":server}, {}, Path)
-        check(rows)
+                return stage["compare_stage_host"](customer, {"server":server}, {}, Path)
+        machine, current = check(rows)
+        reboot = str(uuid.uuid4())
+        after, changed = check([reboot,*rows[1:4],reboot])
+        self.assertEqual(machine, after)
+        self.assertNotEqual(current, changed)
+        for digest in (machine,current,changed):
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
         argv = customer.bounded_observation.call_args.args[0]
         self.assertIn("HostKeyAlgorithms=ssh-ed25519", argv)
         self.assertIn("-T", argv)
