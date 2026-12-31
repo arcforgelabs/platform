@@ -363,7 +363,7 @@ jobs:
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
       run: corepack enable
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 24
@@ -527,7 +527,7 @@ jobs:
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
-      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: '24'
@@ -1046,7 +1046,7 @@ jobs:
     - name: Test PR failure classification against main
       if: matrix.part == 'contracts'
       run: node --test scripts/ci-known-main-red.test.mjs
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       if: matrix.part == 'contracts'
       with:
         node-version: 24
@@ -1427,7 +1427,7 @@ jobs:
       with:
         persist-credentials: false
     - run: corepack enable
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 22
@@ -1467,7 +1467,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 24
@@ -1505,7 +1505,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: '24'
