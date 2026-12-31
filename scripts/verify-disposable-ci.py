@@ -9,7 +9,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 WF = ".github/workflows/"
-PIN = "95e2ddc812f8822e3161591112b054672d525ea0"
+PIN = "8a5f025655e7444b360a806f565c5a1675958897"
 LABELS = "    runs-on: [self-hosted, linux, x64, platform-build, \"google-${{ github.run_id }}\"]\n"
 
 
@@ -82,7 +82,7 @@ def canonical(text, flow):
         jobs = start + "    if: " + expr + "\n" + tail
     jobs, count = re.subn(r"^    runs-on: (?:>-\n(?:      [^\n]*\n)+|ubuntu-latest\n)",
                           LABELS, jobs, flags=re.M)
-    if count != (22 if flow == "ci" else 1):
+    if count != (20 if flow == "ci" else 1):
         raise ValueError("Runner inventory changed")
     if flow == "ci":
         start = jobs.index("\n  native-build:")

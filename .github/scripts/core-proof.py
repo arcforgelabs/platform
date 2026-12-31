@@ -1,4 +1,4 @@
-"""Require Core checks for imports. Private infrastructure can reuse matching fixtures."""
+"""Require Core checks for imports. Require the public test owners before accepting private builds."""
 import json
 import runpy
 from pathlib import Path
@@ -14,6 +14,14 @@ CLAWPACK_WORKFLOW = "c3e3c705b4b6fa2782adeeab30f384d3bd818c72"
 # Workflow ID, file name, reviewed Git blob, hosted runner, required jobs and steps.
 # Review the actual commands and the matching input rules before updating a pin.
 CHECKS = {
+    "behavior": (475058733, "gateway-checks", "0a75aaca403ec48914d30b6fb703834492ac5a2d",
+                 "ubuntu-24.04", {"behavior"}, {"Check storage plans using synthetic disks",
+                 "Check metrics settings and plugin installation decisions",
+                 "Verify memory scope for archived transcripts"}),
+    "openbao": (475057160, "openbao", "c2c3bb9689a3d824d35b86a36359e6e300583758",
+                "ubuntu-24.04", {"OpenBao loopback tests"}, {"Check audit uploads against a synthetic endpoint",
+                "Verify voter selection and service restart decisions",
+                "Check transit seal operation, restart and migration"}),
     "desktop": (475052633, "openclaw-linux-desktop", "2e98049e7f6b9679cbf75710c37351fe19e03c09",
                 "ubuntu-22.04", {"build (linux-native)"}, {
                     "Install upstream Linux build and test dependencies",
@@ -129,6 +137,12 @@ def verified(kind, get, expected=None, tree=None):
 # These are the complete push filters in the reviewed workflows, including
 # the two files each project reads from its sibling. The workflow is an input.
 INPUTS = {
+    "behavior": ("components/gateway-checks", "components/gateway-setup/ansible/roles/openclaw-gateway",
+                 "components/gateway-setup/scripts/install-ansible", "components/gateway-setup/versions.yaml"),
+    "openbao": ("components/openbao-tests",),
+    "connector": ("components/connector-package",),
+    "gateway": ("components/gateway-setup",),
+    "shelf": ("components/tool-shelf",),
     "desktop": ("components/openclaw-linux-desktop",),
     "plugins": ("extensions", "ui/src/components/mascots.json"),
     "console": ("ui", "extensions/connector/src/signed-inventory.ts"),
@@ -145,8 +159,10 @@ def import_proof(upstream, pin, owned, private, get=read_public):
     public = local_tree(*upstream, ref=pin)
     if not matcher("desktop")["matches"](private, public):
         raise SystemExit("Desktop inputs differ from Core. Review the desktop import.")
-    covered = []
-    owned = set(owned)
+    # A private copy must never shadow a public test, even under REUSE=off.
+    for path in private.keys() & public.keys():
+        if path.startswith(("ui/", "extensions/")) and re.search(r"[.](?:test|spec)[.](?:[cm]?[jt]sx?)$", path):
+            raise SystemExit(f"Remove duplicate Core test from Platform: {path}")
     for kind, inputs in INPUTS.items():
         workflow = f".github/workflows/{CHECKS[kind][1]}.yml"
         # A docs-only push need not rerun every workflow. Require the check
@@ -167,32 +183,6 @@ def import_proof(upstream, pin, owned, private, get=read_public):
                              "and retry after a complete green run.")
         run_id, _, groups = result
         print(f"Core {kind} {commit}: https://github.com/{REPO}/actions/runs/{run_id}", file=sys.stderr)
-        if kind == "plugins":
-            matches = matcher(kind)["matches"]
-            plugins = sorted(p for group in groups for p in matches(private, public, owned, group))
-            covered.extend(plugins)
-            if matcher("vault")["matches"](private, public, owned, plugins, groups):
-                covered.append("vault-e2e")
-        elif kind == "console":
-            covered.extend(matcher(kind)["matches"](private, public, owned))
-    return covered
-
-
-def check(kind, get=read_public, local=local_tree):
-    """Only private infrastructure fixtures may fall back to local tests."""
-    try:
-        result = verified(kind, get)
-        if not result:
-            return False
-        run_id, public, _ = result
-        matches = matcher(kind)["connector_matches" if kind == "connector" else "matches"]
-        if matches(local(), public):
-            print(f"Matched https://github.com/{REPO}/actions/runs/{run_id}", file=sys.stderr)
-            return True
-    except Exception as error:
-        print(f"Public check unavailable ({type(error).__name__})", file=sys.stderr)
-    return False
-
-
-if __name__ == "__main__":
-    sys.exit(0 if sys.argv[1] in ("connector", "shelf", "gateway") and check(sys.argv[1]) else 1)
+        if kind == "plugins" and not matcher("vault")["matches"](private, public, groups):
+            raise SystemExit("Review the private vault install against the tested Core inputs.")
+    return []

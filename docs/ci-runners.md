@@ -65,42 +65,19 @@ does not.
 Edit shared files in [Core](https://github.com/arcforgelabs/platform-core).
 Follow the [import steps](../CONTRIBUTING.md) to bring a version into Platform.
 Run `python3 -BI scripts/platform-core.py check --ci` to check the assembled inputs.
-UI, sign-in and extension jobs fetch their direct files from the exact pin.
-Both the lock and the importer affect lane selection and reuse. Keep the
-older disposable PR workflow disabled until its checkout steps also
-assemble these files and its pinned workflow is updated.
+Core owns Console browser, sign-in and database tests, plugin packages,
+the temporary vault, the desktop installer, gateway setup and behavior,
+the connector container, synthetic tool installs and OpenBao loopback tests.
+Do not copy these tests into Platform. Keep private fixtures and integration
+checks here, including the Console release build, agent maintenance, real
+tool callers and the snapshot journal reader.
 
-Platform checks the public results for the console, plugins and Linux desktop.
-It uses the last change to each workflow or its inputs at the pinned version.
-An unrelated private PR can compare its copy with the approved base offline.
-Pushes and manual runs check Core live.
-
-If a required result is missing or red, stop. Fix the code in Core, wait
-for the full workflow to pass and import the fixed version. If GitHub is
-down, retry when it returns. For a temporary Core failure, rerun all jobs in
-the original public push workflow. They must pass in one attempt. A private
-pass cannot replace a failed Core run.
-
-- Desktop PRs use the public build. Start a private manual build for a package.
-- Seven plugins can skip matching npm work when Core owns both package
-  files and the imported files match. Changes to private inputs keep the
-  affected plugin in private tests. Deputy is dormant and Field is retired.
-- Core runs the Bitwarden test with a temporary vault. Platform checks
-  the package, versions, test scripts and install tasks. Any difference
-  outside the reviewed files restores the private test.
-- Core runs the browser and desktop and phone sign-in tests. Platform
-  checks the shared files and the reviewed differences in settings and
-  test data. If they change, Platform runs the affected tests too.
-  Database tests, private Node fixtures and the release build stay here.
-- Core checks gateway settings, plugin updates and shared setup cases.
-  When all four public jobs match, the private internal job also checks
-  agent maintenance. Private setup still tests voice, HubSpot, Target 2
-  and memory policy. Missing gateway proof restores the private suite.
-  Platform saves a separate result for the remaining private tests.
-  It can use that result only after checking Core again.
-- The tool shelf and connector belong to Platform. Without a matching
-  public result, run their tests here. Always check real tool paths and
-  connector setup here.
+Platform checks all eight public workflows at the last first-parent change
+to their inputs at the locked revision. An unrelated PR can verify an
+unchanged lock against its accepted base. Pushes and manual runs check
+Core live. Missing or incomplete evidence stops the import. Fix the failure
+in Core and import its passing revision. If GitHub is unreachable, retry
+after service returns. Private CI cannot run a second copy.
 
 `PLATFORM_CI_REUSE=off` adds private checks. It cannot turn off the required
 Core check. Keep releases and customer deployments private. Review changes
@@ -512,18 +489,7 @@ changes and release pushes keep broad coverage. The Google switch allows
 reads of existing eligible pass records. Disposable jobs still cannot
 publish cache markers. Keep reuse off during the attended single-head trial.
 
-For edits confined to existing Worker TypeScript modules, the three UI
-workers follow reverse imports to affected tests. They include tests that
-load the Worker indirectly. Changes to shared setup, additions, removals,
-unresolved imports or missing owners keep both complete database projects.
-A narrowed result never earns a full UI pass marker. Other suites retain
-their path and ownership rules.
-
-The matrix order uses recorded durations. GitHub controls actual pickup.
-The OpenClaw sharder balances test files by total recorded time across the
-two database projects. Neither timing file grants permission to skip work.
-Refresh the snapshots from the repository root after a complete successful
-original CI run using `python3 -I .github/scripts/refresh-ci-times.py RUN_ID HEAD_SHA`.
-Review the two JSON files before committing. Run
-`node --experimental-strip-types --test scripts/ci-worker.test.mjs` from
-`ui` to compare the full split with Vitest discovery in both projects.
+Core owns the Worker timing snapshot and shards. Refresh the private
+matrix order from a successful original run with
+`python3 -I .github/scripts/refresh-ci-times.py RUN_ID HEAD_SHA`.
+Review the timing changes before committing. Timing never authorizes a skip.
