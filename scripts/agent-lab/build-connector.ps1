@@ -2,8 +2,9 @@
 $ErrorActionPreference = 'Stop'
 Push-Location "$PSScriptRoot/../.."
 try {
-    python -BI scripts/platform-core.py materialize plugins
-    if ($LASTEXITCODE -ne 0) { throw 'Could not load pinned plugin sources.' }
+    if (!(Test-Path -LiteralPath 'extensions/connector/src/index.ts' -PathType Leaf)) {
+        throw 'Missing Connector source in Platform checkout.'
+    }
     Set-Location -LiteralPath 'extensions/connector'
     npm.cmd ci
     if ($LASTEXITCODE -ne 0) { throw 'Connector dependency installation failed.' }

@@ -45,12 +45,13 @@ install_tool pnpm-10.28.0 https://registry.npmjs.org/pnpm/-/pnpm-10.28.0.tgz 9b0
 ln -s "$cache/pnpm-10.28.0/bin/pnpm.cjs" "$tmp/pnpm"
 export PATH="$cache/node-26.13.1/bin:$tmp:$PATH"
 pnpm="$cache/pnpm-10.28.0/bin/pnpm.cjs"
-# Assemble the preview in the user's cache. A standalone kit already includes
-# Core and needs neither Git nor access to the source repository.
+# Both the Platform checkout and a portable kit contain the preview inputs.
 complete_ui() {
-  if [[ -e ../platform-core.lock || -e ../scripts/platform-core.py ]]; then
-    (cd .. && python3 -BI scripts/platform-core.py materialize "$1" --dest "$tmp")
-  fi
+  mkdir -p "$tmp/extensions/connector/src"
+  cp ../extensions/connector/src/signed-inventory.ts "$tmp/extensions/connector/src/"
+  [[ -f "$tmp/ui/gateway-placement.ts" && -f "$tmp/ui/gateway-plans.json" ]] || {
+    echo 'Missing gateway placement inputs' >&2; exit 1
+  }
   [[ -d "$tmp/ui/vendor" ]] || { echo 'Missing Console vendor files' >&2; exit 1; }
 }
 snapshot_ui() {
@@ -63,7 +64,7 @@ snapshot_ui() {
   tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' \
     -cf - "${sources[@]}" gateway-plans.json package.json "$@" |
     tar xf - -C "$tmp/ui"
-  complete_ui lab
+  complete_ui
 }
 case ${1:-} in
   --candidate|--release|--interactive)
@@ -82,7 +83,7 @@ case ${1:-} in
     done |
       tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' \
         -cf - --null -T - | tar xf - -C "$tmp/ui"
-    if [[ $1 != --release ]]; then complete_ui ui; fi
+    if [[ $1 != --release ]]; then complete_ui; fi
     repo=$(cd .. && pwd)
     if [[ $1 == --release ]]; then
       (cd "$repo" && "$git_cmd" archive --format=tar HEAD tofu/console/bundle \

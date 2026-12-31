@@ -171,11 +171,19 @@ def run():
             cmd.add_argument("--dest", type=Path, default=Path.cwd())
     args = parser.parse_args()
     pin, paths = read_lock()
-    direct = [p for p in paths if group(p)]
-    tracked = [p for p in paths if not group(p)]
+    # During the transition, restored files remain subject to exact Core
+    # comparison. Only missing sources may be created or cleaned.
+    remaining = Path("platform-core.remaining")
+    original = [p for p in paths if group(p)]
+    direct = remaining.read_text().splitlines() if remaining.exists() else original
+    if direct != sorted(set(direct)) or not set(direct).issubset(original):
+        raise SystemExit("Unexpected path in platform-core.remaining")
+    tracked = sorted(set(paths) - set(direct))
     if args.command in ("materialize", "clean"):
         selected = [p for p in direct if selected_for(args.group, p)]
         if not selected:
+            if any(selected_for(args.group, p) for p in original):
+                return
             raise SystemExit("No pinned inputs for this group")
         materialize(pin, selected, getattr(args, "dest", Path.cwd()), args.command == "clean")
         return
@@ -191,7 +199,10 @@ def run():
                 print(f"  {path!r}", file=sys.stderr)
         # Once verified, an unchanged lock can use the accepted base tree offline.
         old = git("ls-tree", args.base, "--", str(LOCK))
-        if not args.ci and old and git("show", f"{args.base}:{LOCK}") == LOCK.read_bytes():
+        prior = git("ls-tree", args.base, "--", str(remaining))
+        same_layout = (not prior and not remaining.exists()) or (
+            prior and remaining.exists() and git("show", f"{args.base}:{remaining}") == remaining.read_bytes())
+        if not args.ci and old and same_layout and git("show", f"{args.base}:{LOCK}") == LOCK.read_bytes():
             compare(tracked, entries(git("ls-tree", "-rz", args.base)))
             return
     if args.command == "update":

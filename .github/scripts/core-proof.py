@@ -164,10 +164,17 @@ def check_test_ownership(owned, private, public):
     for path in owned:
         if path.startswith(PLATFORM_PACKAGES):
             raise SystemExit(f"Platform package cannot be imported from Core: {path}")
-    for path in private.keys() & public.keys():
-        if path.startswith(PLATFORM_PACKAGES):
+    # Other plugin suites must match their pinned modes and blobs exactly.
+    # This includes Node's bare test.mjs and the Bitwarden browser harness.
+    for path, entry in public.items():
+        if path.startswith(PLATFORM_PACKAGES) or entry[0] == "040000":
             continue
-        if path.startswith(("ui/", "extensions/")) and re.search(r"[.](?:test|spec)[.](?:[cm]?[jt]sx?)$", path):
+        test = re.search(r"[.](?:test|spec)[.](?:[cm]?[jt]sx?)$", path)
+        if path.startswith("extensions/") and (
+                test or path.endswith(("/test.mjs", "/vitest.config.ts")) or path.startswith("extensions/bitwarden/e2e/")):
+            if private.get(path) != entry:
+                raise SystemExit(f"Missing or changed Core plugin test input: {path}")
+        elif path.startswith("ui/") and test and path in private:
             raise SystemExit(f"Remove duplicate Core test from Platform: {path}")
 
 

@@ -7,13 +7,12 @@ unit=arc-support-lab-ui
 systemctl is-active --quiet "$unit"
 opts=(--quiet --pipe --wait --collect -p DynamicUser=yes -p User="$unit" -p StateDirectory="$unit"
   -p StateDirectoryMode=0700 -p WorkingDirectory="/var/lib/$unit" -p UMask=0077)
-# Portable lab kits already contain the channel. In a source checkout,
-# assemble it away from the working tree before touching the service.
+# Use the tracked channel in a checkout, or the selected files in a standalone kit.
 channel=extensions/chatwoot
-if [[ -e platform-core.lock || -e scripts/platform-core.py ]]; then
+if [[ -e .git ]]; then
   tmp=$(mktemp -d)
   trap 'rm -rf -- "$tmp"' EXIT
-  python3 -BI scripts/platform-core.py materialize chatwoot --dest "$tmp"
+  git archive HEAD -- extensions/chatwoot | tar xf - -C "$tmp"
   channel="$tmp/extensions/chatwoot"
 fi
 tar -C "$channel" --mode=600 --transform=s,^browser/,, -cf - index.mjs handoff.mjs staff.mjs details.mjs browser/details.js browser/details.css package.json openclaw.plugin.json |

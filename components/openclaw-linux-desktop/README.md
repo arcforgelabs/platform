@@ -14,18 +14,9 @@ the changes between the old and new Core commits alongside the staged
 Platform changes. Platform checks the pinned recipe and the public test
 results during pull request preflight.
 
-The release workflow runs these commands from a clean Platform checkout
-before building. To inspect the same recipe locally, run them at the
-repository root.
-
-```sh
-python3 -BI scripts/platform-core.py check --ci
-python3 -BI scripts/platform-core.py materialize desktop
-```
-
-The recipe and patches come from the exact Core commit in
-[`platform-core.lock`](../../platform-core.lock). Keep the fetched files
-out of private commits.
+Platform tracks the recipe and patches. To check them against the
+[locked commit](../../platform-core.lock) and its public test results, run
+`python3 -BI scripts/platform-core.py check --ci` at the repository root.
 
 To stage a release, run [OpenClaw Linux Desktop](../../.github/workflows/openclaw-linux-desktop.yml)
 manually from merged `main`. It checks that the upstream tag

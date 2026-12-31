@@ -14,11 +14,12 @@ root="$(git rev-parse --show-toplevel)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-# Use tracked private files and the pinned Core source, never local build output.
-git -C "$root" ls-files -z ui | (cd "$root" && xargs -0 cp --parents -t "$work")
+# Build from tracked Platform inputs only. Never include untracked overrides.
+git -C "$root" ls-files -z ui extensions/connector/src/signed-inventory.ts | (cd "$root" && xargs -0 cp --parents -t "$work")
 (
-  cd "$root"
-  python3 -BI scripts/platform-core.py materialize ui --dest "$work"
+  [[ -f "$work/ui/worker/installation.ts" && -f "$work/extensions/connector/src/signed-inventory.ts" ]] || {
+    echo 'Incomplete Platform build inputs' >&2; exit 1
+  }
   cd "$work/ui"
   pnpm install --frozen-lockfile --silent
   pnpm build >/dev/null

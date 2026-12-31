@@ -1,9 +1,9 @@
 # Extensions
 
 Arc Forge's OpenClaw plugins, one folder each, as upstream OpenClaw keeps its
-official plugins in `extensions/<name>/`. For Chatwoot, Connector, Flow, Coordinator, Deputy and the Bitwarden development tools, run
-`python3 -BI scripts/platform-core.py materialize plugins` from the Platform
-root. Each assembled folder is a self-contained npm
+official plugins in `extensions/<name>/`. Build and test each plugin from this checkout.
+See [the shared file guide](../CONTRIBUTING.md#shared-code-from-platform-core)
+before editing a listed file. Each folder is a self-contained npm
 package with its own lockfile, tests and `openclaw.plugin.json`.
 
 | Folder | Package | Plugin ID | What it does |

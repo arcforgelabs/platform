@@ -728,14 +728,12 @@ ui/worker/gateways/console.ts
 ui/worker/gateways/desktop.ts
 ui/worker/gateways/discovery.ts
 ui/worker/gateways/evidence.ts
-ui/worker/gateways/host-delivery.ts
 ui/worker/gateways/host-orders.ts
 ui/worker/gateways/host-session.ts
 ui/worker/gateways/inventory-access.ts
 ui/worker/gateways/inventory.ts
 ui/worker/gateways/lifecycle.ts
 ui/worker/gateways/openclaw-systems.ts
-ui/worker/gateways/provisioning.ts
 ui/worker/gateways/resource-history.ts
 ui/worker/gateways/schema.sql
 ui/worker/gateways/signed-discovery.ts

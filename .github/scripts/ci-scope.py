@@ -1093,7 +1093,7 @@ def core_preflight():
         command += ["--base", base]
     # Only unaffected PRs can use the previously accepted lock offline.
     # Check drift even then. A missing base, manual run or release always goes live.
-    inputs = ["platform-core.lock", "scripts/platform-core.py", "scripts/test-platform-core.py",
+    inputs = ["platform-core.lock", "platform-core.remaining", "scripts/platform-core.py", "scripts/test-platform-core.py",
               ".gitattributes", "components/.gitattributes", "extensions", "ui",
               "components/openclaw-linux-desktop", ".github", "ansible/roles/openclaw-gateway/defaults/main.yml",
               "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "scripts/public-guard",

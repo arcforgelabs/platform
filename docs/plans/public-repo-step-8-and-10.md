@@ -1,5 +1,8 @@
 # Public repo: step 8 settings and step 10 security lane
 
+**Historical plan.** Platform and Core are now public. Do not use this plan
+to change visibility or grant access. See the [current data rules](../code-data-contract.md).
+
 Prep for [platform#1306](https://github.com/arcforgelabs/platform/issues/1306)
 steps 8 and 10. Status 16 November 2026: **code ready, nothing applied, nothing
 published.** Step 8z and step 8 each need Samuel's own go, given when the
