@@ -20,11 +20,18 @@ sed -n '/^variable "\(chatwoot\|postgres\|redis\)_image" {/,/^}/p' tofu/chatwoot
 [[ $(grep -c '^variable ' "$root/tofu/chatwoot-host/variables.tf") == 3 ]]
 (
   cd ui
+  sources=(src public worker)
+  if [[ -d vendor ]]; then sources+=(vendor); fi
   tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' --exclude='.git' \
     --exclude='*.pem' --exclude='*.key' --exclude='*.log' --exclude='*.sqlite*' --exclude='*.db' \
-    -cf - src public worker vendor e2e/fixtures index.html package.json pnpm-lock.yaml \
+    -cf - "${sources[@]}" e2e/fixtures index.html package.json pnpm-lock.yaml \
     pnpm-workspace.yaml theme/package.json tsconfig*.json vite.config.ts preview
 ) | tar -xf - -C "$root/ui"
+# A portable kit already contains its Core files and has no repository.
+if [[ -e platform-core.lock || -e scripts/platform-core.py ]]; then
+  python3 -BI scripts/platform-core.py materialize ui --dest "$root"
+fi
+[[ -d "$root/ui/vendor" ]] || { echo 'Missing Console vendor files' >&2; exit 1; }
 [[ -z $(find "$root" -type l -print -quit) ]] || { echo 'Unexpected symlink'; exit 1; }
 find "$root" -type f -exec chmod 644 {} +
 find "$root" -type d -exec chmod 755 {} +

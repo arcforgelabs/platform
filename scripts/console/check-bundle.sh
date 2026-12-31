@@ -14,9 +14,11 @@ root="$(git rev-parse --show-toplevel)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-# Tracked files only, so local node_modules or dist never leak into the build.
+# Use tracked private files and the pinned Core source, never local build output.
 git -C "$root" ls-files -z ui | (cd "$root" && xargs -0 cp --parents -t "$work")
 (
+  cd "$root"
+  python3 -BI scripts/platform-core.py materialize ui --dest "$work"
   cd "$work/ui"
   pnpm install --frozen-lockfile --silent
   pnpm build >/dev/null
