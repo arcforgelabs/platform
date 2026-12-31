@@ -53,11 +53,25 @@ function bundle(src, out) {
   html = html.replace(/<link rel="stylesheet" href="([^"]+)">/g, (match, href) => (
     local(href) ? `<style data-ex-kit="${path.basename(href)}">\n${load(href)}</style>` : match
   ));
-  html = html.replace(/<script src="([^"]+)"><\/script>/g, (match, href) => (
-    local(href)
-      ? `<script data-ex-kit="${path.basename(href)}">\n${load(href).replace(/<\/script/gi, '<\\/script')}</script>`
-      : match
-  ));
+  // Local script includes occupy a whole line in the source templates.
+  // Reject unsupported include syntax instead of silently shipping a broken map.
+  const prefix = '<script src="';
+  const suffix = '"></script>';
+  html = html.split('\n').map((line) => {
+    const tag = line.trim();
+    const lower = tag.toLowerCase();
+    if (!lower.startsWith('<script') || !/\bsrc\s*=/.test(lower)) return line;
+    if (!lower.startsWith(prefix) || !lower.endsWith(suffix)) {
+      throw new Error('Expected a single script include in ' + src);
+    }
+    const href = tag.slice(prefix.length, -suffix.length);
+    if (!local(href)) return line;
+    if (!/^[a-zA-Z0-9_./-]+\.js$/.test(href) || !path.resolve(dir, href).startsWith(root + path.sep)) {
+      throw new Error('Invalid script path in ' + src);
+    }
+    const script = load(href).replace(/<\/script/gi, '<\\/script');
+    return `<script data-ex-kit="${path.basename(href)}">\n${script}</script>`;
+  }).join('\n');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, html);
 }

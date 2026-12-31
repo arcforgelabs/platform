@@ -16,6 +16,7 @@ import signal
 import stat
 import tempfile
 import unittest
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from unittest.mock import patch
@@ -27,6 +28,13 @@ loader.exec_module(mt)
 NOW = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
 NEW_ID, WRITER_ID = "a" * 32, "b" * 32
 MINTER, VALUE = "M" * 40, "V" * 40
+R2_HOST = f"{mt.ACCOUNT_ID}.r2.cloudflarestorage.com"
+
+
+def is_r2(url):
+    return urllib.parse.urlsplit(url).hostname == R2_HOST
+
+
 FAKE = r'''#!/usr/bin/env python3
 import hashlib, json, os, signal, sys, time, urllib.parse
 from pathlib import Path
@@ -41,7 +49,8 @@ method = args[args.index("--request") + 1]
 body = json.loads(data) if "--data-binary" in args else None
 # Never capture raw config or API response, even with synthetic credentials.
 call = {"args": args, "method": method, "url": url, "body": body}
-if ".r2.cloudflarestorage.com/" in url:
+is_r2 = urllib.parse.urlsplit(url).hostname == EXPECTED_R2_HOST
+if is_r2:
     expected = ('user = "' + 'a'*32 + ':' + hashlib.sha256(('V'*40).encode()).hexdigest() + '"\n').encode()
     assert data == expected
     assert args[args.index("--config")+1] == "-"
@@ -64,7 +73,7 @@ def reply(result, info=None):
 def unknown():
     print("secret-reflection-do-not-print", file=sys.stderr)
     sys.exit(28)
-if ".r2.cloudflarestorage.com/" not in url:
+if not is_r2:
     if method == "GET" and url.endswith("/permission_groups"):
         reply([{"id": "item-write", "name": "Workers R2 Storage Bucket Item Write", "scopes": ["com.cloudflare.edge.r2.bucket"]}])
     if method == "GET" and "?per_page=" in url:
@@ -242,7 +251,7 @@ class PurgeTest(unittest.TestCase):
         self.root.chmod(0o700)
         self.receipt = self.root / "receipt.json"
         self.curl = self.root / "curl"
-        self.curl.write_text(FAKE)
+        self.curl.write_text(FAKE.replace("EXPECTED_R2_HOST", repr(R2_HOST)))
         self.curl.chmod(0o700)
         self.initial_keys = ["archive/one &?#%+☃.age", "../two//backup.age"]
         self.state()
@@ -294,7 +303,7 @@ class PurgeTest(unittest.TestCase):
             "name": "c0test-gw-backups-purge", "expires_on": "2026-12-02T11:00:00Z",
             "condition": {"request_ip": {"in": ["194.195.127.214/32"]}},
             "policies": [{"effect": "allow", "resources": {"com.cloudflare.edge.r2.bucket.fdc03af65091401927c0557d895df743_default_c0test-gw-backups": "*"}, "permission_groups": [{"id": "item-write"}]}]})
-        objects = [call for call in calls if ".r2.cloudflarestorage.com/" in call["url"]]
+        objects = [call for call in calls if is_r2(call["url"])]
         readback = next(i for i, call in enumerate(calls)
                         if call["method"] == "GET" and call["url"].endswith("/user/tokens/" + NEW_ID))
         self.assertLess(readback, calls.index(objects[0]))
@@ -333,7 +342,7 @@ class PurgeTest(unittest.TestCase):
                 self.state(mode)
                 self.assertEqual(self.run_main()[0], 4)
                 calls = self.calls()
-                self.assertFalse(any(".r2.cloudflarestorage.com/" in c["url"] for c in calls))
+                self.assertFalse(any(is_r2(c["url"]) for c in calls))
                 self.assertEqual([c["url"] for c in calls if c["method"] == "DELETE"],
                                  [mt.API + "/user/tokens/" + NEW_ID])
                 record = json.loads(self.receipt.read_text())
@@ -460,7 +469,7 @@ class PurgeTest(unittest.TestCase):
                 revokes = [c for c in calls if c["method"] == "DELETE" and "/user/tokens/" in c["url"]]
                 self.assertEqual([c["url"] for c in revokes], [mt.API + "/user/tokens/" + NEW_ID])
                 if mode not in ("unknown-delete", "partial-delete", "not-empty"):
-                    self.assertFalse(any(c["method"] == "DELETE" and ".r2.cloudflarestorage.com/" in c["url"] for c in calls))
+                    self.assertFalse(any(c["method"] == "DELETE" and is_r2(c["url"]) for c in calls))
                 record = json.loads(self.receipt.read_text())
                 self.assertTrue(record["token_revoked"])
                 if mode == "interrupted-list":

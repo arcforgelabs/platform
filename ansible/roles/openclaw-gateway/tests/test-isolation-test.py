@@ -45,7 +45,7 @@ class Opener:
 
     def open(self, request, timeout):
         url = urllib.parse.urlsplit(request.full_url)
-        name = url.path.strip("/") if url.netloc.endswith("r2.cloudflarestorage.com") else url.netloc
+        name = url.path.strip("/") if url.hostname == "acct.r2.cloudflarestorage.com" else url.netloc
         self.asked.append((name, request.get_header("Authorization") is not None))
         code, location = self.table[name] if isinstance(self.table[name], tuple) else (self.table[name], "")
         if isinstance(code, Exception):
