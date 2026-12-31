@@ -147,6 +147,7 @@ class Admission(unittest.TestCase):
         self.assertEqual(credit_signals.statuses(self.w), {account: "unknown"})
         self.assertRaises(Held, self.reserve)
         self.assertEqual(self.events(), ["depleted"])
+        self.assertEqual(self.low_history(), [(0, 1)])
         for table in ("holds", "claims", "calls", "prepaid_outbox"):
             self.assertEqual(self.w.db.execute("SELECT count(*) FROM " + table).fetchone()[0], 0)
 
@@ -170,6 +171,52 @@ class Admission(unittest.TestCase):
         self.r.inventory.return_value = m.Inventory(inv.coverage, inv.ownership, inv.payers + (retired,), True)
         self.assertEqual(credit_signals.statuses(self.w), {account: "unknown"})
 
+    def low_history(self):
+        return [tuple(r) for r in self.w.db.execute(
+            "SELECT usable,low FROM low_credit_events WHERE account=? ORDER BY seq", (self.job["account"],))]
+
+    def test_exact_five_dollars_and_reentry(self):
+        account = self.job["account"]
+        self.assertIsNone(credit_signals.signals(self.w)[account])
+        self.g.update(remaining=500_000_001)
+        self.w.available_e8(self.job, 1, "ai")
+        self.assertEqual(credit_signals.signals(self.w)[account], dict(low=False, depleted=False))
+        self.assertEqual(self.low_history(), [])
+        self.reserve(1, "ai", 1)
+        self.assertEqual(credit_signals.signals(self.w)[account], dict(low=True, depleted=False))
+        self.f.restart()
+        self.w = Wallet(self.f.runtime, self.r)
+        self.w.available_e8(self.job, 1, "ai")
+        self.assertTrue(self.w.cancel_ai(self.job, 1, self.quote(maximum=1)))
+        self.assertEqual(credit_signals.signals(self.w)[account], dict(low=False, depleted=False))
+        self.reserve(2, "compute", 2)
+        self.reserve(3, "storage", 499_999_999)
+        self.assertEqual(credit_signals.signals(self.w)[account], dict(low=True, depleted=True))
+        self.assertEqual(self.low_history(), [(500_000_000, 1), (500_000_001, 0), (499_999_999, 1)])
+        self.assertEqual(self.events(), ["available", "depleted"])
+
+    def test_upgrade_seeds_low_once_from_existing_zero(self):
+        self.g.update(remaining=0)
+        self.w.available_e8(self.job, 1, "ai")
+        self.w.db.execute("DROP TABLE low_credit_events")
+        self.f.restart()
+        self.w = Wallet(self.f.runtime, self.r)
+        self.assertEqual(self.low_history(), [])
+        for _ in range(2):
+            self.w.available_e8(self.job, 1, "ai")
+        self.assertEqual(self.low_history(), [(0, 1)])
+        self.assertEqual(self.events(), ["depleted"])
+
+    def test_direct_to_zero_and_expiry(self):
+        self.g.update(remaining=600_000_000, expires=AT+500)
+        self.w.available_e8(self.job, 1, "ai")
+        self.reserve(1, "compute", 600_000_000)
+        self.assertEqual(self.events(), ["available", "depleted"])
+        self.assertEqual(self.low_history(), [(0, 1)])
+        self.r.now_ms.return_value = AT+500
+        self.assertIsNone(credit_signals.signals(self.w)[self.job["account"]])
+        self.assertEqual(self.low_history(), [(0, 1)])
+
     def test_two_active_payers(self):
         self.reserve()
         inv = self.r.inventory.return_value
@@ -180,8 +227,10 @@ class Admission(unittest.TestCase):
         binding = dict(account="c00002", customer="customer2", contract="contract2",
                        grantId="grant2", purchase="purchase2")
         self.b.payment.update(binding)
-        self.g.update(binding, alias="c00002")
-        self.assertEqual(self.w.available_e8(dict(binding, tenant="tenant2"), 1, "compute", "box2"), 100)
+        self.g.update(binding, alias="c00002", remaining=500_000_001)
+        self.assertEqual(self.w.available_e8(dict(binding, tenant="tenant2"), 1, "compute", "box2"), 500_000_001)
+        self.assertEqual(credit_signals.signals(self.w), {
+            self.job["account"]: dict(low=True, depleted=True), "c00002": dict(low=False, depleted=False)})
         self.assertEqual(credit_signals.statuses(self.w), {self.job["account"]: "depleted", "c00002": "available"})
         self.assertEqual(self.events(), ["depleted"])
 

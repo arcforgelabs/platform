@@ -4,6 +4,8 @@ import json
 import payer_mapping as mapping
 from router_runtime import require
 
+LOW_E8 = 5 * 100_000_000
+
 
 def install(db):
     db.executescript("""
@@ -18,6 +20,12 @@ def install(db):
                 CHECK(kind IN ('available','depleted','restored'))
         ) STRICT;
         CREATE INDEX IF NOT EXISTS credit_history ON credit_events(account,grant_id,seq);
+        CREATE TABLE IF NOT EXISTS low_credit_events(
+            seq INTEGER PRIMARY KEY, account TEXT NOT NULL, grant_id TEXT NOT NULL,
+            checked INTEGER NOT NULL, observed INTEGER NOT NULL, evidence TEXT NOT NULL,
+            usable INTEGER NOT NULL, low INTEGER NOT NULL CHECK(low IN (0,1))
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS low_credit_history ON low_credit_events(account,grant_id,seq);
         CREATE TABLE IF NOT EXISTS credit_dirty(grant_id TEXT PRIMARY KEY) STRICT;
         CREATE TRIGGER IF NOT EXISTS credit_reserved AFTER INSERT ON holds BEGIN
             INSERT OR IGNORE INTO credit_dirty VALUES(NEW.grant_id);
@@ -65,6 +73,14 @@ def flush(db, readers):
         if (free < 0 or now < row["observed"]
                 or (row["checked"] is not None and now < row["checked"])):
             continue
+        # Independent of the zero crossing. Upgrades can already have a zero
+        # snapshot but no threshold history. Seed on the first fresh observation.
+        low = free <= LOW_E8
+        last = db.execute("""SELECT low FROM low_credit_events
+            WHERE account=? AND grant_id=? ORDER BY seq DESC LIMIT 1""", (account, grant)).fetchone()
+        if low != bool(last and last[0]):
+            db.execute("""INSERT INTO low_credit_events(account,grant_id,checked,observed,evidence,usable,low)
+                VALUES(?,?,?,?,?,?,?)""", (account, grant, now, row["observed"], row["evidence"], free, low))
         prior = row["usable"]
         if prior is None or bool(prior) != bool(free):
             kind = "depleted" if not free else "available" if prior is None else "restored"
@@ -74,14 +90,14 @@ def flush(db, readers):
         db.execute("DELETE FROM credit_dirty WHERE grant_id=?", (grant,))
 
 
-def statuses(wallet):
-    """Internal only. Return last verified status per current payer, or unknown."""
+def signals(wallet):
+    """Internal only. Return both flags per current payer, or None when unknown."""
     now = clock(wallet.readers)
     inv = wallet.readers.inventory(now)
     span = mapping.Period(now // 1000, now // 1000 + 1)
     require(type(inv) is mapping.Inventory and inv.complete and inv.coverage.covers(span)
             and inv.coverage.end == span.end)
-    result = {p.account: "unknown" for p in inv.payers if p.period.overlaps(span)}
+    result = {p.account: None for p in inv.payers if p.period.overlaps(span)}
     for row in wallet.db.execute("""SELECT * FROM credit_snapshots JOIN balances USING(grant_id)
             WHERE checked<=? AND expires>? AND usable>=0
             AND grant_id NOT IN (SELECT grant_id FROM credit_dirty)""", (now, now)):
@@ -93,5 +109,11 @@ def statuses(wallet):
         if any(x.account != account and (x.customer == p.customer or x.contract == p.contract
                or x.grant_id == p.grant_id) for x in inv.payers):
             continue
-        result[account] = "depleted" if row["usable"] == 0 else "available"
+        result[account] = dict(low=row["usable"] <= LOW_E8, depleted=row["usable"] == 0)
     return result
+
+
+def statuses(wallet):
+    """Preserve the original availability-only interface."""
+    return {account: "unknown" if state is None else "depleted" if state["depleted"] else "available"
+            for account, state in signals(wallet).items()}
