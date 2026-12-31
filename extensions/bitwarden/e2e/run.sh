@@ -23,7 +23,9 @@ BW_VERSION=$(pin openclaw_gateway_bitwarden_cli_version)
 VAULTWARDEN=vaultwarden/server:1.37.5@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f
 [ -n "$OC_VERSION" ] && [ -n "$BW_VERSION" ] || { echo "role pins not found in $defaults" >&2; exit 1; }
 
-work=$(mktemp -d)
+# A systemd runner can have a private /tmp that the host Docker daemon
+# cannot see. Keep the bind mount in the job directory when running CI.
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/bw-e2e.XXXXXXXX")
 vw=bw-e2e-$$
 cleanup() {
   docker rm -f "$vw" >/dev/null 2>&1 || true
