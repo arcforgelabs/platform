@@ -717,9 +717,11 @@ A merge deploys nothing by itself. An agent or a person starts the run.
   that commit, and must not delete. If not, nothing runs.
 - One run at a time: a second run waits in line, then deploys only what is
   still new.
-- With no last good run, every batch job runs. With 300 or more changed
-  files (GitHub lists no more), it refuses: run a batch at an earlier commit
-  first.
+- With no last good run, every batch job runs. GitHub lists at most 300
+  changed files. At that limit, the installed tool reads both commits and
+  checks each folder against its Git ID. It compares all file paths, modes
+  and IDs. Missing data or a mismatch stops the run before any job starts.
+  Older installations still stop at the limit until the tool is updated.
 - A direct role run outside the batch makes the last good run unknown (the
   role writes its commit to `/etc/arcforge/platform/box-users-sync.ref`),
   so the next batch runs every job. A direct security manager run leaves no
