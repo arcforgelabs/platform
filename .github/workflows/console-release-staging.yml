@@ -14,6 +14,8 @@ on:
       - .github/workflows/platform-release.yml
       - scripts/console/release-services
       - tofu/console/bundle/**
+      - platform-core.lock
+      - scripts/platform-core.py
       - ui/e2e/billing-sandbox*.mjs
       - ui/worker/billing/credit-sandbox.ts
       - ui/e2e/realm-arcforge.json
@@ -73,6 +75,8 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - name: Assemble the pinned sources for offline billing checks
+        run: python3 -BI scripts/platform-core.py materialize ui
       - name: Install frozen rehearsal dependencies
         working-directory: ui
         run: |
