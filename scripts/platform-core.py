@@ -4,6 +4,7 @@ import argparse
 import os
 import re
 import runpy
+import stat
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,74 @@ def entries(raw):
     return result
 
 
+def group(path):
+    # Keep checkout-only consumers (Host packaging and connector tests) local.
+    if path in ("ui/public/icon-192.png", "ui/src/components/mascots.json"):
+        return None
+    if path.startswith(("ui/src/", "ui/public/", "ui/vendor/")):
+        return "ui"
+    if (path.startswith("ui/worker/") and path.endswith(".ts")
+            and (path.endswith(".test.ts") or not path.startswith(("ui/worker/pg/", "ui/worker/billing/")))):
+        return "ui"
+    if path.startswith(("extensions/flow/", "extensions/coordinator/")):
+        return "plugins"
+    if path.startswith("components/openclaw-linux-desktop/"):
+        return "desktop"
+    return None
+
+
+def check_direct(paths, index, source=None):
+    for path in paths:
+        if path in index or any(parent.as_posix() in index for parent in Path(path).parents):
+            raise SystemExit(f"Core path shadowed in private Git: {path}")
+        if source is not None and source.get(path, (None,))[0] != b"100644":
+            raise SystemExit(f"Missing or unexpected mode in Core: {path}")
+
+
+def materialize(pin, paths, dest, clean):
+    """Read literal blobs from the pinned commit, never a checkout of public main."""
+    # The preview service can read a source snapshot without owning its Git directory.
+    root = dest.resolve(strict=True)
+    index = entries(git("ls-files", "-sz")) if root == Path.cwd() else {}
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "arcforge/platform-core.git"
+    repo = ("--no-replace-objects", "-C", str(cache))
+    if not cache.exists():
+        git("init", "--bare", "-q", str(cache))
+    ref = "refs/pins/" + pin
+    if not git(*repo, "for-each-ref", "--format=%(objectname)", ref).strip():
+        git(*repo, "fetch", "-q", "--no-tags", CORE, f"{pin}:{ref}")
+    source = entries(git(*repo, "ls-tree", "-rz", pin))
+    check_direct(paths, index, source)
+    data = git(*repo, "cat-file", "--batch", input=b"".join(source[p][1] + b"\n" for p in paths))
+    offset = 0
+    actions = []
+    for path in paths:
+        end = data.index(b"\n", offset)
+        oid, kind, size = data[offset:end].split()
+        if kind != b"blob" or oid != source[path][1]:
+            raise SystemExit(f"Expected a regular Core blob: {path}")
+        offset = end + 1 + int(size)
+        content = data[end + 1:offset]
+        offset += 1
+        file = root / path
+        if any(parent.is_symlink() for parent in file.parents if parent != root):
+            raise SystemExit(f"Refusing symlink in Core path: {path}")
+        if file.is_symlink() or (file.exists() and (
+                not file.is_file() or file.stat().st_mode & stat.S_IXUSR or file.read_bytes() != content)):
+            raise SystemExit(f"Refusing to replace local changes: {path}")
+        if file.exists() == clean:
+            actions.append((file, content))
+    for file, content in actions:
+        if clean:
+            file.unlink()
+        else:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with file.open("xb") as output:
+                output.write(content)
+    print(f"{'Removed' if clean else 'Verified'} {len(actions) if clean else len(paths)} Core files at {pin}",
+          file=sys.stderr)
+
+
 def compare(paths, source):
     index = entries(git("ls-files", "-sz"))
     bad = [p for p in paths if p not in source or source[p][0] not in (b"100644", b"100755")
@@ -60,8 +129,22 @@ def run():
     check.add_argument("--base", type=sha)
     check.add_argument("--ci", action="store_true", help="require public workflow results")
     commands.add_parser("update").add_argument("commit", type=sha)
+    for name in ("materialize", "clean"):
+        cmd = commands.add_parser(name)
+        cmd.add_argument("group", choices=("ui", "desktop", "plugins", "all"))
+        if name == "materialize":
+            cmd.add_argument("--dest", type=Path, default=Path.cwd())
     args = parser.parse_args()
     pin, paths = read_lock()
+    direct = [p for p in paths if group(p)]
+    tracked = [p for p in paths if not group(p)]
+    if args.command in ("materialize", "clean"):
+        selected = [p for p in direct if args.group in ("all", group(p))]
+        if not selected:
+            raise SystemExit("No pinned inputs for this group")
+        materialize(pin, selected, getattr(args, "dest", Path.cwd()), args.command == "clean")
+        return
+    check_direct(direct, entries(git("ls-files", "-sz")))
     if args.command == "check" and args.base:
         added = git("diff", "--cached", "--no-renames", "--name-only", "--diff-filter=A",
                     "-z", args.base, "--", *ROOTS)
@@ -74,11 +157,13 @@ def run():
         # Once verified, an unchanged lock can use the accepted base tree offline.
         old = git("ls-tree", args.base, "--", str(LOCK))
         if not args.ci and old and git("show", f"{args.base}:{LOCK}") == LOCK.read_bytes():
-            compare(paths, entries(git("ls-tree", "-rz", args.base)))
+            compare(tracked, entries(git("ls-tree", "-rz", args.base)))
             return
     if args.command == "update":
         if git("status", "--porcelain", "--untracked-files=no"):
             raise SystemExit("Start with a clean tracked working tree and index")
+        if any(Path(p).exists() or Path(p).is_symlink() for p in direct):
+            raise SystemExit("Run scripts/platform-core.py clean all before changing the pin")
         pin = args.commit
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -87,29 +172,33 @@ def run():
         git(*upstream, "fetch", "-q", "--no-tags", CORE, "refs/heads/main")
         git(*upstream, "merge-base", "--is-ancestor", pin, "FETCH_HEAD")
         source = entries(git(*upstream, "ls-tree", "-rz", pin))
+        check_direct(direct, entries(git("ls-files", "-sz")), source)
         if args.command == "update":
             index = entries(git("ls-files", "-sz"))
-            for p in paths:
+            for p in tracked:
                 if (p not in index or p not in source or index[p][0] != source[p][0]
                         or source[p][0] not in (b"100644", b"100755")):
                     raise SystemExit(f"Review missing path or mode change manually: {p}")
             # Only restore tracked, literal paths. Never check out the public repo.
             # Persist new Git objects before the temporary fetch disappears.
             git("fetch", "-q", "--no-tags", "--no-write-fetch-head", tmp, pin)
-            git("--literal-pathspecs", "restore", "--source", pin, "--staged", "--worktree",
-                "--pathspec-from-file=-", "--pathspec-file-nul",
-                input=b"\0".join(map(os.fsencode, paths)))
+            if tracked:
+                git("--literal-pathspecs", "restore", "--source", pin, "--staged", "--worktree",
+                    "--pathspec-from-file=-", "--pathspec-file-nul",
+                    input=b"\0".join(map(os.fsencode, tracked)))
             LOCK.write_text("\n".join([pin, *paths, ""]), encoding="utf-8")
             git("add", "--", str(LOCK))
-        compare(paths, source)
+        compare(tracked, source)
         if args.command == "check" and args.ci:
             checker = runpy.run_path(".github/scripts/core-proof.py")
             private = {name: (mode.decode(), blob.decode()) for name, (mode, blob)
                        in entries(git("ls-files", "-sz")).items()}
+            # Match the complete build inputs, including files read directly from Core.
+            private.update({p: ("100644", source[p][1].decode()) for p in direct})
             plugins = checker["import_proof"](upstream, pin, paths, private)
             print(" ".join(plugins))
             return
-    print(f"Verified {len(paths)} tracked files against platform-core {pin}")
+    print(f"Verified {len(paths)} locked files against platform-core {pin}")
 
 
 if __name__ == "__main__":

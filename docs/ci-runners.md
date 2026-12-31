@@ -64,7 +64,11 @@ does not.
 
 Edit shared files in [Core](https://github.com/arcforgelabs/platform-core).
 Follow the [import steps](../CONTRIBUTING.md) to bring a version into Platform.
-Run `python3 -BI scripts/platform-core.py check --ci` to check the staged copy.
+Run `python3 -BI scripts/platform-core.py check --ci` to check the assembled inputs.
+UI, sign-in and extension jobs fetch their direct files from the exact pin.
+Both the lock and the importer affect lane selection and reuse. Keep the
+older disposable PR workflow disabled until its checkout steps also
+assemble these files and its pinned workflow is updated.
 
 Platform checks the public results for the console, plugins and Linux desktop.
 It uses the last change to each workflow or its inputs at the pinned version.

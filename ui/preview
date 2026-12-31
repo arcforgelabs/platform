@@ -45,6 +45,23 @@ install_tool pnpm-10.28.0 https://registry.npmjs.org/pnpm/-/pnpm-10.28.0.tgz 9b0
 ln -s "$cache/pnpm-10.28.0/bin/pnpm.cjs" "$tmp/pnpm"
 export PATH="$cache/node-26.13.1/bin:$tmp:$PATH"
 pnpm="$cache/pnpm-10.28.0/bin/pnpm.cjs"
+# Assemble the preview in the user's cache. A standalone kit already includes
+# Core and needs neither Git nor access to the source repository.
+complete_ui() {
+  if [[ -e ../platform-core.lock || -e ../scripts/platform-core.py ]]; then
+    (cd .. && python3 -BI scripts/platform-core.py materialize ui --dest "$tmp")
+  fi
+  [[ -d "$tmp/ui/vendor" ]] || { echo 'Missing Console vendor files' >&2; exit 1; }
+}
+snapshot_ui() {
+  local sources=(src public worker)
+  if [[ -d vendor ]]; then sources+=(vendor); fi
+  mkdir "$tmp/ui"
+  tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' \
+    -cf - "${sources[@]}" index.html package.json tsconfig*.json vite.config.ts "$@" |
+    tar xf - -C "$tmp/ui"
+  complete_ui
+}
 case ${1:-} in
   --candidate|--release|--interactive)
     # Use the same Playwright test and services as the release workflow.
@@ -62,6 +79,7 @@ case ${1:-} in
     done |
       tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' \
         -cf - --null -T - | tar xf - -C "$tmp/ui"
+    if [[ $1 != --release ]]; then complete_ui; fi
     repo=$(cd .. && pwd)
     if [[ $1 == --release ]]; then
       (cd "$repo" && "$git_cmd" archive --format=tar HEAD tofu/console/bundle \
@@ -111,10 +129,7 @@ if [[ ${1:-} == --assets ]]; then
   for file in package.json pnpm-lock.yaml pnpm-workspace.yaml theme/package.json; do
     cmp -s "$app/$file" "$file" || { echo 'Dependencies changed. Run full-preview.' >&2; exit 1; }
   done
-  mkdir "$tmp/ui"
-  tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' \
-    -cf - src public worker vendor index.html package.json tsconfig*.json vite.config.ts |
-    tar xf - -C "$tmp/ui"
+  snapshot_ui
   ln -s "$app/node_modules" "$tmp/ui/node_modules"
   cd "$tmp/ui"
   pnpm exec vite build --mode console-preview --outDir dist-local --logLevel warn
@@ -143,15 +158,10 @@ if [[ ${1:-} == --real-lab || ${1:-} == --full-lab ]]; then
   export SUPPORT_LAB_PACKAGED=1
 fi
 # Capture edits too. Do not copy .env files, credentials or installed modules.
-tar --sort=name --mtime=@0 --owner=0 --group=0 --exclude=node_modules --exclude='.env*' \
-  --exclude='.dev.vars*' -cf "$tmp/ui.tar" src public worker vendor e2e/fixtures \
-  index.html package.json pnpm-lock.yaml pnpm-workspace.yaml theme/package.json \
-  tsconfig*.json vite.config.ts preview
-key=$(sha256sum "$tmp/ui.tar" | cut -d' ' -f1)
+snapshot_ui e2e/fixtures pnpm-lock.yaml pnpm-workspace.yaml theme/package.json preview
+key=$(tar --sort=name --mtime=@0 --owner=0 --group=0 -C "$tmp/ui" -cf - . | sha256sum | cut -d' ' -f1)
 app="$cache/$key"
 if [[ ! -d "$app" ]]; then
-  mkdir "$tmp/ui"
-  tar xf "$tmp/ui.tar" -C "$tmp/ui"
   (
     cd "$tmp/ui"
     node "$pnpm" install --frozen-lockfile --ignore-scripts --prefer-offline --reporter=append-only --loglevel=warn
@@ -165,7 +175,6 @@ if [[ ${1:-} == --full-lab ]]; then
   export FULL_STATIC="$cache/full-static"
 fi
 flock -u 9
-rm -f "$tmp/ui.tar"
 # Export only the public preview to the checkout for native Windows servers.
 if [[ ${1:-} == --export ]]; then
   staging=$(mktemp -d .preview-export.XXXXXXXX)
