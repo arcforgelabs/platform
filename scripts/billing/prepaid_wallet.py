@@ -3,6 +3,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import json
 
+import credit_signals
 import payer_mapping
 from router_runtime import MAX_VERSION, canonical, identifier, require, validate
 from verify_prepaid import verify_grant
@@ -41,6 +42,9 @@ class Wallet:
             ) STRICT;
         """)
 
+        credit_signals.install(self.db)
+        runtime.wallet_checkpoint = lambda: credit_signals.flush(self.db, readers)
+
     def _checkpoint(self, proof, *, matched_days=frozenset()):
         grant = proof.grant_id
         owner = canonical([proof.account, proof.customer, proof.contract, proof.purchase])
@@ -74,6 +78,7 @@ class Wallet:
                         (grant, owner, proof.observed_at, proof.remaining_e8, proof.balance_evidence))
         total = self.db.execute("""SELECT coalesce(sum(outstanding),0) FROM holds
             WHERE grant_id=? AND reflected=0""", (grant,)).fetchone()[0]
+        credit_signals.checkpoint(self.db, proof)
         return proof.remaining_e8 - total
 
     def _funding(self, job, revision, service, resource, at):

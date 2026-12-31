@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 
+import credit_signals
 import payer_mapping as m
 import test_router_runtime as router
 import test_openai_reconciliation as billing
@@ -126,9 +127,89 @@ class Admission(unittest.TestCase):
         self.g["reflectedIds"] = ["hold1"]
         self.assertRaises(Insufficient, self.reserve, 3, "storage", 1)
 
+        self.assertEqual(self.events(), ["depleted", "restored", "depleted"])
+
+    def events(self):
+        return [r[0] for r in self.w.db.execute(
+            "SELECT kind FROM credit_events WHERE account=? ORDER BY seq", (self.job["account"],))]
+
     def test_exhaustion(self):
-        self.g.update(remaining=0)
+        self.g.update(remaining=0, expires=AT+500)
+        account = self.job["account"]
+        self.assertEqual(credit_signals.statuses(self.w), {account: "unknown"})
         self.assertRaises(Insufficient, self.reserve)
+        self.f.restart()
+        self.w = Wallet(self.f.runtime, self.r)
+        self.assertRaises(Insufficient, self.reserve)
+        self.assertEqual(self.events(), ["depleted"])
+        self.assertEqual(credit_signals.statuses(self.w), {account: "depleted"})
+        self.r.now_ms.return_value = AT + 500
+        self.assertEqual(credit_signals.statuses(self.w), {account: "unknown"})
+        self.assertRaises(Held, self.reserve)
+        self.assertEqual(self.events(), ["depleted"])
+        for table in ("holds", "claims", "calls", "prepaid_outbox"):
+            self.assertEqual(self.w.db.execute("SELECT count(*) FROM " + table).fetchone()[0], 0)
+
+    def test_credit_history_and_payer_isolation(self):
+        account = self.job["account"]
+        self.assertEqual(self.w.available_e8(self.job, 1, "ai"), 100)
+        self.assertRaises(Insufficient, self.reserve, 1, "storage", 101)
+        self.assertEqual(self.events(), ["available"])
+        self.reserve()
+        self.assertTrue(self.w.cancel_ai(self.job, 1, self.quote()))
+        self.assertFalse(self.w.cancel_ai(self.job, 1, self.quote()))
+        self.reserve(2, "compute")
+        self.assertEqual(self.events(), ["available", "depleted", "restored", "depleted"])
+        inv = self.r.inventory.return_value
+        for grant, expected in (("othergrant", "depleted"), ("grant", "unknown")):
+            other = m.Payer("c00002", "customer2", "contract2", grant, inv.coverage, "proof", True)
+            self.r.inventory.return_value = m.Inventory(inv.coverage, inv.ownership, inv.payers + (other,), True)
+            self.assertEqual(credit_signals.statuses(self.w), {account: expected, "c00002": "unknown"})
+
+        retired = m.Payer("c00002", "customer2", "contract2", "grant", m.Period(0, 1), "proof", True)
+        self.r.inventory.return_value = m.Inventory(inv.coverage, inv.ownership, inv.payers + (retired,), True)
+        self.assertEqual(credit_signals.statuses(self.w), {account: "unknown"})
+
+    def test_two_active_payers(self):
+        self.reserve()
+        inv = self.r.inventory.return_value
+        resource = m.Resource("vultr", "tenant2", "instance", "box2")
+        owner = m.Ownership("c00002", resource, inv.coverage, "ownership", True)
+        payer = m.Payer("c00002", "customer2", "contract2", "grant2", inv.coverage, "payer", True)
+        self.r.inventory.return_value = m.Inventory(inv.coverage, inv.ownership + (owner,), inv.payers + (payer,), True)
+        binding = dict(account="c00002", customer="customer2", contract="contract2",
+                       grantId="grant2", purchase="purchase2")
+        self.b.payment.update(binding)
+        self.g.update(binding, alias="c00002")
+        self.assertEqual(self.w.available_e8(dict(binding, tenant="tenant2"), 1, "compute", "box2"), 100)
+        self.assertEqual(credit_signals.statuses(self.w), {self.job["account"]: "depleted", "c00002": "available"})
+        self.assertEqual(self.events(), ["depleted"])
+
+    def test_expired_dirty_grant_waits_for_fresh_checkpoint(self):
+        self.g.update(expires=AT+500)
+        self.reserve()
+        self.r.now_ms.return_value = AT+500
+        self.assertTrue(self.w.cancel_ai(self.job, 1, self.quote()))
+        self.assertIsNone(self.w.db.execute("SELECT 1 FROM credit_dirty").fetchone())
+        self.assertEqual(credit_signals.statuses(self.w), {self.job["account"]: "unknown"})
+        self.assertEqual(self.events(), ["depleted"])
+        self.g.update(expires=AT+999, observedAt=AT+500, evidence="fresh")
+        self.assertEqual(self.w.available_e8(self.job, 1, "ai"), 100)
+        self.assertEqual(self.events(), ["depleted", "restored"])
+
+    def test_no_signal_on_rollback_or_uncertain_time(self):
+        self.f.allowed = False
+        self.assertRaises(Held, self.reserve)
+        self.assertEqual(self.events(), [])
+        self.f.allowed = True
+        self.reserve()
+        self.r.authoritative_time.return_value = False
+        self.assertTrue(self.w.cancel_ai(self.job, 1, self.quote()))
+        self.assertEqual(self.events(), ["depleted"])
+        self.r.authoritative_time.return_value = True
+        self.assertEqual(credit_signals.statuses(self.w), {self.job["account"]: "unknown"})
+        self.assertEqual(self.w.available_e8(self.job, 1, "ai"), 100)
+        self.assertEqual(self.events(), ["depleted", "restored"])
 
     def test_cancel_before_claim_restores_funds_and_cap_once(self):
         q = dict(self.quote(), ceilingMicros=100000)
