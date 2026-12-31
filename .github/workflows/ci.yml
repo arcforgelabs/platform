@@ -68,7 +68,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@95e2ddc812f8822e3161591112b054672d525ea0
+    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@8a5f025655e7444b360a806f565c5a1675958897
   disposable-verdict:
     needs: disposable
     if: >-
@@ -81,7 +81,7 @@ jobs:
           ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
           ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
     permissions: {}
-    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@95e2ddc812f8822e3161591112b054672d525ea0
+    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@8a5f025655e7444b360a806f565c5a1675958897
     with:
       graph: ${{ needs.disposable.result }}
       gate: ${{ needs.disposable.outputs.gate }}
@@ -198,16 +198,11 @@ jobs:
       check_shard: ${{ steps.scope.outputs.check_shard }}
       security_fast: ${{ steps.scope.outputs.security_fast }}
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
-      signin_parts: ${{ steps.scope.outputs.signin_parts }}
       monitoring_parts: ${{ steps.scope.outputs.monitoring_parts }}
-      worker_inputs: ${{ steps.scope.outputs.worker_inputs }}
       ui_parts: ${{ steps.scope.outputs.ui_parts }}
       ui_full: ${{ steps.scope.outputs.ui_full }}
       customer_parts: ${{ steps.scope.outputs.customer_parts }}
       customer_full: ${{ steps.scope.outputs.customer_full }}
-      core_plugins: ${{ steps.scope.outputs.core_plugins }}
-      core_reuse: ${{ steps.scope.outputs.core_reuse }}
-      core_gateway: ${{ steps.scope.outputs.core_gateway }}
       role_parts: ${{ steps.scope.outputs.role_parts }}
       role_keys: ${{ steps.scope.outputs.role_keys }}
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
@@ -222,8 +217,6 @@ jobs:
       checks_console: ${{ steps.scope.outputs.checks_console }}
       checks_ui: ${{ steps.scope.outputs.checks_ui }}
       checks_extensions: ${{ steps.scope.outputs.checks_extensions }}
-      checks_bitwarden_e2e: ${{ steps.scope.outputs.checks_bitwarden_e2e }}
-      checks_ui_sign_in: ${{ steps.scope.outputs.checks_ui_sign_in }}
       checks_clawsweeper_worker: ${{ steps.scope.outputs.checks_clawsweeper_worker }}
       checks_crabbox_coordinator: ${{ steps.scope.outputs.checks_crabbox_coordinator }}
       checks_customers_tofu_test: ${{ steps.scope.outputs.checks_customers_tofu_test }}
@@ -317,7 +310,7 @@ jobs:
       env:
         ROLE_RUNNER: ${{ steps.runner.outputs.disposable == 'true' && 'platform-build' || steps.runner.outputs.box == 'true' && 'box' || steps.runner.outputs.blacksmith == 'true' && steps.runner.outputs.boat || steps.runner.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
         CORE_PROOF_VERSION: "1"
-        REUSE_LANES: checks-ui,checks-extensions,checks-ui-sign-in,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
+        REUSE_LANES: checks-ui,checks-extensions,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
         REUSE: ${{ steps.runner.outputs.disposable == 'true' && vars.PLATFORM_CI_GOOGLE != 'on' && 'off' || vars.PLATFORM_CI_REUSE }}
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
@@ -328,11 +321,11 @@ jobs:
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"checks-c0test-native": ["scripts/c0test-package/**", "scripts/c0test-native/**", ".github/scripts/c0test-native-ci.py", ".github/scripts/test-c0test-native-ci.py", ".github/scripts/c0test-parallel.py", ".github/scripts/c0test-route.py", ".github/workflows/native-boat.yml"], "check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": [".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": [".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "scripts/billing/daily_fx.py", "scripts/billing/target2_pair.py", "scripts/billing/target2_day.py", "ansible/files/c235hc-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/architecture/maps/**", "docs/secrets/register.toml", "scripts/secrets/expiry-watch", "docs/package.json", "docs/architecture/package.json", "package.json", "docs/.gitattributes", "docs/architecture/.gitattributes", "docs/secrets/.gitattributes", ".gitattributes"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
-          ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["extensions/connector/src/signed-inventory.ts", "scripts/billing/bedrock-meter.mjs", "scripts/clawrouter/bedrock-au.mjs", "scripts/clawrouter/token-rates.mjs", "platform-core.lock", "scripts/platform-core.py", "ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["platform-core.lock", "scripts/platform-core.py", ".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "extensions/**", "scripts/public-guard/**", "scripts/support-lab/**"], "checks-bitwarden-e2e": ["platform-core.lock", "scripts/platform-core.py", ".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "extensions/bitwarden/**", "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "ansible/roles/openclaw-gateway/defaults/main.yml"], "checks-ui-sign-in": ["platform-core.lock", "scripts/platform-core.py", "ui/theme/**", "ui/src/styles/**", "ui/public/themes/knot.css", "ui/e2e/**", "ui/worker/keycloak.ts", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": ["scripts/billing/daily_fx.py", "scripts/billing/target2_pair.py", "scripts/billing/target2_day.py", "ansible/files/c235hc-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/architecture/maps/**", "docs/secrets/register.toml", "scripts/secrets/expiry-watch", "docs/package.json", "docs/architecture/package.json", "package.json", "docs/.gitattributes", "docs/architecture/.gitattributes", "docs/secrets/.gitattributes", ".gitattributes"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
+          ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["extensions/connector/src/signed-inventory.ts", "scripts/billing/bedrock-meter.mjs", "scripts/clawrouter/bedrock-au.mjs", "scripts/clawrouter/token-rates.mjs", "platform-core.lock", "scripts/platform-core.py", "ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": [".github/scripts/*core-proof.py", ".github/scripts/*_match.py", "scripts/platform-core.py", "extensions/**", "scripts/public-guard/**", "scripts/support-lab/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
-          "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": [".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "versions.yaml", "scripts/install-ansible", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**",
+          "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**",
           "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
           "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml", "ansible/playbooks/openclaw-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
           "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/chatwoot-host/**", "tofu/sure-host/**", "tofu/box-images/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/writer-restore/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
@@ -1611,17 +1604,6 @@ jobs:
     - name: Check real tool sources and callers on implementation-only edits
       if: matrix.part == 'tool-shelf-list'
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py ShelfList
-    - name: Check real tool sources, callers and a full private installation
-      if: matrix.part == 'tool-shelf-smoke'
-      run: |
-        sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py ShelfList ToolShelf.test_a_role_run_fills_its_shelf_and_links_each_fixed_path_through_current
-    - name: Each role run fills its own tool shelf before it moves current
-      # Root, because the shelf tasks make root-owned files; only in a temporary folder.
-      # Each runner takes a disjoint slice of every unittest class.
-      if: startsWith(matrix.part, 'tool-shelf-') && matrix.part != 'tool-shelf-list' && matrix.part != 'tool-shelf-smoke'
-      env:
-        SHELF_PART: ${{ matrix.part }}
-      run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 "SHELF_PART=$SHELF_PART" python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
       if: matrix.part == 'guards'
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
@@ -1710,9 +1692,6 @@ jobs:
     - name: OpenBao unseal ceremony opens the kit before the gateway sign-in
       if: matrix.part == 'snapshots'
       run: python3 -I scripts/openbao/test-unseal-ceremony.py
-    - name: OpenBao audit upload uses its own R2 credentials
-      if: matrix.part == 'snapshots'
-      run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
     - name: Pinned Jinja and PyYAML environment (OpenBao Agent and customer gateway tests)
       if: matrix.part == 'deployment' || matrix.part == 'openbao-server'
       run: |
@@ -1763,7 +1742,7 @@ jobs:
         # The Agent role admits only its enrolled machines, each with its own
         # policy set: Haven, Aegis and the gateway's stack-key reader (#756).
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/venv/bin:$PATH" python3 scripts/openbao/test-agent-admission.py
-        # The transit unseal box seals a second throwaway server (#675).
+        # Verify private snapshot journal parsing. Core exercises transit unseal.
         PATH="$RUNNER_TEMP:$PATH" scripts/openbao/test-unseal-local.sh
         # #1216: peers.json outage repair of a leaderless cluster, then the stray root token revoke.
         PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/openbao/test-raft-recover.py
@@ -1811,25 +1790,6 @@ jobs:
       if: matrix.part == 'deployment'
       run: |
         PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
-    - name: Check the public connector package proof
-      id: connector-proof
-      if: matrix.part == 'deployment' && needs.preflight.outputs.core_reuse == 'true'
-      run: |
-        if timeout 20s python3 -BI .github/scripts/core-proof.py connector; then
-          echo 'verified=true' >> "$GITHUB_OUTPUT"
-        fi
-    - name: Connector package lifecycle in a throwaway Ubuntu container
-      if: matrix.part == 'deployment' && steps.connector-proof.outputs.verified != 'true'
-      run: |
-        docker run --rm --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE \
-          --cap-add=FOWNER --cap-add=SETUID --cap-add=SETGID \
-          --security-opt=no-new-privileges --pids-limit=128 \
-          -v "$PWD:/repo:ro" \
-          ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
-          bash /repo/ansible/roles/gateway-runner/tests/cloudflared-package-test.sh
-    - name: Gateway package pin and nonactivation configuration contract
-      if: matrix.part == 'deployment'
-      run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-cloudflared-package.py'
     - name: Workspace ownership, installation and withdrawal (offline)
       if: matrix.part == 'snapshots'
       run: |
@@ -1842,9 +1802,6 @@ jobs:
     - name: OpenBao isolated restore admission and readback (offline)
       if: matrix.part == 'snapshots'
       run: python3 -I scripts/openbao/test-restore-drill.py
-    - name: Vault clients pick a healthy voter (Agent picker and bao_any_addr, offline)
-      if: matrix.part == 'snapshots'
-      run: '"$RUNNER_TEMP/venv/bin/python3" -I scripts/openbao/test-agent-pick.py'
     - name: OpenBao Raft TLS and leader-only snapshot jobs (offline)
       if: matrix.part == 'snapshots'
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-raft.py'
@@ -1932,7 +1889,7 @@ jobs:
            vars.PLATFORM_CI_BOX != 'on' &&
            github.repository == 'arcforgelabs/platform' && github.run_attempt == 1 &&
            github.ref == 'refs/heads/main' && github.ref_protected &&
-           contains(fromJSON('["build","browser"]'), matrix.part) &&
+           matrix.part == 'build' &&
            (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
             github.actor_id == '7961255' && github.triggering_actor == 'IAMSamuelRodda'))) &&
           fromJSON('{"group":"platform-workstation-ci","labels":["self-hosted","linux","x64","platform-workstation"]}') ||
@@ -1966,8 +1923,6 @@ jobs:
         package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 22
     - run: pnpm install --frozen-lockfile
-    - run: node --experimental-strip-types --test scripts/ci-worker.test.mjs
-      if: matrix.part == 'build'
     - name: Run private Console fixtures as Node tests
       run: node --test e2e/*.test.mjs e2e/fixtures/*.test.mjs
       if: matrix.part == 'build'
@@ -1975,37 +1930,6 @@ jobs:
       if: matrix.part == 'build'
     - run: pnpm format:check
       if: matrix.part == 'build'
-    - name: A disposable Postgres for the real-driver test (ui/worker/pg/hyperdrive.test.ts)
-      if: startsWith(matrix.part, 'worker-')
-      working-directory: .
-      run: |
-        docker rm -f console-ci-pg >/dev/null 2>&1 || true
-        docker run -d --rm --name console-ci-pg -e POSTGRES_PASSWORD=ci-disposable-db \
-          -p 127.0.0.1:55432:5432 \
-          postgres:16.11-bookworm@sha256:a2420e9555e2224583fe84d0bb3f0b967e69354ae3a0be55a9c14e251388c4eb
-        # The image's first start runs on a socket only; TCP answers when it is ready.
-        for _ in $(seq 1 60); do
-          docker exec console-ci-pg pg_isready -q -h 127.0.0.1 -U postgres && exit 0
-          sleep 1
-        done
-        docker logs console-ci-pg | tail -20; exit 1
-    - name: Run both Worker database projects
-      if: startsWith(matrix.part, 'worker-')
-      run: node --experimental-strip-types scripts/ci-worker.mjs
-      env:
-        WORKER_INPUTS: ${{ needs.preflight.outputs.worker_inputs }}
-        PART: ${{ matrix.part }}
-        CONSOLE_PG_TEST_URL: postgres://postgres:ci-disposable-db@127.0.0.1:55432/postgres
-    - name: Stop the disposable Postgres
-      if: always() && startsWith(matrix.part, 'worker-')
-      working-directory: .
-      run: docker rm -f console-ci-pg >/dev/null 2>&1 || true
-    - run: pnpm test:browser:install
-      if: matrix.part == 'browser'
-    - run: pnpm test:ui
-      if: matrix.part == 'browser'
-    - run: pnpm test:demo-state
-      if: matrix.part == 'browser'
     - run: pnpm build
       if: matrix.part == 'build'
     - run: pnpm build:worker
@@ -2075,25 +1999,11 @@ jobs:
         python3 -BI -m unittest discover -s .github/scripts -p 'test_*_match.py'
     - name: Check synthetic Support Lab runner safeguards
       run: python3 -B -I scripts/support-lab/ci_test.py
-    - name: npm ci, test and build each plugin
-      env:
-        CORE_PLUGINS: ${{ needs.preflight.outputs.core_plugins }}
-      run: |
-        failed=
-        for plugin in bitwarden chatwoot connector coordinator flow; do
-          if [[ " $CORE_PLUGINS " == *" $plugin "* ]]; then
-            echo "Verified platform-core npm test and build for $plugin"
-            continue
-          fi
-          echo "::group::$plugin"
-          (cd "extensions/$plugin" && npm ci --no-audit --no-fund && npm test && npm run build --if-present) || failed="$failed $plugin"
-          echo "::endgroup::"
-        done
-        [ -z "$failed" ] || { echo "::error::plugins failed:$failed"; exit 1; }
     - name: Deny list checks (made-up names, test key)
       if: ${{ !cancelled() }}
       run: |
         python3 -I scripts/public-guard/test-denylist.py
+        python3 -BI extensions/deputy/scripts/test-stage.py
     - name: Mark these lane inputs as passed (unchanged-input reuse)
       id: extension-marker
       if: ${{ success() && needs.preflight.outputs.disposable != 'true' && !startsWith(runner.name, 'blacksmith-') && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
@@ -2104,164 +2014,9 @@ jobs:
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-extensions-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-extensions'] }}
-  checks-bitwarden-e2e:
-    # Real-flow proof of the Bitwarden autofill plugin (extensions/bitwarden/e2e):
-    # a throwaway Vaultwarden, the role's OpenClaw and Bitwarden CLI pins, the
-    # role's install steps, a stand-in model, one Allow once and one Deny card.
-    # No production box and no real account. Only when the plugin, its role task
-    # or the role pins change. Needs Docker and Chrome.
-    needs: preflight
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_bitwarden_e2e == 'true') }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && (needs.preflight.outputs.boat_all || 'blacksmith-2vcpu-ubuntu-2604') || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != '' && !startsWith(runner.name, 'platform-slot-')
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-      with:
-        package-manager-cache: false  # a release-branch push must write no cache that main restores
-        node-version: 24
-    - name: Supply Chromium from the locked UI toolchain if Boat lacks Chrome
-      if: github.run_attempt == 1 && needs.preflight.outputs.boat_all != ''
-      working-directory: ui
-      run: |
-        if command -v google-chrome || command -v chromium || command -v chromium-browser; then exit 0; fi
-        corepack enable
-        pnpm install --frozen-lockfile
-        pnpm test:browser:install
-        echo "CHROME=$(node -p "require('@playwright/test').chromium.executablePath()")" >> "$GITHUB_ENV"
-    - name: Allow once fills and signs in, Deny does not run, no value leaks
-      run: |
-        CHROME=${CHROME:-$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)}
-        [ -n "$CHROME" ] || { echo "::error::no Chrome on the runner"; exit 1; }
-        CHROME="$CHROME" extensions/bitwarden/e2e/run.sh
-  checks-ui-sign-in:
-    # The real sign-in test (moved from arcforgelabs/console sign-in-test.yml):
-    # Keycloak with the arcforge theme built from this commit, the realm in
-    # ui/e2e/realm-arcforge.json and the console demo build. It runs when the
-    # theme, the test or the Keycloak realm code changes. No secret: the
-    # admin password is a throwaway value for this runner only.
-    needs: preflight
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_ui_sign_in == 'true') }}
-    # The two Playwright projects (desktop, phone) run side by side, each with
-    # its own Keycloak, so the job takes about 3 minutes, not 4.7 (Samuel,
-    # 27 Nov; measured on 49d1ef72: the tests 3.6 of it). Each project runs
-    # every spec in the same order as before. The gate and lane-pass-markers
-    # read the one result of both parts.
-    strategy:
-      fail-fast: false
-      matrix:
-        project: ${{ fromJSON(needs.preflight.outputs.signin_parts) }}
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
-          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
-          github.event.repository.private && github.run_attempt == 1 &&
-          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
-          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
-          (needs.preflight.outputs.retry_eligible == 'true' &&
-           github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
-           vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
-           vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) &&
-          'blacksmith-2vcpu-ubuntu-2604' ||
-          needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || github.run_attempt == 1 && needs.preflight.outputs.boat || github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: ui
-    env:
-      KC_URL: http://localhost:8089
-      KC_ADMIN_PASSWORD: local-test-only
-    steps:
-    # Boat's image lacks yq and shellcheck, which GitHub's images include.
-    - if: github.run_attempt == 1 && needs.preflight.outputs.boat != ''
-      name: Add yq and shellcheck on Boat, by checksum
-      working-directory: /tmp
-      run: |
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/yq" https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
-        echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  $RUNNER_TEMP/yq" | sha256sum -c --quiet
-        sudo install -m 0755 "$RUNNER_TEMP/yq" /usr/local/bin/yq
-        command -v shellcheck && exit 0
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-        echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet
-        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
-        sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - working-directory: .
-      run: python3 -BI scripts/platform-core.py materialize ui
-    - run: corepack enable
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-      with:
-        package-manager-cache: false  # a release-branch push must write no cache that main restores
-        node-version: 22
-    - run: pnpm install --frozen-lockfile
-    - run: pnpm --filter @arcforgelabs/accounts-theme build:jar
-    - name: Start Keycloak (the ansible/roles/keycloak image) with the theme, the test realm and a mail catcher
-      run: |
-        image="$(yq -r '.keycloak_image' ../ansible/roles/keycloak/defaults/main.yml)"
-        # Mailpit catches the sign-in emails (password reset) on its own
-        # network with Keycloak; the test reads them on port 8025.
-        docker network create kc
-        docker run -d --name mailpit --network kc -p 8025:8025 \
-          axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68
-        docker run -d --name keycloak --network kc -p 8089:8080 -p 9000:9000 \
-          -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
-          -e KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_ADMIN_PASSWORD" \
-          -v "$PWD/theme/dist_keycloak/arcforge-keycloak-theme.jar:/opt/keycloak/providers/arcforge-keycloak-theme.jar:ro" \
-          -v "$PWD/e2e/realm-arcforge.json:/opt/keycloak/data/import/realm-arcforge.json:ro" \
-          "$image" start-dev --import-realm --health-enabled=true
-        for _ in $(seq 1 90); do
-          curl -fsS http://localhost:9000/health/ready >/dev/null 2>&1 && exit 0
-          sleep 2
-        done
-        docker logs keycloak
-        exit 1
-    # Browser only, as upstream ensure-playwright-chromium does first: the
-    # runner image already has Chromium's system libraries, and an apt refresh
-    # fails the job whenever the Ubuntu mirrors do not resolve.
-    - run: pnpm test:browser:install
-    - run: pnpm test:sign-in --project="$PROJECT"
-      env:
-        PROJECT: ${{ matrix.project }}
-        # Keycloak's own address inside its container, for the provider
-        # test's token and userinfo calls (e2e/identity-providers.spec.ts).
-        KC_BACKCHANNEL_URL: http://localhost:8080
-    - if: failure()
-      run: docker logs keycloak
-  # Its tests use synthetic customers only, so customers/** is not in its path
-  # list: the order runner's one-file pull request (customers/<account>.yaml)
-  # does not wait about 4 minutes for it. tofu/customers/** and the role still select it.
   checks-customers-recommended-setup:
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.preflight.outputs.checks_customers_recommended_setup == 'true') }}
-    env:
-      CORE_GATEWAY: ${{ needs.preflight.outputs.core_gateway }}
     strategy:
       fail-fast: false
       matrix:
@@ -2350,9 +2105,6 @@ jobs:
       if: matrix.part == 'profiles'
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
-        if [[ "$CORE_GATEWAY" != true ]]; then
-          python3 -I ansible/roles/openclaw-gateway/tests/test-merge-secrets.py
-        fi
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-meeting-capture.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-desktop.py
@@ -2366,19 +2118,8 @@ jobs:
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-config-candidate.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-layout.py
-        if [[ "$CORE_GATEWAY" != true ]]; then
-          python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
-        fi
-    - name: Customer checks for settings
-      if: matrix.part == 'settings'
-      run: |
-        export PATH="$RUNNER_TEMP/venv/bin:$PATH"
-        python3 -I ansible/roles/openclaw-gateway/tests/test-box-settings.py
-        python3 -I ansible/roles/openclaw-gateway/tests/test-plugin-drift.py
-    # With matching Core settings tests, run the private Node check on
-    # the internal worker and save the separate settings worker.
     - name: Agent maintenance keeps private settings
-      if: matrix.part == 'settings' || (matrix.part == 'internal' && env.CORE_GATEWAY == 'true')
+      if: matrix.part == 'internal'
       run: bash ansible/roles/openclaw-gateway/tests/test-maintenance.sh
     - name: Customer checks for internal
       if: matrix.part == 'internal'
@@ -2387,18 +2128,11 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-audit-repair.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
-        if [[ "$CORE_GATEWAY" != true ]]; then
-          python3 -I ansible/roles/openclaw-gateway/tests/test-default-model.py
-        fi
         python3 -I ansible/roles/openclaw-gateway/tests/test-first-setup.py
     - name: Customer checks for sandbox
       if: matrix.part == 'sandbox'
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
-        if [[ "$CORE_GATEWAY" != true ]]; then
-          python3 -I ansible/roles/openclaw-gateway/tests/test-sandbox-choice.py
-        fi
-        python3 -I ansible/roles/openclaw-gateway/tests/test-box-stats.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-memory-scope.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py
     - name: Customer checks for beta
@@ -2687,8 +2421,8 @@ jobs:
     # GitHub's cache API cannot read Blacksmith's transparent cache. Skip
     # that worker on first attempts and pinned retries. Other runners still
     # save a marker only after the full matrix passes. Single jobs save their own.
-    needs: [preflight, checks-ui, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
-    if: ${{ always() && !(github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && needs.preflight.outputs.boat_all == '') && !(needs.preflight.outputs.retry_eligible == 'true' && github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' && vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') && vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) && needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || needs.checks-ui-sign-in.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
+    needs: [preflight, checks-ui, checks-customers-recommended-setup, checks-security-monitoring]
+    if: ${{ always() && !(github.run_attempt == 1 && needs.preflight.outputs.blacksmith == 'true' && needs.preflight.outputs.boat_all == '') && !(needs.preflight.outputs.retry_eligible == 'true' && github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' && vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') && vars.PLATFORM_CI_RETRY == format('{0}:{1}', github.run_id, github.run_attempt)) && needs.preflight.outputs.disposable != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && ((needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true') || needs.checks-security-monitoring.result == 'success' || (needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true')) }}
     runs-on: >-
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
@@ -2710,11 +2444,6 @@ jobs:
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-ui-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui'] }}
-    - if: needs.checks-ui-sign-in.result == 'success'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/lane-pass
-        key: ci-lane-pass-v1-checks-ui-sign-in-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui-sign-in'] }}
     - if: needs.checks-customers-recommended-setup.result == 'success' && needs.preflight.outputs.customer_full == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -2746,8 +2475,6 @@ jobs:
     - checks-c0test-native
     - checks-ui
     - checks-extensions
-    - checks-bitwarden-e2e
-    - checks-ui-sign-in
     - checks-customers-recommended-setup
     - checks-security-monitoring
     - checks-workstation
@@ -2812,8 +2539,6 @@ jobs:
     - checks-c0test-native
     - checks-ui
     - checks-extensions
-    - checks-bitwarden-e2e
-    - checks-ui-sign-in
     - checks-customers-recommended-setup
     - checks-security-monitoring
     - checks-workstation

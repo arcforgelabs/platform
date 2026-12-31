@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from vault_match import DEFAULTS, E2E, PRIVATE, PUBLIC, matches
+from vault_match import DEFAULTS, PRIVATE, PUBLIC, matches
 
 
 REVIEWED = b'''openclaw_gateway_version: 2026.12.17
@@ -24,7 +24,7 @@ class VaultMatchTest(unittest.TestCase):
 
     def test_only_reviewed_role_inputs_allow_reuse(self):
         def covered(tree=LOCAL):
-            return matches(tree, PUBLIC, {E2E + "run.mjs"}, ["bitwarden"], {"Autofill with a local test vault"})
+            return matches(tree, PUBLIC, {"Autofill with a local test vault"})
 
         self.blob.return_value = b"openclaw_gateway_hubspot_version: 9.9.9\n" + REVIEWED
         self.assertTrue(covered())
@@ -40,22 +40,21 @@ class VaultMatchTest(unittest.TestCase):
         self.blob.side_effect = OSError()
         self.assertFalse(covered())
 
-    def test_requires_checked_package_shared_test_and_vault_job(self):
-        inputs = [{E2E + "run.mjs"}, ["bitwarden"], {"Autofill with a local test vault"}]
+    def test_requires_vault_job(self):
+        inputs = [{"Autofill with a local test vault"}]
         self.assertTrue(matches(LOCAL, PUBLIC, *inputs))
         for i in range(len(inputs)):
             with self.subTest(missing=i):
                 self.assertFalse(matches(LOCAL, PUBLIC, *inputs[:i], set(), *inputs[i+1:]))
 
-    def test_install_and_test_drift_require_private_flow(self):
+    def test_install_and_test_drift_stop_import(self):
         for side, tree in enumerate((PRIVATE, PUBLIC)):
             for path, (mode, blob) in tree.items():
                 for changed in [(mode, "0" * 40), ("120000", blob), None]:
                     with self.subTest(path=path, changed=changed):
                         trees = [LOCAL, PUBLIC]
                         trees[side] = {**trees[side], path: changed}
-                        self.assertFalse(matches(*trees, {E2E + "run.mjs"}, ["bitwarden"],
-                                                 {"Autofill with a local test vault"}))
+                        self.assertFalse(matches(*trees, {"Autofill with a local test vault"}))
 
 
 if __name__ == "__main__":

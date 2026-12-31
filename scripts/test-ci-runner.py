@@ -37,7 +37,7 @@ class HostedLanes(unittest.TestCase):
     def test_runner_labels_stay_in_unprivileged_routes(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
         target = """fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id))"""
-        for name, count in (("ci", 22), ("workflow-sanity", 1), ("native-boat", 1)):
+        for name, count in (("ci", 20), ("workflow-sanity", 1), ("native-boat", 1)):
             text = (root / (name + ".yml")).read_text()
             native = target.replace("google-", "google-native-")
             self.assertEqual(text.count(native), int(name == "ci"))
@@ -184,7 +184,7 @@ class HostedLanes(unittest.TestCase):
         self.assertIn("'ubuntu-slim'", route)
         self.assertNotIn("checks-extensions", marker)
         self.assertEqual(text.count("key: ci-lane-pass-v1-checks-extensions-"), 1)
-        plugin = text.split("\n  checks-extensions:\n", 1)[1].split("\n  checks-bitwarden-e2e:", 1)[0]
+        plugin = text.split("\n  checks-extensions:\n", 1)[1].split("\n  checks-customers-recommended-setup:", 1)[0]
         self.assertIn("!startsWith(runner.name, 'blacksmith-')", plugin)
         self.assertIn("if: steps.extension-marker.outcome == 'success'", plugin)
 

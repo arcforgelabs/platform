@@ -1,4 +1,4 @@
-"""Offline tests for the public receipt and fallback boundary."""
+"""Public results are required before accepting shared code."""
 import contextlib
 import io
 import os
@@ -75,9 +75,11 @@ class ProofTests(unittest.TestCase):
             with self.subTest(change=change), patch.dict(obj, change):
                 self.assertIsNone(self.result())
 
-    def test_api_failure_keeps_private_checks(self):
-        for get in (lambda _: {}, Mock(side_effect=TimeoutError)):
-            self.assertFalse(proof["check"]("shelf", get))
+    def test_private_copy_cannot_override_core_test(self):
+        path = "ui/worker/checkout.test.ts"
+        with patch.dict(proof["import_proof"].__globals__, local_tree=lambda *a, **kw: {path: ("100644", "a" * 40)},
+                        matcher=lambda name: {"matches": lambda *a: True}), self.assertRaisesRegex(SystemExit, "duplicate Core"):
+            proof["import_proof"]((), "b" * 40, [], {path: ("100644", "b" * 40)})
 
     def test_wrong_revision_cannot_pass(self):
         result = proof["verified"]("shelf", lambda _: {"workflow_runs": [self.run]},
@@ -104,7 +106,7 @@ class ProofTests(unittest.TestCase):
                 command = run.call_args_list[0]
                 self.assertEqual("--ci" in command.args[0], live)
                 self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN"} & command.kwargs["env"].keys())
-                self.assertEqual(out.getvalue(), "core_plugins=\n")
+                self.assertEqual(out.getvalue(), "")
 
     def test_no_output_on_rejected_proof(self):
         with patch.dict(os.environ, EVENT="push"), contextlib.redirect_stdout(io.StringIO()) as out, \
@@ -131,8 +133,6 @@ class ProofTests(unittest.TestCase):
             os.environ["HEAD_REPO"] = "fork/platform"
             run.return_value.returncode = 0
             self.assertFalse(allowed("pull_request", repo, "a" * 40))
-            run.side_effect = subprocess.TimeoutExpired([], 20)
-            self.assertFalse(scope["fixture_proven"]("shelf"))
 
 
 if __name__ == "__main__":

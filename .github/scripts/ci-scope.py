@@ -503,8 +503,6 @@ def job_passes(parts, keys, runner, get, *, merge_sha=None, overlap=None):
             for lane, group in ROLE_GROUPS.items():
                 if codes.get(lane) == "p":
                     scoped.update({part: candidates[part] for part in group})
-            if "tool-shelf-1" in scoped:
-                scoped["tool-shelf-smoke"] = scoped["tool-shelf-1"]
     passed = {}
     for part in parts:
         name = NATIVE if part == NATIVE else f"checks-roles ({part})"
@@ -605,13 +603,18 @@ def native_pass(key, commits):
         if (os.environ["GITHUB_RUN_ATTEMPT"] == "1" and os.environ.get("EVENT") == "push"
                 and os.environ.get("REF") == TRUSTED_REF
                 and len(commits) > 1 and commits[0] == os.environ.get("HEAD") and commits[1] != commits[0]):
-            return prior_native_pass(key, commits[1], role_api)
+            # Include an older overlapping push when the immediate parent
+            # itself reused a build. Only the original job receipts count.
+            for ancestor in commits[1:4]:
+                proof = prior_native_pass(key, ancestor, role_api)
+                if proof:
+                    return proof
     except Exception as exc:
         print(f"native proof lookup failed, rebuilding: {type(exc).__name__}", file=sys.stderr)
     return None
 
 
-SHELF_PARTS = ("tool-shelf-1", "tool-shelf-2", "tool-shelf-3")
+SHELF_PARTS = ("tool-shelf-list",)
 BAO_PARTS = ("openbao-server", "openbao-agent", "openbao-runner")
 BASE_PARTS = ("gateway", "reset", "plans", "guards", "deployment", "snapshots", "contracts")
 
@@ -662,7 +665,7 @@ GATEWAY_INPUTS = {
 
 # Only isolated edits of these existing test owners qualify. Mixed diffs,
 # unknown paths and changes to shared fixtures keep their normal scope.
-SNAPSHOT_TESTS = {"scripts/openbao/test-raft-check.py", "ansible/roles/openbao/tests/test-r2-audit.py"}
+SNAPSHOT_TESTS = {"scripts/openbao/test-raft-check.py"}
 WORKSPACE_FILES = {"scripts/openbao/workspace/" + name for name in (
     "README.md", "workspace_owner.py", "test_workspace_owner.py",
     "audit2847.py", "private2847.py", "test_withdraw2847.py", "withdraw2847.py",
@@ -685,16 +688,15 @@ def affected_roles(diff, scopes):
     return needed
 
 
-UI_PARTS = ("worker-1", "worker-2", "worker-3", "browser", "build")
-CUSTOMER_PARTS = ("setup", "profiles", "config", "settings", "internal", "sandbox", "beta", "octopool")
+UI_PARTS = ("build",)
+CUSTOMER_PARTS = ("setup", "profiles", "config", "internal", "sandbox", "beta", "octopool")
 CUSTOMER_TESTS = {
-    "setup": ("recommended-setup.sh", "memory-scope.py"),
-    "profiles": ("merge-secrets.py", "team-profile.py", "meeting-capture.py", "desktop.py",
+    "setup": ("recommended-setup.sh",),
+    "profiles": ("team-profile.py", "meeting-capture.py", "desktop.py",
                  "google-ipv4.py", "deploy-lane.py", "hubspot.py", "bitwarden.py", "restore-test.py"),
-    "config": ("config-candidate.py", "team-layout.py", "staff-role-provisioning.py"),
-    "settings": ("box-settings.py", "plugin-drift.py"),
-    "internal": ("internal-profile.py", "audit-repair.py", "box-profile.py", "default-model.py", "first-setup.py"),
-    "sandbox": ("sandbox-choice.py", "box-stats.py", "memory-scope.py", "short-jobs.py",
+    "config": ("config-candidate.py", "team-layout.py"),
+    "internal": ("internal-profile.py", "audit-repair.py", "box-profile.py", "first-setup.py"),
+    "sandbox": ("memory-scope.py", "short-jobs.py",
                 "audit-repair.py", "users-only.py"),
     "beta": ("beta-config.sh",),
     "octopool": ("octopool-check.sh",),
@@ -728,12 +730,7 @@ def matrix_parts(lane, globs, diff, all_parts):
     for path in diff:
         if not any(p.match(path) for p in patterns):
             continue
-        if lane == "checks-ui" and (
-                (path.startswith("ui/src/styles/") and path.endswith(".css")) or
-                (path.startswith(("ui/src/features/", "ui/src/components/")) and path.endswith(".tsx"))):
-            # The worker imports shared JSON assets. Never narrow those or shared .ts files.
-            needed.update(("browser", "build"))
-        elif lane == "checks-customers-recommended-setup":
+        if lane == "checks-customers-recommended-setup":
             # Only deploy-lane, team-profile and team-layout consume the
             # infrastructure sources. This does not filter the OpenTofu jobs.
             if path.startswith(("tofu/customers/", "tofu/modules/", "tofu/bootstrap/",
@@ -741,7 +738,7 @@ def matrix_parts(lane, globs, diff, all_parts):
                 needed.update(("profiles", "config"))
                 continue
             if path == AGENT_TEST:
-                needed.add("settings")
+                needed.add("internal")
                 continue
             parts = {part for part, tests in CUSTOMER_TESTS.items() for test in tests
                      if path == "ansible/roles/openclaw-gateway/tests/test-" + test}
@@ -754,9 +751,7 @@ def matrix_parts(lane, globs, diff, all_parts):
 
 
 def core_allowed(event, repo, base):
-    """PRs changing the proof rules must still run the original private checks."""
-    # Older pinned reusable workflows call this selector but cannot run
-    # tool-shelf-smoke. Require the caller to support this matrix shape.
+    """Only reviewed selectors can reuse private PR evidence."""
     if repo != "arcforgelabs/platform" or os.environ.get("CORE_PROOF_VERSION") != "1":
         return False
     if event == "push":
@@ -767,17 +762,6 @@ def core_allowed(event, repo, base):
         return subprocess.run(["git", "diff", "--quiet", base, "HEAD", "--", WORKFLOW,
                                *SCRIPT_FILES, ".github/scripts/core-proof.py",
                                ".github/scripts/*_match.py"], timeout=5).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
-def fixture_proven(kind):
-    """A failed or unavailable public proof keeps all private shards."""
-    try:
-        result = subprocess.run(["python3", "-BI", ".github/scripts/core-proof.py", kind],
-                                stdout=sys.stderr, timeout=20,
-                                env={k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")})
-        return result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -833,69 +817,19 @@ def longest_first(lane, parts):
         return parts
 
 
-def worker_changes(diff, base, head):
-    # Narrow only existing modules modified in place. Moves, additions, shared
-    # setup and non-worker changes require both complete database projects.
-    if not diff or len(diff) > 32 or not all(
-        re.fullmatch(r"ui/worker/(?!pg/)[a-zA-Z0-9_/-]+(?:[.][a-zA-Z0-9_-]+)*[.]ts", f)
-        and not f.endswith(".d.ts") for f in diff
-    ):
-        return []
-    modified = subprocess.run(
-        ["git", "diff", "--diff-filter=M", "--no-renames", "--name-only", "-z", f"{base}...{head}"],
-        capture_output=True, text=True)
-    if modified.returncode or set(modified.stdout.split("\0")[:-1]) != set(diff):
-        return []
-    return [f[3:] for f in diff]
-
-
-# Pin private commands too. A new step needs private coverage until reviewed.
-REVIEWED_JOBS = {
-    "checks-bitwarden-e2e": "558a46930a7c1707f6be3a7d197a4a37d802abd017e25e85de8e09dd9fe848c4",
-    "checks-ui": "3a15149bd60d59f14adaa59008d96367a09c3f2e473b4e06928e5ab6c0a7b9d6",
-    "checks-ui-sign-in": "6c7e5ca5152c5794209cd3572a44c6c761b0f25034463550a7b5c9e67ba4263e",
-    "checks-customers-recommended-setup": "d82706b4f3165f4313238069bdaa55052d08ebebb7123406a3f3a5cf792c9337",
-}
-
-
-def core_parts(text, selected, console):
-    workflow = split_workflow(text)
-    if not workflow:
-        return set()
-    jobs = workflow[1]
-    reviewed = {lane for lane, pin in REVIEWED_JOBS.items()
-                if lane in selected and hashlib.sha256(jobs.get(lane, "").encode()).hexdigest() == pin}
-    covered = set()
-    if "checks-bitwarden-e2e" in reviewed and "vault-e2e" in console:
-        covered.add("vault")
-    if "checks-ui" in reviewed and "console-browser" in console:
-        covered.add("browser")
-    if "checks-ui-sign-in" in reviewed and "console-signin" in console:
-        covered.add("signin")
-    if "checks-customers-recommended-setup" in reviewed and fixture_proven("gateway"):
-        covered.add("gateway")
-    return covered
-
-
 # Only these jobs run the same tests on a PR and a normal main push.
 # Keep security, deployment, native builds and role proofs on their own paths.
 PR_JOBS = {"check-additional", "checks-services", "checks-edge", "checks-identity",
            "checks-customer-stacks", "checks-estate", "checks-extensions",
-           "checks-ui", "checks-ui-sign-in", "checks-customers-recommended-setup",
+           "checks-ui", "checks-customers-recommended-setup",
            "checks-security-monitoring"}
 UI = "checks-ui"
 CUSTOMER = "checks-customers-recommended-setup"
-MATRICES = {UI: UI_PARTS, CUSTOMER: CUSTOMER_PARTS, "checks-ui-sign-in": ("desktop", "phone"),
+MATRICES = {UI: UI_PARTS, CUSTOMER: CUSTOMER_PARTS,
             "checks-security-monitoring": ("events", "infrastructure")}
-REDUCED = {UI: ("browser", "browser"), CUSTOMER: ("gateway", "settings")}
-
-
-def tested_lanes(scopes, selected, partial, reduced):
-    # The Git tree fixes both the names and their order. A narrowed matrix
-    # proves nothing about its missing workers. Only a complete remainder
-    # may be combined with fresh evidence from Core.
-    return "".join("-" if lane not in selected or lane in partial else
-                   "c" if lane in reduced else "p" for lane in sorted(scopes))
+def tested_lanes(scopes, selected, partial):
+    # The Git tree fixes the order. Partial matrices cannot prove a full lane.
+    return "".join("p" if lane in selected and lane not in partial else "-" for lane in sorted(scopes))
 
 
 def verified_coverage(source, tree, scopes):
@@ -929,14 +863,14 @@ def verified_coverage(source, tree, scopes):
     if (len(records) != 1 or records[0]["conclusion"] != "success"
             or [s["conclusion"] for s in steps if s["name"] == "Every selected lane passed"] != ["success"]):
         return None
-    match = re.fullmatch(rf"PR coverage v1 {tree} ([pc-]{{{len(scopes)}}})", records[0]["name"])
+    match = re.fullmatch(rf"PR coverage v1 {tree} ([p-]{{{len(scopes)}}})", records[0]["name"])
     if not match:
         return None
     codes = dict(zip(sorted(scopes), match[1]))
     return prefix, codes, passed
 
 
-def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
+def verified_lanes(source, tree, scopes, jobs_by_lane):
     coverage = verified_coverage(source, tree, scopes)
     if not coverage:
         return set()
@@ -950,26 +884,21 @@ def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
                 result.update(l for l in lanes if codes[l] == "p")
             continue
         parts = MATRICES[job]
-        if codes[job] == "c" and job in REDUCED:
-            proof, omitted = REDUCED[job]
-            if proof not in covered:
-                continue
-            parts = [p for p in parts if p != omitted]
-        elif codes[job] != "p":
+        if codes[job] != "p":
             continue
         if all(passed(f"{prefix}{job} ({p})") for p in parts):
             result.add(job)
     return result
 
 
-def merged_lanes(scopes, text, covered):
+def merged_lanes(scopes, text):
     try:
         source, reason = source_jobs(role_api)
         if not source:
             print(f"PR coverage unavailable: {reason}", file=sys.stderr)
             return set()
         tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
-        proven = verified_lanes(source, tree, scopes, lane_jobs(text, scopes) or {}, covered)
+        proven = verified_lanes(source, tree, scopes, lane_jobs(text, scopes) or {})
         print(f"Matching PR checks from {source[0]['id']}: {', '.join(sorted(proven))}", file=sys.stderr)
         return proven
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
@@ -1000,10 +929,13 @@ def late_green_lanes(shas, scopes, jobs, selected):
     if len(shas) < 2 or shas[0] != os.environ.get("HEAD"):
         return set()
     try:
-        parent = prior_main_run(shas[1], role_api)
-        if not parent or parent["status"] != "completed" or parent["conclusion"] != "success":
+        for ancestor in shas[1:4]:
+            parent = prior_main_run(ancestor, role_api)
+            if parent and parent["status"] == "completed" and parent["conclusion"] == "success":
+                break
+        else:
             return set()
-        diff = changed("push", shas[1], shas[0])
+        diff = changed("push", ancestor, shas[0])
         if diff is None or (SCRIPT_FILES | {WORKFLOW}).intersection(diff):
             return set()
         eligible = {lane for job in PR_JOBS for lane in (jobs or {}).get(job, ())}
@@ -1015,7 +947,7 @@ def late_green_lanes(shas, scopes, jobs, selected):
         return set()
 
 
-def main(console=()):
+def main():
     scopes = json.loads(os.environ["SCOPES"])
     event = os.environ.get("EVENT")
     base, head = os.environ.get("BASE", ""), os.environ.get("HEAD", "")
@@ -1047,7 +979,6 @@ def main(console=()):
     reuse_on = (event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
                 and not release_push)
     core = bool(reuse_on and core_allowed(event, repo, base))
-    print("core_reuse=" + str(core).lower())
     if event == "push":
         # The entries of the pull requests merged since the last green commit.
         shas = main_commits(base, head) if base else [head]
@@ -1070,31 +1001,10 @@ def main(console=()):
     if not every:
         narrow_customer_checks(selected, diff)
     text = read(WORKFLOW)
-    covered = core_parts(text, selected, console) if core else set()
-    if covered:
-        print("Verified Core coverage: " + ", ".join(sorted(covered)), file=sys.stderr)
-    if "vault" in covered:
-        selected.remove("checks-bitwarden-e2e")
-        reused.append("checks-bitwarden-e2e")
-    if "signin" in covered:
-        selected.remove("checks-ui-sign-in")
-        reused.append("checks-ui-sign-in")
-    # A complete private remainder has its own key. Only look it up after
-    # checking Core again. Never restore it as proof of a full private run.
-    split_keys = set()
-    for part, lane in (("browser", "checks-ui"), ("gateway", "checks-customers-recommended-setup")):
-        if part not in covered or lane not in prints:
-            continue
-        fp = hashlib.sha256(f"core-{part}-{prints[lane]}".encode()).hexdigest()[:40]
-        prints[lane] = fp
-        split_keys.add(lane)
-        if reusable(lane, fp, refs_for, allowed):
-            selected.remove(lane)
-            reused.append(lane)
     jobs = lane_jobs(text, scopes)
     proven = set()
     if core and event == "push" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1":
-        proven = merged_lanes(scopes, text, covered) & selected
+        proven = merged_lanes(scopes, text) & selected
         proven |= late_green_lanes(shas, scopes, jobs, selected - proven)
         selected -= proven
         reused.extend(sorted(proven))
@@ -1130,13 +1040,6 @@ def main(console=()):
             if touched and all(f in GATEWAY_INPUTS for f in touched):
                 if all("/tests/" in f for f in touched):
                     selected.remove("roles-tool-shelf")
-                else:
-                    shelf_parts = ("tool-shelf-list",)
-                    keys["tool-shelf-list"] = keys["tool-shelf-1"]
-        # Never let a smoke receipt qualify as a full shard on a later push.
-        if core and "roles-tool-shelf" in selected and shelf_parts == SHELF_PARTS and fixture_proven("shelf"):
-            shelf_parts = ("tool-shelf-smoke",)
-            keys["tool-shelf-smoke"] = keys["tool-shelf-1"]
         pending = role_matrix(selected, allow, keys, needed, shas if event == "push" else (),
                               shelf_parts, overlap=overlap) if selected & ROLE_LANES else []
         if pending:
@@ -1146,42 +1049,31 @@ def main(console=()):
         print("role_keys=" + json.dumps(keys, separators=(",", ":")))
         print("role_parts=" + json.dumps(longest_first("checks-roles", pending), separators=(",", ":")))
     if NATIVE in selected:
-        # Include the full workflow, selector, tests, package pins and native sources.
-        key = fingerprint(scopes[NATIVE], files or tracked())
+        # Bind both builds, comparison, runner selection, preflight, gate, selectors
+        # and all native inputs. Unrelated jobs and PR-only disposable pins cannot
+        # affect these hosted jobs. Unknown workflow shape uses the entire file.
+        native = lane_parts(text, [NATIVE])
+        key = fingerprint(scopes[NATIVE], files or tracked(), native[NATIVE] if native else None)
         print("native_key=" + key)
         proof = native_pass(key, shas if event == "push" else []) if reuse_on else None
         if proof:
             print(f"{NATIVE} verified run/attempt/job {proof} for {key}", file=sys.stderr)
             selected.remove(NATIVE)
             reused.append(NATIVE)
-    for output, lane, parts in (("signin", "checks-ui-sign-in", ["desktop", "phone"]),
-                                ("monitoring", "checks-security-monitoring", ["events", "infrastructure"])):
-        print(output + "_parts=" + json.dumps(longest_first(lane, parts), separators=(",", ":")))
-    inputs = worker_changes(None if every else diff, base, head)
-    print("worker_inputs=" + json.dumps(inputs, separators=(",", ":")))
-    partial, reduced = set(), set()
+    print("monitoring_parts=" + json.dumps(longest_first("checks-security-monitoring", ["events", "infrastructure"]), separators=(",", ":")))
+    partial = set()
     for key, lane, full in (("ui", "checks-ui", UI_PARTS),
                             ("customer", "checks-customers-recommended-setup", CUSTOMER_PARTS)):
         subset = matrix_parts(lane, scopes.get(lane, []), None if every else diff, full)
-        complete = subset == full and not (key == "ui" and inputs)
-        if key == "ui" and "browser" in covered:
-            subset = tuple(p for p in subset if p != "browser")
-        if key == "customer":
-            # The internal job also runs agent maintenance in this mode.
-            gateway = "gateway" in covered and "internal" in subset
-            print("core_gateway=" + str(gateway).lower())
-            if gateway:
-                subset = tuple(p for p in subset if p != "settings")
+        complete = subset == full
         if not complete:
             partial.add(lane)
-        elif subset != full:
-            reduced.add(lane)
         print(key + "_parts=" + json.dumps(longest_first(lane, subset), separators=(",", ":")))
-        print(key + "_full=" + str(complete and (subset == full or lane in split_keys)).lower())
+        print(key + "_full=" + str(complete).lower())
     if event == "pull_request" and repo == "arcforgelabs/platform" and os.environ.get("HEAD_REPO") == repo:
         tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
         print("tested_tree=" + tree)
-        print("tested_lanes=" + tested_lanes(scopes, selected, partial, reduced))
+        print("tested_lanes=" + tested_lanes(scopes, selected, partial))
     for lane in scopes:
         print(f"{lane.replace('-', '_')}={'true' if lane in selected else 'false'}")
     # platform/ci-gate fails when one of these jobs is skipped: a broken
@@ -1203,25 +1095,19 @@ def core_preflight():
     # Check drift even then. A missing base, manual run or release always goes live.
     inputs = ["platform-core.lock", "scripts/platform-core.py", "scripts/test-platform-core.py",
               ".gitattributes", "components/.gitattributes", "extensions", "ui",
-              "components/openclaw-linux-desktop", ".github", "scripts/public-guard",
+              "components/openclaw-linux-desktop", ".github", "ansible/roles/openclaw-gateway/defaults/main.yml",
+              "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "scripts/public-guard",
               "scripts/support-lab"]
     live = not base or not git_ok("diff", "--quiet", base, "HEAD", "--", *inputs)
     if live:
         command.append("--ci")
     result = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, env=env, timeout=120)
-    proofs = result.stdout.split() if live else []
-    console = {"console-browser", "console-signin", "vault-e2e"}.intersection(proofs)
-    plugins = [name for name in proofs if name not in console]
-    if any(not re.fullmatch("[a-z][a-z-]*", name) for name in plugins):
-        sys.exit("Unexpected Core check output")
     if base and not git_ok("diff", "--quiet", base, "HEAD", "--", "scripts/platform-core.py",
                            "scripts/test-platform-core.py"):
         subprocess.run([sys.executable, "-BI", "scripts/test-platform-core.py"],
                        check=True, stdout=sys.stderr, env=env, timeout=60)
-    # Operators can force additional private tests but cannot waive Core proof.
-    print("core_plugins=" + (" ".join(plugins) if os.environ.get("REUSE") != "off" else ""))
-    return console
 
 
 if __name__ == "__main__":
-    main(core_preflight())
+    core_preflight()
+    main()

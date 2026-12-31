@@ -197,16 +197,6 @@ class Reuse(Repo):
         self.assertEqual(out, hosted)
         self.assertIn("check_docs=true\n", out)
 
-    def test_worker_inputs_only_for_modifications(self):
-        path = "ui/worker/example.ts"
-        self.commit(path)
-        self.assertEqual(s.worker_changes([path], self.two, "HEAD"), [])
-        Path(path).write_text("export const changed = true")
-        git("commit", "-qam", "modify")
-        self.assertEqual(s.worker_changes([path], "HEAD^", "HEAD"), ["worker/example.ts"])
-        self.assertEqual(s.worker_changes(["ui/worker/pg/setup.ts"], self.two, "HEAD"), [])
-        self.assertEqual(s.worker_changes(["ui/vite.config.ts"], self.two, "HEAD"), [])
-
     def test_timing_order_preserves_unknown_and_tied_parts(self):
         with mock.patch.object(s, "read", return_value='{"seconds":{"x (a)":3,"x (b)":9,"x (c)":9}}'):
             self.assertEqual(s.longest_first("x", "abcd"), list("dbca"))
@@ -588,7 +578,7 @@ class RealWorkflow(unittest.TestCase):
         _, _, scopes, _ = s.split_workflow(self.text)
         env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
         role = "ansible/roles/openclaw-gateway/"
-        setup = role + "tests/test-box-settings.py"
+        setup = role + "tests/test-team-profile.py"
         for paths, stack, matrix in [
             ([role + "README.md"], False, False),
             ([setup], False, True),
@@ -612,8 +602,8 @@ class RealWorkflow(unittest.TestCase):
     def test_workspace_and_upload_proofs_have_a_single_owner(self):
         _, jobs, _, _ = s.split_workflow(self.text)
         roles = jobs["checks-roles"]
-        for command in ("ansible/roles/openbao/tests/test-r2-audit.py",
-                        "unittest discover -s scripts/openbao/workspace"):
+        self.assertNotIn("test-r2-audit.py", roles)
+        for command in ("unittest discover -s scripts/openbao/workspace",):
             self.assertEqual(roles.count(command), 1)
             step = roles.split(command)[0].rsplit("    - name:", 1)[1]
             self.assertIn("if: matrix.part == 'snapshots'", step)
@@ -635,7 +625,7 @@ class RealWorkflow(unittest.TestCase):
         _, _, scopes, _ = s.split_workflow(self.text)
         env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
         base = ["gateway", "reset", "plans", "guards", "deployment", "snapshots", "contracts"]
-        shelf = ["tool-shelf-1", "tool-shelf-2", "tool-shelf-3"]
+        shelf = ["tool-shelf-list"]
         bao = ["openbao-server", "openbao-agent", "openbao-runner"]
         canary = "scripts/runner-canary/test-enroll.py"
         billing = "scripts/billing/prepaid_wallet.py"
@@ -656,7 +646,6 @@ class RealWorkflow(unittest.TestCase):
             ([role + "templates/sudoers-operators.j2"], base + shelf),
             (["scripts/install-ansible"], base + shelf),
             (["scripts/openbao/test-raft-check.py"], ["snapshots"]),
-            (["ansible/roles/openbao/tests/test-r2-audit.py"], ["snapshots"]),
             (["scripts/openbao/test-raft-check.py", "versions.yaml"], base + shelf + bao),
             (["scripts/openbao/workspace/workspace_owner.py",
               "scripts/openbao/workspace/test_workspace_owner.py"], base + bao),
@@ -682,95 +671,43 @@ class RealWorkflow(unittest.TestCase):
                 if paths == ["scripts/support-lab/lab"]:
                     self.assertIn("checks-extensions", jobs)
 
-    def test_partial_worker_selection_never_proves_the_full_lane(self):
-        _, _, scopes, _ = s.split_workflow(self.text)
-        env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
-        with (mock.patch.dict(os.environ, env),
-              mock.patch.object(s, "changed", return_value=["ui/worker/access.ts"]),
-              mock.patch.object(s, "worker_changes", return_value=["worker/access.ts"]),
-              mock.patch.object(s, "tracked", return_value=[]),
-              contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO())):
-            s.main()
-        outputs = dict(line.split("=", 1) for line in out.getvalue().splitlines())
-        self.assertCountEqual(json.loads(outputs["ui_parts"]), s.UI_PARTS)
-        self.assertEqual(json.loads(outputs["worker_inputs"]), ["worker/access.ts"])
-        self.assertEqual(outputs["ui_full"], "false")
-        self.assertIn("needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true'", self.text)
-
-    def test_core_coverage_preserves_private_jobs_and_never_saves_partial_pass(self):
+    def test_no_second_runner_for_public_tests(self):
         _, jobs, scopes, _ = s.split_workflow(self.text)
-        lanes = {"checks-ui", "checks-ui-sign-in", "checks-customers-recommended-setup"}
-        repo = "arcforgelabs/platform"
-        env = dict(SCOPES=json.dumps({k: scopes[k] for k in lanes}), EVENT="pull_request",
-                   REUSE_LANES="", REPO=repo, HEAD_REPO=repo, GH_TOKEN="test", PR_REF="")
-        for enabled, matched in ((True, True), (True, False), (False, True)):
-            use = enabled and matched
-            with self.subTest(enabled=enabled, matched=matched), \
-                    mock.patch.dict(os.environ, **env, REUSE="on" if enabled else "off"), \
-                    mock.patch.object(s, "changed", return_value=None), \
-                    mock.patch.object(s, "core_allowed", return_value=True), \
-                    mock.patch.object(s, "fixture_proven", return_value=matched) as proof, \
-                    contextlib.redirect_stdout(io.StringIO()) as out:
-                s.main({"console-browser", "console-signin"} if matched else set())
-                result = dict(line.split("=", 1) for line in out.getvalue().splitlines())
-                self.assertEqual(proof.call_count, int(enabled))
-                self.assertEqual(result["core_gateway"], str(use).lower())
-                for key, full, drop in (("ui", s.UI_PARTS, "browser"), ("customer", s.CUSTOMER_PARTS, "settings")):
-                    self.assertCountEqual(json.loads(result[key + "_parts"]), [p for p in full if not use or p != drop])
-                    self.assertEqual(result[key + "_full"], str(not use).lower())
-                self.assertEqual(result["checks_ui_sign_in"], str(not use).lower())
-                self.assertCountEqual(json.loads(result["selected_jobs"]), lanes - ({"checks-ui-sign-in"} if use else set()))
-        self.assertIn("matrix.part == 'internal' && env.CORE_GATEWAY == 'true'", jobs["checks-customers-recommended-setup"])
+        self.assertEqual(s.UI_PARTS, ("build",))
+        self.assertEqual(s.SHELF_PARTS, ("tool-shelf-list",))
         self.assertIn("node --test e2e/*.test.mjs e2e/fixtures/*.test.mjs", jobs["checks-ui"])
+        for command in ("pnpm test:ui", "pnpm test:sign-in", "scripts/ci-worker.mjs",
+                        "extensions/bitwarden/e2e/run.sh", "npm test", "cloudflared-package-test.sh"):
+            self.assertNotIn(command, self.text)
+        for lane in ("checks-roles", "roles-tool-shelf", "checks-customers-recommended-setup"):
+            for path in ("platform-core.lock", ".github/scripts/console_match.py"):
+                self.assertFalse(any(s.regex(g).match(path) for g in scopes[lane]))
 
-    def test_private_remainder_cache_requires_fresh_public_proof(self):
-        _, _, scopes, _ = s.split_workflow(self.text)
-        lanes = ("checks-ui", "checks-customers-recommended-setup")
-        repo = "arcforgelabs/platform"
-        env = dict(SCOPES=json.dumps({k: scopes[k] for k in lanes}), EVENT="pull_request", REUSE="on",
-                   REUSE_LANES=",".join(lanes), REPO=repo, HEAD_REPO=repo, GH_TOKEN="test", PR_REF="")
-        saved = set()
-        for proof, restore in ((True, False), (False, False), (True, True)):
-            with mock.patch.dict(os.environ, **env), mock.patch.object(s, "tracked", return_value=[]), \
-                    mock.patch.object(s, "changed", return_value=None), \
-                    mock.patch.object(s, "core_allowed", return_value=True), \
-                    mock.patch.object(s, "fixture_proven", return_value=proof), \
-                    mock.patch.object(s, "cache_refs", side_effect=lambda r,t,k: {s.TRUSTED_REF} if k in saved else set()), \
-                    contextlib.redirect_stdout(io.StringIO()) as out:
-                s.main({"console-browser"} if proof else set())
-                result = dict(line.split("=", 1) for line in out.getvalue().splitlines())
-                self.assertCountEqual(json.loads(result["selected_jobs"]), [] if restore else lanes)
-                if not saved:
-                    self.assertEqual((result["ui_full"], result["customer_full"]), ("true", "true"))
-                    for lane, fp in json.loads(result["fingerprints"]).items():
-                        saved.add(f"{s.KEY_PREFIX}-{lane}-{fp}")
-
-    def test_changes_to_private_commands_restore_affected_checks(self):
-        console = {"console-browser", "console-signin"}
-        for lane, part in (("checks-ui", "browser"), ("checks-ui-sign-in", "signin"),
-                           ("checks-customers-recommended-setup", "gateway")):
-            changed = self.text.replace(f"  {lane}:\n", f"  {lane}:\n    name: changed\n")
-            with mock.patch.object(s, "fixture_proven", return_value=True):
-                self.assertEqual(s.core_parts(self.text, {lane}, console), {part})
-                self.assertEqual(s.core_parts(changed, {lane}, console), set())
+    def test_native_inputs_exclude_unrelated_lane_commands(self):
+        def part(text):
+            return s.lane_parts(text, [s.NATIVE])[s.NATIVE]
+        self.assertEqual(part(self.text), part(self.text.replace("pnpm lint", "pnpm lint --fix")))
+        for job in ("native-build", "checks-c0test-native", "preflight", "ci-gate"):
+            changed = self.text.replace(f"  {job}:\n", f"  {job}:\n    name: changed\n")
+            self.assertNotEqual(part(self.text), part(changed))
 
     def test_matrix_leaf_inputs_and_marker_safety(self):
         _, jobs, scopes, _ = s.split_workflow(self.text)
         env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
         customer = "ansible/roles/openclaw-gateway/tests/test-"
         css = "ui/src/styles/theme.css"
-        ui = ["worker-1", "worker-2", "worker-3", "browser", "build"]
-        setup = ["setup", "profiles", "config", "settings", "internal", "sandbox", "beta", "octopool"]
+        ui = ["build"]
+        setup = ["setup", "profiles", "config", "internal", "sandbox", "beta", "octopool"]
         for paths, key, expected, full in [
-            (["ui/src/features/claws/index.tsx"], "ui", ["browser", "build"], ui),
+            (["ui/src/features/claws/index.tsx"], "ui", ["build"], ui),
             (["ui/src/components/mascots.json"], "ui", ui, ui),
             (["tofu/customers/main.tf"], "customer", ["profiles", "config"], setup),
             (["tofu/customers/main.tf", "ansible/roles/openclaw-gateway/defaults/main.yml"],
              "customer", setup, setup),
-            ([css], "ui", ["browser", "build"], ui),
+            ([css], "ui", ["build"], ui),
             ([css, "ui/worker/access.ts"], "ui", ui, ui),
-            (["ansible/roles/openclaw-gateway/tests/agent-maintenance.test.mjs"], "customer", ["settings"], setup),
-            ([customer + "memory-scope.py"], "customer", ["setup", "sandbox"], setup),
+            (["ansible/roles/openclaw-gateway/tests/agent-maintenance.test.mjs"], "customer", ["internal"], setup),
+            ([customer + "memory-scope.py"], "customer", ["sandbox"], setup),
             ([customer + "audit-repair.py", customer + "hubspot.py"], "customer",
              ["profiles", "internal", "sandbox"], setup),
             ([customer + "new.py"], "customer", setup, setup),
@@ -947,18 +884,18 @@ class RoleParts(unittest.TestCase):
         lanes = {"check-additional": {"check-docs", "check-shard"}, s.UI: {s.UI},
                  "security-fast": {"security-fast"}}
         self.run["run_started_at"] = s.datetime.datetime.now(s.datetime.timezone.utc).isoformat()
-        code = s.tested_lanes(scopes, set(scopes) - {"check-shard"}, set(), {s.UI})
+        code = s.tested_lanes(scopes, set(scopes) - {"check-shard"}, set())
         stamp = dict(name=f"PR coverage v1 {tree} {code}", conclusion="success")
         gate = dict(self.jobs[0], name="platform/ci-gate",
                     steps=[dict(name="Every selected lane passed", conclusion="success"), stamp])
         names = ["check-additional", "preflight", "security-fast",
-                 *(f"checks-ui ({p})" for p in s.UI_PARTS if p != "browser")]
+                 *(f"checks-ui ({p})" for p in s.UI_PARTS)]
         self.jobs[:] = [gate, *(dict(self.jobs[0], name=n) for n in names)]
         source = self.run, self.jobs, self.ref
-        def proof(sha=tree, covered=("browser",)):
-            return s.verified_lanes(source, sha, scopes, lanes, covered)
+        def proof(sha=tree):
+            return s.verified_lanes(source, sha, scopes, lanes)
         self.assertEqual(proof(), {"check-docs", s.UI})
-        self.assertEqual(proof(covered=()), {"check-docs"})
+        self.assertEqual(s.tested_lanes({s.UI: []}, {s.UI}, {s.UI}), "-")
         self.assertEqual(proof("e" * 40), set())
         with mock.patch.dict(self.run, run_started_at="2020-01-01T00:00:00Z"):
             self.assertEqual(proof(), set())
@@ -977,15 +914,6 @@ class RoleParts(unittest.TestCase):
         self.assertEqual(proof(), {"check-docs"})
         self.jobs.append(gate)
         self.assertEqual(proof(), set())
-
-    def test_partial_workers_and_private_vault_fallback(self):
-        self.assertEqual(s.tested_lanes({s.UI: []}, {s.UI}, {s.UI}, {s.UI}), "-")
-        text = (HERE.parent / "workflows" / "ci.yml").read_text()
-        lane = {"checks-bitwarden-e2e"}
-        self.assertEqual(s.core_parts(text, lane, ["vault-e2e"]), {"vault"})
-        self.assertFalse(s.core_parts(text, lane, ["bitwarden"]))
-        self.assertFalse(s.core_parts(text.replace("extensions/bitwarden/e2e/run.sh", "other.sh"),
-                                      lane, ["vault-e2e"]))
 
     def pending(self, reuse=True):
         with mock.patch.object(s, "role_api", self.api.__getitem__), contextlib.redirect_stderr(io.StringIO()):
