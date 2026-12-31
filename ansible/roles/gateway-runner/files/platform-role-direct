@@ -260,11 +260,13 @@ RELINK = "stage-relink"
 STANDARD = "stage-standard"
 STANDARD_ACCOUNT = "samuel-direct-standard"
 RESTORED_SOURCE = "c38838443fec05658adfcc1793c9dcd9c13a2451"
+HOST_PROOF = "stage-host-proof"
+PROOF_ACCOUNT = "samuel-direct-host-proof"
 RUNTIME_CHECK = "stage-runtime-check"
 ENGINE_SOURCE = "6efbe9cfe455f92fd9d44acc238f00c0d875cccc"
 STAGE_ENGINE = "stage-engine"
 STANDARD_SOURCE = "3e26d86446247ac15c2fced4801f32cd7602b59a"
-PROFILE_JOBS = {RUNTIME_CHECK:"stage-2835-runtime-check",STAGE_ENGINE:"stage-2835-engine",STANDARD:"stage-2835-standard",INSPECT:"stage-2835-inspect",RELINK:"stage-2835-relink"}
+PROFILE_JOBS = {HOST_PROOF:"stage-2835-host-proof",RUNTIME_CHECK:"stage-2835-runtime-check",STAGE_ENGINE:"stage-2835-engine",STANDARD:"stage-2835-standard",INSPECT:"stage-2835-inspect",RELINK:"stage-2835-relink"}
 STAGE_BROWSER_JOB = "stage-2835-browser-check"
 STAGE_PROFILE_JOB = "stage-2835-history"
 STAGE_WEB_JOB = "stage-2835-web"
@@ -317,6 +319,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    HOST_PROOF: ("Compare staged machine identity and public host pin. Read only", HOST_PROOF),
     RUNTIME_CHECK: ("Check isolated runtime and prior writer on brtnrg. Read only", RUNTIME_CHECK),
     STAGE_ENGINE: ("Prepare isolated customer engine and desktop beside brtnrg. No writer switch", STAGE_ENGINE),
     STANDARD: ("Read-only brtnrg customer eligibility and paused data. No install", STANDARD),
@@ -1168,6 +1171,8 @@ class Approval(JournalOwner):
         if self.mode in (STANDARD, STAGE_ENGINE, RUNTIME_CHECK) or (
                 argv[0] == "status" and self.journal in (PROFILE_JOBS[STANDARD], PROFILE_JOBS[STAGE_ENGINE], PROFILE_JOBS[RUNTIME_CHECK])):
             self.account = STANDARD_ACCOUNT
+        if self.mode == HOST_PROOF or (argv[0] == "status" and self.journal == PROFILE_JOBS[HOST_PROOF]):
+            self.account = PROOF_ACCOUNT
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
         if self.mode == HARBOR_HANDOFF or (argv[0] == "status" and self.journal == HARBOR_JOURNAL):
@@ -1326,6 +1331,16 @@ class Approval(JournalOwner):
             comparison = github("GET", f"/repos/{repo}/compare/{baseline}...{self.sha}?per_page=1", token)
             if comparison.get("status") != "ahead":
                 raise ValueError("standard check requires reviewed descendant")
+        elif self.mode == HOST_PROOF:
+            if (self.account != PROOF_ACCOUNT or self.recovery_of is not None
+                    or self.journal != PROFILE_JOBS[HOST_PROOF] or entries):
+                raise ValueError("expected unused machine proof journal")
+            owner = JournalOwner(self.role, self.trusted, "samuel-direct-stage-2835")
+            prior = owner.journal_owner().journal_entries(owner.account, strict=True)
+            history_admission(prior, None, STANDARD, RESTORED_SOURCE)
+            comparison = github("GET", f"/repos/{repo}/compare/{ENGINE_SOURCE}...{self.sha}?per_page=1", token)
+            if comparison.get("status") != "ahead":
+                raise ValueError("machine proof requires reviewed descendant")
         elif self.mode in PROFILE_JOBS:
             if (self.account != "samuel-direct-stage-2835" or self.recovery_of is not None
                     or self.journal != PROFILE_JOBS[self.mode]):

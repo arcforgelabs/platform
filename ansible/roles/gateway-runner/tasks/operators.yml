@@ -302,6 +302,7 @@
     - /var/lib/platform-operator-journal/samuel-direct-reef-home-record
     - /var/lib/platform-operator-journal/samuel-direct-stage-2835
     - /var/lib/platform-operator-journal/samuel-direct-standard
+    - /var/lib/platform-operator-journal/samuel-direct-host-proof
     - /var/lib/platform-operator-journal/samuel-direct-target2
     - /var/lib/platform-operator-journal/samuel-direct-target2-cleanup
     - /var/lib/platform-operator-journal/samuel-direct-target2-owner
