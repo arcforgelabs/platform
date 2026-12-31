@@ -2824,3 +2824,21 @@ exact installed stack with unchanged customer and catalogue trees may
 reach the initial listing diagnostic. It always exits before a second
 plan, even if the listing passes. This does not change the #3045 release
 pin or authorise publication of either bundle.
+
+### Read-only stage identity comparison
+
+Use the installed, reviewed revision with the single-use journal below.
+Check status before approval. Keep the original provisioning and runtime
+journals intact. A missing pin, multiple matching host keys, a different
+algorithm or an unfinished comparison requires separate reconciliation.
+
+    sudo -n /usr/local/sbin/platform-role-direct status stage-2835-host-proof
+    sudo -n /usr/local/sbin/platform-role-direct stage-host-proof FULL_SHA stage-2835-host-proof
+
+The provisioning owner checks the provider and workspace under the existing
+locks. A fixed read compares the instance, static hostname, stable boot and
+public Ed25519 file with the pinned provisioning connection. The Staff terminal
+is constrained to that host key path and algorithm. No terminal is started.
+The success receipt records agreement at observation time only. Recheck
+identity at enrollment and at session start. Never treat this journal as a
+grant, a saved host pin or proof of a working Staff endpoint.

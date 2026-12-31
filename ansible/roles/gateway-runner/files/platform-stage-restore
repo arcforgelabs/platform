@@ -328,6 +328,49 @@ if /usr/bin/pgrep -u stage2835 >/dev/null; then exit 1; else test "$?" = 1; fi
     return base, setup
 
 
+def observe_stage_host(approval, source, sha, native, customer, meta, env):
+    def guard():
+        if approval.admitted_session(native) != approval.session or source.selected() != sha:
+            raise ValueError("lost admission")
+    guard()
+    compare_stage_host(customer, meta, customer.ssh_env(meta,env), approval.trusted)
+    guard()
+    print("Provider, guest, stable boot and pinned Ed25519 host identity agree. No enrollment.", flush=True)
+
+
+def compare_stage_host(customer, meta, env, trusted):
+    """Provisioning observation only. Never issue a terminal or expose the records."""
+    import time
+    started = time.monotonic()
+    pin = trusted("/root/.ssh/known_hosts")
+    found = subprocess.check_output(
+        ["/usr/bin/ssh-keygen", "-F", BUILD, "-f", str(pin)], timeout=3,
+        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+    keys = [line.split() for line in found.splitlines() if not line.startswith("#")]
+    if len(keys) != 1 or len(keys[0]) < 3:
+        raise ValueError("missing or ambiguous build pin")
+    key = " ".join(keys[0][1:3])
+    if not customer.valid_roboforge_host_key(key):
+        raise ValueError("unsupported build pin")
+    base, _ = pinned_peer(customer, meta, env, reconcile=True)
+    # Force proof of possession of the already pinned algorithm. No terminal,
+    # privilege elevation, user input or read of private host key material.
+    command = ("/usr/bin/cat /proc/sys/kernel/random/boot_id && "
+               "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id && "
+               "/usr/bin/cat /etc/ssh/ssh_host_ed25519_key.pub && "
+               "/usr/bin/cat /proc/sys/kernel/random/boot_id")
+    rows = customer.bounded_observation(
+        [base[0], "-o", "HostKeyAlgorithms=ssh-ed25519", *base[1:], command],
+        env, timeout=20, limit=1024).decode("ascii").splitlines()
+    if len(rows) != 5:
+        raise ValueError("unexpected machine evidence")
+    boot, host, instance, public, final = rows
+    if (not UUID.fullmatch(boot) or boot in (instance, "00000000-0000-0000-0000-000000000000")
+            or boot != final or host != HOST or instance != meta["server"]
+            or public.split()[:2] != key.split() or time.monotonic() - started > 60):
+        raise ValueError("inconsistent machine evidence")
+
+
 def start_peer(customer, meta, env, order=ORDER):
     if order not in ORDERS:
         raise ValueError()
@@ -570,6 +613,9 @@ def execute(approval, launcher):
                           ["stage-engine", sha, "stage-2835-engine"]):
         allowed = [approval.argv]
         account = "samuel-direct-standard"
+    if approval.argv == ["stage-host-proof", sha, "stage-2835-host-proof"]:
+        allowed = [approval.argv]
+        account = "samuel-direct-host-proof"
     if (approval.argv not in allowed or approval.account != account
             or not 10**9 < SEALED_SIZE < 12*1024**3):
         raise ValueError("wrong restore job")
@@ -637,7 +683,10 @@ def run_pinned(approval, launcher, setup, host_fds):
     reconcile = approval.argv[0] == "stage-runtime-check"
     standard = reconcile or engine or approval.argv[0] == "stage-standard"
     browser = standard or approval.argv[0] in ("stage-inspect","stage-relink")
-    if reconcile:
+    proof = approval.argv[0] == "stage-host-proof"
+    if proof:
+        print("Read staged machine identity and compare the existing host pin only.", flush=True)
+    elif reconcile:
         print("Check interrupted runtime and existing writer. No installation.", flush=True)
     elif engine:
         print("Install isolated customer engine and desktop without moving data or switching the browser.", flush=True)
@@ -665,7 +714,10 @@ def run_pinned(approval, launcher, setup, host_fds):
                     raise ValueError("binding failed")
             meta = json.loads(result.stdout)
             customer = approval.load("stage_customer",shelf/"sbin/platform-customer-gateway")
-            if browser:
+            if proof:
+                native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
+                observe_stage_host(approval, source, sha, native, customer, meta, env)
+            elif browser:
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
 
                 def guard():

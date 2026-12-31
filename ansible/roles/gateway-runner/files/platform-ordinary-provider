@@ -245,6 +245,7 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
                           ("stage-relink", digest, "stage-2835-relink"),
                           ("stage-standard", digest, "stage-2835-standard"),
                           ("stage-runtime-check", digest, "stage-2835-runtime-check"),
+                          ("stage-host-proof", digest, "stage-2835-host-proof"),
                           ("stage-engine", digest, "stage-2835-engine"),
                           ("reef-preserve", digest, "reef-2779-preserve"),
                           ("reef-inspect", digest, "reef-2779-state"),

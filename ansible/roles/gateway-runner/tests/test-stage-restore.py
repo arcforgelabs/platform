@@ -211,6 +211,69 @@ class PrivateResumeAdmission(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.direct["parse_request"](cmd[:2]+["stage-2835-engine"])
 
+    def test_machine_proof_is_separate(self):
+        cmd = ["stage-host-proof", "d"*40, "stage-2835-host-proof"]
+        for argv in (cmd, ["status", cmd[-1]]):
+            self.assertEqual(self.direct["Approval"](None,None,None,argv).account,
+                             "samuel-direct-host-proof")
+        for bad in (cmd[:2]+["stage-2835-engine"], cmd+["other"], ["stage-engine", *cmd[1:]]):
+            with self.assertRaises(ValueError):
+                self.direct["parse_request"](bad)
+
+    def test_machine_proof_refuses_replay_and_interrupted_admission(self):
+        cmd = ["stage-host-proof", "d"*40, "stage-2835-host-proof"]
+        approval = self.direct["Approval"](None,None,None,cmd)
+        approval.journal_owner = Mock()
+        approval.journal_owner.return_value.journal_entries.return_value = [
+            {"event":"start", "job":"used", "journal":cmd[-1]}]
+        with self.assertRaisesRegex(ValueError, "already used"):
+            approval.qualify(None,None,None)
+        observe = stage["observe_stage_host"]
+        for session, sources in (([1,2], [cmd[1],cmd[1]]), ([1,1], [cmd[1],"x"*40])):
+            owner, source = Mock(session=1), Mock()
+            owner.admitted_session.side_effect = session
+            source.selected.side_effect = sources
+            compare = Mock()
+            with patch.dict(observe.__globals__, compare_stage_host=compare), redirect_stdout(io.StringIO()) as output:
+                with self.assertRaisesRegex(ValueError, "lost admission"):
+                    observe(owner,source,cmd[1],None,Mock(),{}, {})
+                compare.assert_called_once()
+                self.assertEqual(output.getvalue(), "")
+
+    def test_machine_proof_requires_matching_pin_and_stable_boot(self):
+        import base64
+        import uuid
+        server, boot = str(uuid.uuid4()), str(uuid.uuid4())
+        key = "ssh-ed25519 " + base64.b64encode(
+            bytes.fromhex("0000000b7373682d6564323535313900000020")+bytes(range(32))).decode()
+        pin = stage["BUILD"]+" "+key
+        rows = [boot, stage["HOST"], server, key+" fixture", boot]
+        customer = Mock()
+        customer.valid_roboforge_host_key.side_effect = lambda text: text == key
+        customer.ROBOFORGE_SSH_ARGS = "-o StrictHostKeyChecking=yes"
+        customer.DEPLOY_KEY = "fixture"
+        def check(lines, known=pin):
+            customer.bounded_observation.side_effect = [
+                (stage["HOST"]+"\n"+server+"\n").encode(), "\n".join(lines).encode()]
+            with patch.object(subprocess, "check_output", return_value=known):
+                stage["compare_stage_host"](customer, {"server":server}, {}, Path)
+        check(rows)
+        argv = customer.bounded_observation.call_args.args[0]
+        self.assertIn("HostKeyAlgorithms=ssh-ed25519", argv)
+        self.assertIn("-T", argv)
+        self.assertIn("UpdateHostKeys=no", argv)
+        self.assertNotIn("sudo", argv[-1])
+        for pos, value in enumerate(["invalid", "other", str(uuid.uuid4()), key+"x", str(uuid.uuid4())]):
+            with self.subTest(pos=pos), self.assertRaises(ValueError):
+                check(rows[:pos]+[value]+rows[pos+1:])
+        for known in ("", pin+"\n"+pin, pin.replace("ed25519","rsa")):
+            with self.assertRaises(ValueError):
+                check(rows, known)
+        with self.assertRaises(ValueError):
+            check(rows+["extra"])
+        with patch("time.monotonic", side_effect=[0,61]), self.assertRaises(ValueError):
+            check(rows)
+
     def test_runtime_status_restricts_output(self):
         with redirect_stdout(io.StringIO()) as out:
             stage["report_runtime"](b"runtime="+b"1"*17)

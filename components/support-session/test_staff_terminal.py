@@ -44,6 +44,9 @@ class StaffTerminal(unittest.TestCase):
         self.assertEqual(args[1], "-i")
         output = subprocess.check_output([daemon, "-G", *args[2:]], text=True, timeout=5)
         options = set(output.splitlines())
+        self.assertEqual([x for x in output.splitlines() if x.startswith("hostkey ")],
+                         ["hostkey /etc/ssh/ssh_host_ed25519_key"])
+        self.assertIn("hostkeyalgorithms ssh-ed25519", options)
         for expected in (
             "permitrootlogin no", "passwordauthentication no", "kbdinteractiveauthentication no",
             "disableforwarding yes", "permittty yes", "allowusers samuel", "maxsessions 1",

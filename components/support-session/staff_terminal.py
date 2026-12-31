@@ -70,6 +70,7 @@ def binding(scope, instance, boot, public, lease, applied, decision, now):
 
 def arguments():
     options = [
+        "HostKey=/etc/ssh/ssh_host_ed25519_key", "HostKeyAlgorithms=ssh-ed25519",
         "AllowUsers=samuel", "PermitRootLogin=no", "UsePAM=no",
         "AuthenticationMethods=publickey", "PubkeyAuthentication=yes",
         "PubkeyAcceptedAlgorithms=" + ",".join(hardware_types()), "PubkeyAuthOptions touch-required verify-required",
