@@ -3,6 +3,14 @@ import { fetchApi } from '@/lib/staff-signin'
 import { useScope } from './organisation-context'
 
 export type Me = {
+  legal?: {
+    uid: string
+    issuer: string
+    terms: string
+    use: string
+    privacy: string
+    statement: string
+  }
   email: string
   name: string
   // The first name from Settings, General, as written; null when none.

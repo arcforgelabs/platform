@@ -656,8 +656,8 @@ __name(jwtVerify, "jwtVerify");
 
 // node_modules/.pnpm/jose@6.2.13/node_modules/jose/dist/webapi/jwks/local.js
 function isUsableJWK(jwk, entry, alg, kid) {
-  const { kty, key_ops: keyOps, ext, kid: jwkKid, alg: jwkAlg, use, crv } = jwk;
-  return (ext === void 0 || typeof ext == "boolean") && (keyOps === void 0 || Array.isArray(keyOps) && keyOps.every((operation, index) => typeof operation == "string" && keyOps.indexOf(operation) === index) && keyOps.includes("verify")) && entry.kty.includes(kty) && (kid === void 0 || typeof kid == "string" && kid === jwkKid) && (jwkAlg === void 0 ? kty !== "AKP" : alg === jwkAlg) && (use === void 0 || use === "sig") && (!entry.crv || crv === entry.crv);
+  const { kty, key_ops: keyOps, ext, kid: jwkKid, alg: jwkAlg, use: use2, crv } = jwk;
+  return (ext === void 0 || typeof ext == "boolean") && (keyOps === void 0 || Array.isArray(keyOps) && keyOps.every((operation, index) => typeof operation == "string" && keyOps.indexOf(operation) === index) && keyOps.includes("verify")) && entry.kty.includes(kty) && (kid === void 0 || typeof kid == "string" && kid === jwkKid) && (jwkAlg === void 0 ? kty !== "AKP" : alg === jwkAlg) && (use2 === void 0 || use2 === "sig") && (!entry.crv || crv === entry.crv);
 }
 __name(isUsableJWK, "isUsableJWK");
 async function importWithAlgCache(cache2, jwk, entry) {
@@ -28218,6 +28218,26 @@ ALTER TABLE support_files FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON support_files TO console_system USING (app_system()) WITH CHECK (app_system());
 GRANT SELECT, INSERT, UPDATE, DELETE ON support_files TO console_system;
 `
+  },
+  {
+    version: 32,
+    d1: ["0056"],
+    sql: `
+CREATE TABLE legal_acceptances (
+  issuer TEXT NOT NULL,
+  user_uid TEXT NOT NULL,
+  terms_hash TEXT NOT NULL,
+  use_hash TEXT NOT NULL,
+  privacy_hash TEXT NOT NULL,
+  statement TEXT NOT NULL,
+  accepted_at BIGINT NOT NULL,
+  PRIMARY KEY (issuer, user_uid, terms_hash, use_hash)
+);
+ALTER TABLE legal_acceptances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE legal_acceptances FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON legal_acceptances TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT ON legal_acceptances TO console_system;
+`
   }
 ];
 
@@ -38358,6 +38378,76 @@ async function replacePrimary(req, store, uid2, account2, visible2) {
 }
 __name(replacePrimary, "replacePrimary");
 
+// legal-release.json
+var legal_release_default = {
+  schema: 1,
+  documents: {
+    terms: "e5148ac96ab78c3f7cf5b6a7dff9cfbf8bcb589d1070df8e8e3b1e4bcc412927",
+    privacy: "dc283650efff1b13d3cb9376da4b3979b0067f7ae6342efd3f2422e9711ebeb3",
+    "legal/use": "419f970141bb042cbcb8ba41746ea93fcfb5ab5404818d9ba6f04c7bd70e493a",
+    "legal/dpa": "cbd5597f0902114d13d4d0df874fe80a53ddb77f07e1b39ea70a4f99092b9ed7",
+    "legal/subprocessors": "26d12114efb93d9e3e369c1b48ec7b5c11a0b16d032ad1950629da6613a8a404",
+    "legal/choices": "a66a04a12c1b65fb15865644c91bc20d292f03055ce6f188781318e979bc7fe0"
+  }
+};
+
+// worker/legal.ts
+var { terms, "legal/use": use, privacy } = legal_release_default.documents;
+var agreement = {
+  terms,
+  use,
+  privacy,
+  statement: "I agree to the Terms of Service and the Acceptable Use Policy."
+};
+async function published(path2, expected, read2) {
+  const res = await read2("https://arcforge.au/" + path2, {
+    redirect: "error",
+    signal: AbortSignal.timeout(8e3)
+  });
+  if (res.status !== 200) return false;
+  const bodies = [
+    ...(await res.text()).matchAll(/<main id="main">\n([\s\S]*?)<\/main>/g)
+  ];
+  if (bodies.length !== 1) return false;
+  const bytes2 = new TextEncoder().encode(bodies[0][1].trimEnd() + "\n");
+  const digest2 = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes2));
+  return Array.from(digest2, (b2) => b2.toString(16).padStart(2, "0")).join("") === expected;
+}
+__name(published, "published");
+async function accepted(db, issuer, uid2) {
+  return !!await db.prepare(
+    "SELECT accepted_at FROM legal_acceptances WHERE issuer=? AND user_uid=? AND terms_hash=? AND use_hash=?"
+  ).bind(issuer, uid2, terms, use).first();
+}
+__name(accepted, "accepted");
+async function recordAgreement(request, db, issuer, uid2, read2 = (input2, init) => fetch(input2, init)) {
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const input2 = await request.json().catch(() => null);
+  if (input2?.agree !== true || input2.uid !== uid2 || input2.issuer !== issuer || Object.entries(agreement).some(([key2, value]) => input2[key2] !== value))
+    return json(
+      { error: "Your sign-in or terms changed. Reload and review them again." },
+      409
+    );
+  const checks = await Promise.all([
+    published("terms", terms, read2),
+    published("legal/use", use, read2),
+    published("privacy", privacy, read2)
+  ]).catch(() => []);
+  if (checks.length !== 3 || !checks.every(Boolean))
+    return json(
+      {
+        error: "We could not verify the published terms. Please try again later."
+      },
+      503
+    );
+  await db.prepare(
+    "INSERT INTO legal_acceptances (issuer,user_uid,terms_hash,use_hash,privacy_hash,statement,accepted_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT (issuer,user_uid,terms_hash,use_hash) DO NOTHING"
+  ).bind(issuer, uid2, terms, use, privacy, agreement.statement, Date.now()).run();
+  return json({ accepted: true });
+}
+__name(recordAgreement, "recordAgreement");
+
 // worker/routes/accounts.ts
 var MAX_OWNED = 5;
 var NAME4 = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
@@ -42918,8 +43008,8 @@ async function customerRoute(request, ctx, account2, ticketId, messages2, sessio
       if (!await mayRead(ticket3)) throw new HttpError(404, "not found");
       return json({ ticket: (await attach([ticket3]))[0] });
     }, "replay");
-    const accepted = await replay();
-    if (accepted) return accepted;
+    const accepted2 = await replay();
+    if (accepted2) return accepted2;
     const title = supplied ?? await supportTitle(body8, ctx.titleModel);
     let ticket2;
     try {
@@ -44969,7 +45059,7 @@ function whoOf(identity3) {
   return identity3.uid || identity3.email;
 }
 __name(whoOf, "whoOf");
-async function checkSession(request, identity3, key2, now, use) {
+async function checkSession(request, identity3, key2, now, use2) {
   const who = whoOf(identity3);
   const held2 = await open2(key2, cookieOf(request, SESSION_COOKIE), now);
   const signedIn = (identity3.issuedAt ?? now / 1e3) * 1e3;
@@ -44978,7 +45068,7 @@ async function checkSession(request, identity3, key2, now, use) {
     signedIn
   );
   if (now - last > IDLE_MS) return { idle: true };
-  const used = use && now - last >= MOVE_MS ? now : last;
+  const used = use2 && now - last >= MOVE_MS ? now : last;
   const leftMs = IDLE_MS - (now - used);
   if (held2 && held2.who === who && held2.used === used)
     return { idle: false, leftMs };
@@ -45285,6 +45375,28 @@ async function routeApi(request, env, url, identity3, deps) {
     meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0
   };
   try {
+    if (env.LEGAL_RELEASE && !url.pathname.startsWith("/api/staff/") && !SIGN_OUT_TRIP.has(url.pathname)) {
+      const issuer = env.KEYCLOAK_ISSUER?.replace(/\/+$/, "");
+      const uid2 = identity3.uid;
+      if (!data || !uid2 || !issuer || !signInOn(env) || env.LEGAL_RELEASE !== agreement.terms + "." + agreement.use)
+        return json({ error: "Terms are unavailable." }, 503);
+      const db = data.system();
+      if (url.pathname === "/api/me/legal")
+        return await recordAgreement(request, db, issuer, uid2);
+      if (!await accepted(db, issuer, uid2)) {
+        if (url.pathname === "/api/me" && request.method === "GET")
+          return json({
+            uid: uid2,
+            email: identity3.email,
+            name: identity3.name,
+            accounts: [],
+            legal: { ...agreement, issuer, uid: uid2 }
+          });
+        const pending2 = json({ error: "Review the current terms first." }, 428);
+        pending2.headers.set("x-arc-forge-terms", "required");
+        return pending2;
+      }
+    }
     const account2 = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\//.exec(
       url.pathname
     )?.[1];

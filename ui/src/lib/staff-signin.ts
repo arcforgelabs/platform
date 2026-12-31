@@ -30,7 +30,13 @@ export function staffSignInHref(
 // fetch, plus the staff sign-in when a staff call fails that way.
 export async function fetchApi(path: string, init: RequestInit) {
   try {
-    return await fetch(path, init)
+    const res = await fetch(path, init)
+    if (
+      res.status === 428 &&
+      res.headers.get('x-arc-forge-terms') === 'required'
+    )
+      window.dispatchEvent(new Event('arc-forge-review-terms'))
+    return res
   } catch (e) {
     if (e instanceof TypeError) {
       let href: string | null = null

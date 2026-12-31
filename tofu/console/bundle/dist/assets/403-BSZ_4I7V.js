@@ -1,0 +1,1 @@
+import{t as ee}from"./forbidden-DVhLsV8b.js";var te=ee;export{te as component};

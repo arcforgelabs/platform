@@ -26,6 +26,7 @@ import {
 import { useSidebar } from '@/components/ui/sidebar'
 import { Switch } from '@/components/ui/switch'
 import { useOrganisation } from '@/components/layout/use-organisation'
+import { CookieChoices } from '@/features/legal-review'
 import { AccountPage, Go, Part, Row } from '../components/account'
 import { ContentSection } from '../components/content-section'
 import { NotificationSettings } from './notifications'
@@ -53,6 +54,7 @@ export function SettingsGeneral() {
         <div className='space-y-4'>
           <OrgName />
           <Preferences />
+          <CookieChoices />
         </div>
       )}
     </AccountPage>

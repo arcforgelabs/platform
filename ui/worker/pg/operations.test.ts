@@ -28,6 +28,7 @@ it('isolates the private operation stores and rolls back a mixed-account reserva
       'notice_delivery',
       'support_read_positions',
       'support_files',
+      'legal_acceptances',
     ]) {
       await expect(app.prepare('SELECT * FROM ' + table).all()).rejects.toThrow(
         /permission denied/

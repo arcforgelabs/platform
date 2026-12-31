@@ -28,37 +28,61 @@ def historical_manifest(path, filename):
 
 
 class History(unittest.TestCase):
+    def release_root(self):
+        """Exercise the installed 0055 job on its exact historical release."""
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        root = Path(work.name)
+        folder = Path("ui/worker/migrations")
+        manifest = root / folder / "SHA256SUMS"
+        manifest.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / folder / "SHA256SUMS", manifest)
+        historical_manifest(manifest, b"0055_support_files.sql")
+        for line in manifest.read_text().splitlines():
+            name = line.split("  ")[1]
+            shutil.copyfile(ROOT / folder / name, root / folder / name)
+        executor = Path("scripts/console/migrate.py")
+        (root / executor).parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / executor, root / executor)
+        return root
+
+    def test_0055_rejects_later_unapproved_migrations(self):
+        with self.assertRaisesRegex(m.Refused, "reviewed 0055"):
+            m.history_manifest(ROOT)
+
     def test_0055_refuses_partial_history_and_checks_again_after_approval(self):
-        _, names = m.history_manifest(ROOT)
+        root = self.release_root()
+        _, names = m.history_manifest(root)
         role, sha = types.SimpleNamespace(PATH="/fixed"), "a"*40
         with (patch.object(m, "checked_history") as history, patch.object(m, "run_migrations", return_value=0) as run):
             direct = Mock()
             for count in (0, 41, 43, 53, 54):
                 history.return_value = names, names[:count]
                 with self.assertRaisesRegex(m.Refused, "0043"):
-                    m.release_0055(role, ROOT, [], direct, sha, None)
+                    m.release_0055(role, root, [], direct, sha, None)
             direct.authorize.assert_not_called()
             start, end = (names, names[:42]), (names, names)
             history.side_effect = [start, end]
             with self.assertRaisesRegex(m.Refused, "during approval"):
-                m.release_0055(role, ROOT, [], direct, sha, None)
+                m.release_0055(role, root, [], direct, sha, None)
             run.assert_not_called()
             direct.reset_mock()
             history.side_effect = [start, start, end]
-            self.assertEqual(m.release_0055(role, ROOT, [], direct, sha, None), 0)
+            self.assertEqual(m.release_0055(role, root, [], direct, sha, None), 0)
             direct.authorize.assert_called_once_with("arcforge-console-orders", sha)
-            run.assert_called_once_with(role, ROOT, [], "--support-only")
+            run.assert_called_once_with(role, root, [], "--support-only")
             direct.finish.assert_called_once_with(0)
             history.side_effect = [start, end]
             with self.assertRaisesRegex(m.Refused, "incomplete"):
-                m.release_0055(role, ROOT, [], direct, sha, "prior")
-            self.assertEqual(m.release_0055(role, ROOT, [], direct, sha, "prior"), 0)
+                m.release_0055(role, root, [], direct, sha, "prior")
+            self.assertEqual(m.release_0055(role, root, [], direct, sha, "prior"), 0)
             direct.finish_migration_reconciliation.assert_called_once_with("prior", 0)
             run.assert_called_once()
 
 
     def test_only_a_verified_prefix_is_reported(self):
-        _, names = m.history_manifest(ROOT)
+        root = self.release_root()
+        _, names = m.history_manifest(root)
         self.assertEqual((len(names), names[41][:4], names[-1][:4]), (54, "0043", "0055"))
         target = "11111111-2222-4333-8444-555555555555"
         outputs = types.SimpleNamespace(stdout=f'order_database_id = "{target}"\n')
@@ -69,7 +93,7 @@ class History(unittest.TestCase):
                 reader.return_value = names[:count]
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     self.assertEqual(m.dispatch(types.SimpleNamespace(PATH="/fixed"),
-                                                ["d1-history", "a"*40], ROOT, [], None, "a"*40), 0)
+                                                ["d1-history", "a"*40], root, [], None, "a"*40), 0)
                 self.assertEqual(json.loads(out.getvalue()), dict(verified=count, through=names[count-1][:4],
                                  complete=count == len(names), pending=[n[:4] for n in names[count:]]))
                 self.assertEqual(reader.call_args.args[1], target)
@@ -77,12 +101,12 @@ class History(unittest.TestCase):
             for invalid in ([], names[1:], names + ["private"], names[:42] + [names[41]]):
                 reader.return_value = invalid
                 with self.assertRaises(m.Refused):
-                    m.d1_history(ROOT, {})
+                    m.d1_history(root, {})
             write.assert_not_called()
             reader.reset_mock()
             outputs.stdout = ""
             with self.assertRaises(m.Refused):
-                m.d1_history(ROOT, {})
+                m.d1_history(root, {})
             reader.assert_not_called()
 
     def test_no_floating_source_or_caller_sql(self):

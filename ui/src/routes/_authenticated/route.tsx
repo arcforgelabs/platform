@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation, createFileRoute } from '@tanstack/react-router'
 import { useMe } from '@/lib/api'
 import { OrganisationContext } from '@/lib/organisation-context'
 import { AuthenticatedLayout } from '@/components/layout/authenticated-layout'
 import { useOrganisation } from '@/components/layout/use-organisation'
+import { LegalReview } from '@/features/legal-review'
 import {
   TemplateContext,
   type TemplateDraft,
@@ -11,7 +12,13 @@ import {
 
 export const Route = createFileRoute('/_authenticated')({
   component: function Authenticated() {
-    const viewer = useMe().data
+    const { data: viewer, refetch } = useMe()
+    useEffect(() => {
+      if (viewer?.legal) return
+      const refresh = () => void refetch({ cancelRefetch: false })
+      window.addEventListener('arc-forge-review-terms', refresh)
+      return () => window.removeEventListener('arc-forge-review-terms', refresh)
+    }, [viewer?.legal, refetch])
     const { active, accounts, requested } = useOrganisation()
     const inFlow = useLocation({
       select: (l) =>
@@ -28,6 +35,14 @@ export const Route = createFileRoute('/_authenticated')({
       setPrevious(key)
       save(undefined)
     }
+    if (viewer?.legal)
+      return (
+        <LegalReview
+          key={JSON.stringify(viewer.legal)}
+          review={viewer.legal}
+          email={viewer.email}
+        />
+      )
     return (
       <TemplateContext.Provider value={{ draft, save }}>
         <OrganisationContext.Provider
