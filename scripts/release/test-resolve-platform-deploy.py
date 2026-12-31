@@ -42,6 +42,9 @@ class ReleaseCutTests(unittest.TestCase):
                 with self.subTest(route=route), patch.dict(pages, {route: pages[route].replace(b"\n", b"\nnew ", 1)}):
                     with self.assertRaisesRegex(ValueError, "differs"):
                         verify()
+            changed = pages["legal/choices"].replace(b"</main>", b"<p>New disclosure</p><script></script></main>")
+            with patch.dict(pages, {"legal/choices": changed}), self.assertRaisesRegex(ValueError, "differs"):
+                verify()
             with patch.dict(pages, {"terms": b"redirect301"}), self.assertRaisesRegex(ValueError, "cannot read"):
                 verify()
             del docs["terms"]

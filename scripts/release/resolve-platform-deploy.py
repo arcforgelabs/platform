@@ -319,7 +319,9 @@ def verify_legal_pages():
         body = bodies[0]
         if route == "legal/choices":
             # The website owns the privacy switch script after the exported text.
-            body = re.sub(rb"<script>.*?</script>\s*$", b"", body, count=1, flags=re.S)
+            text, start, script = body.rpartition(b"<script>")
+            if start and script.count(b"</script>") == 1 and script.rstrip().endswith(b"</script>"):
+                body = text
         digest = hashlib.sha256(body.rstrip() + b"\n").hexdigest()
         require(digest == documents[route], f"published /{route} differs from the Console legal release")
 
