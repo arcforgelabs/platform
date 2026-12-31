@@ -13,8 +13,10 @@ E2E = "extensions/bitwarden/e2e/"
 PRIVATE = {
     ROLE + "tasks/bitwarden.yml": ("100644", "819b566c1a4a75c07ec80815ed2fb3762aba9837"),
 }
+# Core 379c5f22 dispatches the same two proof outcomes by explicit label.
+# The install commands, versions and both approval checks are unchanged.
 PUBLIC = {
-    E2E + "run.mjs": ("100644", "620afc85c63f3b16e14eae23eb42d4c60f84cf9d"),
+    E2E + "run.mjs": ("100644", "ed1f4b1cbb88e0c6efaee241d11b8f95c9622bd2"),
     E2E + "versions.yml": ("100644", "dbaa214240e45dd2fed67769b964423b952a89b7"),
     E2E + "run.sh": ("100644", "a9898c98be02db163dde60eaabd881ca53bcfc96"),
 }
