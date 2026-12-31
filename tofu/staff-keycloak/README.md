@@ -112,7 +112,13 @@ changes this client. Its role only makes Samuel eligible to request support.
 It is distinct from the OpenBao saved-plan approval client below. Neither
 a customer login nor the request token is an SSH credential.
 
-Both switches default off. The legacy `support_deep_identity_enabled`
+Both module switches default off. This private stack selects the shared
+request client through `support-request.auto.tfvars`. Removing this setting
+returns to the disabled default. Before removal, stop new requests, confirm
+all sessions are closed and review the plan for only the eight dedicated
+resources. Verify removal in Staff and check the next plan is clean.
+
+The legacy `support_deep_identity_enabled`
 pilot is mutually exclusive. Never switch an installed pilot in place.
 Review retirement separately after closing sessions and verifying removal.
 
