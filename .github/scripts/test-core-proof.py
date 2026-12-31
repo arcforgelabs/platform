@@ -81,6 +81,18 @@ class ProofTests(unittest.TestCase):
                         matcher=lambda name: {"matches": lambda *a: True}), self.assertRaisesRegex(SystemExit, "duplicate Core"):
             proof["import_proof"]((), "b" * 40, [], {path: ("100644", "b" * 40)})
 
+    def test_platform_packages_have_independent_tests_and_no_core_imports(self):
+        check = proof["check_test_ownership"]
+        for name in ("fergus", "hubspot", "local-browser", "maintenance", "model-instructions", "xero"):
+            path = f"extensions/{name}/src/release.test.ts"
+            check([], {path: "new"}, {path: "old"})
+            with self.assertRaisesRegex(SystemExit, "cannot be imported"):
+                check([f"extensions/{name}/package.json"], {}, {})
+        for name in ("fergus-extra", "flow", "connector"):
+            path = f"extensions/{name}/src/client.test.ts"
+            with self.assertRaisesRegex(SystemExit, "duplicate Core"):
+                check([], {path: "new"}, {path: "old"})
+
     def test_wrong_revision_cannot_pass(self):
         result = proof["verified"]("shelf", lambda _: {"workflow_runs": [self.run]},
                                    "f" * 40, {})

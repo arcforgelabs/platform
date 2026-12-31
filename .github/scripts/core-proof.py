@@ -154,15 +154,29 @@ def matcher(kind):
     return runpy.run_path(str(Path(__file__).with_name(name)))
 
 
+# These packages now build and test in Platform. Core results cannot cover them.
+PLATFORM_PACKAGES = tuple(f"extensions/{name}/" for name in (
+    "fergus", "hubspot", "local-browser", "maintenance", "model-instructions", "xero",
+))
+
+
+def check_test_ownership(owned, private, public):
+    for path in owned:
+        if path.startswith(PLATFORM_PACKAGES):
+            raise SystemExit(f"Platform package cannot be imported from Core: {path}")
+    for path in private.keys() & public.keys():
+        if path.startswith(PLATFORM_PACKAGES):
+            continue
+        if path.startswith(("ui/", "extensions/")) and re.search(r"[.](?:test|spec)[.](?:[cm]?[jt]sx?)$", path):
+            raise SystemExit(f"Remove duplicate Core test from Platform: {path}")
+
+
 def import_proof(upstream, pin, owned, private, get=read_public):
     """Called only after checking pin ancestry and comparing the whole import."""
     public = local_tree(*upstream, ref=pin)
     if not matcher("desktop")["matches"](private, public):
         raise SystemExit("Desktop inputs differ from Core. Review the desktop import.")
-    # A private copy must never shadow a public test, even under REUSE=off.
-    for path in private.keys() & public.keys():
-        if path.startswith(("ui/", "extensions/")) and re.search(r"[.](?:test|spec)[.](?:[cm]?[jt]sx?)$", path):
-            raise SystemExit(f"Remove duplicate Core test from Platform: {path}")
+    check_test_ownership(owned, private, public)
     for kind, inputs in INPUTS.items():
         workflow = f".github/workflows/{CHECKS[kind][1]}.yml"
         # A docs-only push need not rerun every workflow. Require the check
