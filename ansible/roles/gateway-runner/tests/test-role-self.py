@@ -576,6 +576,33 @@ class CustomerSnapshotTests(unittest.TestCase):
         git("add", "-f", "customers")
         self.tree = git("rev-parse", git("write-tree") + ":customers")
 
+    def test_plan_pins_distinguish_profile_workspace_and_new_data(self):
+        config = self.code / "runner.json"
+        config.write_text(json.dumps(dict(repo="o/code", data_repo="o/private")))
+        rs.installed_source().source_identity.return_value = "a" * 40
+        stack = "tofu/customers"
+        with (mock.patch.object(rs, "CONFIG", str(config)), mock.patch.object(rs, "LOCK_DIR", str(self.code)),
+              mock.patch.object(rs, "private_customers", return_value="b" * 40) as fetch):
+            self.assertIsNone(rs.provider_customers("tofu/github", self.code))
+            fetch.assert_not_called()
+            path, data = rs.provider_customers(stack, self.code, planning=True)
+            Path(path).write_text(data)
+            self.assertEqual(rs.provider_customers(stack, self.code), data)
+            self.assertRaises(rs.Refused, rs.provider_customers, stack, self.code, profile=True)
+            self.assertRaises(rs.Refused, rs.provider_customers, stack + "@box-c00001", self.code)
+            fetch.return_value = "c" * 40
+            self.assertRaises(rs.Refused, rs.provider_customers, stack, self.code)
+
+    def test_form_number_only_order_cut_also_checks_current_schema(self):
+        legacy = self.code / "legacy.py"
+        legacy.write_text("def check(text): return 1")
+        rs.installed_source().reader.return_value = str(legacy)
+        rs.installed_source().approved_file.return_value = str(self.forms)
+        self.forms.write_text("def parse(text): return {}\ndef check(text): raise ValueError('private')")
+        with self.assertRaisesRegex(rs.Refused, "^invalid customer record or filename$"):
+            self.overlay()
+        self.assertTrue(self.old.exists())
+
     def overlay(self):
         rs.overlay_customers(self.code, self.data, expected_tree=self.tree)
 

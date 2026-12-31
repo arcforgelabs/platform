@@ -1617,9 +1617,90 @@ def pending_customer_commit(gh, branch, main_sha, path, rendered):
     return head
 
 
+def private_forms():
+    """Use only the successfully installed shelf, even for an unmerged head."""
+    import runpy
+    approved = load_module("platform_role_self", ROLE_SELF).installed_source()
+    return runpy.run_path(approved.approved_file(approved.selected(), FORMS))
+
+
+def private_inventory(gh, sha):
+    """Read the complete data-only repository, never a paginated PR diff alone."""
+    root = f"/repos/{DATA}/git"
+    commit = gh("GET", f"{root}/commits/{sha}")
+    tree = commit["tree"]["sha"]
+    exact_data_commit(tree)
+    listing = gh("GET", f"{root}/trees/{tree}?recursive=1")
+    if commit["sha"] != sha or listing["sha"] != tree or listing["truncated"] is not False:
+        raise Refused("unverified private inventory")
+    files = {}
+    required = {"customers/README.md", "customers/deny-terms.txt", "customers/support-ssh.json"}
+    folders = 0
+    for entry in listing["tree"]:
+        name = entry["path"]
+        exact_data_commit(entry["sha"])
+        if name == CUSTOMERS and entry["type"] == "tree" and entry["mode"] == "040000":
+            folders += 1
+            continue
+        if (entry["type"] != "blob" or entry["mode"] != "100644" or name in files
+                or (name not in required and not re.fullmatch(r"customers/c[0-9a-hjkmnp-tv-z]{5}\.yaml", name))):
+            raise Refused("unexpected private inventory entry")
+        files[name] = entry["sha"]
+    if folders != 1 or not required < files.keys():
+        raise Refused("incomplete private inventory")
+    return files, [parent["sha"] for parent in commit["parents"]]
+
+
+def validate_private_change(gh, base, head, path, rendered):
+    """Validate one direct child of pinned main and all customer records locally."""
+    import hashlib
+    try:
+        before, _ = private_inventory(gh, base)
+        after, parents = private_inventory(gh, head)
+        if (parents != [base] or path not in after or after[path] == before.get(path)
+                or after != {**before, path: after[path]}):
+            raise Refused("expected one customer change on the pinned data commit")
+        forms = private_forms()
+        seen = set()
+        for name, oid in after.items():
+            if not name.endswith(".yaml"):
+                continue
+            raw = blob_at(gh, name, head)
+            if hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() != oid:
+                raise Refused("unverified private record")
+            text = raw.decode("utf-8")
+            form = forms["check"](text)
+            row = forms["parse"](text)
+            if name != f"customers/{row['id']}.yaml":
+                raise Refused("customer identity mismatch")
+            if name == path:
+                check_merge([path], path, raw, rendered)
+                if form != FORM:
+                    raise Refused("unexpected writer form")
+                parse_full(text, row["id"])
+            boxes = set(row.get("boxes", {row["id"]: {}})) | set(row.get("removed", {}))
+            if boxes & seen:
+                raise Refused("duplicate box across customer records")
+            seen.update(boxes)
+        return after
+    except (KeyError, ValueError, TypeError, AttributeError, OSError):
+        raise Refused("private customer validation failed") from None
+
+
 def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: str, title: str | None = None) -> str:
+    if DATA == REPO:
+        return merge_order(gh, order, box, path, rendered, main_sha, title)
+    rs = load_module("platform_role_self", ROLE_SELF)
+    lock = rs.host_lock("private-order-writer", lock_dir=rs.LOCK_DIR)
+    try:
+        return merge_order(gh, order, box, path, rendered, main_sha, title)
+    finally:
+        os.close(lock)
+
+
+def merge_order(gh, order, box, path, rendered, main_sha, title):
     """Open (or find) the order's one-file pull request, and squash-merge it
-    once platform/ci-gate passes on its head. Returns the merge commit.
+    after the repository-specific checks pass on its exact head. Returns the merge commit.
 
     The branch is order-runner/<order id> (BRANCH_PREFIX; the ci-gate lane
     .github/scripts/order-runner-scope.py checks it). Raises Soon while the
@@ -1632,9 +1713,10 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         exact_data_commit(main_sha)
         account = order["account_id"]
         if (not ACCOUNT_ID.fullmatch(account) or path != f"{CUSTOMERS}/{account}.yaml"
-                or not re.fullmatch(r"[a-z0-9-]+", order["order_id"])):
+                or not re.fullmatch(r"(?:removal-|resize-|archive-|unarchive-|abort-archive-)?" + UUID.pattern,
+                                    order["order_id"])):
             raise Refused("unexpected customer change target")
-        private_destination(gh, main_sha)
+        private_destination(gh)
     branch = BRANCH_PREFIX + order["order_id"]
     owner = DATA.split("/")[0]
     pulls = gh("GET", f"/repos/{DATA}/pulls?state=all&head={owner}:{branch}&per_page=10")
@@ -1652,6 +1734,8 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         else:
             merge_sha = ""
     else:
+        if DATA != REPO:
+            private_destination(gh, main_sha)
         pending = None
         try:
             gh("POST", f"/repos/{DATA}/git/refs", {"ref": f"refs/heads/{branch}", "sha": main_sha})
@@ -1683,12 +1767,13 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
             "title": title,
             "head": branch,
             "base": "main",
-            "body": record_marker(order["order_id"]) + "\nOrder runner: one customer file. Merged by the runner when platform/ci-gate passes.",
+            "body": record_marker(order["order_id"]) + "\nOrder runner: one customer file. Merged after the runner verifies the exact change.",
         })
         check_destination(pr, branch)
         if pending is not None and pr["head"].get("sha") != pending:
             raise Refused("pending customer branch moved before the pull request opened")
         merge_sha = ""
+    validated = None
     if not merge_sha:
         head = str(pr.get("head", {}).get("sha", "")) if isinstance(pr.get("head"), dict) else ""
         if not re.fullmatch(r"[0-9a-f]{40}", head):
@@ -1699,19 +1784,25 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         files = gh("GET", f"/repos/{DATA}/pulls/{pr['number']}/files?per_page=10")
         names = [f.get("filename") for f in files] if isinstance(files, list) else None
         check_merge(names or [], path, blob_at(gh, path, head), rendered)
-        runs = gh("GET", f"/repos/{DATA}/commits/{head}/check-runs?check_name=platform/ci-gate")
-        found = runs.get("check_runs") if isinstance(runs, dict) else None
-        # Only the repository's own Actions run counts; another App with
-        # checks write could post a run of the same name.
-        found = [c for c in found if isinstance(c, dict) and isinstance(c.get("app"), dict)
-                 and c["app"].get("slug") == "github-actions"] if isinstance(found, list) else []
-        if not found or any(c.get("status") != "completed" for c in found):
-            raise Soon("platform/ci-gate has not finished")
-        if any(c.get("conclusion") != "success" for c in found):
-            raise Refused("platform/ci-gate failed on the order's pull request")
-        if DATA != REPO:
+        if DATA == REPO:
+            runs = gh("GET", f"/repos/{DATA}/commits/{head}/check-runs?check_name=platform/ci-gate")
+            found = runs.get("check_runs") if isinstance(runs, dict) else None
+            # Only the repository's own Actions run counts; another App with
+            # checks write could post a run of the same name.
+            found = [c for c in found if isinstance(c, dict) and isinstance(c.get("app"), dict)
+                     and c["app"].get("slug") == "github-actions"] if isinstance(found, list) else []
+            if not found or any(c.get("status") != "completed" for c in found):
+                raise Soon("platform/ci-gate has not finished")
+            if any(c.get("conclusion") != "success" for c in found):
+                raise Refused("platform/ci-gate failed on the order's pull request")
+        else:
+            validated = validate_private_change(gh, main_sha, head, path, rendered)
+            current = gh("GET", f"/repos/{DATA}/pulls/{pr['number']}")
+            check_destination(current, branch)
+            if (current["number"] != pr["number"] or current.get("state") != "open"
+                    or current["head"].get("sha") != head or current["base"].get("sha") != main_sha):
+                raise Refused("private pull request changed during validation")
             private_destination(gh, main_sha)
-            check_destination(gh("GET", f"/repos/{DATA}/pulls/{pr['number']}"), branch)
         try:
             merged = gh("PUT", f"/repos/{DATA}/pulls/{pr['number']}/merge", {"merge_method": "squash", "sha": head})
         except HTTPError as error:
@@ -1724,6 +1815,24 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
     commit = gh("GET", f"/repos/{DATA}/commits/{merge_sha}")
     changed = [f.get("filename") for f in commit.get("files", [])] if isinstance(commit, dict) else []
     check_merge(changed, path, blob_at(gh, path, merge_sha), rendered)
+    if DATA != REPO:
+        if validated is None:
+            # A lost merge response may be followed by other private orders.
+            parents = commit.get("parents", [])
+            if len(parents) != 1:
+                raise Refused("unexpected private merge ancestry")
+            main_sha = parents[0]["sha"]
+            exact_data_commit(main_sha)
+            current = gh("GET", f"/repos/{DATA}/commits/main")["sha"]
+            exact_data_commit(current)
+            if current != merge_sha:
+                comparison = gh("GET", f"/repos/{DATA}/compare/{merge_sha}...{current}?per_page=1")
+                if comparison.get("status") != "ahead":
+                    raise Refused("private merge is not on main")
+                check_merge([path], path, blob_at(gh, path, current), rendered)
+        result = validate_private_change(gh, main_sha, merge_sha, path, rendered)
+        if validated is not None and result != validated:
+            raise Refused("private merge differs from validated inventory")
     return merge_sha
 
 

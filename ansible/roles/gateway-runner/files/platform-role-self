@@ -589,6 +589,15 @@ def overlay_customers(code, data, *, expected_tree):
         forms.__file__ = path
         with open(path) as stream:
             exec(compile(stream.read(), path, "exec"), forms.__dict__)
+        # Older installed order cuts check form numbers only. Enforce both
+        # the selected cut and the active shelf's complete data contract.
+        current = forms
+        if not hasattr(forms, "parse"):
+            approved = installed_source()
+            current = types.ModuleType("installed_customer_forms")
+            current.__file__ = approved.approved_file(approved.selected(), "scripts/customers/forms.py")
+            with open(current.__file__) as stream:
+                exec(compile(stream.read(), current.__file__, "exec"), current.__dict__)
         for name in names:
             if not name.endswith((".yml", ".yaml")):
                 continue
@@ -596,7 +605,9 @@ def overlay_customers(code, data, *, expected_tree):
                 with open(os.path.join(staged, name), encoding="utf-8") as stream:
                     text = stream.read()
                 forms.check(text)
-                if name != forms.parse(text)["id"] + ".yaml":
+                if current is not forms:
+                    current.check(text)
+                if name != current.parse(text)["id"] + ".yaml":
                     raise ValueError
             except (ValueError, KeyError, TypeError):
                 raise Refused("invalid customer record or filename") from None
@@ -611,6 +622,78 @@ def overlay_customers(code, data, *, expected_tree):
             if os.path.exists(previous):
                 os.replace(previous, target)
             raise
+
+
+def private_customers(code, repo, revision="main"):
+    """Resolve once and verify a complete private tree before any consumer sees it."""
+    import tempfile
+    tool = load("platform_github_token", f"{LIBEXEC}/platform-github-token")
+    if repo != tool.repos(split_data=True)["data"] or repo == "arcforgelabs/platform":
+        raise Refused("unexpected private data source")
+    token = tool.installation_token({"contents": "read"}, repo.split("/", 1)[1])
+    gh = lambda method, path: tool.github(method, path, token)
+    private_customer_repo(gh, repo)
+    if revision != "main" and not SHA.fullmatch(revision):
+        raise Refused("expected an exact data commit")
+    sha = resolve(tool.github, repo, token, revision, trains=False)
+    tree = customer_tree(gh, repo, sha)
+    fetch = load("platform_plan_source", f"{LIBEXEC}/platform-plan-source")
+    base = repo.replace("/", "-")
+    try:
+        with tempfile.TemporaryDirectory(dir=LOCK_DIR) as scratch:
+            with fetch.tarball(repo, token, sha) as stream:
+                unpack(stream, scratch, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            overlay_customers(code, scratch, expected_tree=tree)
+    except Exception:
+        raise Refused("private customer snapshot unavailable or invalid") from None
+    return sha
+
+
+def private_records(code_sha, repo):
+    """Timer readers need only the installed code marker and verified customer records."""
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=LOCK_DIR) as code:
+        marker = os.path.join(code, ".platform-approved-source")
+        with open(marker, "x") as out:
+            out.write(code_sha)
+        os.chmod(marker, 0o600)
+        sha = private_customers(code, repo)
+        folder = os.path.join(code, "customers")
+        records = []
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".yaml"):
+                with open(os.path.join(folder, name), encoding="utf-8") as stream:
+                    records.append((name[:-5], stream.read()))
+        return sha, records
+
+
+def provider_customers(stack, code, *, artifact=False, planning=False, profile=False):
+    """Stage data only for the four inventory consumers in their private job trees."""
+    if stack.split("@")[0] not in ("tofu/customers", "tofu/console", "tofu/grafana", "tofu/estate"):
+        return
+    with open(CONFIG) as stream:
+        config = json.load(stream)
+    repo = config.get("data_repo", config["repo"])
+    if repo == config["repo"]:
+        return
+    if artifact:
+        raise Refused("the legacy Console artifact does not support separate data")
+    selected = installed_source().source_identity(code)
+    name = "warp-profile" if profile else stack.split("/")[1]
+    if not re.fullmatch(r"[a-z0-9-]+(?:@box-[bc][0-9a-hjkmnp-tv-z]{5})?", name):
+        raise Refused("unexpected customer plan scope")
+    receipt = os.path.join(LOCK_DIR, f"reviewed-{name}-{selected}.data")
+    data = private_customers(code, repo)
+    if planning:
+        return receipt, data
+    try:
+        with open(receipt) as stream:
+            if stream.read().strip() != data:
+                raise Refused("customer data changed since the reviewed plan")
+    except FileNotFoundError:
+        raise Refused("run a reviewed plan for this code and customer data first") from None
+    print(f"platform: customer data commit {data}", file=sys.stderr)
+    return data
 
 
 def unpack(stream, dest: str, tops) -> None:

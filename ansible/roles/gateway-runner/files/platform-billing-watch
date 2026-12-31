@@ -325,7 +325,8 @@ def main(argv: list) -> int:
         # Not during a role run: it may be replacing these tools (platform-order-runner does the same).
         rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR)
         with open(rs.CONFIG) as f:
-            repo = json.load(f)["repo"]
+            config = json.load(f)
+            repo = config["repo"]
         sync = load("platform_box_users_sync", USERS_SYNC)
         if load("platform_customer_gateway", sync.GATEWAY_JOB).STAFF_ACCOUNT != STAFF_ACCOUNT:
             raise ValueError("the staff account is not the one platform-customer-gateway names")
@@ -333,7 +334,15 @@ def main(argv: list) -> int:
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
         sha = rs.resolve(token_tool.github, repo, token, sync.role_commit())
-        boxes = runner_boxes(customer_files(token_tool.github, repo, token, sha), runner.parse)
+        data_repo = config.get("data_repo", repo)
+        if data_repo != repo:
+            _, files = rs.private_records(sha, data_repo)
+            for account, text in files:
+                if text.startswith(runner.MARKER):
+                    runner.parse(text, account)
+        else:
+            files = customer_files(token_tool.github, repo, token, sha)
+        boxes = runner_boxes(files, runner.parse)
         with open(STRIPE_KEY) as f:
             subs = subscriptions(runner.stripe_reader(f.read().strip()))
     except Exception as error:  # GitHub, Stripe, the lock or no commit: try again next tick; locks stay.

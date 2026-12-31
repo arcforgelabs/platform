@@ -315,6 +315,26 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
 
 plan() {
   local what=plan stack="${1:-}" name checkout
+  case "$stack" in
+    tofu/customers|tofu/console|tofu/grafana|tofu/estate)
+      # Only the installed reviewed-plan owner can populate a private tree
+      # inside the root-only role lock directory. Never mix it with caller code.
+      /usr/bin/python3 -I - "$CONFIG/runner.json" "$LOCK_DIR" <<'PY_PLAN' || die "use platform-reviewed-plan with an installed commit"
+import json, os, stat, sys
+with open(sys.argv[1]) as stream:
+    config = json.load(stream)
+if config.get("data_repo", config["repo"]) != config["repo"]:
+    cwd = os.getcwd()
+    parent = sys.argv[2]
+    if os.path.dirname(cwd) != parent or not os.path.basename(cwd).startswith("reviewed-plan-"):
+        sys.exit(1)
+    for folder in (parent, cwd):
+        info = os.lstat(folder)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            sys.exit(1)
+PY_PLAN
+      ;;
+  esac
   if [ "${2:-}" = --reef-support-verify ]; then
     [ "$#" -eq 3 ] && [ "$stack" = tofu/customers ] && [ -z "$workspace" ] && \
       [[ "$3" =~ ^[0-9a-f]{64}$ ]] || usage

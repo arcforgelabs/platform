@@ -3341,6 +3341,7 @@ def main(argv: list[str]) -> int:
             dest = os.path.join(job_dir, "tree")
             os.mkdir(dest, 0o700)
             approved_profile.checkout(sha, dest)
+            RS.provider_customers(stack, dest, artifact=CONSOLE_RELEASE_MODE, profile=profile)
             if reset and argv[0] == "c0test-reset-view":
                 c0test_reset_human()
             _JOB = start_provider_job(RS, sha, dest)

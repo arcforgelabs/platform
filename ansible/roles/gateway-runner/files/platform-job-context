@@ -861,7 +861,14 @@ class Job:
         self._verify_source()
         if body.get("sha", self.sha) != self.sha:
             raise ValueError("child source differs from owner source")
-        return dict(sha=self.sha, authority=self.authority, parent=self.parent["pid"],
+        stack = None
+        if entry.get("nested") and entry["tool"] == sibling("platform-tofu-source"):
+            args = entry["shell_args"]
+            if args[0] in ("apply", "destroy-target"):
+                stack = args[1]
+            elif args[0] == "reef-support-apply":
+                stack = "tofu/customers"
+        return dict(sha=self.sha, authority=self.authority, stack=stack, parent=self.parent["pid"],
                     parent_ticks=self.parent["ticks"], child_ticks=entry["ticks"])
 
     def _nested_match(self, entry):
