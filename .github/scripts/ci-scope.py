@@ -367,6 +367,25 @@ def role_api(path):
         return json.load(response)
 
 
+def prior_main_run(sha, get):
+    """Only the unique CI push for this main commit, never a PR or manual run."""
+    repo = os.environ["REPO"]
+    if (not SHA.fullmatch(sha) or os.environ.get("EVENT") != "push"
+            or os.environ.get("REF") != TRUSTED_REF or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
+        return None
+    data = get(f"actions/workflows/ci.yml/runs?branch=main&event=push&head_sha={sha}&per_page=100")
+    runs = data["workflow_runs"]
+    if data["total_count"] != 1 or len(runs) != 1:
+        return None
+    run = runs[0]
+    if (run["event"] == "push" and run["path"] == WORKFLOW and run["head_sha"] == sha
+            and run["head_branch"] == "main" and run["repository"]["full_name"] == repo
+            and run["head_repository"]["full_name"] == repo and int(run["id"]) > 0
+            and int(run["run_attempt"]) > 0):
+        return run
+    return None
+
+
 def draft_gate_only(run, repo, head, get):
     # A draft gets a separate red gate on the same head before ready_for_review.
     # GitHub can mark that run cancelled even when the gate failed.
@@ -907,6 +926,44 @@ def merged_lanes(scopes, text, covered):
         return set()
 
 
+# Each step in these jobs has its own lane condition. Recheck after any edit.
+INDEPENDENT = {
+    "check-additional": "9280d5fbe21a47c483c9a0a5bf579416fde00c9cedb2bfd1de0723a80007c735",
+    "checks-services": "2300c64d546d093fc370bde1fb1038aed0467db7a04b835886379ddbac080433",
+    "checks-edge": "791c1a57946231929aa7d70e0700259cb8ae0cc2f55362574eac65f3f3f443bb",
+}
+
+
+def independent_steps(text, jobs, proven):
+    parsed = split_workflow(text)
+    if not parsed or not jobs or not proven:
+        return set()
+    reviewed = {job for job, digest in INDEPENDENT.items()
+                if hashlib.sha256(parsed[1].get(job, "").encode()).hexdigest() == digest}
+    return {lane for lane in proven if any(lane in jobs[j] for j in reviewed if j in jobs)
+            and sum(lane in reads for reads in jobs.values()) == 1}
+
+
+def late_green_lanes(shas, scopes, jobs, selected):
+    """A parent can go green while we check Core and the PR. Never wait for it."""
+    if len(shas) < 2 or shas[0] != os.environ.get("HEAD"):
+        return set()
+    try:
+        parent = prior_main_run(shas[1], role_api)
+        if not parent or parent["status"] != "completed" or parent["conclusion"] != "success":
+            return set()
+        diff = changed("push", shas[1], shas[0])
+        if diff is None or (SCRIPT_FILES | {WORKFLOW}).intersection(diff):
+            return set()
+        eligible = {lane for job in PR_JOBS for lane in (jobs or {}).get(job, ())}
+        safe = {lane for lane in selected & eligible
+                if not any(regex(g).match(f) for g in scopes[lane] for f in diff)}
+        print(f"Late green parent {parent['id']}: {', '.join(sorted(safe))}", file=sys.stderr)
+        return safe
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.SubprocessError):
+        return set()
+
+
 def main(console=()):
     scopes = json.loads(os.environ["SCOPES"])
     event = os.environ.get("EVENT")
@@ -983,11 +1040,15 @@ def main(console=()):
         if reusable(lane, fp, refs_for, allowed):
             selected.remove(lane)
             reused.append(lane)
+    jobs = lane_jobs(text, scopes)
+    proven = set()
     if core and event == "push" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1":
         proven = merged_lanes(scopes, text, covered) & selected
+        proven |= late_green_lanes(shas, scopes, jobs, selected - proven)
         selected -= proven
         reused.extend(sorted(proven))
-    back = unreuse(lane_jobs(text, scopes), reused, selected)
+    independent = independent_steps(text, jobs, proven)
+    back = unreuse(jobs, set(reused) - independent, selected)
     selected |= back
     reused = [lane for lane in reused if lane not in back]
     if NATIVE in selected:
