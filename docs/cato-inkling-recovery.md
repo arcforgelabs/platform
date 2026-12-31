@@ -14,7 +14,7 @@ This kit recreates Cato's local inference setup on an x86-64 Windows PC with WSL
 ## Clean build on another PC
 
 1. Install the Windows NVIDIA driver and WSL2 Ubuntu. This PC uses Ubuntu 26.04.1 LTS. Set `[boot]` and `systemd=true` in Ubuntu's `/etc/wsl.conf` if needed, then restart that distribution. Check that `/usr/lib/wsl/lib/nvidia-smi` can see the GPU from Ubuntu. [Microsoft WSL commands](https://learn.microsoft.com/en-us/windows/wsl/basic-commands)
-2. Clone the private Platform repository and download the [Cato runtime archive](https://github.com/arcforgelabs/platform/releases/tag/cato-inkling-runtime-2026.12.4-v1) into `scripts/workstation/cato-inkling` next to `SHA256SUMS`. Keep the archive filename as published. In Ubuntu, install `curl`, `zstd`, `python3`, `iproute2`, and `ca-certificates` with your package manager if missing. Use a fresh distribution or one without the two Cato service users and ports 11434 and 18789.
+2. Clone the public Platform repository and download the [Cato runtime archive](https://github.com/arcforgelabs/platform/releases/tag/cato-inkling-runtime-2026.12.4-v1) into `scripts/workstation/cato-inkling` next to `SHA256SUMS`. Keep the archive filename as published. In Ubuntu, install `curl`, `zstd`, `python3`, `iproute2`, and `ca-certificates` with your package manager if missing. Use a fresh distribution or one without the two Cato service users and ports 11434 and 18789.
 3. From the kit directory inside Ubuntu, run the check and installer. Allow at least 45 GiB free in the Ubuntu distribution for both the download cache and the installed model and runtimes. If C: is tight, place the WSL distribution on a larger Windows drive before installation.
 
    ```bash

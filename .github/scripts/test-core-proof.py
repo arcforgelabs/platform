@@ -88,10 +88,18 @@ class ProofTests(unittest.TestCase):
             check([], {path: "new"}, {path: "old"})
             with self.assertRaisesRegex(SystemExit, "cannot be imported"):
                 check([f"extensions/{name}/package.json"], {}, {})
-        for name in ("fergus-extra", "flow", "connector"):
-            path = f"extensions/{name}/src/client.test.ts"
-            with self.assertRaisesRegex(SystemExit, "duplicate Core"):
-                check([], {path: "new"}, {path: "old"})
+
+    def test_transition_requires_exact_plugin_test_sources(self):
+        check = proof["check_test_ownership"]
+        for name in ("fergus-extra/src/client.test.ts", "connector/src/client.test.ts",
+                     "chatwoot/staff.test.mjs", "flow/test/books.test.ts",
+                     "flow/test.mjs", "deputy/vitest.config.ts", "bitwarden/e2e/run.sh"):
+            path = "extensions/" + name
+            original = {path: ("100644", "a" * 40)}
+            check([], original, original)
+            for changed in ({}, {path: ("100644", "b" * 40)}, {path: ("100755", "a" * 40)}):
+                with self.subTest(path=path, changed=changed), self.assertRaisesRegex(SystemExit, "Core plugin"):
+                    check([], changed, original)
 
     def test_wrong_revision_cannot_pass(self):
         result = proof["verified"]("shelf", lambda _: {"workflow_runs": [self.run]},

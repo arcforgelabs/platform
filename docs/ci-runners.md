@@ -1,5 +1,9 @@
 # CI runners
 
+Platform is public. Use standard GitHub-hosted runners with synthetic data.
+Leave paid and private runner routes off. The private-only setup instructions
+below do not apply to this public repository.
+
 One repository variable, `PLATFORM_CI_RUNNER`, picks a paid or other runner for
 [ci.yml](../.github/workflows/ci.yml). The lanes and their checks are the same on
 every runner. `PLATFORM_CI_BOX=on` overrides this value and sends the heavy lanes
@@ -62,25 +66,21 @@ does not.
 
 ## Which checks run in Core?
 
-Edit shared files in [Core](https://github.com/arcforgelabs/platform-core).
-Follow the [import steps](../CONTRIBUTING.md) to bring a version into Platform.
-Run `python3 -BI scripts/platform-core.py check --ci` to check the assembled inputs.
-Core owns Console browser, sign-in and database tests, plugin packages,
-the temporary vault, the desktop installer, gateway setup and behavior,
-the connector container, synthetic tool installs and OpenBao loopback tests.
-Do not copy these tests into Platform. Keep private fixtures and integration
-checks here, including the Console release build, agent maintenance, real
-tool callers and the snapshot journal reader.
+Build from the Platform checkout. Follow the [import steps](../CONTRIBUTING.md)
+for files listed in the Core lock. Run `python3 -BI scripts/platform-core.py check --ci`
+to verify the tracked inputs and the public checks. Platform owns the six
+ClawHub packages. Their tests run here. The other restored plugin tests
+must match the reviewed Core inputs during the transition.
 
 Platform checks all eight public workflows at the last first-parent change
 to their inputs at the locked revision. An unrelated PR can verify an
 unchanged lock against its accepted base. Pushes and manual runs check
 Core live. Missing or incomplete evidence stops the import. Fix the failure
 in Core and import its passing revision. If GitHub is unreachable, retry
-after service returns. Private CI cannot run a second copy.
+after service returns. Platform CI cannot run a second copy.
 
-`PLATFORM_CI_REUSE=off` adds private checks. It cannot turn off the required
-Core check. Keep releases and customer deployments private. Review changes
+`PLATFORM_CI_REUSE=off` adds Platform checks. It cannot turn off the required
+Core check. Keep deployment credentials and customer data private. Review changes
 to public workflows and inputs before updating the pins in
 [the checker](../.github/scripts/core-proof.py).
 
@@ -94,7 +94,7 @@ cache writer. Instead, the final PR check records the Git tree and which
 tests ran. On the first push to main, Platform reads the passing PR jobs
 from GitHub. It reuses a result only for the same files and UTC date.
 A partial test group cannot stand in for a full one. A group split with
-Core needs fresh Core proof. Missing evidence runs the private tests.
+Core needs fresh Core proof. Missing evidence runs the Platform tests.
 Security scans and the final approval still run on main.
 
 When two merges overlap, Platform checks once more if the earlier push
@@ -108,7 +108,7 @@ Only main can wait up to 15 seconds for the previous push to compare
 two matching builds that already passed. Both builds and the package
 comparison must pass in the same attempt. PRs never wait for main.
 The vault test checks its own settings, so a HubSpot change alone
-does not repeat it. Missing or changed inputs keep the private test.
+does not repeat it. Missing or changed inputs keep the Platform test.
 
 ## Boat notes
 
@@ -233,7 +233,7 @@ For a billing refusal in eligible CI jobs, Samuel can select one Blacksmith
 retry only when spend is already approved and Blacksmith is available and
 selected. Use the original run's workflow revision. Older revisions cannot
 use this route. Only non-draft same-repository PRs and protected main pushes
-in private Platform qualify. Manual runs, forks and the box are excluded.
+in a private repository qualify. Public Platform is ineligible. Manual runs, forks and the box are excluded.
 Check the current head, failed jobs and dependents, and ensure no other
 operator, pending retry or existing pin owns the run. A pin selects the runner
 for eligible jobs on the whole next attempt. It cannot limit GitHub's choice
@@ -280,9 +280,9 @@ capacity. Existing attempts retain their target.
 
 The workstation watcher sets PLATFORM_CI_PR_LOCAL to on for new first attempts
 when the Blacksmith Actions hard stop is exhausted. Only ready, same-repository
-PRs targeting main in private Platform qualify. The existing protected-main
+PRs targeting main in a private repository qualify. Public Platform is ineligible. The existing protected-main
 group is unchanged. Restrict the separate platform-workstation-pr group to
-this private repository and exactly
+a private repository and exactly
 `arcforgelabs/platform/.github/workflows/ci-pr-local.yml@6f40e664decdffa1005522b10893aa67a9a9a774`.
 Serve one job at a time in a fresh isolated guest with the platform-pr label.
 Do not share a guest, controller credentials or writable storage with main.
@@ -334,8 +334,8 @@ the public key empty. Check the recorded group ID and read back its access
 before any registration. If creation is uncertain, inspect inventory and
 stop. Never retry the write blindly or repurpose groups 16 or 17.
 
-Only the private Platform repository and `ci-security-canary.yml` on main
-qualify. The probe has no checkout, secrets or write permissions. The
+This probe requires a private repository and `ci-security-canary.yml` on main.
+Public Platform is ineligible. The probe has no checkout, secrets or write permissions. The
 controller cannot issue a security registration. The guest has loopback
 only. A host-side relay connects to that VM over Hyper-V sockets and
 permits only approved external destinations. Before admitting a real
@@ -442,8 +442,8 @@ on a separate PR after it reaches protected main.
 ### Temporary Google route for private CI
 
 The repository variable `PLATFORM_CI_GOOGLE=on` selects disposable
-Compute Engine guests for first attempts by IAMSamuelRodda in this private
-repository. Leave it absent until the controller is running, both pools
+Compute Engine guests for first attempts by IAMSamuelRodda in a private
+repository. Keep it off for public Platform. In a private repo, wait until the controller is running, both pools
 have passed admission review and a matched PR and main run have passed.
 Enable `PLATFORM_CI_GOOGLE_SECURITY=on` separately only for the reviewed
 trusted workflows. Both settings must be on for general security routing.
@@ -489,7 +489,7 @@ changes and release pushes keep broad coverage. The Google switch allows
 reads of existing eligible pass records. Disposable jobs still cannot
 publish cache markers. Keep reuse off during the attended single-head trial.
 
-Core owns the Worker timing snapshot and shards. Refresh the private
+Core owns the Worker timing snapshot and shards. Refresh the Platform
 matrix order from a successful original run with
 `python3 -I .github/scripts/refresh-ci-times.py RUN_ID HEAD_SHA`.
 Review the timing changes before committing. Timing never authorizes a skip.

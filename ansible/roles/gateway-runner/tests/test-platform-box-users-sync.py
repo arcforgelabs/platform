@@ -98,11 +98,12 @@ class Boxes(unittest.TestCase):
         self.assertEqual(s.arcforge_boxes("c7k2mq", one), ["b4x9tz"])
         self.assertEqual(s.arcforge_boxes("c7k2mq", V2.replace("login: arcforge\n", "")), [])
 
-    def test_the_real_customer_files_parse(self):
-        for path in sorted((REPO / "customers").glob("c*.yaml")):
-            with self.subTest(path=path.name):
-                for box in s.arcforge_boxes(path.stem, path.read_text()):
-                    self.assertTrue(s.BOX_ID.fullmatch(box))
+    def test_public_example_selects_its_single_box(self):
+        example = REPO / "scripts/public-repo/examples/customer.yaml"
+        text = example.read_text(encoding="utf-8")
+        client = yaml.safe_load(text)["id"]
+        self.assertIsNotNone(s.BOX_ID.fullmatch(client))
+        self.assertEqual(s.arcforge_boxes(client, text), [client])
 
 
 class Sync(unittest.TestCase):

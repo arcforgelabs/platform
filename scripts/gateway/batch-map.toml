@@ -132,6 +132,7 @@ paths = [
   "package.json",
   "pnpm-lock.yaml",
   "platform-core.lock",
+  "platform-core.remaining",
   "packages/normalization-core/**",
   "src/shared/deferred.ts",
   "test/scripts/pr-*",

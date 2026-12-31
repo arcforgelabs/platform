@@ -10,12 +10,10 @@ trap 'rm -rf -- "$tmp"' EXIT
 root=$tmp/platform-support-lab
 mkdir -p "$root"/{scripts/support-lab,tofu/chatwoot-host,ui}
 cp scripts/support-lab/{lab,agent,channel,bridge.py,inference.py,ci.py,multiplayer.py,copilot.py,open.py,gateway,config.py,seed.rb,package.json,package-lock.json,README.md,pack} "$root/scripts/support-lab/"
-# A portable kit already contains the selected Core files and has no repository.
+# Copy only the selected portable files, never a whole plugin tree.
 chatwoot=extensions/chatwoot
-if [[ -e platform-core.lock || -e scripts/platform-core.py ]]; then
-  python3 -BI scripts/platform-core.py materialize chatwoot --dest "$tmp"
-  chatwoot="$tmp/extensions/chatwoot"
-fi
+mkdir -p "$root/extensions/connector/src"
+cp extensions/connector/src/signed-inventory.ts "$root/extensions/connector/src/"
 mkdir -p "$root/extensions/chatwoot/browser"
 cp extensions/chatwoot/README.md "$root/extensions/chatwoot/"
 cp "$chatwoot"/browser/details.{js,css} "$root/extensions/chatwoot/browser/"
@@ -35,9 +33,6 @@ sed -n '/^variable "\(chatwoot\|postgres\|redis\)_image" {/,/^}/p' tofu/chatwoot
     -cf - "${sources[@]}" gateway-plans.json e2e/fixtures package.json pnpm-lock.yaml \
     pnpm-workspace.yaml theme/package.json preview
 ) | tar -xf - -C "$root/ui"
-if [[ -e platform-core.lock || -e scripts/platform-core.py ]]; then
-  python3 -BI scripts/platform-core.py materialize lab --dest "$root"
-fi
 [[ -d "$root/ui/vendor" ]] || { echo 'Missing Console vendor files' >&2; exit 1; }
 [[ -z $(find "$root" -type l -print -quit) ]] || { echo 'Unexpected symlink'; exit 1; }
 find "$root" -type f -exec chmod 644 {} +

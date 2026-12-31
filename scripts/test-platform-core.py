@@ -91,14 +91,16 @@ class ImportTest(unittest.TestCase):
 
     def test_deputy_staging_requires_clean_pinned_sources(self):
         path = "extensions/deputy/src/cli.ts"
-        (self.core / path).parent.mkdir(parents=True)
-        (self.core / path).write_text("pinned")
-        self.lock.write_text(f"{self.commit(self.core)}\n{path}\nui/app\n")
+        repo = SCRIPT.parents[1]
+        reviewed = [line for line in (repo / "platform-core.lock").read_text().splitlines()
+                    if line.startswith("extensions/deputy/")]
+        self.lock.write_text("\n".join([self.pin, *reviewed, "ui/app", ""]))
+        (self.private / "platform-core.remaining").write_text("")
         script = self.private / "scripts/platform-core.py"
         script.parent.mkdir()
         script.write_bytes(SCRIPT.read_bytes())
         stage = self.private / "extensions/deputy/scripts/stage-release.py"
-        stage.parent.mkdir(parents=True)
+        stage.parent.mkdir(parents=True, exist_ok=True)
         stage.write_bytes((SCRIPT.parents[1] / stage.relative_to(self.private)).read_bytes())
         self.commit(self.private)
 
@@ -109,11 +111,18 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(result.returncode == 0, ok, result.stderr)
 
         check()
+        for name in reviewed:
+            target = self.private / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((repo / name).read_bytes())
+        self.commit(self.private)
         self.cli("materialize", "plugins")
+        self.cli("clean", "all")
         check(ok=True)
         (self.private / path).write_text("edited")
         check()
-        (self.private / path).write_text("pinned")
+        (self.private / path).write_bytes((repo / path).read_bytes())
+        check(ok=True)
         extra = stage.with_name("extra")
         extra.write_text("untracked")
         check()
@@ -231,6 +240,26 @@ class ImportTest(unittest.TestCase):
         self.assertIn("default to private", output)
         self.assertIn("ui/new", output)
         self.assertNotIn("ui/new", self.lock.read_text())
+
+    def test_partial_restoration_preserves_tracked_sources(self):
+        self.add_direct()
+        (self.private / "platform-core.remaining").write_text(self.ui + "\n")
+        for name in (self.desktop, self.plugin):
+            target = self.private / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(self.direct[name])
+        self.commit(self.private)
+        self.cli("check", "--base", self.base)
+        self.cli("materialize", "desktop")
+        self.cli("materialize", "all")
+        self.assertEqual((self.private / self.ui).read_bytes(), self.direct[self.ui])
+        self.cli("clean", "all")
+        self.assertFalse((self.private / self.ui).exists())
+        for name in (self.desktop, self.plugin):
+            self.assertEqual((self.private / name).read_bytes(), self.direct[name])
+        (self.private / self.plugin).write_bytes(b"changed")
+        self.git(self.private, "add", self.plugin)
+        self.cli("check", "--base", self.base, error="Core mismatch")
 
     def test_update_only_listed_paths_and_verify_new_pin(self):
         (self.core / "ui/app").write_text("new")

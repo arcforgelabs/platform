@@ -120,15 +120,65 @@ class Forms(unittest.TestCase):
         self.assertEqual(len(uses), 1)
         self.assertEqual(uses, given)
 
+    @staticmethod
+    def guide_only(folder):
+        if folder.is_symlink() or not folder.is_dir():
+            return False
+        guide = folder / "README.md"
+        return (not guide.is_symlink() and guide.is_file()
+                and list(folder.iterdir()) == [guide])
+
+    def test_public_build_has_only_a_plain_customer_guide(self):
+        self.assertTrue(self.guide_only(HERE.parents[1] / "customers"),
+                        "Use a clean checkout with only the public customer guide.")
+
+    def test_public_folder_rejects_extra_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            folder = root / "customers"
+            self.assertFalse(self.guide_only(folder))
+            folder.mkdir()
+            guide = folder / "README.md"
+            self.assertFalse(self.guide_only(folder))
+            guide.write_text("Example")
+            self.assertTrue(self.guide_only(folder))
+            extra = folder / ".extra"
+            extra.touch()
+            self.assertFalse(self.guide_only(folder))
+            extra.unlink()
+            guide.unlink()
+            guide.mkdir()
+            self.assertFalse(self.guide_only(folder))
+
+    @unittest.skipIf(os.name == "nt", "Windows links may require privileges")
+    def test_public_folder_rejects_linked_guide_or_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            folder = root / "customers"
+            folder.mkdir()
+            target = root / "example"
+            target.write_text("Example")
+            guide = folder / "README.md"
+            guide.symlink_to(target)
+            self.assertFalse(self.guide_only(folder))
+            guide.unlink()
+            guide.write_text("Example")
+            link = root / "linked"
+            link.symlink_to(folder, target_is_directory=True)
+            self.assertFalse(self.guide_only(link))
+
     def test_only_the_guide_is_tracked_in_the_public_customer_folder(self):
         import subprocess
         tracked = subprocess.check_output(
-            ["git", "ls-files", "-z", "--", "customers/"], cwd=HERE.parents[1])
-        self.assertTrue(tracked == b"customers/README.md\0",
+            ["git", "ls-files", "--stage", "-z", "--", "customers/"], cwd=HERE.parents[1])
+        self.assertTrue(tracked.startswith(b"100644 ") and tracked.count(b"\0") == 1
+                        and tracked.endswith(b" 0\tcustomers/README.md\0"),
                         "Keep customer inputs outside the public repository.")
 
-    def test_every_file_in_this_repo_has_an_accepted_form(self):
-        self.assertEqual(forms.check_folder(HERE.parents[1] / "customers"), [])
+    def test_public_example_has_an_accepted_form(self):
+        examples = HERE.parents[1] / "scripts/public-repo/examples"
+        self.assertTrue((examples / "customer.yaml").is_file())
+        self.assertEqual(forms.check_folder(examples), [])
 
 
 class CustomerData(unittest.TestCase):
