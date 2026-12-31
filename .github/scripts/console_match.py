@@ -16,9 +16,11 @@ import json
 # On drift, run the private jobs until the differences have been reviewed.
 # Core 051abf56 extends the Worker tests in support-grants.test.ts. They run
 # separately from the browser and sign-in jobs. No private exception changed.
+# Core 2cf02acc adds a documented, manual sample preview in ui/scripts/stage.mjs.
+# Neither browser nor sign-in tests invoke it. Shared UI inputs are unchanged.
 PINS = {
-    "console-browser": "edfd8dd24197b1e784f7b5be1a54831b5846845c6aa9021382dd55e9e416dc87",
-    "console-signin": "3c40d8e26e613ce22200e0c4e56608971460fa8abebe78c424ed246b52f562a1",
+    "console-browser": "da8829c85751e9415c1b11f115ee2acc2532b6632213f9e870267b2590f588c9",
+    "console-signin": "15d47ccdf0e372e62e352343b3a723bcdcca6dda496ad8c9aa863709565fdf58",
 }
 ROOT_INPUTS = {".gitattributes", ".npmrc", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"}
 REQUIRED = {"ui/package.json", "ui/pnpm-lock.yaml", "ui/pnpm-workspace.yaml", "ui/vite.config.ts",
