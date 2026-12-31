@@ -40,7 +40,24 @@ def validate(root, deny=None):
             if deny.hit(text) or re.search(r'BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9_]{30,}', text):
                 raise ValueError(f'Client/credential marker in {rel}; content withheld')
 
-# SHA-256 of git ls-tree -rz for the 14 Deputy inputs at Core 379c5f22.
+SOURCE_FILES = (
+    '.gitignore',
+    'LICENSE',
+    'openclaw.plugin.json',
+    'package-lock.json',
+    'package.json',
+    'scripts/augment-manifest.mjs',
+    'skills/deputy/ACCOUNT.template.md',
+    'skills/deputy/SKILL.md',
+    'src/cli.ts',
+    'src/client.ts',
+    'src/config.ts',
+    'src/index.ts',
+    'src/operations.ts',
+    'tsconfig.json',
+)
+
+# SHA-256 of git ls-tree -rz for the reviewed Platform inputs.
 # Refresh only after reviewing the corresponding source and mode changes.
 REVIEWED_INPUTS = '7652534761251be766055208811f1c161e912fea473269c42cdf14d6a468500c'
 
@@ -49,15 +66,25 @@ def require_clean_source():
     """Accept only the reviewed tracked inputs. Never fetch during packaging."""
     repo = ROOT.parents[1]
     relative = ROOT.relative_to(repo)
-    lock = 'platform-core.lock'
     dirty = subprocess.check_output(
-        ['git', 'status', '--porcelain', '-z', '--untracked-files=all', '--',
-         str(relative), 'scripts/platform-core.py', lock, 'platform-core.remaining'], cwd=repo)
+        ['git', 'status', '--porcelain', '-z', '--untracked-files=all', '--', str(relative)], cwd=repo)
     if dirty:
-        raise ValueError('Commit package source, importer and pin changes before staging')
-    paths = [line for line in subprocess.check_output(
-        ['git', 'show', 'HEAD:' + lock], cwd=repo, text=True).splitlines()
-             if line.startswith(relative.as_posix() + '/')]
+        raise ValueError('Commit package source changes before staging')
+    # Match the reviewed tsconfig include and exclusion, including nested
+    # directories. Check both Git and disk so ignored files cannot join a build.
+    def compiled(name):
+        return name.startswith('src/') and name.endswith('.ts') and not name.endswith('.test.ts')
+
+    expected = {name for name in SOURCE_FILES if compiled(name)}
+    tracked = subprocess.check_output(
+        ['git', 'ls-tree', '-rz', '--name-only', 'HEAD', '--', 'src'], cwd=ROOT)
+    names = {name.decode() for name in tracked.split(b'\0') if name}
+    sources = list((ROOT / 'src').rglob('*'))
+    present = {path.relative_to(ROOT).as_posix() for path in sources if path.is_file()}
+    if (any(path.is_symlink() for path in sources)
+            or set(filter(compiled, names)) != expected or set(filter(compiled, present)) != expected):
+        raise ValueError('Deputy build inputs differ from the reviewed source manifest')
+    paths = [(relative / name).as_posix() for name in SOURCE_FILES]
     entries = subprocess.check_output(
         ['git', '--literal-pathspecs', 'ls-tree', '-rz', 'HEAD', '--', *paths], cwd=repo)
     if hashlib.sha256(entries).hexdigest() != REVIEWED_INPUTS:

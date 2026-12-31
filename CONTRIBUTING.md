@@ -1,68 +1,24 @@
 # Contributing
 
-## Where to edit code
+## Build and edit in Platform
 
-Work on [ClawHub plugins](extensions/README.md#update-an-existing-clawhub-plugin) here in Platform.
-You can build the console, plugins and Linux desktop from one Platform checkout.
-Before editing a file, check [the shared file list](platform-core.lock).
-For a listed file, make the change in [Core](https://github.com/arcforgelabs/platform-core)
-and follow the import steps below. Edit all other files here.
+Start from a clean Platform checkout. Edit the console, Linux desktop and plugins
+here. Keep each package and its lockfile together. Use the [console guide](ui/README.md)
+or choose a [plugin](extensions/README.md) and run its tests.
+Run `scripts/console/check-bundle.sh` to check the console bundle.
+For a local agent lab, [build Connector](scripts/agent-lab/build-connector.ps1) first.
 
-**Platform and Core are public.** Use Platform for infrastructure code,
-integration tests and deployment tools. Use made-up examples in both repos.
-Store customer records, settings, staff logs and approvals privately. Draft PRs, deleted lines and old edits can expose the original text.
-Keep private links out of public reports. See the
-[code and data contract](docs/code-data-contract.md).
+**This repository is public.** Use made-up examples in tests, screenshots and logs.
+Keep customer records, live settings and staff approvals private. Draft pull requests,
+deleted lines and old commits can still expose data. See the [code and data contract](docs/code-data-contract.md).
 
-## Shared code from Platform Core
+Regenerate `ui/src/routeTree.gen.ts` with TanStack Router and
+`ui/theme/src/kc.gen.tsx` with Keycloakify. Review generated files alongside
+their inputs. When updating vendor files, verify the upstream checksums
+and keep the license notices.
 
-The first line of [platform-core.lock](platform-core.lock) names the exact
-Core commit used for review. Each line below it names a file that must match
-that commit. Platform tracks these files so builds can use them directly.
-The empty [remaining list](platform-core.remaining) means no extra sources
-need to be downloaded. Keep it empty during the transition.
-
-### Test the Platform build
-
-Use a clean checkout. Follow [the console guide](ui/README.md) or choose a
-[plugin](extensions/README.md) and run its tests. Use made-up data.
-Run [the Connector build](scripts/agent-lab/build-connector.ps1) before
-installing the local agent lab. To check the console bundle, run
-`scripts/console/check-bundle.sh` from the repository root.
-
-### Update the pin by hand if needed
-
-1. Change shared code in Core first. Use public examples only. Never copy a
-   private diff or production data into a public PR.
-2. After review and merge there, start with a clean Platform checkout. Run
-   `python3 -BI scripts/platform-core.py update FULL_CORE_COMMIT_SHA`.
-   This stages the pin and refreshes tracked copies only. Review both
-   `git diff --cached` and the complete public diff between the old and new
-   commits. Check the console bundle if inputs changed.
-3. Run `python3 -BI scripts/platform-core.py check` to compare the index
-   with Core. Open a Platform PR for integration checks and independent review.
-   Revert the import commit to roll back both files and pin together.
-
-New files belong to Platform by default. To share a file, add its path to
-the sorted list and stage the exact Core copy at the same path. Review
-changes to names, file permissions and ownership in the PR.
-
-Review dependency updates for listed files in Core. Keep each package and
-its lockfile together. The [six ClawHub packages](.github/workflows/clawhub.yml)
-belong to Platform and must stay out of the Core list. Follow the
-[release guide](docs/operations/clawhub-release.md) before publishing.
+Follow the [release guide](docs/operations/clawhub-release.md) before publishing.
 Field is retired. Deputy stays out of routine builds and releases.
-
-Regenerate
-`ui/src/routeTree.gen.ts` with TanStack Router and `ui/theme/src/kc.gen.tsx`
-with Keycloakify in each workspace. Review the generated diff with its inputs.
-For vendor refreshes, use the upstream source and verify notices and checksums
-in Core first. Import the complete reviewed set together.
-
-Unrelated PRs can check tracked copies offline.
-A changed lock requires a fresh check against Core main history and passing
-public test results.
-A missing source or mismatch stops the PR. CI never pushes to Core.
 
 ## Issue, PR, and contact routing
 

@@ -166,7 +166,7 @@ class ScopeAndProof(unittest.TestCase):
  def test_actual_gate_rejects_selected_native_skip(self):
   code=self.workflow.split('- name: Every selected lane passed',1)[1].split("python3 -I -c '",1)[1].split("\n        '\n",1)[0]
   for state,expected in [('skipped',False),('success',True)]:
-   needs={'preflight':{'result':'success','outputs':{'selected_jobs':'["checks-c0test-native"]'}},'checks-c0test-native':{'result':state}}
+   needs={'shared-tests':{'result':'success'},'preflight':{'result':'success','outputs':{'selected_jobs':'["checks-c0test-native"]'}},'checks-c0test-native':{'result':state}}
    result=subprocess.run([sys.executable,'-I','-c',textwrap.dedent(code)],env={'NEEDS':json.dumps(needs)},capture_output=True)
    self.assertEqual(result.returncode==0,expected)
  def test_skip_and_missing_native_proof_are_failures(self):

@@ -1,22 +1,15 @@
 # Arc Forge OpenClaw for native Ubuntu
 
-[Platform Core](https://github.com/arcforgelabs/platform-core/tree/main/components/openclaw-linux-desktop)
-owns the patches and build recipe. Platform stages releases. OpenClaw owns
+Platform owns the patches, build recipe and release staging. OpenClaw owns
 the base app, build scripts and bundled runtime. The local-browser plugin still ships through ClawHub.
 This package adds the Linux WebKit bridge that the plugin talks to.
 
 ## Build
 
-Make build changes in Core first. Wait for the [Core Linux build](https://github.com/arcforgelabs/platform-core/actions/workflows/openclaw-linux-desktop.yml)
-to pass on `main`. In a clean Platform checkout, run
-`python3 -BI scripts/platform-core.py update <full-core-commit>`. Review
-the changes between the old and new Core commits alongside the staged
-Platform changes. Platform checks the pinned recipe and the public test
-results during pull request preflight.
-
-Platform tracks the recipe and patches. To check them against the
-[locked commit](../../platform-core.lock) and its public test results, run
-`python3 -BI scripts/platform-core.py check --ci` at the repository root.
+Change the recipe and patches here. The Linux Desktop workflow builds
+changes to this component on pull requests and on main. It checks the
+upstream revision in `release.json` and records the tested Platform commit.
+Only use a reviewed main build for release staging.
 
 To stage a release, run [OpenClaw Linux Desktop](../../.github/workflows/openclaw-linux-desktop.yml)
 manually from merged `main`. It checks that the upstream tag
@@ -36,7 +29,7 @@ Keep a previous release available for recovery.
 
 ## Pilot and publish
 
-1. Download the `arcforge-linux-desktop-linux-native` artifact from the intended main commit. Check the track and `platformCommit` in `build.json`. Verify `coreCommit` against that revision’s lock and `upstreamCommit` against the pinned Core recipe’s `release.json`. Run `sha256sum -c SHA256SUMS`.
+1. Download the `arcforge-linux-desktop-linux-native` artifact from the intended main commit. Check the track and `platformCommit` in `build.json`. Verify `upstreamCommit`, `upstreamTag` and `version` against `release.json` at that Platform commit. Run `sha256sum -c SHA256SUMS`.
 2. Install on native Ubuntu. Check a saved Gateway after restart, keyring access, chat, inline annotation, click, text entry, screenshot paste, uploads and saving with GTK file dialogs.
 3. Stage the exact installer, checksum and build receipt on a draft [Arc Forge release](https://github.com/arcforgelabs/openclaw/releases). Use tag `desktop-v<version>` and identify the OpenClaw base and Arc Forge
    patch in the notes. Use an explicit source tag in the fork and include the

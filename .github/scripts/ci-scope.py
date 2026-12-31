@@ -73,7 +73,7 @@ WORKFLOW = ".github/workflows/ci.yml"
 SCRIPT_FILES = {".github/scripts/ci-scope.py", ".github/scripts/test-ci-scope.py"}
 CI_FILES = {WORKFLOW} | SCRIPT_FILES
 # Jobs that select, gate or report on every lane: a change to one runs every lane.
-SHARED_JOBS = ("preflight", "ci-gate", "pr-failure-report")
+SHARED_JOBS = ("preflight", "ci-gate", "pr-failure-report", "shared-tests")
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):[ \t]*$", re.M)
 LANE_OUTPUT = re.compile(r"needs\.preflight\.outputs\.([A-Za-z0-9_]+)")
 # A YAML anchor, alias or merge key: one job's text could then change another job.
@@ -750,9 +750,9 @@ def matrix_parts(lane, globs, diff, all_parts):
     return tuple(p for p in all_parts if p in needed) or all_parts
 
 
-def core_allowed(event, repo, base):
-    """Only reviewed selectors can reuse private PR evidence."""
-    if repo != "arcforgelabs/platform" or os.environ.get("CORE_PROOF_VERSION") != "1":
+def platform_allowed(event, repo, base):
+    """Only reviewed selectors can reuse Platform PR evidence."""
+    if repo != "arcforgelabs/platform" or os.environ.get("PLATFORM_PROOF_VERSION") != "1":
         return False
     if event == "push":
         return os.environ.get("REF") == TRUSTED_REF
@@ -760,7 +760,7 @@ def core_allowed(event, repo, base):
         return False
     try:
         return subprocess.run(["git", "diff", "--quiet", base, "HEAD", "--", WORKFLOW,
-                               *SCRIPT_FILES, ".github/scripts/core-proof.py",
+                               *SCRIPT_FILES, ".github/workflows/shared-tests.yml",
                                ".github/scripts/*_match.py"], timeout=5).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -925,7 +925,7 @@ def independent_steps(text, jobs, proven):
 
 
 def late_green_lanes(shas, scopes, jobs, selected):
-    """A parent can go green while we check Core and the PR. Never wait for it."""
+    """A parent can go green while we check the PR. Never wait for it."""
     if len(shas) < 2 or shas[0] != os.environ.get("HEAD"):
         return set()
     try:
@@ -945,6 +945,24 @@ def late_green_lanes(shas, scopes, jobs, selected):
         return safe
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.SubprocessError):
         return set()
+
+
+def shared_groups(diff, matching):
+    groups = {"ui", "plugins", "components"}
+    if diff is None or any(path in CI_FILES or path.startswith(".github/workflows/") for path in diff):
+        return sorted(groups)
+    chosen = set()
+    if "extensions/connector/src/signed-inventory.ts" in diff or matching & {"checks-ui", "checks-ui-sign-in", "checks-keycloak"} or any(p.startswith(("ui/", "tofu/keycloak", "ansible/roles/keycloak/")) for p in diff):
+        chosen.update(("ui", "plugins"))
+    vault = {"ansible/roles/openclaw-gateway/defaults/main.yml",
+             "ansible/roles/openclaw-gateway/tasks/bitwarden.yml"}
+    if (matching & {"checks-extensions", "checks-bitwarden-e2e"} or
+            any(p.startswith("extensions/") or p in vault for p in diff)):
+        chosen.add("plugins")
+    if matching & {"checks-roles", "checks-customers-recommended-setup", "roles-tool-shelf", "roles-openbao"} or any(
+            p == "versions.yaml" or p.startswith(("components/", "ansible/", "scripts/")) for p in diff):
+        chosen.add("components")
+    return sorted(chosen)
 
 
 def main():
@@ -978,7 +996,7 @@ def main():
     prints = {lane: fingerprint(scopes[lane], files, parts[lane] if parts else None) for lane in reuse_lanes}
     reuse_on = (event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
                 and not release_push)
-    core = bool(reuse_on and core_allowed(event, repo, base))
+    trusted = bool(reuse_on and platform_allowed(event, repo, base))
     if event == "push":
         # The entries of the pull requests merged since the last green commit.
         shas = main_commits(base, head) if base else [head]
@@ -989,21 +1007,26 @@ def main():
         same_repo = bool(repo) and os.environ.get("HEAD_REPO", "") == repo
         allowed = {TRUSTED_REF} | ({os.environ.get("PR_REF", "")} - {""} if same_repo else set())
     refs_for = lambda key: cache_refs(os.environ["REPO"], os.environ["GH_TOKEN"], key)
+    # Shared tests have their own inputs. A cached parent lane cannot prove them.
+    shared = set()
     reused, selected = [], set()
     for lane, globs in scopes.items():
         pats = [regex(g) for g in globs]
         if not (every or lane in workflow_on or any(p.match(f) for f in diff for p in pats)):
             continue
+        shared.add(lane)
         if reuse_on and lane in prints and reusable(lane, prints[lane], refs_for, allowed):
             reused.append(lane)
         else:
             selected.add(lane)
+    for group in shared_groups(diff, shared):
+        print("shared_" + group + "=true")
     if not every:
         narrow_customer_checks(selected, diff)
     text = read(WORKFLOW)
     jobs = lane_jobs(text, scopes)
     proven = set()
-    if core and event == "push" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1":
+    if trusted and event == "push" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1":
         proven = merged_lanes(scopes, text) & selected
         proven |= late_green_lanes(shas, scopes, jobs, selected - proven)
         selected -= proven
@@ -1018,7 +1041,7 @@ def main():
         selector_edit = diff is not None and bool(SCRIPT_FILES.intersection(diff))
         role_files = files or tracked()
         keys = role_keys(scopes, role_files, whole_tree=selector_edit)
-        overlap = (scopes, role_files) if core and selector_edit and event == "push" and len(shas) > 1 else None
+        overlap = (scopes, role_files) if trusted and selector_edit and event == "push" and len(shas) > 1 else None
         allow = reuse_on and (not every or selector_edit)
         needed = affected_roles(None if every else diff, scopes)
         # Keep broad receipt keys. A Workspace edit still needs snapshots
@@ -1083,31 +1106,5 @@ def main():
     print("reused=" + ",".join(reused))
 
 
-def core_preflight():
-    """Require live Core results for imports, shared builds and every deployable push."""
-    is_pr = os.environ.get("EVENT") == "pull_request"
-    base = os.environ["BASE"] if is_pr else None
-    env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_OUTPUT")}
-    command = [sys.executable, "-BI", "scripts/platform-core.py", "check"]
-    if base:
-        command += ["--base", base]
-    # Only unaffected PRs can use the previously accepted lock offline.
-    # Check drift even then. A missing base, manual run or release always goes live.
-    inputs = ["platform-core.lock", "platform-core.remaining", "scripts/platform-core.py", "scripts/test-platform-core.py",
-              ".gitattributes", "components/.gitattributes", "extensions", "ui",
-              "components/openclaw-linux-desktop", ".github", "ansible/roles/openclaw-gateway/defaults/main.yml",
-              "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "scripts/public-guard",
-              "scripts/support-lab"]
-    live = not base or not git_ok("diff", "--quiet", base, "HEAD", "--", *inputs)
-    if live:
-        command.append("--ci")
-    result = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, env=env, timeout=120)
-    if base and not git_ok("diff", "--quiet", base, "HEAD", "--", "scripts/platform-core.py",
-                           "scripts/test-platform-core.py"):
-        subprocess.run([sys.executable, "-BI", "scripts/test-platform-core.py"],
-                       check=True, stdout=sys.stderr, env=env, timeout=60)
-
-
 if __name__ == "__main__":
-    core_preflight()
     main()
