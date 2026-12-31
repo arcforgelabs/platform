@@ -50,6 +50,7 @@ Prints `selected_jobs=<json list>`: each ci.yml job that reads a selected
 lane. platform/ci-gate fails when one of them was skipped or is not in its
 needs, and when the list is null (ci.yml does not read).
 """
+import datetime
 import hashlib
 import json
 import os
@@ -386,7 +387,7 @@ def draft_gate_only(run, repo, head, get):
                     ("failure" if j["name"] == "platform/ci-gate" else "skipped") for j in jobs))
 
 
-def job_passes(parts, keys, runner, get, *, merge_sha=None):
+def source_jobs(get, *, merge_sha=None):
     repo = os.environ["REPO"]
     head = merge_sha or os.environ["HEAD"]
     event = os.environ["EVENT"]
@@ -459,6 +460,15 @@ def job_passes(parts, keys, runner, get, *, merge_sha=None):
     jobs = data["jobs"]
     if len(jobs) != data["total_count"]:
         return {}, "incomplete-jobs"
+    return (run, jobs, ref), "ok"
+
+
+def job_passes(parts, keys, runner, get, *, merge_sha=None):
+    source, reason = source_jobs(get, merge_sha=merge_sha)
+    if not source:
+        return {}, reason
+    run, jobs, ref = source
+    head, rid, number = run["head_sha"], int(run["id"]), int(run["run_attempt"])
     passed = {}
     for part in parts:
         name = NATIVE if part == NATIVE else f"checks-roles ({part})"
@@ -729,6 +739,7 @@ def worker_changes(diff, base, head):
 
 # Pin private commands too. A new step needs private coverage until reviewed.
 REVIEWED_JOBS = {
+    "checks-bitwarden-e2e": "558a46930a7c1707f6be3a7d197a4a37d802abd017e25e85de8e09dd9fe848c4",
     "checks-ui": "3a15149bd60d59f14adaa59008d96367a09c3f2e473b4e06928e5ab6c0a7b9d6",
     "checks-ui-sign-in": "6c7e5ca5152c5794209cd3572a44c6c761b0f25034463550a7b5c9e67ba4263e",
     "checks-customers-recommended-setup": "b52362f276fa8a7eacf3dff0980b1cdefe35cd28ba611a14fb7fdf331acf8649",
@@ -743,6 +754,8 @@ def core_parts(text, selected, console):
     reviewed = {lane for lane, pin in REVIEWED_JOBS.items()
                 if lane in selected and hashlib.sha256(jobs.get(lane, "").encode()).hexdigest() == pin}
     covered = set()
+    if "checks-bitwarden-e2e" in reviewed and "vault-e2e" in console:
+        covered.add("vault")
     if "checks-ui" in reviewed and "console-browser" in console:
         covered.add("browser")
     if "checks-ui-sign-in" in reviewed and "console-signin" in console:
@@ -750,6 +763,93 @@ def core_parts(text, selected, console):
     if "checks-customers-recommended-setup" in reviewed and fixture_proven("gateway"):
         covered.add("gateway")
     return covered
+
+
+# Only these jobs run the same tests on a PR and a normal main push.
+# Keep security, deployment, native builds and role proofs on their own paths.
+PR_JOBS = {"check-additional", "checks-services", "checks-edge", "checks-identity",
+           "checks-customer-stacks", "checks-estate", "checks-extensions",
+           "checks-ui", "checks-ui-sign-in", "checks-customers-recommended-setup",
+           "checks-security-monitoring"}
+UI = "checks-ui"
+CUSTOMER = "checks-customers-recommended-setup"
+MATRICES = {UI: UI_PARTS, CUSTOMER: CUSTOMER_PARTS, "checks-ui-sign-in": ("desktop", "phone"),
+            "checks-security-monitoring": ("events", "infrastructure")}
+REDUCED = {UI: ("browser", "browser"), CUSTOMER: ("gateway", "settings")}
+
+
+def tested_lanes(scopes, selected, partial, reduced):
+    # The Git tree fixes both the names and their order. A narrowed matrix
+    # proves nothing about its missing workers. Only a complete remainder
+    # may be combined with fresh evidence from Core.
+    return "".join("-" if lane not in selected or lane in partial else
+                   "c" if lane in reduced else "p" for lane in sorted(scopes))
+
+
+def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
+    run, jobs, _ = source
+    # Box and network exceptions can expire even on identical source.
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    if not run.get("run_started_at", "").startswith(today + "T"):
+        return set()
+
+    def passed(name):
+        matches = [j for j in jobs if j["name"] == name]
+        if len(matches) != 1:
+            return None
+        j = matches[0]
+        if (j["run_id"] == run["id"] and j["run_attempt"] == run["run_attempt"]
+                and j["head_sha"] == run["head_sha"] and j["status"] == "completed"
+                and j["conclusion"] == "success"):
+            return j
+        return None
+
+    gate = passed("platform/ci-gate")
+    if not gate or not passed("preflight") or not SHA.fullmatch(tree):
+        return set()
+    steps = gate["steps"]
+    records = [s for s in steps if s["name"].startswith("PR coverage v1 ")]
+    if (len(records) != 1 or records[0]["conclusion"] != "success"
+            or [s["conclusion"] for s in steps if s["name"] == "Every selected lane passed"] != ["success"]):
+        return set()
+    match = re.fullmatch(rf"PR coverage v1 {tree} ([pc-]{{{len(scopes)}}})", records[0]["name"])
+    if not match:
+        return set()
+    codes = dict(zip(sorted(scopes), match[1]))
+    result = set()
+    for job, lanes in jobs_by_lane.items():
+        if job not in PR_JOBS:
+            continue
+        if job not in MATRICES:
+            if passed(job):
+                result.update(l for l in lanes if codes[l] == "p")
+            continue
+        parts = MATRICES[job]
+        if codes[job] == "c" and job in REDUCED:
+            proof, omitted = REDUCED[job]
+            if proof not in covered:
+                continue
+            parts = [p for p in parts if p != omitted]
+        elif codes[job] != "p":
+            continue
+        if all(passed(f"{job} ({p})") for p in parts):
+            result.add(job)
+    return result
+
+
+def merged_lanes(scopes, text, covered):
+    try:
+        source, reason = source_jobs(role_api)
+        if not source:
+            print(f"PR coverage unavailable: {reason}", file=sys.stderr)
+            return set()
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+        proven = verified_lanes(source, tree, scopes, lane_jobs(text, scopes) or {}, covered)
+        print(f"Matching PR checks from {source[0]['id']}: {', '.join(sorted(proven))}", file=sys.stderr)
+        return proven
+    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
+        print(f"PR coverage unavailable: {type(exc).__name__}", file=sys.stderr)
+        return set()
 
 
 def main(console=()):
@@ -808,6 +908,9 @@ def main(console=()):
     covered = core_parts(text, selected, console) if core else set()
     if covered:
         print("Verified Core coverage: " + ", ".join(sorted(covered)), file=sys.stderr)
+    if "vault" in covered:
+        selected.remove("checks-bitwarden-e2e")
+        reused.append("checks-bitwarden-e2e")
     if "signin" in covered:
         selected.remove("checks-ui-sign-in")
         reused.append("checks-ui-sign-in")
@@ -823,6 +926,10 @@ def main(console=()):
         if reusable(lane, fp, refs_for, allowed):
             selected.remove(lane)
             reused.append(lane)
+    if core and event == "push" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1":
+        proven = merged_lanes(scopes, text, covered) & selected
+        selected -= proven
+        reused.extend(sorted(proven))
     back = unreuse(lane_jobs(text, scopes), reused, selected)
     selected |= back
     reused = [lane for lane in reused if lane not in back]
@@ -881,6 +988,7 @@ def main(console=()):
         print(output + "_parts=" + json.dumps(longest_first(lane, parts), separators=(",", ":")))
     inputs = worker_changes(None if every else diff, base, head)
     print("worker_inputs=" + json.dumps(inputs, separators=(",", ":")))
+    partial, reduced = set(), set()
     for key, lane, full in (("ui", "checks-ui", UI_PARTS),
                             ("customer", "checks-customers-recommended-setup", CUSTOMER_PARTS)):
         subset = matrix_parts(lane, scopes.get(lane, []), None if every else diff, full)
@@ -893,8 +1001,16 @@ def main(console=()):
             print("core_gateway=" + str(gateway).lower())
             if gateway:
                 subset = tuple(p for p in subset if p != "settings")
+        if not complete:
+            partial.add(lane)
+        elif subset != full:
+            reduced.add(lane)
         print(key + "_parts=" + json.dumps(longest_first(lane, subset), separators=(",", ":")))
         print(key + "_full=" + str(complete and (subset == full or lane in split_keys)).lower())
+    if event == "pull_request" and repo == "arcforgelabs/platform" and os.environ.get("HEAD_REPO") == repo:
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+        print("tested_tree=" + tree)
+        print("tested_lanes=" + tested_lanes(scopes, selected, partial, reduced))
     for lane in scopes:
         print(f"{lane.replace('-', '_')}={'true' if lane in selected else 'false'}")
     # platform/ci-gate fails when one of these jobs is skipped: a broken
@@ -923,7 +1039,7 @@ def core_preflight():
         command.append("--ci")
     result = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, env=env, timeout=120)
     proofs = result.stdout.split() if live else []
-    console = {"console-browser", "console-signin"}.intersection(proofs)
+    console = {"console-browser", "console-signin", "vault-e2e"}.intersection(proofs)
     plugins = [name for name in proofs if name not in console]
     if any(not re.fullmatch("[a-z][a-z-]*", name) for name in plugins):
         sys.exit("Unexpected Core check output")
