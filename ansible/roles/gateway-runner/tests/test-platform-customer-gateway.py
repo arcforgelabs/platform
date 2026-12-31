@@ -557,6 +557,34 @@ tofu() {
             with self.assertRaises(SystemExit):
                 pcg.main(argv)
 
+    def test_enrollment_selects_one_plain_record_for_the_pinned_host(self):
+        binding = {"host": f"prod-gw-{TEAM_BOX}-01"}
+        with tempfile.TemporaryDirectory() as work:
+            hosts = Path(work) / "hosts"
+            legacy = hosts / binding["host"] / "operator-enrollment.json"
+            neutral = hosts / "roboforge" / legacy.name
+            for path in (legacy, neutral):
+                path.parent.mkdir(parents=True)
+                path.write_text('{"slot": 1}')
+                self.assertEqual(pcg.roboforge_enrollment(work, binding), {"slot": 1})
+                path.unlink()
+            neutral.write_text('{"slot": 2}')
+            with self.assertRaisesRegex(ValueError, "unexpected enrollment host"):
+                pcg.roboforge_enrollment(work, {"host": binding["host"] + "-other"})
+            legacy.write_text('{"slot": 2}')
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                pcg.roboforge_enrollment(work, binding)
+            neutral.unlink()
+            legacy.unlink()
+            neutral.symlink_to(legacy)
+            with self.assertRaisesRegex(ValueError, "invalid"):
+                pcg.roboforge_enrollment(work, binding)
+            neutral.unlink()
+            neutral.parent.rmdir()
+            neutral.parent.symlink_to(legacy.parent, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "linked"):
+                pcg.roboforge_enrollment(work, binding)
+
     def test_roboforge_agent_refuses_missing_mismatched_or_withdrawn_source_before_transport(self):
         with tempfile.TemporaryDirectory() as work:
             folder = os.path.join(work, "hosts", f"prod-gw-{TEAM_BOX}-01")

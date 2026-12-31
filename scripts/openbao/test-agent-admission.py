@@ -59,7 +59,35 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
         shutil.copytree(ROOT / 'scripts/openbao', source / 'scripts/openbao')
         enrollment = source / 'hosts' / ROBOFORGE
         enrollment.mkdir(parents=True)
-        (enrollment / 'operator-enrollment.json').write_text('{}')
+        (enrollment / 'operator-enrollment.json').write_text(json.dumps({
+            "server_id": "12345678-1234-1234-1234-123456789abc",
+            "gateway_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKmpqampqampqampqampqampqampqampqampqampqamp",
+        }))
+        # Both entry points must stop before any setup writes, even inside an
+        # if-condition where shell errexit alone would not stop the command.
+        current = enrollment / 'operator-enrollment.json'
+        neutral = source / 'hosts/roboforge/operator-enrollment.json'
+        neutral.parent.mkdir()
+        probe = work / 'probe'
+        probe.mkdir()
+        marker = probe / 'called'
+        (probe / 'bao').write_text('#!/bin/sh\ntouch "$PROBE_MARKER"\nexit 42\n')
+        (probe / 'bao').chmod(0o700)
+        probe_env = dict(env, PROBE_MARKER=str(marker), PATH=f"{probe}:{env['PATH']}")
+        for fault in ('duplicate', 'linked', 'malformed'):
+            if fault == 'duplicate':
+                shutil.copyfile(current, neutral)
+            elif fault == 'linked':
+                neutral.symlink_to(current)
+            else:
+                current.rename(work / 'old')
+                neutral.write_text('{}')
+            for owner in ('configure-staff.sh', 'configure-operator-ssh.sh'):
+                result = subprocess.run(['bash', str(source / 'scripts/openbao' / owner)], env=probe_env,
+                                        capture_output=True, timeout=10)
+                assert result.returncode == 1 and b'enrollment' in result.stderr and not marker.exists()
+            neutral.unlink()
+        (work / 'old').rename(current)
         run([str(source / 'scripts/openbao/configure-staff.sh')], env=env)
         def read(path, **kwargs):
             return json.loads(run(['bao', 'read', '-format=json', path], env=env, **kwargs).stdout)['data']

@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import runpy
 import shutil
 import ssl
 import types
@@ -20,6 +21,9 @@ from jinja2 import Template
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / "ansible/roles/gateway-runner"
+operator_host = runpy.run_path(str(ROLE / "tests/fixtures/operator-host.py"))
+ROBOFORGE_HOST = operator_host["roboforge_host"]()
+ROBOFORGE_BOX = operator_host["roboforge_box"]()
 loader = importlib.machinery.SourceFileLoader("operator_command", str(ROLE / "files/platform-operator-command"))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 command = importlib.util.module_from_spec(spec)
@@ -91,9 +95,12 @@ class CertificateTests(unittest.TestCase):
     def configure(cls):
         cls.bootstrap = cls.dir / "source"
         shutil.copytree(ROOT / "scripts/openbao", cls.bootstrap / "scripts/openbao", dirs_exist_ok=True)
-        enrollment = cls.bootstrap / "hosts/prod-gw-c235hc-01"
+        enrollment = cls.bootstrap / "hosts" / "roboforge"
         enrollment.mkdir(parents=True, exist_ok=True)
-        (enrollment / "operator-enrollment.json").write_text("{}")
+        (enrollment / "operator-enrollment.json").write_text(json.dumps({
+            "server_id": "12345678-1234-1234-1234-123456789abc",
+            "gateway_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKmpqampqampqampqampqampqampqampqampqampqamp",
+        }))
         subprocess.run(["bash", str(cls.bootstrap / "scripts/openbao/configure-operator-ssh.sh")], env=cls.env,
                        check=True, capture_output=True, timeout=10)
 
@@ -107,7 +114,7 @@ class CertificateTests(unittest.TestCase):
                            capture_output=True, env=self.env)
             staff = ["bash", str(scripts / "configure-staff.sh")]
             subprocess.run(staff, check=True, capture_output=True, env=self.env)
-            identity = "prod-gw-c235hc-01"
+            identity = ROBOFORGE_HOST
             leaf = self.api(f"pki-machines/issue/{identity}", {"common_name": identity})["data"]
             haven = self.api("pki-machines/issue/prod-arc-haven", {"common_name": "prod-arc-haven"})["data"]
             pem = self.dir / "withdrawal-fixture.pem"
@@ -189,10 +196,10 @@ class CertificateTests(unittest.TestCase):
         for identity, token, principal, account, sibling in [
                 ("prod-arc-haven", self.token, "arc-platform-operator", "arc-operator", "prod-arc-maint-01"),
                 ("prod-arc-maint-01", self.aegis_token, "aegis-platform-operator", "aegis-operator", "prod-arc-haven"),
-                ("prod-gw-c235hc-01", self.roboforge_token, "roboforge-platform-operator", "roboforge-operator", "prod-arc-haven")]:
-            request_wire = ("customer-health c0test " if identity == "prod-gw-c235hc-01" else "846 team-check ") + "a" * 40
-            owner = "platform-customer-gateway" if identity == "prod-gw-c235hc-01" else "platform-team-gateway"
-            owner_args = ["health", "c0test"] if identity == "prod-gw-c235hc-01" else ["check"]
+                (ROBOFORGE_HOST, self.roboforge_token, "roboforge-platform-operator", "roboforge-operator", "prod-arc-haven")]:
+            request_wire = ("customer-health c0test " if identity == ROBOFORGE_HOST else "846 team-check ") + "a" * 40
+            owner = "platform-customer-gateway" if identity == ROBOFORGE_HOST else "platform-team-gateway"
+            owner_args = ["health", "c0test"] if identity == ROBOFORGE_HOST else ["check"]
             token_file.write_text(token)
             token_file.chmod(0o600)
             config = dict(machine_identity=identity, machine_token_file=str(token_file),
@@ -365,7 +372,7 @@ class CommandTests(unittest.TestCase):
                     sudoers = Path(work) / "sudoers"
                     sudoers.write_text(render("sudoers", row))
                     checked = subprocess.run(["/usr/sbin/visudo", "-cf", str(sudoers)], capture_output=True, text=True)
-                    self.assertEqual(checked.returncode, 0, checked.stderr)
+                    self.assertEqual(checked.returncode, 0, "Rendered operator policy failed validation")
                     import re
                     grants = []
                     for line in sudoers.read_text().splitlines():
@@ -375,11 +382,28 @@ class CommandTests(unittest.TestCase):
                             path, _, args = rule.strip().partition(" ")
                             grants.append((path, args))
                     if row["account"] == "roboforge-operator":
-                        # The deploy menu (Samuel 26 Nov 2026), never a row that names its own box.
-                        self.assertFalse([args for path, args in grants if not path.startswith("!")
-                                          and ("c235hc" in args or "roboforge-" in args)])
-                        self.assertIn("roboforge-operator ALL=(root) !/usr/local/sbin/platform-customer-gateway ^[a-z-]+ c235hc",
-                                      sudoers.read_text())
+                        # Dec 2 supersedes the blanket ban (docs/roboforge-machine-identity.md).
+                        # Check the exact own-host menu; never echo the rendered policy.
+                        reviewed = "/usr/local/sbin/platform-reviewed-apply"
+                        customer = "/usr/local/sbin/platform-customer-gateway"
+                        sha = "[0-9a-f]{40}"
+                        box = ROBOFORGE_BOX
+                        own = {(path, args) for path, args in grants if not path.startswith("!")
+                               and (box in args or "roboforge-" in args)}
+                        expected = {
+                            (reviewed, f"^roboforge-repair-output {sha}$"),
+                            (reviewed, f"^support-plan tofu/customers@box-{box} {sha}$"),
+                            (reviewed, f"^tofu/customers@box-{box} {sha} 0 1$"),
+                            (customer, f"^git-check {box} {sha}$"),
+                            (customer, f"^git-repair {box} {sha} [0-9a-f]{{64}}$"),
+                            (customer, "^roboforge-(binding|provider-compare|install|withdraw|"
+                                       f"groups-inspect|groups-recover-drained) {box} {sha}$"),
+                            (customer, f"^bubblewrap-only {box} {sha}$"),
+                            (customer, f"^bubblewrap-audit {box} {sha}$"),
+                        }
+                        self.assertTrue(own == expected, "Unexpected own-host command menu")
+                        denied = f"roboforge-operator ALL=(root) !/usr/local/sbin/platform-order-setup ^backup-key {box}( .*)?$"
+                        self.assertTrue(denied in sudoers.read_text().splitlines(), "Missing backup-key denial")
                         gateway = [args for path, args in grants if path == "/usr/local/sbin/platform-customer-gateway"]
                         for mode in ("health", "check", "apply", "model-login"):
                             self.assertEqual(any(re.fullmatch(args, mode + " c0test " + "a" * 40) for args in gateway),

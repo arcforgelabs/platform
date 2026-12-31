@@ -19,6 +19,31 @@ OPENBAO_HOST="${OPENBAO_HOST:-prod-forge-openbao}"
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# Both setup commands must agree on the single reviewed RoboForge record.
+# An absent record leaves this optional machine disabled. Never pick a winner.
+roboforge_enrolled() {
+  local hosts="$REPO/hosts" folder pin candidate selected=
+  [ ! -L "$hosts" ] || die "linked enrollment root"
+  for folder in "$hosts"/roboforge "$hosts"/prod-gw-??????-01; do
+    if [ "$folder" != "$hosts/roboforge" ]; then
+      pin="$(printf '%s' "${folder##*/}" | sha256sum)" || die "cannot check enrollment directory"
+      [ "${pin%% *}" = cd396a0c84d0c9bf1138d294cff36c18606e194d7f3b534b9b38f0caf87602b7 ] || continue
+    fi
+    [ ! -L "$folder" ] || die "linked enrollment directory"
+    candidate="$folder/operator-enrollment.json"
+    [ ! -L "$candidate" ] || die "linked operator enrollment"
+    [ -e "$candidate" ] || continue
+    [ -z "$selected" ] && [ -f "$candidate" ] && [ "$(stat -c %h "$candidate")" = 1 ] ||
+      die "ambiguous or invalid operator enrollment"
+    selected="$candidate"
+  done
+  [ -n "$selected" ] || return 1
+  jq -es 'length == 1 and (.[0] | keys == ["gateway_host_key","server_id"] and
+    (.server_id | test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")) and
+    (.gateway_host_key | test("^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-P][A-Za-z0-9+/]{42}$")))' \
+    <"$selected" >/dev/null 2>&1 || die "invalid operator enrollment"
+}
+
 need_root() { [ "$(id -u)" = 0 ] || die "run as root on prod-forge-gateway"; }
 
 need_tools() {

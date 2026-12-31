@@ -692,6 +692,35 @@ def customer_outputs(dest: str, env: dict, client: str) -> dict:
     return outputs
 
 
+def roboforge_enrollment(dest, binding):
+    """Read only the fixed target's reviewed record, across the directory move."""
+    host = binding.get("host")
+    # Match the exact legacy directory without adding its name to public source.
+    if not isinstance(host, str) or hashlib.sha256(host.encode()).hexdigest() != (
+            "cd396a0c84d0c9bf1138d294cff36c18606e194d7f3b534b9b38f0caf87602b7"):
+        raise ValueError("unexpected enrollment host")
+    hosts = os.path.join(dest, "hosts")
+    if os.path.islink(hosts):
+        raise ValueError("linked enrollment root")
+    selected = None
+    for name in ("roboforge", host):
+        folder = os.path.join(hosts, name)
+        if os.path.islink(folder):
+            raise ValueError("linked enrollment directory")
+        path = os.path.join(folder, "operator-enrollment.json")
+        try:
+            metadata = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if selected or not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+            raise ValueError("ambiguous or invalid operator enrollment")
+        selected = path
+    if not selected:
+        raise ValueError("no reviewed operator enrollment")
+    with open(selected) as stream:
+        return json.load(stream)
+
+
 def roboforge_binding(dest: str, env: dict) -> dict:
     """Read the fixed box's own state; never fall back to shared or print raw output."""
     try:
@@ -1014,7 +1043,7 @@ def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
         raise ValueError("installed Git worker differs from reviewed source")
     helper = rs.load("fixed_git_worker", str(worker))
     binding = roboforge_binding(dest, env)
-    enrollment = json.loads((Path(dest) / "hosts/prod-gw-c235hc-01/operator-enrollment.json").read_text())
+    enrollment = roboforge_enrollment(dest, binding)
     if (set(enrollment) != {"server_id", "gateway_host_key"} or enrollment["server_id"] != binding["server_id"]
             or not valid_roboforge_host_key(enrollment["gateway_host_key"])
             or roboforge_provider_id(dest, env) != binding["server_id"]):
@@ -1184,8 +1213,7 @@ def run_roboforge_groups(dest: str, env: dict, mode: str, sha: str, lock_fds: tu
         if stream.read() != INSTALLED_SOURCE:
             raise ValueError("installed recovery owner differs from reviewed main")
     binding = roboforge_binding(dest, env)
-    with open(os.path.join(dest, "hosts/prod-gw-c235hc-01/operator-enrollment.json")) as stream:
-        approved = json.load(stream)
+    approved = roboforge_enrollment(dest, binding)
     if (not isinstance(approved, dict) or set(approved) != {"server_id", "gateway_host_key"}
             or approved["server_id"] != binding["server_id"]
             or not valid_roboforge_host_key(approved["gateway_host_key"])
@@ -1302,9 +1330,7 @@ def run_roboforge_client_refresh(dest, env, binding, sha, repo, token, github, l
     with open(reviewed, "rb") as stream:
         if stream.read() != INSTALLED_SOURCE:
             raise ValueError("installed client refresh owner differs from reviewed main")
-    manifest = os.path.join(dest, "hosts/prod-gw-c235hc-01/operator-enrollment.json")
-    with open(manifest) as stream:
-        approved = json.load(stream)
+    approved = roboforge_enrollment(dest, binding)
     if (not isinstance(approved, dict) or set(approved) != {"server_id", "gateway_host_key"}
             or approved["server_id"] != binding["server_id"]
             or not valid_roboforge_host_key(approved["gateway_host_key"])
@@ -1351,11 +1377,7 @@ def run_roboforge_client_refresh(dest, env, binding, sha, repo, token, github, l
 def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, lock_fds: tuple[int, ...] = ()) -> int:
     # This record comes only from reviewed source. No live pin discovery, target
     # override, generic inventory or caller-provided Ansible variables.
-    manifest = os.path.join(dest, "hosts", binding["host"], "operator-enrollment.json")
-    if not os.path.isfile(manifest):
-        raise ValueError("no reviewed c235hc instance and operator host pin")
-    with open(manifest) as stream:
-        approved = json.load(stream)
+    approved = roboforge_enrollment(dest, binding)
     if (not isinstance(approved, dict) or set(approved) != {"server_id", "gateway_host_key"}
             or approved["server_id"] != binding["server_id"]
             or not valid_roboforge_host_key(approved["gateway_host_key"])):
