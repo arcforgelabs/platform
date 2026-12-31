@@ -463,12 +463,28 @@ def source_jobs(get, *, merge_sha=None):
     return (run, jobs, ref), "ok"
 
 
-def job_passes(parts, keys, runner, get, *, merge_sha=None):
+def job_passes(parts, keys, runner, get, *, merge_sha=None, overlap=None):
     source, reason = source_jobs(get, merge_sha=merge_sha)
     if not source:
         return {}, reason
     run, jobs, ref = source
     head, rid, number = run["head_sha"], int(run["id"]), int(run["run_attempt"])
+    # A selector edit in an earlier merge makes main request whole-tree
+    # receipts. The tip PR may have normal scoped receipts for the exact
+    # same tree. Only accept the parts its gate and its own jobs both prove.
+    scoped = {}
+    if overlap and merge_sha is None and os.environ["EVENT"] == "push" and os.environ["GITHUB_RUN_ATTEMPT"] == "1":
+        scopes, files = overlap
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+        coverage = verified_coverage(source, tree, scopes)
+        if coverage and not coverage[0]:
+            codes = coverage[1]
+            candidates = role_keys(scopes, files)
+            for lane, group in ROLE_GROUPS.items():
+                if codes.get(lane) == "p":
+                    scoped.update({part: candidates[part] for part in group})
+            if "tool-shelf-1" in scoped:
+                scoped["tool-shelf-smoke"] = scoped["tool-shelf-1"]
     passed = {}
     for part in parts:
         name = NATIVE if part == NATIVE else f"checks-roles ({part})"
@@ -481,10 +497,13 @@ def job_passes(parts, keys, runner, get, *, merge_sha=None):
             receipt = f"Native inputs v1 {ref or TRUSTED_REF} {keys[part]}"
             if not native_steps(jobs, job, receipt):
                 continue
+        receipts = {receipt}
+        if part in scoped:
+            receipts.add(f"Role inputs v1 {ref} {scoped[part]} {part}")
         if (job["run_id"] == rid and job["run_attempt"] == number and job["head_sha"] == head
                 and job["status"] == "completed" and job["conclusion"] == "success"
                 and job["labels"] == [runner] and [step["conclusion"] for step in job["steps"]
-                                                   if step["name"] == receipt] == ["success"]):
+                                                   if step["name"] in receipts] == ["success"]):
             passed[part] = f"{rid}/{number}/{int(job['id'])}"
     return passed, "missing-or-mismatched-job"
 
@@ -527,11 +546,13 @@ BAO_PARTS = ("openbao-server", "openbao-agent", "openbao-runner")
 BASE_PARTS = ("gateway", "reset", "plans", "guards", "deployment", "snapshots", "contracts")
 
 
+ROLE_GROUPS = {"checks-roles": BASE_PARTS, "roles-tool-shelf": SHELF_PARTS, "roles-openbao": BAO_PARTS}
+
+
 def role_keys(scopes, files, *, whole_tree=False):
     # Always include the full workflow and selector. The source list is the
     # existing independently selected scope for each component, not the PR diff.
-    lanes = {**dict.fromkeys(BASE_PARTS, "checks-roles"), **dict.fromkeys(SHELF_PARTS, "roles-tool-shelf"),
-             **dict.fromkeys(BAO_PARTS, "roles-openbao")}
+    lanes = {part: lane for lane, group in ROLE_GROUPS.items() for part in group}
     if whole_tree:
         return dict.fromkeys(lanes, fingerprint(["**"], files))
     # The OpenBao jobs share setup and fixtures with base. Their
@@ -691,7 +712,7 @@ def fixture_proven(kind):
         return False
 
 
-def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHELF_PARTS):
+def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHELF_PARTS, *, overlap=None):
     parts = [p for p in BASE_PARTS if needed is None or p in needed]
     if "roles-tool-shelf" in selected:
         parts.extend(shelf_parts)
@@ -703,7 +724,7 @@ def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHEL
     passed, reason = {}, "disabled-or-runner"
     if reuse and runner in ("ubuntu-latest", "blacksmith-2vcpu-ubuntu-2604", "boat"):
         try:
-            passed, reason = job_passes(parts, keys, runner, role_api)
+            passed, reason = job_passes(parts, keys, runner, role_api, overlap=overlap)
             # A busy main can contain multiple merges since its last green push.
             # Bound the extra API work. Never cross runs on a retry or PR.
             if os.environ["EVENT"] == "push" and os.environ["GITHUB_RUN_ATTEMPT"] == "1":
@@ -807,12 +828,12 @@ def tested_lanes(scopes, selected, partial, reduced):
                    "c" if lane in reduced else "p" for lane in sorted(scopes))
 
 
-def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
+def verified_coverage(source, tree, scopes):
     run, jobs, _ = source
     # Box and network exceptions can expire even on identical source.
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     if not isinstance(run.get("run_started_at"), str) or not run["run_started_at"].startswith(today + "T"):
-        return set()
+        return None
 
     def passed(name):
         matches = [j for j in jobs if j["name"] == name]
@@ -828,20 +849,28 @@ def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
     # Never mix a reusable workflow's workers with the outer gate.
     prefixes = [p for p in ("", "disposable / ") if passed(p + "preflight")]
     if len(prefixes) != 1 or not SHA.fullmatch(tree):
-        return set()
+        return None
     prefix = prefixes[0]
     gate = passed(prefix + "platform/ci-gate")
     if not gate:
-        return set()
+        return None
     steps = gate["steps"]
     records = [s for s in steps if s["name"].startswith("PR coverage v1 ")]
     if (len(records) != 1 or records[0]["conclusion"] != "success"
             or [s["conclusion"] for s in steps if s["name"] == "Every selected lane passed"] != ["success"]):
-        return set()
+        return None
     match = re.fullmatch(rf"PR coverage v1 {tree} ([pc-]{{{len(scopes)}}})", records[0]["name"])
     if not match:
-        return set()
+        return None
     codes = dict(zip(sorted(scopes), match[1]))
+    return prefix, codes, passed
+
+
+def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
+    coverage = verified_coverage(source, tree, scopes)
+    if not coverage:
+        return set()
+    prefix, codes, passed = coverage
     result = set()
     for job, lanes in jobs_by_lane.items():
         if job not in PR_JOBS:
@@ -974,7 +1003,9 @@ def main(console=()):
         # Selector edits select every lane. Require the entire checkout to match
         # before accepting authenticated sibling records in this case.
         selector_edit = diff is not None and bool(SCRIPT_FILES.intersection(diff))
-        keys = role_keys(scopes, files or tracked(), whole_tree=selector_edit)
+        role_files = files or tracked()
+        keys = role_keys(scopes, role_files, whole_tree=selector_edit)
+        overlap = (scopes, role_files) if core and selector_edit and event == "push" and len(shas) > 1 else None
         allow = reuse_on and (not every or selector_edit)
         needed = affected_roles(None if every else diff, scopes)
         # Keep broad receipt keys. A Workspace edit still needs snapshots
@@ -1004,7 +1035,7 @@ def main(console=()):
             shelf_parts = ("tool-shelf-smoke",)
             keys["tool-shelf-smoke"] = keys["tool-shelf-1"]
         pending = role_matrix(selected, allow, keys, needed, shas if event == "push" else (),
-                              shelf_parts) if selected & ROLE_LANES else []
+                              shelf_parts, overlap=overlap) if selected & ROLE_LANES else []
         if pending:
             selected.add("checks-roles")
         else:

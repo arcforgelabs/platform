@@ -952,6 +952,35 @@ class RoleParts(unittest.TestCase):
         with mock.patch.object(s, "role_api", self.api.__getitem__), contextlib.redirect_stderr(io.StringIO()):
             return s.role_matrix({"checks-roles", "roles-tool-shelf"}, reuse, self.keys)
 
+    def test_overlap_accepts_scoped_roles_only_for_proven_tip_tree_and_jobs(self):
+        tree = "d" * 40
+        scopes = {lane: ["roles/**"] for lane in s.ROLE_LANES}
+        files = [("blob", "elsewhere")]
+        scoped = s.role_keys(scopes, files)
+        keys = s.role_keys(scopes, files, whole_tree=True)
+        for part, job in zip(self.parts, self.jobs):
+            job["steps"][0]["name"] = f"Role inputs v1 {self.ref} {scoped[part]} {part}"
+        self.run["run_started_at"] = s.datetime.datetime.now(s.datetime.timezone.utc).isoformat()
+        stamp = dict(name=f"PR coverage v1 {tree} p--", conclusion="success")
+        gate = dict(self.jobs[0], name="platform/ci-gate",
+                    steps=[dict(name="Every selected lane passed", conclusion="success"), stamp])
+        self.jobs.extend([gate, dict(self.jobs[0], name="preflight")])
+        self.api["actions/runs/22/attempts/1/jobs?per_page=100"]["total_count"] = len(self.jobs)
+
+        def proven(sha=tree, **kwargs):
+            with mock.patch.object(s.subprocess, "check_output", return_value=sha):
+                return set(s.job_passes(self.parts, keys, "ubuntu-latest", self.api.__getitem__,
+                                        overlap=(scopes, files), **kwargs)[0])
+
+        self.assertEqual(proven(), set(s.BASE_PARTS))
+        self.assertFalse(proven("e" * 40))
+        self.assertFalse(proven(merge_sha=self.merge))
+        with mock.patch.dict(stamp, conclusion="failure"):
+            self.assertFalse(proven())
+        for change in (dict(labels=["boat"]), dict(run_attempt=2), dict(steps=[])):
+            with mock.patch.dict(self.jobs[0], change):
+                self.assertEqual(proven(), set(s.BASE_PARTS[1:]))
+
     def test_push_can_use_an_earlier_green_merge_only_for_exact_inputs(self):
         newest = "c" * 40
         os.environ["HEAD"] = newest
