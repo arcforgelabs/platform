@@ -374,6 +374,14 @@ jobs:
 
 
 class Workflow(unittest.TestCase):
+    def test_enrollment_record_checks_both_readers(self):
+        text = (HERE.parent / "workflows/ci.yml").read_text()
+        _, _, scopes, _ = s.split_workflow(text)
+        for path in ("hosts/example/operator-enrollment.json", "hosts/roboforge/operator-enrollment.json"):
+            for lane in ("checks-roles", "roles-openbao"):
+                self.assertTrue(any(s.regex(g).match(path) for g in scopes[lane]), lane)
+            self.assertIn("deployment", s.affected_roles([path], scopes))
+
     def test_account_policy_selects_consumers(self):
         text = (HERE.parent / "workflows/ci.yml").read_text()
         _, _, scopes, _ = s.split_workflow(text)
