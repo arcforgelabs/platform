@@ -475,7 +475,8 @@ def main(argv):
             if link_hash in ("42e780e6115e98fdf517d29d19dda38da9ac80b59f07168a48ea7a698ce09f0f",
                              "90f79b992c3a41f632e6998e097eb496a568320c53699ac9517a1dfbc691c9a6"):
                 raise ValueError("retired witness policy")
-            if link_hash == (
+            if link_hash in (
+                    "a42c471be27971d74c6f4a25702aa5687626f5bca493e40473c63a66f058af6c",
                     "149ee4057ced6f57e9d6fed56ac93de018b3255db54129f78a9d672479bc4e43"):
                 if admitted != "samuel":
                     raise ValueError("network release requires Samuel's hardware account")

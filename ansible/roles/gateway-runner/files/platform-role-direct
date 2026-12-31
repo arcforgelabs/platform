@@ -644,6 +644,16 @@ LINK_ACCOUNT = "samuel-direct-recovery-retire"
 LINK_ORDER = "recovery-2059-retire-2981"
 
 
+# The recovery receipts remain available for status only. These orders
+# have separate root-owned journals and opposite, fixed ACL transitions.
+CONSOLE_LINKS = {
+    "console-2059-connect": "samuel-direct-console-connect",
+    "console-2059-disconnect": "samuel-direct-console-disconnect",
+}
+CONSOLE_ACL = "4f7d6036d3a36e789ba5599993ee088539b5d0fb931033d6735d8b9c95446376"
+BASE_ACL = "1df0321e4f68174b329ff5faa0e89c146d93656efdd4edf5e2fa833824d4da97"
+
+
 def link_policy_digest(text):
     # The two reviewed HuJSON files have line comments and trailing commas.
     # Preserve strings verbatim, including URLs and escapes.
@@ -660,9 +670,6 @@ def link_policy_digest(text):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-LINK_BASE = "8c1c15a2089271361037b53720169fdf6f6b1aa155d7ff75a3690651cb47e432"
-
-
 def link_equal(left, right):
     return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
 
@@ -672,8 +679,8 @@ def link_unknown(change):
     return not isinstance(mask, dict) or any(value is not False for value in mask.values())
 
 
-def link_refresh(plan, live):
-    """Only a representation change of the installed witness ACL can join this cut."""
+def link_refresh(plan, live, base):
+    """Only a representation change of the installed ACL can join this cut."""
     drift = plan.get("resource_drift", [])
     if drift == []:
         return
@@ -693,12 +700,18 @@ def link_refresh(plan, live):
         raise ValueError("network refresh identity or live value differs")
     if not link_equal(dict(old, acl=None), dict(new, acl=None)):
         raise ValueError("network refresh changes other fields")
-    if (old["acl"] == new["acl"] or link_policy_digest(old["acl"]) != LINK_BASE
-            or link_policy_digest(new["acl"]) != LINK_BASE):
+    if (old["acl"] == new["acl"] or link_policy_digest(old["acl"]) != base
+            or link_policy_digest(new["acl"]) != base):
         raise ValueError("network refresh is not original policy formatting")
 
 
-def link_plan(plan):
+def link_plan(plan, order):
+    if order == "console-2059-connect":
+        base, target = BASE_ACL, CONSOLE_ACL
+    elif order == "console-2059-disconnect":
+        base, target = CONSOLE_ACL, BASE_ACL
+    else:
+        raise ValueError("unknown Console network order")
     for row in plan["resource_changes"]:
         if row.get("previous_address") or row.get("deposed") or row["change"].get("importing") is not None:
             raise ValueError("network move, deposed object or import")
@@ -710,12 +723,12 @@ def link_plan(plan):
         raise ValueError("expected one policy change")
     change = rows[0]["change"]
     before, after = change["before"], change["after"]
-    link_refresh(plan, before)
+    link_refresh(plan, before, base)
     if (change["actions"] != ["update"] or change.get("importing")
             or link_unknown(change)
             or not link_equal(dict(before, acl=None), dict(after, acl=None))
-            or link_policy_digest(before["acl"]) != LINK_BASE
-            or link_policy_digest(after["acl"]) != "1df0321e4f68174b329ff5faa0e89c146d93656efdd4edf5e2fa833824d4da97"):
+            or link_policy_digest(before["acl"]) != base
+            or link_policy_digest(after["acl"]) != target):
         raise ValueError("network order differs")
 
 
@@ -839,13 +852,16 @@ def access_receipt(journals, action, sha, digest, status):
     ordered_receipt(journals, ACCESS_WRITE_ACCOUNT, record, action, status)
 
 
-def link_receipt(journals, action, sha, digest, status):
+def link_receipt(journals, order, action, sha, digest, status):
     # Called under both stack and publication locks. A lost start stays spent.
-    record = dict(journal=LINK_ORDER, order="https://github.com/arcforgelabs/platform/pull/2981",
+    if (order == "console-2059-connect" and action in ("open", "review", "start")
+            and datetime.now(timezone.utc) >= datetime(2027, 1, 31, tzinfo=timezone.utc)):
+        raise ValueError("Console network exception expired")
+    record = dict(journal=order, order="https://github.com/arcforgelabs/platform/pull/3177",
                   source=sha, caller="samuel", target="tofu/tailscale", plan_sha256=digest,
                   job="links", command="platform-tofu apply tofu/tailscale " + sha,
                   operation="tailscale_acl.policy 0/1/0")
-    ordered_receipt(journals, LINK_ACCOUNT, record, action, status)
+    ordered_receipt(journals, CONSOLE_LINKS[order], record, action, status)
 
 
 def ordered_receipt(journals, account, record, action, status):
@@ -1170,6 +1186,8 @@ class Approval(JournalOwner):
             self.account = ACCESS_WRITE_ACCOUNT
         if argv == ["status", LINK_ORDER]:
             self.account = LINK_ACCOUNT
+        if argv[0] == "status" and self.journal in CONSOLE_LINKS:
+            self.account = CONSOLE_LINKS[self.journal]
         if argv == ["status", REEF_RETIRE_ORDER]:
             self.account = REEF_RETIRE_ACCOUNT
         if argv == ["status", "reef-2779-engine"]:
@@ -1521,7 +1539,7 @@ class Approval(JournalOwner):
         keys = ("at", "event", "source", "target", "journal", "recovery_of", "result", "exit", "operation")
         if self.account == REEF_RETIRE_ACCOUNT and self.journal == REEF_RETIRE_ORDER:
             keys += ("job", "plan_sha256", "binding")
-        if self.journal == ACCESS_WRITE_ORDER or self.journal in STAGING_JOBS:
+        if self.journal == ACCESS_WRITE_ORDER or self.journal in STAGING_JOBS or self.journal in CONSOLE_LINKS:
             keys += ("plan_sha256",)
         status = {"journal": self.journal,
                   "entries": [{key: entry[key] for key in keys if key in entry} for entry in entries]}
