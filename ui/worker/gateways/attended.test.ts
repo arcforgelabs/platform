@@ -1,3 +1,4 @@
+import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,6 +11,7 @@ import {
   persistentAttendedGateway,
   type Supervisor,
 } from './attended'
+import { eligibleUntil, type StaffRequest } from './staff-request'
 import { gatewayRecords } from './storage'
 
 const start = Date.parse('2026-01-01T00:00:00Z')
@@ -116,6 +118,7 @@ function setup() {
     account: target.account,
     staff: target.staff,
     approved,
+    eligibility: async () => state.now + 300000,
     transaction,
     host,
     clock,
@@ -284,10 +287,10 @@ it('seals a delayed start if manual closure wins the race', async () => {
     ...services,
     host: {
       ...services.host,
-      async start(request) {
+      async start(request, until) {
         notify()
         await delivery
-        return services.host.start(request)
+        return services.host.start(request, until)
       },
     },
   })
@@ -386,7 +389,7 @@ it('cleans up on the host if attachment fails before the gateway receives a repl
     throw new Error('interrupted')
   }
   await expect(
-    services.host.start(await services.approved(target.job))
+    services.host.start(await services.approved(target.job), start + 300000)
   ).rejects.toThrow('did not open')
   expect(state).toMatchObject({
     sealed: true,
@@ -405,6 +408,125 @@ it('withholds the handle when the connection report predates attachment', async 
       : observe(t)
   await expect(gateway.open(target.job)).rejects.toThrow('did not open')
   expect(state.connected).toBe(false)
+})
+
+it.each(['reservation', 'claim', 'attach', 'commit'])(
+  'refuses expired Staff eligibility at %s',
+  async (phase) => {
+    const { services, state, supervisor, tx, lock } = setup()
+    const until = state.now + 500
+    const expire = () => {
+      state.now = until
+    }
+    const claim = supervisor.claim
+    supervisor.claim = async (job) => {
+      const approval = await claim(job)
+      if (phase === 'claim') expire()
+      return approval
+    }
+    const attach = supervisor.attach
+    supervisor.attach = vi.fn(async (...args: Parameters<typeof attach>) => {
+      const channel = await attach(...args)
+      if (phase === 'attach') expire()
+      return channel
+    })
+    const transaction = services.transaction
+    let commits = 0
+    services.transaction = async (run) => {
+      const value = await transaction(run)
+      commits++
+      if (
+        (phase === 'reservation' && commits === 1) ||
+        (phase === 'commit' && commits === 2)
+      )
+        expire()
+      return value
+    }
+    const instance = attendedGateway({
+      ...services,
+      eligibility: async () => until,
+    })
+    await expect(instance.open(target.job)).rejects.toThrow()
+    expect(supervisor.attach).toHaveBeenCalledTimes(
+      ['reservation', 'claim'].includes(phase) ? 0 : 1
+    )
+    expect(state.connected).toBe(false)
+    expect(state.grantActive).toBe(false)
+    expect(await tx.get(lock)).toBeFalsy()
+  }
+)
+
+async function device() {
+  const issuer = 'https://staff.example.invalid/realms/staff'
+  const keys = await generateKeyPair('ES256')
+  const now = Math.floor(Date.now() / 1000)
+  const body = {
+    iss: issuer,
+    sub: target.staff,
+    aud: 'staff-support-deep-request',
+    azp: 'staff-support-deep-request',
+    auth_time: now - 1,
+    iat: now,
+    exp: now + 300,
+    support_roles: ['support-deep'],
+  }
+  async function sign(changes: JWTPayload = {}, signer = keys.privateKey) {
+    return new SignJWT({ ...body, ...changes })
+      .setProtectedHeader({ alg: 'ES256' })
+      .sign(signer)
+  }
+  const startedAt = (now - 2) * 1000
+  const accessToken = await sign()
+  const request: StaffRequest = {
+    issuer,
+    holder: target.staff,
+    keys: { keys: [await exportJWK(keys.publicKey)] },
+    exchange: async (job) =>
+      job === target.job ? { accessToken, startedAt } : null,
+  }
+  return { request, sign, now, startedAt }
+}
+
+it('accepts only the signed, fresh, single-holder Staff request for the pending job', async () => {
+  const { request, sign, now, startedAt } = await device()
+  const check = (r: StaffRequest) => eligibleUntil(r, target.job, target.staff)
+  expect(await check(request)).toBe((now + 299) * 1000)
+  expect(await eligibleUntil(request, uid(7), target.staff)).toBe(0)
+  expect(await check({ ...request, holder: uid(8) })).toBe(0)
+  expect(await check({ ...request, keys: (await device()).request.keys })).toBe(
+    0
+  )
+  expect(
+    await check({
+      ...request,
+      exchange: async () => {
+        throw new Error('private detail')
+      },
+    })
+  ).toBe(0)
+  for (const changes of [
+    { iss: 'https://customer.example.invalid/realms/staff' },
+    { sub: uid(7) },
+    { aud: 'gateway' },
+    { azp: 'gateway' },
+    { aud: ['staff-support-deep-request', 'other'] },
+    { support_roles: ['support-deep', 'second'] },
+    { support_roles: [] },
+    { support_roles: 'support-deep' },
+    { auth_time: now - 2 },
+    { auth_time: undefined },
+    { iat: now + 90 },
+    { exp: now - 1 },
+    { exp: now + 301 },
+  ]) {
+    const accessToken = await sign(changes)
+    expect(
+      await check({
+        ...request,
+        exchange: async () => ({ accessToken, startedAt }),
+      })
+    ).toBe(0)
+  }
 })
 
 it('persists a single approved session across service instances with the system Postgres pool', async () => {
@@ -430,19 +552,33 @@ it('persists a single approved session across service instances with the system 
       connected: state.connected,
       grantActive: state.grantActive,
     })
+    const { request } = await device()
     const services = {
+      request,
       account: target.account,
       staff: target.staff,
       host: customerSessionManager(supervisor),
       approved,
     }
     const gateway = () => persistentAttendedGateway(pools.system, services)
+    const unauthorized = persistentAttendedGateway(pools.system, {
+      ...services,
+      request: { ...request, exchange: async () => null },
+    })
+    await expect(unauthorized.open(target.job)).rejects.toThrow()
+    await expect(
+      persistentAttendedGateway(pools.system, {
+        ...services,
+        approved: async () => null,
+      }).open(target.job)
+    ).rejects.toThrow()
+    expect(state.grantActive).toBe(false)
     await expect(
       persistentAttendedGateway(pools.app, services).open(target.job)
     ).rejects.toThrow()
     expect(supervisor.attach).not.toHaveBeenCalled()
     expect(await gateway().open(target.job)).toBe('terminal')
-    expect(await gateway().close(target.job)).toBe('closed')
+    expect(await unauthorized.close(target.job)).toBe('closed')
     await expect(gateway().open(target.job)).rejects.toThrow('conflict')
     expect(supervisor.attach).toHaveBeenCalledTimes(1)
   } finally {

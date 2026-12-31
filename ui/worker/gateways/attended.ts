@@ -9,6 +9,7 @@ import {
   type AttendedTarget,
   type Grant,
 } from '../support-grants'
+import { eligibleUntil, type StaffRequest } from './staff-request'
 import type { gatewayRecords } from './storage'
 
 type Tx = ReturnType<typeof gatewayRecords>
@@ -137,11 +138,13 @@ export function customerSessionManager<T>(
     }
   }
   return {
-    start(request: Approval) {
+    start(request: Approval, openUntil: number) {
       return host.exclusive(async () => {
         const { target, grant } = request
+        requireMatch(clock() < openUntil)
         validate(request, clock())
         await enrolled(target)
+        requireMatch(clock() < openUntil)
         const lease = await host.claim(target.job)
         requireMatch(lease !== null && same(lease.target, target))
         try {
@@ -154,6 +157,7 @@ export function customerSessionManager<T>(
           await enrolled(target)
           validate(request, clock())
           const attaching = clock()
+          requireMatch(attaching < openUntil)
           const terminal = await host.attach(target, deadline(grant))
           requireMatch(terminal != null)
           const report = await host.observe(target)
@@ -166,6 +170,7 @@ export function customerSessionManager<T>(
               clock()
             ) === 'open'
           )
+          requireMatch(clock() < openUntil)
           return terminal
         } catch {
           await shutdown(target)
@@ -193,6 +198,7 @@ type Services<T> = {
   account: string
   staff: string
   // Return only a fresh hardware-approved job with device policy satisfied.
+  eligibility(job: string): Promise<number>
   approved(job: string): Promise<Approval | null>
   transaction<R>(run: (tx: Tx) => Promise<R>): Promise<R>
   host: ReturnType<typeof customerSessionManager<T>>
@@ -251,6 +257,10 @@ export function attendedGateway<T>(s: Services<T>) {
 
   async function open(job: string): Promise<T> {
     requireMatch(valid(job))
+    // Eligibility is only an admission deadline. Never store it or let it
+    // block a later close. The persistent entry point always supplies it.
+    const openUntil = await s.eligibility(job)
+    requireMatch(Number.isSafeInteger(openUntil) && now() < openUntil)
     const approved = await s.approved(job)
     requireMatch(
       !!approved &&
@@ -265,6 +275,7 @@ export function attendedGateway<T>(s: Services<T>) {
       if ((await tx.get(key(job))) || (await tx.get(lock(target))))
         throw new SessionError('conflict')
       const requestedAt = now()
+      requireMatch(requestedAt < openUntil)
       validate(request, requestedAt)
       await tx.put(lock(target), owner(job))
       await tx.put<Entry>(key(job), {
@@ -276,10 +287,11 @@ export function attendedGateway<T>(s: Services<T>) {
       })
     })
     try {
-      const terminal = await s.host.start(request)
+      const terminal = await s.host.start(request, openUntil)
       await s.transaction(async (tx) => {
         const row = await read(tx, job)
         const openedAt = now()
+        requireMatch(openedAt < openUntil)
         validate({ grant, target }, openedAt)
         requireMatch(
           row.closeRequestedAt === null &&
@@ -288,6 +300,7 @@ export function attendedGateway<T>(s: Services<T>) {
         )
         await tx.put(key(job), { ...row, openedAt })
       })
+      requireMatch(now() < openUntil)
       return terminal
     } catch {
       // Never dispatch a second start. Unknown shutdown retains the lock.
@@ -335,11 +348,17 @@ export function attendedGateway<T>(s: Services<T>) {
 // pool and account namespace as lifecycle.ts. No browser-facing route.
 export function persistentAttendedGateway<T>(
   system: Pool,
-  services: Omit<Services<T>, 'transaction' | 'clock'>
+  services: Omit<Services<T>, 'transaction' | 'clock' | 'eligibility'> & {
+    request: StaffRequest
+  }
 ) {
   return attendedGateway<T>({
     account: services.account,
     staff: services.staff,
+    async eligibility(job) {
+      if (!valid(services.staff)) return 0
+      return eligibleUntil(services.request, job, services.staff)
+    },
     approved: services.approved,
     host: services.host,
     transaction: gatewayTransaction(system, services.account),
