@@ -57,6 +57,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 
 KEY_PREFIX = "ci-lane-pass-v1"
@@ -367,6 +368,25 @@ def role_api(path):
         return json.load(response)
 
 
+def prior_main_run(sha, get):
+    """Only the unique CI push for this main commit, never a PR or manual run."""
+    repo = os.environ["REPO"]
+    if (not SHA.fullmatch(sha) or os.environ.get("EVENT") != "push"
+            or os.environ.get("REF") != TRUSTED_REF or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
+        return None
+    data = get(f"actions/workflows/ci.yml/runs?branch=main&event=push&head_sha={sha}&per_page=100")
+    runs = data["workflow_runs"]
+    if data["total_count"] != 1 or len(runs) != 1:
+        return None
+    run = runs[0]
+    if (run["event"] == "push" and run["path"] == WORKFLOW and run["head_sha"] == sha
+            and run["head_branch"] == "main" and run["repository"]["full_name"] == repo
+            and run["head_repository"]["full_name"] == repo and int(run["id"]) > 0
+            and int(run["run_attempt"]) > 0):
+        return run
+    return None
+
+
 def draft_gate_only(run, repo, head, get):
     # A draft gets a separate red gate on the same head before ready_for_review.
     # GitHub can mark that run cancelled even when the gate failed.
@@ -463,12 +483,28 @@ def source_jobs(get, *, merge_sha=None):
     return (run, jobs, ref), "ok"
 
 
-def job_passes(parts, keys, runner, get, *, merge_sha=None):
+def job_passes(parts, keys, runner, get, *, merge_sha=None, overlap=None):
     source, reason = source_jobs(get, merge_sha=merge_sha)
     if not source:
         return {}, reason
     run, jobs, ref = source
     head, rid, number = run["head_sha"], int(run["id"]), int(run["run_attempt"])
+    # A selector edit in an earlier merge makes main request whole-tree
+    # receipts. The tip PR may have normal scoped receipts for the exact
+    # same tree. Only accept the parts its gate and its own jobs both prove.
+    scoped = {}
+    if overlap and merge_sha is None and os.environ["EVENT"] == "push" and os.environ["GITHUB_RUN_ATTEMPT"] == "1":
+        scopes, files = overlap
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+        coverage = verified_coverage(source, tree, scopes)
+        if coverage and not coverage[0]:
+            codes = coverage[1]
+            candidates = role_keys(scopes, files)
+            for lane, group in ROLE_GROUPS.items():
+                if codes.get(lane) == "p":
+                    scoped.update({part: candidates[part] for part in group})
+            if "tool-shelf-1" in scoped:
+                scoped["tool-shelf-smoke"] = scoped["tool-shelf-1"]
     passed = {}
     for part in parts:
         name = NATIVE if part == NATIVE else f"checks-roles ({part})"
@@ -481,42 +517,95 @@ def job_passes(parts, keys, runner, get, *, merge_sha=None):
             receipt = f"Native inputs v1 {ref or TRUSTED_REF} {keys[part]}"
             if not native_steps(jobs, job, receipt):
                 continue
+        receipts = {receipt}
+        if part in scoped:
+            receipts.add(f"Role inputs v1 {ref} {scoped[part]} {part}")
         if (job["run_id"] == rid and job["run_attempt"] == number and job["head_sha"] == head
                 and job["status"] == "completed" and job["conclusion"] == "success"
                 and job["labels"] == [runner] and [step["conclusion"] for step in job["steps"]
-                                                   if step["name"] == receipt] == ["success"]):
+                                                   if step["name"] in receipts] == ["success"]):
             passed[part] = f"{rid}/{number}/{int(job['id'])}"
     return passed, "missing-or-mismatched-job"
 
 
-def native_steps(jobs, final, receipt):
-    def successful(job, steps):
-        return all([s["conclusion"] for s in job["steps"] if s["name"] == step] == ["success"]
-                   for step in steps)
+def native_success(job, steps):
+    return all([s["conclusion"] for s in job["steps"] if s["name"] == step] == ["success"]
+               for step in steps)
 
+
+def native_builds(jobs, expected, receipt):
     for label in ("a", "b"):
         matches = [j for j in jobs if j["name"] == f"native-build ({label})"]
         if len(matches) != 1:
             return False
         build = matches[0]
-        if any(build[k] != final[k] for k in ("run_id", "run_attempt", "head_sha", "labels", "status", "conclusion")):
+        if any(build[k] != v for k, v in expected.items()):
             return False
-        if not successful(build, (receipt, "Test CI owner at its source boundaries", "Test binary-safe package verification",
-                                  "Build and test offline with freshly verified inputs", "Verify this package against source pins",
-                                  "Stage verified bytes for comparison")):
+        if not native_success(build, (
+            receipt, "Test CI owner at its source boundaries", "Test binary-safe package verification",
+            "Build and test offline with freshly verified inputs", "Verify this package against source pins",
+            "Stage verified bytes for comparison",
+        )):
             return False
-    return successful(final, ("Download both verified builds from this run", "Compare every file and the complete packages",
-                              "Verify reproduced package against source pins", "Retain the verified native package and proof"))
+    return True
+
+
+def native_steps(jobs, final, receipt):
+    expected = {k: final[k] for k in ("run_id", "run_attempt", "head_sha", "labels", "status", "conclusion")}
+    return native_builds(jobs, expected, receipt) and native_comparison(final, receipt)
+
+
+def native_comparison(final, receipt):
+    return native_success(final, (
+        receipt, "Download both verified builds from this run", "Compare every file and the complete packages",
+        "Verify reproduced package against source pins", "Retain the verified native package and proof",
+    ))
+
+
+def prior_native_pass(key, sha, get):
+    """The preceding push can finish native before its unrelated jobs finish."""
+    run = prior_main_run(sha, get)
+    if not run:
+        return None
+    rid, attempt = int(run["id"]), int(run["run_attempt"])
+    if rid <= 0 or rid >= int(os.environ["GITHUB_RUN_ID"]) or attempt <= 0:
+        return None
+    expected = dict(run_id=rid, run_attempt=attempt, head_sha=sha, labels=["ubuntu-latest"],
+                    runner_group_name="GitHub Actions", status="completed", conclusion="success")
+    receipt = f"Native inputs v1 {TRUSTED_REF} {key}"
+    for check in range(2):
+        if not run or run["id"] != rid or run["run_attempt"] != attempt or (
+                run["status"], run["conclusion"]) not in (("in_progress", None), ("completed", "success")):
+            return None
+        page = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100")
+        jobs = page["jobs"]
+        if len(jobs) != page["total_count"] or not native_builds(jobs, expected, receipt):
+            return None
+        finals = [job for job in jobs if job["name"] == NATIVE]
+        if len(finals) != 1:
+            return None
+        final = finals[0]
+        if all(final[k] == v for k, v in expected.items()) and native_comparison(final, receipt):
+            return f"{rid}/{attempt}/{int(final['id'])}"
+        # One short grace period only after both identical builds are verified.
+        if check or run["status"] != "in_progress" or final["status"] not in ("queued", "in_progress"):
+            return None
+        time.sleep(15)
+        run = prior_main_run(sha, get)
 
 
 def native_pass(key, commits):
-    """Only reuse a real build on a merged PR in this push window or the previous attempt."""
+    """Use a merged PR, the previous attempt or the overlapping parent push."""
     try:
         retry = int(os.environ["GITHUB_RUN_ATTEMPT"]) > 1
         for sha in ([None] if retry else commits):
             passed, _ = job_passes([NATIVE], {NATIVE: key}, "ubuntu-latest", role_api, merge_sha=sha)
             if NATIVE in passed:
                 return passed[NATIVE]
+        if (os.environ["GITHUB_RUN_ATTEMPT"] == "1" and os.environ.get("EVENT") == "push"
+                and os.environ.get("REF") == TRUSTED_REF
+                and len(commits) > 1 and commits[0] == os.environ.get("HEAD") and commits[1] != commits[0]):
+            return prior_native_pass(key, commits[1], role_api)
     except Exception as exc:
         print(f"native proof lookup failed, rebuilding: {type(exc).__name__}", file=sys.stderr)
     return None
@@ -527,11 +616,13 @@ BAO_PARTS = ("openbao-server", "openbao-agent", "openbao-runner")
 BASE_PARTS = ("gateway", "reset", "plans", "guards", "deployment", "snapshots", "contracts")
 
 
+ROLE_GROUPS = {"checks-roles": BASE_PARTS, "roles-tool-shelf": SHELF_PARTS, "roles-openbao": BAO_PARTS}
+
+
 def role_keys(scopes, files, *, whole_tree=False):
     # Always include the full workflow and selector. The source list is the
     # existing independently selected scope for each component, not the PR diff.
-    lanes = {**dict.fromkeys(BASE_PARTS, "checks-roles"), **dict.fromkeys(SHELF_PARTS, "roles-tool-shelf"),
-             **dict.fromkeys(BAO_PARTS, "roles-openbao")}
+    lanes = {part: lane for lane, group in ROLE_GROUPS.items() for part in group}
     if whole_tree:
         return dict.fromkeys(lanes, fingerprint(["**"], files))
     # The OpenBao jobs share setup and fixtures with base. Their
@@ -691,7 +782,7 @@ def fixture_proven(kind):
         return False
 
 
-def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHELF_PARTS):
+def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHELF_PARTS, *, overlap=None):
     parts = [p for p in BASE_PARTS if needed is None or p in needed]
     if "roles-tool-shelf" in selected:
         parts.extend(shelf_parts)
@@ -703,7 +794,7 @@ def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHEL
     passed, reason = {}, "disabled-or-runner"
     if reuse and runner in ("ubuntu-latest", "blacksmith-2vcpu-ubuntu-2604", "boat"):
         try:
-            passed, reason = job_passes(parts, keys, runner, role_api)
+            passed, reason = job_passes(parts, keys, runner, role_api, overlap=overlap)
             # A busy main can contain multiple merges since its last green push.
             # Bound the extra API work. Never cross runs on a retry or PR.
             if os.environ["EVENT"] == "push" and os.environ["GITHUB_RUN_ATTEMPT"] == "1":
@@ -807,12 +898,12 @@ def tested_lanes(scopes, selected, partial, reduced):
                    "c" if lane in reduced else "p" for lane in sorted(scopes))
 
 
-def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
+def verified_coverage(source, tree, scopes):
     run, jobs, _ = source
     # Box and network exceptions can expire even on identical source.
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     if not isinstance(run.get("run_started_at"), str) or not run["run_started_at"].startswith(today + "T"):
-        return set()
+        return None
 
     def passed(name):
         matches = [j for j in jobs if j["name"] == name]
@@ -828,20 +919,28 @@ def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
     # Never mix a reusable workflow's workers with the outer gate.
     prefixes = [p for p in ("", "disposable / ") if passed(p + "preflight")]
     if len(prefixes) != 1 or not SHA.fullmatch(tree):
-        return set()
+        return None
     prefix = prefixes[0]
     gate = passed(prefix + "platform/ci-gate")
     if not gate:
-        return set()
+        return None
     steps = gate["steps"]
     records = [s for s in steps if s["name"].startswith("PR coverage v1 ")]
     if (len(records) != 1 or records[0]["conclusion"] != "success"
             or [s["conclusion"] for s in steps if s["name"] == "Every selected lane passed"] != ["success"]):
-        return set()
+        return None
     match = re.fullmatch(rf"PR coverage v1 {tree} ([pc-]{{{len(scopes)}}})", records[0]["name"])
     if not match:
-        return set()
+        return None
     codes = dict(zip(sorted(scopes), match[1]))
+    return prefix, codes, passed
+
+
+def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
+    coverage = verified_coverage(source, tree, scopes)
+    if not coverage:
+        return set()
+    prefix, codes, passed = coverage
     result = set()
     for job, lanes in jobs_by_lane.items():
         if job not in PR_JOBS:
@@ -875,6 +974,44 @@ def merged_lanes(scopes, text, covered):
         return proven
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
         print(f"PR coverage unavailable: {type(exc).__name__}", file=sys.stderr)
+        return set()
+
+
+# Each step in these jobs has its own lane condition. Recheck after any edit.
+INDEPENDENT = {
+    "check-additional": "9280d5fbe21a47c483c9a0a5bf579416fde00c9cedb2bfd1de0723a80007c735",
+    "checks-services": "2300c64d546d093fc370bde1fb1038aed0467db7a04b835886379ddbac080433",
+    "checks-edge": "791c1a57946231929aa7d70e0700259cb8ae0cc2f55362574eac65f3f3f443bb",
+}
+
+
+def independent_steps(text, jobs, proven):
+    parsed = split_workflow(text)
+    if not parsed or not jobs or not proven:
+        return set()
+    reviewed = {job for job, digest in INDEPENDENT.items()
+                if hashlib.sha256(parsed[1].get(job, "").encode()).hexdigest() == digest}
+    return {lane for lane in proven if any(lane in jobs[j] for j in reviewed if j in jobs)
+            and sum(lane in reads for reads in jobs.values()) == 1}
+
+
+def late_green_lanes(shas, scopes, jobs, selected):
+    """A parent can go green while we check Core and the PR. Never wait for it."""
+    if len(shas) < 2 or shas[0] != os.environ.get("HEAD"):
+        return set()
+    try:
+        parent = prior_main_run(shas[1], role_api)
+        if not parent or parent["status"] != "completed" or parent["conclusion"] != "success":
+            return set()
+        diff = changed("push", shas[1], shas[0])
+        if diff is None or (SCRIPT_FILES | {WORKFLOW}).intersection(diff):
+            return set()
+        eligible = {lane for job in PR_JOBS for lane in (jobs or {}).get(job, ())}
+        safe = {lane for lane in selected & eligible
+                if not any(regex(g).match(f) for g in scopes[lane] for f in diff)}
+        print(f"Late green parent {parent['id']}: {', '.join(sorted(safe))}", file=sys.stderr)
+        return safe
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.SubprocessError):
         return set()
 
 
@@ -954,27 +1091,24 @@ def main(console=()):
         if reusable(lane, fp, refs_for, allowed):
             selected.remove(lane)
             reused.append(lane)
+    jobs = lane_jobs(text, scopes)
+    proven = set()
     if core and event == "push" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1":
         proven = merged_lanes(scopes, text, covered) & selected
+        proven |= late_green_lanes(shas, scopes, jobs, selected - proven)
         selected -= proven
         reused.extend(sorted(proven))
-    back = unreuse(lane_jobs(text, scopes), reused, selected)
+    independent = independent_steps(text, jobs, proven)
+    back = unreuse(jobs, set(reused) - independent, selected)
     selected |= back
     reused = [lane for lane in reused if lane not in back]
-    if NATIVE in selected:
-        # Include the full workflow, selector, tests, package pins and native sources.
-        key = fingerprint(scopes[NATIVE], files or tracked())
-        print("native_key=" + key)
-        proof = native_pass(key, shas if event == "push" else []) if reuse_on else None
-        if proof:
-            print(f"{NATIVE} verified run/attempt/job {proof} for {key}", file=sys.stderr)
-            selected.remove(NATIVE)
-            reused.append(NATIVE)
     if ROLE_LANES <= scopes.keys():
         # Selector edits select every lane. Require the entire checkout to match
         # before accepting authenticated sibling records in this case.
         selector_edit = diff is not None and bool(SCRIPT_FILES.intersection(diff))
-        keys = role_keys(scopes, files or tracked(), whole_tree=selector_edit)
+        role_files = files or tracked()
+        keys = role_keys(scopes, role_files, whole_tree=selector_edit)
+        overlap = (scopes, role_files) if core and selector_edit and event == "push" and len(shas) > 1 else None
         allow = reuse_on and (not every or selector_edit)
         needed = affected_roles(None if every else diff, scopes)
         # Keep broad receipt keys. A Workspace edit still needs snapshots
@@ -1004,13 +1138,22 @@ def main(console=()):
             shelf_parts = ("tool-shelf-smoke",)
             keys["tool-shelf-smoke"] = keys["tool-shelf-1"]
         pending = role_matrix(selected, allow, keys, needed, shas if event == "push" else (),
-                              shelf_parts) if selected & ROLE_LANES else []
+                              shelf_parts, overlap=overlap) if selected & ROLE_LANES else []
         if pending:
             selected.add("checks-roles")
         else:
             selected -= ROLE_LANES
         print("role_keys=" + json.dumps(keys, separators=(",", ":")))
         print("role_parts=" + json.dumps(longest_first("checks-roles", pending), separators=(",", ":")))
+    if NATIVE in selected:
+        # Include the full workflow, selector, tests, package pins and native sources.
+        key = fingerprint(scopes[NATIVE], files or tracked())
+        print("native_key=" + key)
+        proof = native_pass(key, shas if event == "push" else []) if reuse_on else None
+        if proof:
+            print(f"{NATIVE} verified run/attempt/job {proof} for {key}", file=sys.stderr)
+            selected.remove(NATIVE)
+            reused.append(NATIVE)
     for output, lane, parts in (("signin", "checks-ui-sign-in", ["desktop", "phone"]),
                                 ("monitoring", "checks-security-monitoring", ["events", "infrastructure"])):
         print(output + "_parts=" + json.dumps(longest_first(lane, parts), separators=(",", ":")))

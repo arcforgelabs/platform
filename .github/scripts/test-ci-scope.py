@@ -528,6 +528,45 @@ class RealWorkflow(unittest.TestCase):
     """The checked-in ci.yml reads, and its gate fails a skipped selected job."""
     text = (HERE.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
+    def test_grouped_steps_require_reviewed_job_and_single_reader(self):
+        _, blocks, scopes, _ = s.split_workflow(self.text)
+        jobs = s.lane_jobs(self.text, scopes)
+        for name, lane, other in (("check-additional", "check-shard", "check-docs"),
+                                  ("checks-services", "checks-console", "checks-website"),
+                                  ("checks-edge", "checks-edge-rules", "checks-edge-logs")):
+            self.assertEqual(s.independent_steps(self.text, jobs, {lane}), {lane})
+            self.assertIn(name, s.selected_jobs(self.text, scopes, {other}))
+            self.assertEqual(s.independent_steps(self.text, jobs, set()), set())
+            self.assertFalse(s.independent_steps(self.text, dict(jobs, extra={lane}), {lane}))
+            edited = self.text.replace(blocks[name], blocks[name] + "    # new step\n")
+            self.assertFalse(s.independent_steps(edited, jobs, {lane}))
+            self.assertEqual(s.unreuse(jobs, [lane], {other}), {lane})
+
+    def test_only_completed_unique_main_parent_covers_unchanged_lanes(self):
+        head, parent = "a" * 40, "b" * 40
+        repo = dict(full_name="arcforgelabs/platform")
+        run = dict(id=2, run_attempt=1, head_sha=parent, repository=repo, head_repository=repo,
+                   event="push", head_branch="main", path=s.WORKFLOW, status="completed", conclusion="success")
+        page = dict(total_count=1, workflow_runs=[run])
+        scopes = {"check-docs": ["docs/**"], "check-shard": ["tools/**"], "security-fast": []}
+        jobs = {"check-additional": {"check-docs", "check-shard"}, "security-fast": {"security-fast"}}
+        def eligible(path="docs/change"):
+            with mock.patch.object(s, "changed", return_value=[path]):
+                return s.late_green_lanes([head, parent], scopes, jobs, set(scopes))
+        with mock.patch.dict(os.environ, dict(HEAD=head, REPO=repo["full_name"], EVENT="push",
+                                              REF=s.TRUSTED_REF, GITHUB_RUN_ATTEMPT="1")),              mock.patch.object(s, "role_api", return_value=page):
+            self.assertEqual(eligible(), {"check-shard"})
+            for path in (s.WORKFLOW, *s.SCRIPT_FILES):
+                self.assertFalse(eligible(path))
+            for override in (dict(status="in_progress"), dict(conclusion="failure"), dict(path="other"),
+                             dict(head_repository={}), dict(head_sha=head), dict(event="pull_request")):
+                with mock.patch.dict(run, override):
+                    self.assertFalse(eligible())
+            with mock.patch.dict(page, total_count=2):
+                self.assertFalse(eligible())
+            with mock.patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2"):
+                self.assertFalse(eligible())
+
     def test_additional_jobs_follow_maps_register_and_policy_inputs(self):
         _, jobs, scopes, _ = s.split_workflow(self.text)
         lanes = s.job_lanes(jobs["check-additional"], scopes)
@@ -952,6 +991,35 @@ class RoleParts(unittest.TestCase):
         with mock.patch.object(s, "role_api", self.api.__getitem__), contextlib.redirect_stderr(io.StringIO()):
             return s.role_matrix({"checks-roles", "roles-tool-shelf"}, reuse, self.keys)
 
+    def test_overlap_accepts_scoped_roles_only_for_proven_tip_tree_and_jobs(self):
+        tree = "d" * 40
+        scopes = {lane: ["roles/**"] for lane in s.ROLE_LANES}
+        files = [("blob", "elsewhere")]
+        scoped = s.role_keys(scopes, files)
+        keys = s.role_keys(scopes, files, whole_tree=True)
+        for part, job in zip(self.parts, self.jobs):
+            job["steps"][0]["name"] = f"Role inputs v1 {self.ref} {scoped[part]} {part}"
+        self.run["run_started_at"] = s.datetime.datetime.now(s.datetime.timezone.utc).isoformat()
+        stamp = dict(name=f"PR coverage v1 {tree} p--", conclusion="success")
+        gate = dict(self.jobs[0], name="platform/ci-gate",
+                    steps=[dict(name="Every selected lane passed", conclusion="success"), stamp])
+        self.jobs.extend([gate, dict(self.jobs[0], name="preflight")])
+        self.api["actions/runs/22/attempts/1/jobs?per_page=100"]["total_count"] = len(self.jobs)
+
+        def proven(sha=tree, **kwargs):
+            with mock.patch.object(s.subprocess, "check_output", return_value=sha):
+                return set(s.job_passes(self.parts, keys, "ubuntu-latest", self.api.__getitem__,
+                                        overlap=(scopes, files), **kwargs)[0])
+
+        self.assertEqual(proven(), set(s.BASE_PARTS))
+        self.assertFalse(proven("e" * 40))
+        self.assertFalse(proven(merge_sha=self.merge))
+        with mock.patch.dict(stamp, conclusion="failure"):
+            self.assertFalse(proven())
+        for change in (dict(labels=["boat"]), dict(run_attempt=2), dict(steps=[])):
+            with mock.patch.dict(self.jobs[0], change):
+                self.assertEqual(proven(), set(s.BASE_PARTS[1:]))
+
     def test_push_can_use_an_earlier_green_merge_only_for_exact_inputs(self):
         newest = "c" * 40
         os.environ["HEAD"] = newest
@@ -1028,7 +1096,7 @@ class RoleParts(unittest.TestCase):
         draft["conclusion"] = "success"
         self.assertEqual(self.pending(), self.parts)
 
-    def test_native_proof_requires_the_exact_successful_build_and_upload(self):
+    def native_fixture(self):
         key = "f" * 40
         receipt = f"Native inputs v1 {self.ref} {key}"
         builds = [receipt, "Test CI owner at its source boundaries", "Test binary-safe package verification",
@@ -1042,6 +1110,44 @@ class RoleParts(unittest.TestCase):
             self.jobs[i].update(name=f"native-build ({label})",
                                 steps=[dict(name=name, conclusion="success") for name in builds])
         self.run["pull_requests"] = []
+        return key, job
+
+    def test_native_overlap_rechecks_only_the_verified_parent_builds_on_main(self):
+        self.ref = s.TRUSTED_REF
+        key, job = self.native_fixture()
+        for j in self.jobs[:3]:
+            j["runner_group_name"] = "GitHub Actions"
+        commits = [self.merge, self.head]
+        self.run.update(event="push", status="in_progress", conclusion=None)
+        page = self.api["actions/runs/22/attempts/1/jobs?per_page=100"]
+        with mock.patch.object(s, "prior_main_run", create=True, return_value=self.run) as lookup, \
+                mock.patch.object(s, "job_passes", return_value=({}, "")), \
+                mock.patch.object(s, "role_api", self.api.__getitem__), mock.patch.object(s.time, "sleep") as wait:
+            for env in (dict(EVENT="pull_request"), dict(EVENT="workflow_dispatch"),
+                        dict(GITHUB_RUN_ATTEMPT="2"), dict(REF="refs/heads/release/test")):
+                with mock.patch.dict(os.environ, env):
+                    self.assertIsNone(s.native_pass(key, commits))
+            self.assertIsNone(s.native_pass(key, commits[:1]))
+            lookup.assert_not_called()
+            self.assertEqual(s.native_pass(key, commits), "22/1/1")
+            lookup.assert_called_once_with(self.head, s.role_api)
+            self.assertIsNone(s.native_pass("e" * 40, commits))
+            for item, override in ((self.jobs[1], dict(runner_group_name="other")), (job, dict(run_attempt=2)),
+                                   (page, dict(total_count=99)), (self.run, dict(status="completed", conclusion="failure")),
+                                   (job["steps"][-1], dict(conclusion="skipped")), (job, dict(conclusion="failure"))):
+                with mock.patch.dict(item, override):
+                    self.assertIsNone(s.native_pass(key, commits))
+            wait.assert_not_called()
+            with mock.patch.dict(job, status="in_progress", conclusion=None):
+                self.assertIsNone(s.native_pass(key, commits))
+                wait.assert_called_once_with(15)
+                wait.reset_mock()
+                wait.side_effect = lambda _: job.update(status="completed", conclusion="success")
+                self.assertEqual(s.native_pass(key, commits), "22/1/1")
+                wait.assert_called_once_with(15)
+
+    def test_native_proof_requires_the_exact_successful_build_and_upload(self):
+        key, job = self.native_fixture()
         with mock.patch.object(s, "role_api", self.api.__getitem__):
             self.assertEqual(s.native_pass(key, [self.merge]), "22/1/1")
             self.assertIsNone(s.native_pass("e" * 40, [self.merge]))
