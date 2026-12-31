@@ -98,7 +98,7 @@ why = "OpenClaw plugins."
 
 [[include]]
 path = "hosts/"
-why = "Host configuration."
+why = "Source coverage only. The export tool always omits this operational folder."
 
 [[include]]
 path = "scripts/"
@@ -110,7 +110,7 @@ why = "Public keys only. The encrypted files stay private."
 
 [[include]]
 path = "testboxes/"
-why = "Test box definitions."
+why = "Source coverage only. The export tool always omits this operational folder."
 
 [[include]]
 path = "tofu/"
@@ -126,7 +126,7 @@ why = "The openclaw/openclaw submodule link (a commit id, not a copy)."
 
 [[include]]
 path = "workstations/"
-why = "Workstation configuration."
+why = "Source coverage only. The export tool always omits this operational folder."
 
 # Live state inside included folders. Each one has its one home in this
 # private repo (review finding 9, 15 Nov 2026).

@@ -39,6 +39,8 @@ class Distribution(unittest.TestCase):
 
     def test_examples_stay_out_of_live_inputs(self):
         m = rules["load"]()
+        for name in ("import-manifest.toml", "README.md", "import-manifest"):
+            self.assertFalse(rules["exported"](m, "scripts/public-repo/" + name))
         for name in ("customer.yaml", "hosts.yml", "README.md"):
             self.assertTrue(rules["exported"](m, "scripts/public-repo/examples/" + name))
         self.assertEqual(1, forms["check"]((here / "examples/customer.yaml").read_text()))
