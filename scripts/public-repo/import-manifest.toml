@@ -74,7 +74,7 @@ why = "Secret scanner rules."
 
 [[include]]
 path = "ansible/"
-why = "Roles and inventory. Host names and the private network name are public code (issue table)."
+why = "Roles and playbooks. Operational inventories and test fixtures stay out of the export."
 
 [[include]]
 path = "catalogue/"
@@ -132,8 +132,8 @@ why = "Workstation configuration."
 # private repo (review finding 9, 15 Nov 2026).
 
 [[exclude]]
-path = "docs/handover/state.md"
-why = "Dated live state of the platform."
+path = "docs/handover/"
+why = "Keep all live handover notes out of the distribution."
 
 [[exclude]]
 path = "docs/deploy-drafts/"

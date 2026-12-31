@@ -95,7 +95,18 @@ def tree(repo: Path, commit: str) -> list[tuple[str, str, str, str]]:
     return out
 
 
+def operational(path: str) -> bool:
+    """Keep real records and unreviewed fixtures out of every distribution."""
+    parts = path.casefold().split("/")
+    return (parts[0] in {"hosts", "testboxes", "workstations"}
+            or any(part in {"inventory", "inventories", "handovers", "handover",
+                            "fixture", "fixtures"} for part in parts[:-1])
+            or bool(re.search(r"(?:^|[._-])(?:handover|fixtures?)(?:[._-]|$)", parts[-1])))
+
+
 def exported(m: dict, path: str) -> bool:
+    if operational(path):
+        return False
     return (any(matches(r["path"], path) for r in m.get("include", []))
             and not any(matches(r["path"], path) for r in m.get("exclude", [])))
 
@@ -184,8 +195,7 @@ def codeowners_blockers(m: dict, text: str | None) -> list[str]:
     return out
 
 
-def blob_text(repo: Path, obj: str) -> str | None:
-    raw = git(repo, "cat-file", "blob", obj)
+def blob_text(raw: bytes) -> str | None:
     if len(raw) > 1_000_000 or b"\0" in raw[:8192]:
         return None
     return raw.decode("utf-8", errors="replace")
@@ -196,18 +206,36 @@ def build(repo: Path, commit: str, m: dict) -> dict:
     entries = tree(repo, commit)
     paths = [e[3] for e in entries]
     blockers = [f"manifest: {p}" for p in check(m, paths)]
-    files = [e for e in entries if exported(m, e[3])]
+    # Use the source revision, never the checkout. Do not print matching paths or values.
+    ids = {Path(path).stem.casefold().encode() for path in paths
+           if re.fullmatch(r"customers/c[a-z0-9]{5}\.ya?ml", path, re.I)}
+    matched = 0
+    files = []
     texts = {}
-    for mode, kind, obj, path in files:
+    for entry in entries:
+        path = entry[3]
+        if not exported(m, path):
+            continue
         if refused(path):
             blockers.append(f"{path}: refused; its one home is the private repo")
+            continue
+        mode, kind, obj, path = entry
+        raw = git(repo, "cat-file", "blob", obj) if kind == "blob" else b""
+        if ids:
+            lower = raw.lower()
+            if any(key in path.casefold().encode() or key in lower for key in ids):
+                matched += 1
+                continue
+        files.append(entry)
         if kind == "blob":
             wanted = (path.startswith(".github/workflows/") or path.startswith(".github/actions/")
                       or path == ".github/CODEOWNERS" or path.endswith((".md", ".py", ".sh", ".yml",
                                                                          ".yaml", ".tf", ".toml", ".json",
                                                                          ".mjs", ".js", ".ts")))
             if wanted:
-                texts[path] = blob_text(repo, obj)
+                texts[path] = blob_text(raw)
+    if matched:
+        blockers.append(f"{matched} candidate files reference customer IDs. Review them privately.")
     for path, text in texts.items():
         if text and (path.startswith(".github/workflows/") or path.startswith(".github/actions/")) \
                 and path.endswith((".yml", ".yaml")):
