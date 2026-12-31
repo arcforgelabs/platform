@@ -60,6 +60,24 @@ boat ci               # recent jobs and refusals
 The GitHub billing page of the enterprise shows the included amount. The API
 does not.
 
+## When a public check can save a private run
+
+Platform reads the latest main push for each matching workflow in
+[platform-core](https://github.com/arcforgelabs/platform-core). It checks the
+workflow, jobs and files before it skips work. It sends no private files or
+tokens and downloads no build output.
+
+- Nine plugins can skip npm tests and builds. Release checks stay here.
+- The tool shelf still checks our list of tools and installs them once.
+- The connector still checks how the package fits into our setup.
+- Desktop pull requests can skip a repeat build. Start a manual build for a package.
+
+A changed input, missing result or timeout runs the private check. Set
+`PLATFORM_CI_REUSE=off` to turn off reuse for new runs. Release branches
+keep their full checks. This does not sync code. After a public change,
+compare both sets of inputs and commands before updating the reviewed Git
+IDs in [the checker](../.github/scripts/core-proof.py) and its match files.
+
 ## Boat notes
 
 Boat's image lacks `yq` and `shellcheck`, so eligible tests install the versions of
