@@ -74,7 +74,7 @@ why = "Secret scanner rules."
 
 [[include]]
 path = "ansible/"
-why = "Roles and inventory. Host names and the private network name are public code (issue table)."
+why = "Roles and playbooks. Operational inventories and test fixtures stay out of the export."
 
 [[include]]
 path = "catalogue/"
@@ -98,7 +98,7 @@ why = "OpenClaw plugins."
 
 [[include]]
 path = "hosts/"
-why = "Host configuration."
+why = "Source coverage only. The export tool always omits this operational folder."
 
 [[include]]
 path = "scripts/"
@@ -110,7 +110,7 @@ why = "Public keys only. The encrypted files stay private."
 
 [[include]]
 path = "testboxes/"
-why = "Test box definitions."
+why = "Source coverage only. The export tool always omits this operational folder."
 
 [[include]]
 path = "tofu/"
@@ -126,14 +126,14 @@ why = "The openclaw/openclaw submodule link (a commit id, not a copy)."
 
 [[include]]
 path = "workstations/"
-why = "Workstation configuration."
+why = "Source coverage only. The export tool always omits this operational folder."
 
 # Live state inside included folders. Each one has its one home in this
 # private repo (review finding 9, 15 Nov 2026).
 
 [[exclude]]
-path = "docs/handover/state.md"
-why = "Dated live state of the platform."
+path = "docs/handover/"
+why = "Keep all live handover notes out of the distribution."
 
 [[exclude]]
 path = "docs/deploy-drafts/"

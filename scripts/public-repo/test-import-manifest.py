@@ -92,7 +92,9 @@ class Build(unittest.TestCase):
         m = {**MANIFEST, "include": MANIFEST["include"] + [{"path": "customers/", "why": "w"}]}
         r = base().build(m)
         self.assertFalse(r["ok"])
-        self.assertTrue(any("customers/c0test.yaml: refused" in b for b in r["blockers"]))
+        self.assertIn("Files refused by distribution policy: 1", r["blockers"])
+        self.assertNotIn("c0test", str(r))
+        self.assertEqual(10, r["private_files"] + r["exported_files"])
 
     def test_platform_export_keeps_staff_settings_private_in_every_stack(self):
         private = ("tofu/example/staff.auto.tfvars", "tofu/example/nested/service-staff.auto.tfvars",

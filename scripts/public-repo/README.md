@@ -18,3 +18,17 @@ Tests:
     python3 -I scripts/public-repo/test-import-manifest.py
     python3 -I scripts/public-repo/test-settings-check.py
     tofu -chdir=tofu/github test
+
+## Check the proposed distribution locally
+
+Keep the manifest and its reports private. The export tool skips handovers,
+live inventories, host and workstation folders and unreviewed test fixtures.
+It checks candidate file names and contents for account and box IDs taken from
+the customer records at the source commit. A match stops the export.
+This check cannot find every personal detail. It cannot check an ID after
+the source record is gone. Review the final files before sharing them.
+
+Use the [made-up examples](examples/) for local checks. Keep all live
+inputs separate. These examples cannot run a deployment.
+
+    python3 -BI scripts/public-repo/test-distribution.py
