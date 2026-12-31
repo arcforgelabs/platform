@@ -9,7 +9,7 @@
 // reads, prints or stores a key.
 //
 // Usage, from the folder that holds the project folder:
-//   node install-widest.mjs cw42km
+//   node install-widest.mjs connector
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,7 +53,7 @@ function run(args, cwd) {
 }
 
 function main() {
-  const src = resolve(process.argv[2] ?? "cw42km");
+  const src = resolve(process.argv[2] ?? "connector");
   const meta = join("src", "app", "app-hsmeta.json");
   const app = JSON.parse(readFileSync(join(src, meta), "utf8"));
   const email = process.env.HUBSPOT_SUPPORT_EMAIL?.trim();
