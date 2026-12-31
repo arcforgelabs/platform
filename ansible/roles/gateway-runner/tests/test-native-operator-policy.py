@@ -287,7 +287,7 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(route + " ^harbor-handoff [0-9a-f]{40} harbor-1580-delivery$" in sudo, offered)
                 self.assertEqual(route + " ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$" in sudo, offered)
                 self.assertEqual(route + " ^access-plan-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-plan-01$" in sudo, offered)
-                self.assertEqual(route + " ^stage-plan-2377(-status)? [0-9a-f]{40} clawrouter-2377-stage-plan-01$" in sudo, offered)
+                self.assertEqual(route + " ^stage-plan-2377(-status)? [0-9a-f]{40} clawrouter-2377-stage-plan-0[12]$" in sudo, offered)
                 self.assertEqual(route + " ^stage-check-2377(-status)? [0-9a-f]{40} clawrouter-2377-stage-check-01$" in sudo, offered)
                 self.assertEqual(route + " ^access-diagnose-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-diagnose-0[12]$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
@@ -496,6 +496,8 @@ class NativePolicy(unittest.TestCase):
         for tool, argv in (("platform-order-setup", ["sure-state-bucket", SHA]),
                            ("platform-order-setup", ["clawrouter-staging-state-bucket", SHA]),
                            ("platform-openbao", ["runner-first-approval", SHA, "a"*64]),
+                           ("platform-stack-setup", ["stage-read", "clawrouter-staging", SHA]),
+                           ("platform-stack-setup", ["stage-read-end", "clawrouter-staging", SHA]),
                            ("platform-stack-setup", ["keys", "clawrouter-staging", SHA]),
                            ("platform-stack-setup", ["revoke-staging", "clawrouter-staging", SHA]),
                            ("platform-stack-setup", ["keys", "sure-host", SHA])):

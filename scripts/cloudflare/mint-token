@@ -2205,9 +2205,14 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
     if a.env_file and len(a.name) != 1:
         die("--env-file goes with one name only")
     tokens = api.tokens()
+    expected = getattr(a, "expected_id", None)
+    if expected is not None and (len(a.name) != 1 or not re.fullmatch("[0-9a-f]{32}", expected)):
+        die("expected one token identity")
     found = {}
     for name in a.name:
         hits = [t for t in tokens if t.get("name") == name]
+        if expected is not None and (len(hits) != 1 or hits[0].get("id") != expected):
+            die("token identity changed; nothing deleted")
         if not hits:
             if a.missing_ok:
                 continue
@@ -2223,6 +2228,8 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
     for ids in found.values():
         for token_id in ids:
             api.request("DELETE", f"accounts/{api.account}/tokens/{token_id}")
+    if expected is not None and any(t.get("id") == expected or t.get("name") in a.name for t in api.tokens()):
+        die("token removal not confirmed")
     removed = False
     if a.env_file and os.path.lexists(a.env_file):
         os.unlink(a.env_file)
@@ -2793,6 +2800,7 @@ def parser() -> argparse.ArgumentParser:
                    help="check the inputs only: no master read, no approval, no change")
     r = sub.add_parser("revoke")
     r.add_argument("name", nargs="+")
+    r.add_argument("--expected-id", help="require a single exact token before revocation")
     r.add_argument("--only-ip", action="append", default=[],
                    help="refuse unless every named token allows only these addresses (a dead host's)")
     r.add_argument("--env-file")
