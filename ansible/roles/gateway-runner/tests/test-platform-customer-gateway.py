@@ -985,7 +985,7 @@ tofu() {
             relative = root / "ansible/roles/gateway-runner/files"
             relative.mkdir(parents=True)
             (relative / "platform-customer-gateway").write_bytes(pcg.INSTALLED_SOURCE)
-            reviewed = relative / library.name
+            reviewed = relative / "fixed-bwrap-profile-worker.py"
             reviewed.write_bytes(worker)
             receipt = {"status": "ok", "profile_sha256": "11d39094f044f0cda0febb3ad517b830301da6b2ce929664af09ee9e4dd264f9",
                        "prestate": "absent/unprofiled", "created": True, "probe_status": "ok", "stage": "complete"}
