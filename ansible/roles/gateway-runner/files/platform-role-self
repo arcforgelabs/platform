@@ -858,8 +858,20 @@ def customer_handoff(sha):
             raise Refused("unexpected customer settings")
         data, files = private_records(sha, repo)
         cut = runner.read_commit(runner.ORDER_CUT)
-        if not cut or private_records(cut, repo) != (data, files):
-            raise Refused("order cut and active reader disagree")
+        if not cut:
+            raise Refused("no configured order cut")
+        try:
+            installed.snapshot(cut)
+        except FileNotFoundError:
+            # No authority to run this cut. Check only the active readers
+            # and writer grant. Never use active code to execute an order.
+            cut_state = "blocked-missing-installation"
+        else:
+            if private_records(cut, repo) != (data, files):
+                raise Refused("order cut and active reader disagree")
+            cut_state = "verified"
+        if private_records(sha, repo) != (data, files):
+            raise Refused("active inventory changed")
         for account, text in files:
             sync.arcforge_boxes(account, text)
         billing.private_boxes(files, runner)
@@ -884,7 +896,8 @@ def customer_handoff(sha):
             runner.private_destination(read, data)
         finally:
             tool.github("DELETE", "/installation/token", token)
-        return dict(readers="verified", writer_scope="verified", data=data, order_cut=cut)
+        return dict(active_readers="verified", writer_scope="verified", data=data,
+                    order_cut=cut, order_reader=cut_state)
     finally:
         os.close(lock)
 
