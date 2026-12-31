@@ -235,7 +235,8 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-        fetch-depth: 1
+        # Private origins need checkout's authenticated full fetch. Public CI fetches no unrelated refs.
+        fetch-depth: ${{ github.event.repository.private && '0' || '1' }}
     - name: Load only the event commit history
       run: |
         test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -1004,7 +1005,7 @@ jobs:
         for stack in tofu/bootstrap tofu/modules/gateway-host tofu/modules/gateway-edge tofu/maintenance-gateway tofu/customers; do
           tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
           tofu -chdir="$stack" validate
-          if ! tofu -chdir="$stack" test -json -verbose > "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"; then
+          if ! tofu -chdir="$stack" test -json -verbose > "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl" 2>/dev/null; then
             echo "::error::OpenTofu mock plan failed for $stack"
             exit 1
           fi
@@ -1127,8 +1128,8 @@ jobs:
       run: |
         tofu -chdir=tofu/work-gateway init -backend=false -input=false -lockfile=readonly
         tofu -chdir=tofu/work-gateway validate
-        if ! tofu -chdir=tofu/work-gateway test -json -verbose > "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"; then
-          cat "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
+        if ! tofu -chdir=tofu/work-gateway test -json -verbose > "$RUNNER_TEMP/work-gateway-mock-plan.jsonl" 2>/dev/null; then
+          echo "::error::OpenTofu work gateway mock plan failed"
           exit 1
         fi
         python3 -I tofu/work-gateway/tests/edge-contract.py "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
@@ -1207,7 +1208,10 @@ jobs:
       name: Test the gateway key placement, queue check and release tag scripts
       run: |
         python3 scripts/gateway/test-place-key
-        python3 scripts/gateway/test-queue-check
+        python3 scripts/gateway/test-queue-check >/dev/null 2>&1 || {
+          echo "::error::test-queue-check failed"
+          exit 1
+        }
         python3 scripts/release/test-next-tag
         python3 -I scripts/release/test-resolve-platform-deploy.py
         bash scripts/gateway/test-place-copied
@@ -1668,7 +1672,10 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
         python3 -I ansible/roles/gateway-runner/tests/test-retire-state.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reef-plan.py
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py >/dev/null 2>&1 || {
+          echo "::error::test-platform-reviewed-apply.py failed"
+          exit 1
+        }
         python3 -I ansible/roles/gateway-runner/tests/test-platform-console-listing.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-check-proof.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-purge-caller.py
@@ -1691,7 +1698,10 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-github-token.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-billing-watch.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-billing-watch.py >/dev/null 2>&1 || {
+          echo "::error::test-platform-billing-watch.py failed"
+          exit 1
+        }
         python3 -I ansible/roles/gateway-runner/tests/test-platform-backup-runner.py
         python3 -I ansible/roles/gateway-runner/tests/test-reef-diagnostics.py
     - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
@@ -1778,7 +1788,10 @@ jobs:
       if: matrix.part == 'deployment'
       run: |
         # Reuse the pinned Jinja/PyYAML environment for operator admission rendering.
-        "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
+        "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py >/dev/null 2>&1 || {
+          echo "::error::test-platform-customer-gateway.py failed"
+          exit 1
+        }
         profiles=(ansible/roles/gateway-runner/tests/test-??????-bwrap-profile.py)
         if [[ "${#profiles[@]}" != 1 || ! -f "${profiles[0]}" ]]; then
           echo "::error::Expected exactly one deployment profile suite"

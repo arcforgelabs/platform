@@ -490,7 +490,7 @@ class PublicOutput(unittest.TestCase):
 
     def test_preflight_loads_ancestors_without_listing_other_branches(self):
         job = self.workflow.split("  preflight:\n", 1)[1].split("    - name: Reject a second", 1)[0]
-        self.assertIn("fetch-depth: 1\n", job)
+        self.assertIn("fetch-depth: ${{ github.event.repository.private && '0' || '1' }}\n", job)
         step = job.split("      run: |\n", 1)[1]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -510,6 +510,21 @@ class PublicOutput(unittest.TestCase):
             self.assertEqual(git("-C", "copy", "rev-parse", "HEAD^"), base)
             self.assertNotIn("c0test", git("-C", "copy", "branch", "-r"))
             self.assertNotEqual(self.run_step(step, root / "copy", GITHUB_SHA=base).returncode, 0)
+
+    def test_failed_suites_and_subprocesses_cannot_replay_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = root / "agent-venv/bin/python3"
+            runner.parent.mkdir(parents=True)
+            runner.write_text("#!/bin/bash\necho c0test\nbash -c 'echo c0test >&2'\nexit 7\n")
+            runner.chmod(0o755)
+            for name in ("test-queue-check", "test-platform-reviewed-apply.py",
+                         "test-platform-billing-watch.py", "test-platform-customer-gateway.py"):
+                command = next(line for line in self.workflow.splitlines() if "/" + name + " " in line)
+                step = command + self.workflow.split(command, 1)[1].split("\n        }", 1)[0] + "\n        }"
+                result = self.run_step(step, root, RUNNER_TEMP=tmp, PATH=str(runner.parent) + ":/usr/bin:/bin")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("::error::" + name, result.stdout)
 
     def test_workspace_failures_are_aggregated_and_still_block(self):
         job = self.workflow.split("      name: One state for each box", 1)[1]
