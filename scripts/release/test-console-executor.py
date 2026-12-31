@@ -51,6 +51,9 @@ class Executor(unittest.TestCase):
         self.events = []
         self.env = dict.fromkeys(runner._REQUIRED, "fixture")
         self.owner = o = Mock()
+        (home / "customers/c0fake.yaml").write_bytes(b"fixture")
+        o.staged_inputs.return_value = {"customers/c0fake.yaml": route.digest(b"fixture")}
+        o.current.return_value = True
         o.archive.return_value = sample.engine.archive.return_value
         o.session.side_effect = self.session
         o.workspace.return_value = (root, binary, home)
@@ -151,7 +154,16 @@ class Executor(unittest.TestCase):
         import console_direct as direct
         session, endpoint, execute = self.remote(local, direct=True)
         sample = self.sample.order
-        session.confirmed_cut = direct.Cut(42, self.request.workflow, sample.confirmation, route.Artifacts(**vars(sample.desired)))
+        from console_inventory import REQUIRED, _oid
+        records = {key: b"fixture" for key in REQUIRED}
+        records["c0fake.yaml"] = (HERE.parent / "public-repo/examples/customer.yaml").read_bytes()
+        tree = _oid(b"tree", b"".join(b"100644 " + k.encode() + b"\0" + _oid(b"blob", v)
+                                      for k, v in sorted(records.items()))).hex()
+        session.inventory = Mock()
+        session.inventory.current.return_value = True
+        session.inventory.open_verified.return_value = nullcontext(records)
+        session.confirmed_cut = direct.Cut(42, self.request.workflow, sample.confirmation,
+            route.Artifacts(**vars(sample.desired)), direct.Snapshot("1"*40, tree))
         parent = Path(self.temp) / "private"
         parent.mkdir(mode=0o700)
         self.owner.private_parent.return_value = parent
@@ -159,7 +171,7 @@ class Executor(unittest.TestCase):
         bundle = self.owner.archive.return_value
         content = runner.io.BytesIO(bundle)
         with runner.tarfile.open(fileobj=content, mode="a") as tree:
-            for file in ("customers/example", "catalogue/example"):
+            for file in ("catalogue/example",):
                 tree.addfile(runner.tarfile.TarInfo(file))
         data = content.getvalue()
         self.enterContext(patch.object(direct, "archive", side_effect=[bundle, data]))
@@ -207,6 +219,57 @@ class Executor(unittest.TestCase):
         with self.assertRaises(route.Refused):
             execute()
         session.broker.issue.assert_not_called()
+
+    def test_missing_inventory(self):
+        session, _, execute = self.direct()
+        session.inventory.open_verified.return_value = nullcontext({"README.md": b"only"})
+        with self.assertRaises(route.Refused):
+            execute()
+        session.broker.issue.assert_not_called()
+
+    def test_wrong_inventory_tree(self):
+        session, _, execute = self.direct()
+        snapshot = replace(session.confirmed_cut.snapshot, tree="3"*40)
+        session.confirmed_cut = replace(session.confirmed_cut, snapshot=snapshot)
+        with self.assertRaises(route.Refused):
+            execute()
+        session.broker.issue.assert_not_called()
+
+    def test_inventory_changed_after_plan(self):
+        session, _, execute = self.direct()
+        session.inventory.current.side_effect = lambda _: "plan" not in self.events
+        with self.assertRaises(route.Refused):
+            execute()
+        self.assertNotIn("apply", self.events)
+
+    def test_change_during_issue_or_final_check(self):
+        session, _, execute = self.direct()
+        issue = session.broker.issue.side_effect
+
+        def change(scope):
+            if scope.purpose == "apply":
+                session.inventory.current.return_value = False
+            return issue(scope)
+
+        session.broker.issue.side_effect = change
+        with self.assertRaises(route.Refused):
+            execute()
+        self.assertNotIn("apply", self.events)
+        self.assertEqual(session.broker.issue.call_count, session.broker.denied.call_count)
+
+    def test_change_at_last_guard(self):
+        session, _, execute = self.direct()
+        issue = session.broker.issue.side_effect
+
+        def change(scope):
+            if scope.purpose == "apply":
+                session.inventory.current.side_effect = [True, False]
+            return issue(scope)
+
+        session.broker.issue.side_effect = change
+        with self.assertRaises(route.Refused):
+            execute()
+        self.assertNotIn("apply", self.events)
 
     def test_direct_expired(self):
         session, endpoint, execute = self.direct()
