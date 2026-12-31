@@ -2946,7 +2946,7 @@ if created != 1:
 PY
 }
 
-# #2377. Only initial creation, then the optional staging hostname.
+# #2377. Validate the staged bundle separately from its optional hostname.
 # IDs do not exist on first apply. Pin the exact HCL references for both
 # bindings and queue_id before init, including provider lock and overrides.
 check_clawrouter_staging_source() {
@@ -3119,6 +3119,38 @@ if p.get("resource_drift") and not readback:
                 tags.add("single-stage-consumer")
         return label + ":" + (",".join(sorted(tags)) or "unclassified")
     require("drift " + " ".join(sorted({describe(row) for row in p["resource_drift"]})), False)
+# One reviewed, schema-preserving staging release. No runtime input chooses the pair.
+old_release = "ffcafa905d70c6940a409cfd80ab152070767f7793af0e10c08a98f0f95166c6"
+new_release = "6e879172f62e712bf3c40a565a1cd928defac60e27c12282a0872846b18b07e6"
+def exact_release(c):
+    if not new_release or old_release == new_release:
+        return False
+    before, after = c["before"], c["after"]
+    old, new = before.get("content_sha256"), after.get("content_sha256")
+    if (old, new) not in ((old_release, new_release), (new_release, old_release)):
+        return False
+    # Only computed metadata may become unknown. No binding or migration changes.
+    computed = {"modified_on", "etag", "version_id", "deployment_id", "version_number"}
+    def unknown(v):
+        if isinstance(v, dict):
+            return any(unknown(x) for x in v.values())
+        if isinstance(v, list):
+            return any(unknown(x) for x in v)
+        return v is True
+    pending = {k for k,v in c.get("after_unknown", {}).items() if unknown(v)}
+    if not pending <= computed:
+        return False
+    def stable(row, digest):
+        bindings = {b["name"]: b for b in row["bindings"]}
+        if len(bindings) != len(row["bindings"]) or bindings["STAGE_RELEASE"]["text"] != digest:
+            return None
+        bindings["STAGE_RELEASE"] = dict(bindings["STAGE_RELEASE"], text="")
+        return {k:v for k,v in row.items() if k not in pending | {"bindings","content_sha256"}}, bindings
+    left = stable(before, old)
+    return left is not None and left == stable(after, new)
+
+withdraw_id = None  # Pin only the new staging domain after verified creation.
+withdrawing = updating = False
 for row in p["resource_changes"]:
     address, change = row["address"], row["change"]
     if row["mode"] == "data":
@@ -3127,7 +3159,19 @@ for row in p["resource_changes"]:
     require("resource", row["mode"] == "managed" and address in expected and address not in seen)
     require("move", not row.get("previous_address") and not change.get("importing"))
     seen.add(address)
-    require("action", change["actions"] in (["create"], ["no-op"]))
+    if address == domain and change["actions"] == ["delete"]:
+        prior = change.get("before") or {}
+        require("staging-withdrawal", new_release and withdraw_id and prior.get("id") == withdraw_id
+                and all(prior.get(k) == v for k, v in expected[domain].items())
+                and change["after"] is None and not change.get("after_unknown")
+                and "deposed" not in row and not change.get("replace_paths"))
+        withdrawing = True
+        continue
+    if change["actions"] == ["update"] and address == "cloudflare_workers_script.stage":
+        require("release", exact_release(change))
+        updating = True
+    else:
+        require("action", change["actions"] in (["create"], ["no-op"]))
     if change["actions"] == ["create"]:
         require("prior-state", change.get("before") is None)
         creates.add(address)
@@ -3165,6 +3209,15 @@ else:
             require("unknown-namespace", kv or worker["after_unknown"]["bindings"][i]["namespace_id"] is True)
         else:
             require("usage-queue", b["type"] == "queue" and b["queue_name"] == name + "-usage")
+if withdrawing:
+    require("withdraw-only", prior.get("account_id") == worker["after"]["account_id"]
+            and seen == set(expected) and not creates and not updating
+            and len(p["resource_changes"]) == len(expected) and not p.get("output_changes")
+            and not p.get("resource_drift") and worker["after"].get("content_sha256") == new_release
+            and all(c["before"] == c["after"] for c in resources.values()))
+if updating:
+    require("closed-update", seen == base and not creates and not p.get("resource_drift")
+            and not p.get("output_changes") and len(p["resource_changes"]) == len(base))
 require("resource-set", (seen == base and creates == base) or (seen == set(expected) and creates == {domain})
         or (not creates and seen in (base, set(expected))))
 print("readback" if readback else "normal")
@@ -3586,14 +3639,20 @@ PYTHON
 }
 
 access_record() {
-  python3 -I - "$TOOLS" "$@" <<'PYTHON'
+  python3 -I - "$TOOLS" "${stage_cut:-}" "$@" <<'PYTHON'
 import runpy, sys, types
-root, action, sha, digest, status = sys.argv[1:]
+root, cut, action, sha, digest, status = sys.argv[1:]
 owner = runpy.run_path(root + "/sbin/platform-role-direct")
 role = runpy.run_path(root + "/sbin/platform-role-self")
 source = role["installed_source"]()
 if source.selected() != sha or source.verify_install(source.snapshot(sha), sha) != root:
     sys.exit("Access source no longer active")
+if cut:
+    account, record = owner["stage_record"](cut, sha, digest)
+    journal = owner["JournalOwner"](types.SimpleNamespace(load=role["load"]), owner["trusted_file"],
+                                    account).journal_owner()
+    owner["ordered_receipt"](journal, account, record, action, int(status))
+    sys.exit(0)
 journal = owner["JournalOwner"](types.SimpleNamespace(load=role["load"]), owner["trusted_file"],
                                 owner["ACCESS_WRITE_ACCOUNT"]).journal_owner()
 owner["access_receipt"](journal, action, sha, digest, int(status))
@@ -3939,7 +3998,25 @@ owner = runpy.run_path(sys.argv[1] + "/sbin/platform-role-direct")
 sys.exit(owner["access_digest"](Path.cwd()) != owner["ACCESS_DIGEST"])
 PYTHON
   fi
+  local stage_cut=
   if [ "$name" = clawrouter-staging ]; then
+    [ -z "$workspace" ] && [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
+      die "attended testing operator required"
+    exec 6>"$LOCK_DIR/gateway-tools.lock"
+    flock -s -n 6 || die "publication busy"
+    trusted "$TOOLS/sbin/platform-role-direct"
+    trusted "$TOOLS/sbin/platform-role-self"
+    stage_cut="$(python3 -I - "$TOOLS" <<'PYTHON'
+import runpy, sys
+from pathlib import Path
+owner = runpy.run_path(sys.argv[1] + "/sbin/platform-role-direct")
+tree = owner["access_digest"](Path.cwd())
+cuts = [name for name, (pin, _) in owner["STAGING_CUTS"].items() if pin == tree]
+if len(cuts) != 1 and sorted(cuts) != ["release", "withdraw"]:
+    sys.exit("unreviewed staging source")
+print(",".join(cuts))
+PYTHON
+)" || die "staging cut required"
     check_clawrouter_staging_source || die "staging source refused"
   fi
   tofu init -input=false -lockfile=readonly
@@ -4012,6 +4089,20 @@ runpy.run_path(sys.argv[1])["access_changes"](json.load(sys.stdin),
       normal)
         verified="$(tofu show "$tmp/tfplan" 2>/dev/null)" || die "cannot display staging plan"
         [ -n "$verified" ] || die "empty staging plan display"
+        if [ -n "${stage_cut:-}" ]; then
+          access_hash="$(sha256sum <"$tmp/tfplan")"
+          access_hash="${access_hash%% *}"
+          stage_cut="$(tofu show -json "$tmp/tfplan" 2>/dev/null | python3 -I -c '
+import json, runpy, sys
+owner = runpy.run_path(sys.argv[1] + "/sbin/platform-role-direct")
+with open("release.auto.tfvars.json") as settings:
+    target = json.load(settings)["reviewed_sha256"]
+print(owner["stage_effect"](sys.argv[2].split(","), json.load(sys.stdin), target))
+' "$TOOLS" "$stage_cut")" || die "staging effect refused"
+          access_record open "$sha" "$access_hash" 0 || die "staging journal unavailable"
+          access_record review "$sha" "$access_hash" 0 || die "staging review refused"
+          echo "#2377 clawrouter-2377-${stage_cut}-01 $sha SHA256 $access_hash"
+        fi
         printf "%s\n" "$verified" ;;
       *) die "unknown staging plan verdict" ;;
     esac
@@ -4248,12 +4339,18 @@ for row in json.load(sys.stdin)["resource_changes"]:
     access_record end "$sha" "$access_hash" "$access_exit" || die "Access result missing"
     [ "$access_exit" = 0 ] || die "reconcile Access before retry"
     tofu plan -input=false -detailed-exitcode >/dev/null 2>&1 || access_exit=$?
-    audience="$(tofu output -raw workspace_status_aud 2>/dev/null)" || access_exit=1
-    [[ "$audience" =~ ^[0-9a-f]{64}$ ]] || access_exit=1
+    if [ -z "$stage_cut" ]; then
+      audience="$(tofu output -raw workspace_status_aud 2>/dev/null)" || access_exit=1
+      [[ "$audience" =~ ^[0-9a-f]{64}$ ]] || access_exit=1
+    fi
     access_record verify "$sha" "$access_hash" "$access_exit" || die "Access readback missing"
     [ "$access_exit" = 0 ] || die "Access readback not clean"
     access_record close "$sha" "$access_hash" 0 || die "Access closure missing"
-    echo "Verified empty follow-up plan. Public workspace_status_aud=$audience"
+    if [ -n "$stage_cut" ]; then
+      echo "Verified staging $stage_cut. Empty follow-up plan."
+    else
+      echo "Verified empty follow-up plan. Public workspace_status_aud=$audience"
+    fi
     return
   fi
   if [ -n "$link_digest" ]; then
