@@ -15,12 +15,12 @@ path = Path(__file__).resolve().parents[1] / 'files/provision-staff-roles.py'
 spec = importlib.util.spec_from_file_location('provision_staff_roles', path)
 owner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(owner)
-IDENTITY = {'staff': {'emails': ['member@arcforge.au', 'admin@arcforge.au']}, 'support_email': 'admin@arcforge.au'}
+IDENTITY = {'staff': {'emails': ['staff1@example.test', 'staff2@example.test']}, 'support_email': 'staff2@example.test'}
 PROFILES = [
     {'id': 'gateway-owner', 'emails': [], 'role': None},
-    {'id': 'member-id', 'emails': ['member@arcforge.au'], 'role': None},
-    {'id': 'admin-id', 'emails': ['admin@arcforge.au'], 'role': None},
-    {'id': 'former-id', 'emails': ['former@arcforge.au'], 'role': 'administrator'},
+    {'id': 'member-id', 'emails': ['staff1@example.test'], 'role': None},
+    {'id': 'admin-id', 'emails': ['staff2@example.test'], 'role': None},
+    {'id': 'former-id', 'emails': ['staff3@example.test'], 'role': 'administrator'},
 ]
 
 
@@ -32,7 +32,7 @@ class StaffRoles(unittest.TestCase):
 
     def test_console_box_administrators_get_the_administrator_role(self):
         # The staff list from the console (Keycloak box groups) names its administrators.
-        identity = IDENTITY | {'administrators': ['member@arcforge.au']}
+        identity = IDENTITY | {'administrators': ['staff1@example.test']}
         self.assertEqual(owner.assignments(identity, PROFILES), {
             'member-id': 'administrator', 'admin-id': 'administrator', 'former-id': 'unassigned',
         })
@@ -172,7 +172,7 @@ class StaffRoles(unittest.TestCase):
     def test_missing_ambiguous_merged_shared_or_system_profiles_cannot_receive_staff_role(self):
         cases = [
             PROFILES[:2],
-            PROFILES + [{'id': 'duplicate', 'emails': ['admin@arcforge.au']}],
+            PROFILES + [{'id': 'duplicate', 'emails': ['staff2@example.test']}],
             [dict(p, mergedInto='elsewhere') if p['id'] == 'admin-id' else p for p in PROFILES],
             [{'id': 'shared', 'emails': IDENTITY['staff']['emails']}],
             [dict(p, id='gateway-owner') if p['id'] == 'admin-id' else p for p in PROFILES],
