@@ -68,7 +68,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@1bc78288408caeaad47364156b4df8713b5b75f1
+    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@66f1ccaa5caf0ad20e4a8e42c45bc39e78435ade
   disposable-verdict:
     needs: disposable
     if: >-
@@ -81,7 +81,7 @@ jobs:
           ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
           ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
     permissions: {}
-    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@1bc78288408caeaad47364156b4df8713b5b75f1
+    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@66f1ccaa5caf0ad20e4a8e42c45bc39e78435ade
     with:
       graph: ${{ needs.disposable.result }}
       gate: ${{ needs.disposable.outputs.gate }}
