@@ -52,16 +52,30 @@ def stored(key=KEY):
 
 
 class ReleaseSource(unittest.TestCase):
-    def test_core_is_the_only_plugin_publisher(self):
-        for name in ('artifact-review', 'fergus', 'hubspot', 'local-browser',
-                     'maintenance', 'model-instructions', 'xero'):
-            self.assertFalse((ROOT / 'extensions' / name).exists(), name)
+    def test_only_the_approved_platform_workflow_can_publish(self):
+        self.assertFalse((ROOT / 'extensions/artifact-review').exists())
         self.assertFalse((ROOT / pg.PROOF_PATH).exists())
+        publishers = []
         for workflow in (ROOT / '.github/workflows').glob('*.y*ml'):
             source = workflow.read_text()
-            for marker in ('clawhub package publish', 'clawhub/.github/workflows/package-publish.yml',
-                           'CLAWHUB_RELEASE_TOKEN'):
+            for marker in ('clawhub/.github/workflows/package-publish.yml',
+                           'CLAWHUB_RELEASE_TOKEN', 'CLAWHUB_TOKEN', '--manual-override-reason'):
                 self.assertNotIn(marker, source, workflow.name)
+            publishers.extend([workflow.name] * source.count('clawhub package publish'))
+        self.assertEqual(publishers, ['clawhub.yml'])
+        workflow = (ROOT / '.github/workflows/clawhub.yml').read_text()
+        self.assertIn("if: inputs.publish && github.ref == 'refs/heads/main' && "
+                      "github.repository == 'arcforgelabs/platform'", workflow)
+        self.assertIn('environment: clawhub-release', workflow)
+        self.assertIn('id-token: write', workflow)
+        self.assertIn('vars.CLAWHUB_TRUSTED_PUBLISHING', workflow)
+
+    def test_plugin_sources_identify_platform(self):
+        for name in ('fergus', 'hubspot', 'local-browser', 'maintenance', 'model-instructions', 'xero'):
+            folder = 'extensions/' + name
+            package = json.loads((ROOT / folder / 'package.json').read_text())
+            self.assertEqual(package['repository']['url'], 'https://github.com/arcforgelabs/platform.git')
+            self.assertEqual(package['repository']['directory'], folder)
 
 
 class Custody(unittest.TestCase):
