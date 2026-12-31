@@ -77,6 +77,12 @@ Billing and user sync resolve private main once per pass. For inventory stacks u
 
 For the first switch, verify the local handoff again and use the direct full-role job with the private journal `gateway-1306-private`. Its attended status checks the installed source, both reader pins, private inventory, journal labels and the scoped GitHub App grant. It makes no customer or journal change. Verify the reported data revision against private main before removing any public files.
 
+The follow-up journal `gateway-1306-readers` reports `private_inventory` separately.
+A missing order installation keeps `customer_handoff` unverified and the order
+reader blocked. The active reader and private writer checks can still finish.
+This evidence neither promotes a cut nor authorizes an order. Keep the legacy
+cut blocked until the [promotion checks](releasing.md#promote-a-cut) pass.
+
 If validation fails, hold removal and stop new order work. Preserve private main and both receipts. Use a reviewed newer main that restores the last working reader while retaining private destinations. If the install did not finish, use the direct recovery procedure in [gateway access](gateway-access.md). Never restore a public writer, copy private updates back to public main, or rewind a data commit to undo code.
 
 ## Installed source and private jobs

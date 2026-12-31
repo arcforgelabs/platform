@@ -1493,13 +1493,17 @@ class Approval(JournalOwner):
             if not SHA.fullmatch(sha):
                 raise ValueError("direct journal has an invalid source")
             status["installation"] = self.role.installed_status(sha)
-            if self.journal == "gateway-1306-private":
+            if self.journal in ("gateway-1306-private", "gateway-1306-readers"):
                 status["customer_handoff"] = "unverified"
                 installed = status["installation"]
                 if (installed.get("activation") == "verified" and installed.get("full_role_success") == sha
                         and installed.get("installed_floor") == sha):
                     try:
-                        status["customer_handoff"] = self.role.customer_handoff(sha)
+                        proof = self.role.customer_handoff(sha)
+                        status["private_inventory"] = proof
+                        if proof["order_reader"] == "verified":
+                            status["customer_handoff"] = dict(readers="verified", writer_scope=proof["writer_scope"],
+                                                              data=proof["data"], order_cut=proof["order_cut"])
                     except Exception:
                         pass  # No GitHub response, input path or customer value in status.
         if self.journal in (ROBOFORGE_JOURNAL, ARC_JOURNAL):

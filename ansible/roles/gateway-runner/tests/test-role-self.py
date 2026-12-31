@@ -382,6 +382,23 @@ class ReefRetirement(unittest.TestCase):
         self.journal.journal_entries.side_effect = lambda *a, **kw: self.rows.copy()
         self.journal.journal_append.side_effect = lambda account, row, **kw: self.rows.append(row)
 
+    def test_missing_order_installation_never_reports_full_handoff(self):
+        role = mock.Mock()
+        role.installed_status.return_value = dict(activation="verified", installed_floor=SHA, full_role_success=SHA)
+        journal = "gateway-1306-readers"
+        approval = self.owner.Approval(role, self.owner.trusted_file, Path("/shelf"), ["status", journal])
+        self.rows.append(dict(event="start", source=SHA, journal=journal))
+        for state in ("blocked-missing-installation", "verified"):
+            role.customer_handoff.return_value = dict(active_readers="verified", writer_scope="verified",
+                                                      data="c" * 40, order_cut="b" * 40, order_reader=state)
+            with (mock.patch.object(approval, "load"), mock.patch.object(self.owner, "require_tailnet"),
+                  mock.patch.object(approval, "journal_owner", return_value=self.journal),
+                  mock.patch("sys.stdout", io.StringIO()) as out):
+                self.assertEqual(approval.status(), 0)
+            status = json.loads(out.getvalue())
+            self.assertEqual(status["private_inventory"]["order_reader"], state)
+            self.assertEqual(status["customer_handoff"] == "unverified", state != "verified")
+
     def test_reef_retire_status_reads_its_own_private_receipts(self):
         owner = self.owner
         approval = owner.Approval(rs, owner.trusted_file, Path("/shelf"), ["status", owner.REEF_RETIRE_ORDER])
@@ -630,10 +647,11 @@ class CustomerSnapshotTests(unittest.TestCase):
             return [] if "/pulls?" in path else {"name": path.split("/")[-1]}
         tool.github.side_effect = github
         with (mock.patch.object(rs, "host_lock", side_effect=lambda *a, **k: os.open(os.devnull, os.O_RDONLY)),
-              mock.patch.object(rs, "load", side_effect=[tool, runner, sync, billing] * 3),
+              mock.patch.object(rs, "load", side_effect=[tool, runner, sync, billing] * 5),
               mock.patch.object(rs, "private_records", return_value=records) as read):
             result = rs.customer_handoff(SHA)
-            self.assertEqual(result, dict(readers="verified", writer_scope="verified", data=data, order_cut="b" * 40))
+            self.assertEqual(result, dict(active_readers="verified", writer_scope="verified", data=data,
+                                          order_cut="b" * 40, order_reader="verified"))
             self.assertNotIn("synthetic", str(result))
             runner.private_write_target.assert_called_once()
             billing.private_boxes.assert_called_once_with(records[1], runner)
@@ -645,6 +663,16 @@ class CustomerSnapshotTests(unittest.TestCase):
             read.side_effect = [records, ("d" * 40, [])]
             self.assertRaises(rs.Refused, rs.customer_handoff, SHA)
             self.assertEqual(tool.installation_token.call_count, 2)
+            read.side_effect = None
+            read.reset_mock()
+            runner.private_inventory.side_effect = None
+            rs.installed_source().snapshot.side_effect = FileNotFoundError
+            partial = rs.customer_handoff(SHA)
+            self.assertEqual(partial, dict(result, order_reader="blocked-missing-installation"))
+            self.assertEqual(read.call_args_list, [mock.call(SHA, repo)] * 2)
+            rs.installed_source().snapshot.side_effect = ValueError("invalid receipt")
+            self.assertRaises(ValueError, rs.customer_handoff, SHA)
+            self.assertEqual(tool.installation_token.call_count, 3)
 
     def overlay(self):
         rs.overlay_customers(self.code, self.data, expected_tree=self.tree)
