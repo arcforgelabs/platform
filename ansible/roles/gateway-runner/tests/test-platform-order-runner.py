@@ -3023,7 +3023,7 @@ class PromotedCut(unittest.TestCase):
     from its merge commit, and stage 5 at the live console code."""
     BOX = "bx4k9t"
 
-    def run_build(self, d, tofu, state=None, cut=CUT, live=LIVE, live_after=None, main=NEWEST, candidate=None, prepaid=None):
+    def run_build(self, d, tofu, state=None, cut=CUT, live=LIVE, live_after=None, main=NEWEST, candidate=None, prepaid=None, missing_promoted=False):
         gh, api = FakeGitHub(), FakeAPI()
         state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
                           "rendered": valid_customer()}
@@ -3062,7 +3062,16 @@ class PromotedCut(unittest.TestCase):
                 deps["router"] = lambda *args: self.fail("prepaid order used the shared router")
             deps["stripe"] = lambda path: self.fail("sandbox read reached live Stripe")
             deps["sandbox_reader"] = lambda path: subscription(id=SUB, livemode=False, latest_invoice=invoice)
-            self.assertEqual(r.tick(deps, d, MAIN), 0)
+            intake = d
+            if missing_promoted:
+                intake = mock.Mock(side_effect=r.Wait("missing promoted installation"))
+                deps["cut"] = intake
+                deps["configured_cut"] = lambda: CUT
+                deps["candidate_root"] = mock.Mock(return_value=d)
+            self.assertEqual(r.tick(deps, intake, MAIN), 0)
+            if missing_promoted:
+                intake.assert_not_called()
+                deps["candidate_root"].assert_called_once_with(LATER_CUT)
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
             return r.load_state(deps, ORDER_A), gh
         return r.build_box(state, deps), gh
@@ -3151,22 +3160,41 @@ class PromotedCut(unittest.TestCase):
             path.chmod(0o600)
             approved = mock.Mock()
             approved.trusted.side_effect = os.lstat
+            approved.selected.return_value = MAIN
+            approved.snapshot.return_value = d
             with mock.patch.object(r, "ORDER_CANDIDATE", path):
                 def select(row):
-                    return r.test_order_cut(row, approved, lambda: d)
+                    return r.test_order_cut(row, approved)
 
                 self.assertIsNone(select(order()))
                 self.assertIsNone(select(order(livemode=False, order_id=ORDER_B)))
                 approved.snapshot.assert_not_called()
                 tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-                result, gh = self.run_build(d, tofu, candidate=select)
-                self.assertEqual(approved.snapshot.call_args_list, [mock.call(LATER_CUT)] * 2)
+                result, gh = self.run_build(d, tofu, candidate=select, missing_promoted=True)
+                self.assertEqual(approved.snapshot.call_args_list, [mock.call(LATER_CUT), mock.call(MAIN)] * 3)
                 self.assertEqual(result["test_subscription"], SUB)
                 self.assertEqual(result["cut"], LATER_CUT)
                 self.assertIn((LATER_CUT, MERGE), self.checkouts)
                 self.assertEqual(self.ran, [("restore-test", LATER_CUT, MERGE)])
                 self.assertIn(9, result["done"])
                 self.assertTrue(any("Stage 9" in text and "test candidate" in text for text in gh.comments))
+
+    def test_only_a_bound_sandbox_subscription_can_open_candidate_intake(self):
+        ordinary = mock.Mock(side_effect=r.Wait("uninstalled promotion"))
+        open_candidate = mock.Mock(return_value="private")
+        deps = dict(candidate=mock.Mock(return_value=LATER_CUT), candidate_root=open_candidate,
+                    configured_cut=mock.Mock(return_value=CUT))
+        for item in (row(), row(sandbox=False), row(sandbox=1), row(sandbox=True, funding="prepaid")):
+            self.assertRaises(r.Wait, r.order_input, item, ordinary, deps)
+        deps["candidate"].assert_not_called()
+        for configured in (None, LATER_CUT):
+            deps["configured_cut"].return_value = configured
+            self.assertRaises(r.Wait, r.order_input, row(sandbox=True), ordinary, deps)
+        deps["configured_cut"].return_value = CUT
+        deps["candidate"].return_value = None
+        self.assertRaises(r.Wait, r.order_input, row(sandbox=True), ordinary, deps)
+        open_candidate.assert_not_called()
+        self.assertEqual(ordinary.call_count, 4)
 
     def test_missing_invalid_and_unapproved_test_order_binding(self):
         approved = mock.Mock()
@@ -3175,7 +3203,7 @@ class PromotedCut(unittest.TestCase):
             path = Path(d, "binding")
             with mock.patch.object(r, "ORDER_CANDIDATE", path):
                 def select():
-                    return r.test_order_cut(order(livemode=False), approved, lambda: d)
+                    return r.test_order_cut(order(livemode=False), approved)
 
                 self.assertIsNone(select())
                 path.write_text(f"{ORDER_A} c7k2mq main\n")
@@ -3186,7 +3214,7 @@ class PromotedCut(unittest.TestCase):
                 path.write_text(f"{ORDER_A} c7k2mq {LATER_CUT}\n")
                 catalogue.return_value = ({}, set(), {})
                 self.assertRaises(Refused, select)
-                approved.snapshot.assert_not_called()
+                approved.snapshot.assert_called_once_with(LATER_CUT)
                 catalogue.return_value = ({}, {"c7k2mq"}, {})
                 approved.snapshot.side_effect = ValueError
                 self.assertRaises(r.Wait, select)
