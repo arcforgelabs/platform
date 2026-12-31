@@ -3,6 +3,8 @@
 set -euo pipefail
 roles=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
+# A later fixture allows traversal. Keep the captured output owner-only.
+(umask 077; touch "$work/plan" "$work/refusal")
 trap 'rm -rf "$work"' EXIT
 export ANSIBLE_NOCOLOR=1 ANSIBLE_ROLES_PATH="$roles" ANSIBLE_CONFIG="$work/ansible.cfg" ANSIBLE_HOME="$work/ansible"
 export HTTPS_PROXY=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 NO_PROXY='' no_proxy=''
@@ -25,7 +27,10 @@ check=(ansible-playbook -i localhost, -c local --check --diff "$work/check.yml"
        -e '{"octopool_command_directories":[]}'
        -e "octopool_command_link=$work/bin/octopool"
        -e "octopool_prefix=$prefix" -e "openclaw_gateway_home=$home" -e "openclaw_gateway_user=$(id -un)")
-"${check[@]}" | tee "$work/plan"
+# Ansible diffs can contain operator instructions. Keep them in the private
+# scratch directory for assertions, including when a check fails.
+trap 'echo "Octopool check failed at line $LINENO" >&2' ERR
+"${check[@]}" > "$work/plan" 2>&1
 release="$prefix/octopool/0.9.10"
 for file in octopool.tar.gz octopool; do
   grep -F "changed: [localhost] => (item=$release/$file)" "$work/plan" >/dev/null
@@ -47,7 +52,7 @@ cp "$work/bin/octopool" "$work/unmanaged"
 for kind in file link; do
   if "${check[@]}" > "$work/refusal" 2>&1; then echo "accepted unmanaged command $kind" >&2; exit 1; fi
   grep -A4 -F 'Predict the Octopool command link or refuse an unmanaged entry' "$work/refusal" |
-    grep -F 'fatal: [localhost]: FAILED!' >/dev/null || { cat "$work/refusal"; exit 1; }
+    grep -F 'fatal: [localhost]: FAILED!' >/dev/null
   if [[ "$kind" == file ]]; then
     cmp "$work/bin/octopool" "$work/unmanaged"
     rm "$work/bin/octopool"
@@ -65,7 +70,7 @@ ln -s "$work/bin" "$work/redirect"
 if "${check[@]}" -e "{\"octopool_command_directories\":[\"$work/redirect\"]}" > "$work/refusal" 2>&1; then
   echo 'accepted redirected command directory' >&2; exit 1
 fi
-grep -F "failed: [localhost] (item=$work/redirect)" "$work/refusal" >/dev/null || { cat "$work/refusal"; exit 1; }
+grep -F "failed: [localhost] (item=$work/redirect)" "$work/refusal" >/dev/null
 test "$(readlink "$work/redirect")" = "$work/bin"
 test ! -e "$prefix"
 cmp "$doc" "$work/original"
@@ -74,7 +79,7 @@ cmp "$doc" "$work/original"
 printf '<!-- END PLATFORM MANAGED OCTOPOOL ROUTING -->\n' >> "$doc"
 cp "$doc" "$work/ambiguous"
 if "${check[@]}" > "$work/refusal" 2>&1; then echo 'accepted ambiguous markers' >&2; exit 1; fi
-grep -F 'Refusing ambiguous Octopool routing markers' "$work/refusal" >/dev/null || { cat "$work/refusal"; exit 1; }
+grep -F 'Refusing ambiguous Octopool routing markers' "$work/refusal" >/dev/null
 cmp "$doc" "$work/ambiguous"
 test ! -e "$prefix"
 # A symlink in the privileged install path must not be treated as absent.
@@ -82,7 +87,7 @@ cp "$work/original" "$doc"
 mkdir "$work/foreign"
 ln -s "$work/foreign" "$prefix"
 if "${check[@]}" > "$work/refusal" 2>&1; then echo 'accepted redirected release path' >&2; exit 1; fi
-grep -F "failed: [localhost] (item=$prefix)" "$work/refusal" >/dev/null || { cat "$work/refusal"; exit 1; }
+grep -F "failed: [localhost] (item=$prefix)" "$work/refusal" >/dev/null
 test "$(readlink "$prefix")" = "$work/foreign"
 test ! -e "$work/foreign/octopool"
 cmp "$doc" "$work/original"
@@ -99,7 +104,7 @@ sudo -n -u nobody test ! -x "$prefix"
 if ANSIBLE_REMOTE_TEMP=/tmp ANSIBLE_PIPELINING=true "${check[@]}" -e ansible_python_interpreter=/usr/bin/python3 -e openclaw_gateway_user=nobody > "$work/refusal" 2>&1; then
   echo 'accepted install path inaccessible to the gateway user' >&2; exit 1
 fi
-grep -F "Cannot traverse Octopool directory: $prefix" "$work/refusal" >/dev/null || { cat "$work/refusal"; exit 1; }
+grep -F "Cannot traverse Octopool directory: $prefix" "$work/refusal" >/dev/null
 test "$(stat -c '%u:%a' "$prefix")" = '0:710'
 test ! -e "$prefix/octopool"
 cmp "$doc" "$work/original"
