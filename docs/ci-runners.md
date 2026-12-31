@@ -120,6 +120,19 @@ A partial test group cannot stand in for a full one. A group split with
 Core needs fresh Core proof. Missing evidence runs the private tests.
 Security scans and the final approval still run on main.
 
+When two merges overlap, Platform checks once more if the earlier push
+passed. It still tests changed files. The latest PR can prove individual
+role tests if its file tree, inputs, runner and passing jobs match.
+In the additional, services and edge jobs, a step can stay off when a
+sibling runs. Review each step condition before updating its job hash
+in `INDEPENDENT`. A changed job runs the steps together again.
+
+Only main can wait up to 15 seconds for the previous push to compare
+two matching builds that already passed. Both builds and the package
+comparison must pass in the same attempt. PRs never wait for main.
+The vault test checks its own settings, so a HubSpot change alone
+does not repeat it. Missing or changed inputs keep the private test.
+
 ## Boat notes
 
 Boat's image lacks `yq` and `shellcheck`, so eligible tests install the versions of

@@ -528,6 +528,45 @@ class RealWorkflow(unittest.TestCase):
     """The checked-in ci.yml reads, and its gate fails a skipped selected job."""
     text = (HERE.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
+    def test_grouped_steps_require_reviewed_job_and_single_reader(self):
+        _, blocks, scopes, _ = s.split_workflow(self.text)
+        jobs = s.lane_jobs(self.text, scopes)
+        for name, lane, other in (("check-additional", "check-shard", "check-docs"),
+                                  ("checks-services", "checks-console", "checks-website"),
+                                  ("checks-edge", "checks-edge-rules", "checks-edge-logs")):
+            self.assertEqual(s.independent_steps(self.text, jobs, {lane}), {lane})
+            self.assertIn(name, s.selected_jobs(self.text, scopes, {other}))
+            self.assertEqual(s.independent_steps(self.text, jobs, set()), set())
+            self.assertFalse(s.independent_steps(self.text, dict(jobs, extra={lane}), {lane}))
+            edited = self.text.replace(blocks[name], blocks[name] + "    # new step\n")
+            self.assertFalse(s.independent_steps(edited, jobs, {lane}))
+            self.assertEqual(s.unreuse(jobs, [lane], {other}), {lane})
+
+    def test_only_completed_unique_main_parent_covers_unchanged_lanes(self):
+        head, parent = "a" * 40, "b" * 40
+        repo = dict(full_name="arcforgelabs/platform")
+        run = dict(id=2, run_attempt=1, head_sha=parent, repository=repo, head_repository=repo,
+                   event="push", head_branch="main", path=s.WORKFLOW, status="completed", conclusion="success")
+        page = dict(total_count=1, workflow_runs=[run])
+        scopes = {"check-docs": ["docs/**"], "check-shard": ["tools/**"], "security-fast": []}
+        jobs = {"check-additional": {"check-docs", "check-shard"}, "security-fast": {"security-fast"}}
+        def eligible(path="docs/change"):
+            with mock.patch.object(s, "changed", return_value=[path]):
+                return s.late_green_lanes([head, parent], scopes, jobs, set(scopes))
+        with mock.patch.dict(os.environ, dict(HEAD=head, REPO=repo["full_name"], EVENT="push",
+                                              REF=s.TRUSTED_REF, GITHUB_RUN_ATTEMPT="1")),              mock.patch.object(s, "role_api", return_value=page):
+            self.assertEqual(eligible(), {"check-shard"})
+            for path in (s.WORKFLOW, *s.SCRIPT_FILES):
+                self.assertFalse(eligible(path))
+            for override in (dict(status="in_progress"), dict(conclusion="failure"), dict(path="other"),
+                             dict(head_repository={}), dict(head_sha=head), dict(event="pull_request")):
+                with mock.patch.dict(run, override):
+                    self.assertFalse(eligible())
+            with mock.patch.dict(page, total_count=2):
+                self.assertFalse(eligible())
+            with mock.patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2"):
+                self.assertFalse(eligible())
+
     def test_additional_jobs_follow_maps_register_and_policy_inputs(self):
         _, jobs, scopes, _ = s.split_workflow(self.text)
         lanes = s.job_lanes(jobs["check-additional"], scopes)
