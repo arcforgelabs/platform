@@ -121,6 +121,27 @@ class ImportTest(unittest.TestCase):
         self.lock.write_text(self.lock.read_text() + "ui/other\n")
         check()
 
+    def test_console_and_plugin_tests_can_each_assemble_their_own_inputs(self):
+        shared = {"ui/src/components/mascots.json", "extensions/connector/src/signed-inventory.ts"}
+        console = {"ui/.prettierrc", "ui/.prettierignore"}
+        plugins = {"extensions/bitwarden/scripts/augment-manifest.mjs"}
+        tracked = {"extensions/bitwarden/package.json", "extensions/bitwarden/src/index.ts"}
+        for name in shared | console | plugins | tracked:
+            for repo in ([self.core, self.private] if name in tracked else [self.core]):
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+        self.lock.write_text("\n".join([self.commit(self.core), *sorted(shared | console | plugins | tracked), ""]))
+        self.commit(self.private)
+        for group, expected in (("ui", shared | console), ("plugins", shared | plugins),
+                                ("lab", {"ui/src/components/mascots.json"})):
+            self.cli("materialize", group)
+            for path in shared | console | plugins | tracked:
+                self.assertEqual((self.private / path).exists(), path in expected | tracked, (group, path))
+            self.cli("clean", group)
+            for path in tracked:
+                self.assertEqual((self.private / path).read_text(), path)
+
     def test_lab_exports_select_only_required_inputs(self):
         lab = {"ui/gateway-placement.ts", "ui/index.html", "ui/tsconfig.app.json",
                "ui/vite.config.ts", "ui/worker/data.ts"}

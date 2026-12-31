@@ -41,6 +41,11 @@ python3 -BI scripts/platform-core.py materialize plugins
 python3 -BI scripts/platform-core.py materialize desktop
 ```
 
+Both `ui` and `plugins` include the two files their tests share. Cleaning
+either group removes both shared inputs. Assemble the group you need again
+before running its tests. Gateway installs still read the Bitwarden package
+from the checkout. Use `plugins` for local Bitwarden tests and manifest checks.
+
 The first fetch caches the exact public revision in your user cache.
 Later builds can read that source offline. Use `all` to prepare every group.
 These are untracked build inputs. Stage private changes by name, never with
