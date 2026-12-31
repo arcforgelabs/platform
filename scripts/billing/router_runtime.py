@@ -39,6 +39,7 @@ class Runtime:
         require(bool(path) and str(path) != ":memory:")
         self.authority, self.verify, self.ready, self.payer = authority, verify, ready, payer
         self.verify_usage = verify_usage
+        self.wallet_checkpoint = None
         self.db = sqlite3.connect(path, isolation_level=None, timeout=2)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
@@ -93,6 +94,8 @@ class Runtime:
         self.db.execute("BEGIN IMMEDIATE")
         try:
             yield
+            if self.wallet_checkpoint is not None:
+                self.wallet_checkpoint()
             self.db.execute("COMMIT")
         except Exception:
             if self.db.in_transaction:

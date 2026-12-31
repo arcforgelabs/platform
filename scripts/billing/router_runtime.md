@@ -184,3 +184,33 @@ Keep this logic server-side. Return only available funds to the dashboard.
 Run python3 -B -m unittest discover -s scripts/billing on Linux. Tests use
 disposable local data and a synthetic authority. They cannot prove live
 permissions, deployment, provider costs or customer deductions.
+
+### Private usable-credit observations
+
+Inside the shared wallet, call `credit_signals.statuses(wallet)` with a
+trusted server wallet and complete current inventory. Look up the immutable
+account ID with a default of `unknown`. Treat exceptions as unknown for the
+whole read. Never return the map to a client. This reads the last unexpired
+checkpoint adjusted for local holds. It does not refresh Metronome or
+authorize a request. An idle account without fresh proof stays unknown.
+
+For history, read the private SQLite journal with bound parameters:
+
+```sql
+SELECT seq, kind, checked, observed, usable
+FROM credit_events WHERE account=? AND grant_id=? AND seq>? ORDER BY seq;
+```
+
+Resolve the current exclusive grant from verified inventory first. Use
+`seq` as a cursor within this database. Times are UTC milliseconds. The
+first observation is `available` or `depleted`. Later changes between
+zero and positive usable AUD (1e-8 units) record `restored` or `depleted`.
+Holds can exhaust usable credit before a charge posts. Replacement grants
+start their own history. Expiry and uncertain evidence do not prove zero.
+The history is not current state. No action subscribes to it.
+
+Schema installation is additive. Existing balances need a fresh checkpoint.
+Deploy and verify the shared wallet separately. A running legacy box meter
+or a Console statement does not establish wallet coverage. Compare the full
+eligible inventory with current statuses, pending deliveries, exact event
+readbacks and reflected debits before reporting coverage. Keep IDs private.
