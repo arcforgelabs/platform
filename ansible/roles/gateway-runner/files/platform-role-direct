@@ -1493,6 +1493,15 @@ class Approval(JournalOwner):
             if not SHA.fullmatch(sha):
                 raise ValueError("direct journal has an invalid source")
             status["installation"] = self.role.installed_status(sha)
+            if self.journal == "gateway-1306-private":
+                status["customer_handoff"] = "unverified"
+                installed = status["installation"]
+                if (installed.get("activation") == "verified" and installed.get("full_role_success") == sha
+                        and installed.get("installed_floor") == sha):
+                    try:
+                        status["customer_handoff"] = self.role.customer_handoff(sha)
+                    except Exception:
+                        pass  # No GitHub response, input path or customer value in status.
         if self.journal in (ROBOFORGE_JOURNAL, ARC_JOURNAL):
             for entry in entries:
                 if entry.get("sealed_config") and entry["expires_at"] > time.time():

@@ -174,6 +174,19 @@ class Pass(unittest.TestCase):
 
 
 class RunnerBoxes(unittest.TestCase):
+    def test_verified_private_input_preserves_the_edit_boundary(self):
+        import runpy
+        from unittest.mock import patch
+        forms = runpy.run_path(str(FILES.parents[3] / runner.FORMS))
+        text = runner.emit(A, {A: {"agent_name": "Example", "order": ORDER_A}})
+        edited = text.replace("    agent_name:", "    box_status: true\n    agent_name:")
+        with patch.object(runner, "private_forms", return_value=forms):
+            self.assertRaises(runner.Refused, runner.parse, edited, A)
+            self.assertEqual(w.private_boxes([(A, edited)], runner), [(A, A, ORDER_A)])
+            self.assertEqual(w.private_boxes([(A, edited.split("\n", 1)[1])], runner), [])
+            self.assertRaises(ValueError, w.private_boxes, [(B, edited)], runner)
+            self.assertRaises(ValueError, w.private_boxes, [(A, edited + "unknown: true\n")], runner)
+
     def test_only_runner_written_files_are_billed(self):
         text = runner.emit("c235hc", {"c235hc": {"agent_name": "Arc", "order": ORDER_A}})
         files = [("c235hc", text), (B, "login: arcforge\nstaff: [a@b.c]\n")]

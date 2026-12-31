@@ -281,6 +281,26 @@ def runner_boxes(files: list, parse) -> list:
     return out
 
 
+def private_boxes(files, runner):
+    """Read verified records without granting permission to rewrite edited files."""
+    forms = runner.private_forms()
+    boxes = []
+    for account, text in files:
+        forms["check"](text)
+        row = forms["parse"](text)
+        if row["id"] != account:
+            raise ValueError("customer identity mismatch")
+        if not text.startswith(runner.MARKER + "\n") or row["login"] != "arcforge":
+            continue
+        for box, entry in row.get("boxes", {}).items():
+            order = entry.get("order")
+            if order is not None:
+                if not BOX_ID.fullmatch(box) or not ORDER_ID.fullmatch(order):
+                    raise ValueError("invalid order inventory")
+                boxes.append((account, box, order))
+    return boxes
+
+
 def customer_files(github, repo: str, token: str, sha: str) -> list:
     """[(account, text)] for each customers/<account>.yaml at the commit."""
     import base64
@@ -337,16 +357,13 @@ def main(argv: list) -> int:
         data_repo = config.get("data_repo", repo)
         if data_repo != repo:
             _, files = rs.private_records(sha, data_repo)
-            for account, text in files:
-                if text.startswith(runner.MARKER):
-                    runner.parse(text, account)
+            boxes = private_boxes(files, runner)
         else:
-            files = customer_files(token_tool.github, repo, token, sha)
-        boxes = runner_boxes(files, runner.parse)
+            boxes = runner_boxes(customer_files(token_tool.github, repo, token, sha), runner.parse)
         with open(STRIPE_KEY) as f:
             subs = subscriptions(runner.stripe_reader(f.read().strip()))
     except Exception as error:  # GitHub, Stripe, the lock or no commit: try again next tick; locks stay.
-        say(f"refused: {type(error).__name__}: {error if isinstance(error, ValueError) else ''}; nothing changed")
+        say(f"refused: {type(error).__name__}. Nothing changed")
         return 1
     if boxes and not any(order in subs for _, _, order in boxes):
         say(f"no Stripe subscription matches any of {len(boxes)} boxes; nothing is locked (is the read key of the right account?)")

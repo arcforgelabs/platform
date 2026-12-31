@@ -585,6 +585,11 @@ class CustomerSnapshotTests(unittest.TestCase):
               mock.patch.object(rs, "private_customers", return_value="b" * 40) as fetch):
             self.assertIsNone(rs.provider_customers("tofu/github", self.code))
             fetch.assert_not_called()
+            for shared in ("tofu/console", "tofu/grafana", "tofu/estate"):
+                self.assertRaises(rs.Refused, rs.provider_customers, shared, self.code)
+                shared_path, pin = rs.provider_customers(shared, self.code, planning=True)
+                Path(shared_path).write_text(pin)
+                self.assertEqual(rs.provider_customers(shared, self.code), pin)
             path, data = rs.provider_customers(stack, self.code, planning=True)
             Path(path).write_text(data)
             self.assertEqual(rs.provider_customers(stack, self.code), data)
@@ -602,6 +607,44 @@ class CustomerSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(rs.Refused, "^invalid customer record or filename$"):
             self.overlay()
         self.assertTrue(self.old.exists())
+
+    def test_handoff_only_reads_private_destination_and_revokes_writer_grant(self):
+        tool, runner, sync, billing = (mock.Mock() for _ in range(4))
+        repo = "o/private"
+        tool.repos.return_value = dict(code="o/code", tracker=repo, data=repo)
+        tool.installation_token.return_value = "fixture"
+        runner.read_commit.return_value = "b" * 40
+        runner.MARKER = "# runner"
+        runner.LABELS = ["deploy", "order-runner"]
+        runner.private_inventory.return_value = (dict.fromkeys(range(4)), [])
+        sync.role_commit.return_value = SHA
+        rs.installed_source().selected.return_value = SHA
+        data = "c" * 40
+        records = (data, [("c00001", "# runner synthetic")])
+        def github(method, path, token):
+            if method == "DELETE":
+                self.assertEqual(path, "/installation/token")
+                return {}
+            self.assertEqual(method, "GET")
+            self.assertTrue(path.startswith("/repos/o/private/"))
+            return [] if "/pulls?" in path else {"name": path.split("/")[-1]}
+        tool.github.side_effect = github
+        with (mock.patch.object(rs, "host_lock", side_effect=lambda *a, **k: os.open(os.devnull, os.O_RDONLY)),
+              mock.patch.object(rs, "load", side_effect=[tool, runner, sync, billing] * 3),
+              mock.patch.object(rs, "private_records", return_value=records) as read):
+            result = rs.customer_handoff(SHA)
+            self.assertEqual(result, dict(readers="verified", writer_scope="verified", data=data, order_cut="b" * 40))
+            self.assertNotIn("synthetic", str(result))
+            runner.private_write_target.assert_called_once()
+            billing.private_boxes.assert_called_once_with(records[1], runner)
+            sync.arcforge_boxes.assert_called_once()
+            tool.github.assert_called_with("DELETE", "/installation/token", "fixture")
+            runner.private_inventory.side_effect = ValueError("private")
+            self.assertRaises(ValueError, rs.customer_handoff, SHA)
+            tool.github.assert_called_with("DELETE", "/installation/token", "fixture")
+            read.side_effect = [records, ("d" * 40, [])]
+            self.assertRaises(rs.Refused, rs.customer_handoff, SHA)
+            self.assertEqual(tool.installation_token.call_count, 2)
 
     def overlay(self):
         rs.overlay_customers(self.code, self.data, expected_tree=self.tree)

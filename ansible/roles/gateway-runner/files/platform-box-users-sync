@@ -367,7 +367,7 @@ def main(argv: list[str]) -> int:
             data = rs.resolve(token_tool.github, repo, token, "main")
             boxes = boxes_on_main(token_tool.github, repo, token, data, inventory=inventory)
     except Exception as error:  # GitHub, the lock or no commit: try again next tick.
-        say(f"refused: {type(error).__name__}: {error if isinstance(error, ValueError) else ''}; nothing ran")
+        say(f"refused: {type(error).__name__}. Nothing ran")
         return 1
     try:
         if inventory:

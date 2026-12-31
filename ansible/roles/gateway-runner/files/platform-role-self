@@ -840,6 +840,55 @@ def replacement_update_status(sha):
         return dict(state="pending-reconcile")
 
 
+def customer_handoff(sha):
+    """Attended #1306 status. Check live readers and writer scope without submitting an order."""
+    lock = host_lock(ROLE_LOCK, shared=True, lock_dir=LOCK_DIR, wait=0)
+    try:
+        installed = installed_source()
+        if installed.selected() != sha:
+            raise Refused("current source differs")
+        tool = load("handoff_token", f"{LIBEXEC}/platform-github-token")
+        runner = load("handoff_runner", f"{LIBEXEC}/platform-order-runner")
+        sync = load("handoff_users", f"{LIBEXEC}/platform-box-users-sync")
+        billing = load("handoff_billing", f"{LIBEXEC}/platform-billing-watch")
+        repos = tool.repos(split_data=True)
+        runner.configure(repos)
+        repo = repos["data"]
+        if repo == repos["code"] or repo != repos["tracker"] or sync.role_commit() != sha:
+            raise Refused("unexpected customer settings")
+        data, files = private_records(sha, repo)
+        cut = runner.read_commit(runner.ORDER_CUT)
+        if not cut or private_records(cut, repo) != (data, files):
+            raise Refused("order cut and active reader disagree")
+        for account, text in files:
+            sync.arcforge_boxes(account, text)
+        billing.private_boxes(files, runner)
+        # Request the same single-repository installation grant as the writer.
+        # GitHub refuses scopes outside the installation. No branch or issue is created.
+        token = tool.installation_token(runner.repo_permissions(repos, repo), repo.split("/", 1)[1])
+        try:
+            def read(method, path):
+                if method != "GET" or not (path == f"/repos/{repo}" or path.startswith(f"/repos/{repo}/")):
+                    raise Refused("unexpected handoff read")
+                return tool.github(method, path, token)
+            runner.private_write_target(read, repos, repo)
+            runner.private_destination(read, data)
+            inventory, _ = runner.private_inventory(read, data)
+            if len(inventory) != len(files) + 3:
+                raise Refused("customer file count differs")
+            for label in runner.LABELS:
+                if read("GET", f"/repos/{repo}/labels/{label}").get("name") != label:
+                    raise Refused("missing private journal label")
+            if not isinstance(read("GET", f"/repos/{repo}/pulls?state=open&per_page=1"), list):
+                raise Refused("private pull requests unavailable")
+            runner.private_destination(read, data)
+        finally:
+            tool.github("DELETE", "/installation/token", token)
+        return dict(readers="verified", writer_scope="verified", data=data, order_cut=cut)
+    finally:
+        os.close(lock)
+
+
 def installed_status(sha):
     """Stable installed-only observation; missing activation is a result."""
     def commit(path):

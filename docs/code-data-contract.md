@@ -1,6 +1,6 @@
 # Code and data contract
 
-This page is the contract between the Platform code and the private data that the code reads. It is step 7 of the public repo route (#1306). The rule of that route is one home for each item: the code goes to a new public repo, and the private data stays in this repo.
+The gateway runs installed Platform code. The production inventory and order journals belong in a separate private repository.
 
 ## Machine lifecycle boundary
 
@@ -10,15 +10,15 @@ Customer files describe logical boxes. For [server retirement](operations/server
 
 The gateway tools do not write a repo name into each tool. They read three settings from `/etc/arcforge/platform/runner.json` (the `gateway-runner` role writes it):
 
-| Setting | Role variable | What it holds | Today |
+| Setting | Role variable | What it holds | Production configuration |
 |---|---|---|---|
 | `repo` | `platform_runner_repo` | The code that the gateway runs | this repo |
-| `tracker_repo` | `platform_tracker_repo` | order-runner journals, as issues (deploy journals are on the gateway) | this repo |
-| `data_repo` | `platform_data_repo` | `customers/`, the customer files | this repo |
+| `tracker_repo` | `platform_tracker_repo` | order-runner journals, as issues (deploy journals are on the gateway) | private tracker |
+| `data_repo` | `platform_data_repo` | `customers/`, the customer files | private inventory |
 
 `platform-github-token repos()` reads them. A missing key is the code repo, so a `runner.json` from before this contract still works. All three repos have one owner, because one GitHub App installation serves them. A bad name or another owner is refused.
 
-The data repo must be the code repo until the gateway fetches the data commit apart from the code commit (#1306 step 9). Until then the tools read `customers/` from the code checkout. So `repos()` refuses a data repo that is not the code repo. It does not let a tool half use it.
+Only readers that opt in to separate data may consume the production configuration. They verify private ownership, main ancestry and a complete customer tree. The order writer checks the destination before each change. A missing input stops processing.
 
 Who uses which setting today:
 
@@ -60,19 +60,24 @@ The refusal says `unsupported code and data pair`. The tools that check are `pla
 Each journal keeps the pair. The order runner writes one line at stage 3 and at stage 9:
 
 ```text
-Commit pair: code `arcforgelabs/platform@<sha>`, data `arcforgelabs/platform@<sha>`, customer file form 1.
+Commit pair: code `arcforgelabs/platform@<sha>`, data `<private-repo>@<data-sha>`, customer file form 1.
 ```
 
-A journal made from the form has a **Data commit** field for the same purpose. Until step 9, the code commit and the data commit are one commit of one repo.
+A journal made from the form has a **Data commit** field for the same purpose. Record both full commits in the private journal.
 
 ## Trusted checks of the data
 
 A pull request or a push to main that changes `customers/` runs `.github/workflows/data.yml`. That thin caller calls the reusable `.github/workflows/data-checks.yml` at one pinned main commit, named twice: in its `uses:` line and as `checker_commit`. The job checks out the checker at that commit, refuses a commit that is not on main, and runs `forms.py check` on the data under test. So a pull request cannot change the checker that judges it. To move the pin, change both names to a newer main commit in one reviewed pull request; `scripts/customers/test-forms` checks that they match. The customers lane also runs `forms.py check` from the candidate commit.
 
-## What is still open
+## Separate customer storage
 
-- Step 9: the gateway fetches the code from public main and the data from this repo, each bound by its own commit. Then the commit pair has two different commits, `data_repo` can be another repo, and the readers of `customers/` (`platform-billing-watch`, `platform-box-users-sync`, `tofu/customers` through `customers_dir`, the gateway playbook) take the data checkout.
-- Done early for orders: with a promoted cut ([release policy, Order builds](releasing.md#order-builds)), the order runner and its stage 8 run the cut's code with `customers/` from the order's merge commit, so the pair line names two commits. Both are still commits of this repo.
+Public code keeps its required checks. Private Actions stay disabled. The installed order writer compares the full parent and head inventories, reads every form, checks the one generated file, and verifies the squash. A retry checks ancestry and current bytes again. It must never post order data to public issues.
+
+Billing and user sync resolve private main once per pass. For inventory stacks use the installed reviewed plan. A normal plan and a profile plan have separate receipts. A different code or data commit requires a new plan. Direct caller checkout plans, special release artifacts and workspaces without a matching plan producer stay closed. The order runner retains its own exact saved-plan checks.
+
+For the first switch, verify the local handoff again and use the direct full-role job with the private journal `gateway-1306-private`. Its attended status checks the installed source, both reader pins, private inventory, journal labels and the scoped GitHub App grant. It makes no customer or journal change. Verify the reported data revision against private main before removing any public files.
+
+If validation fails, hold removal and stop new order work. Preserve private main and both receipts. Use a reviewed newer main that restores the last working reader while retaining private destinations. If the install did not finish, use the direct recovery procedure in [gateway access](gateway-access.md). Never restore a public writer, copy private updates back to public main, or rewind a data commit to undo code.
 
 ## Installed source and private jobs
 
