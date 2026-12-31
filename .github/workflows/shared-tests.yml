@@ -98,6 +98,19 @@ jobs:
         node-version: 22
     - run: corepack enable
     - run: pnpm install --frozen-lockfile
+    - name: Use a sample support mailbox in the disposable sign-in theme
+      run: |
+        python3 -I - <<'PYTHON'
+        import pathlib, re
+        path = pathlib.Path('theme/src/email/messages/messages_en.properties')
+        source = path.read_text(encoding='utf-8')
+        for key in ('orgInviteBody', 'orgInviteBodyPersonalized'):
+            pattern = rf'(?m)^({key}=.*report it to )[^\s@]+@[^\s@]+\.$'
+            source, count = re.subn(pattern, r'\g<1>support@arcforge.test.', source)
+            if count != 1:
+                raise SystemExit(f'Expected one support mailbox in {key}')
+        path.write_text(source, encoding='utf-8')
+        PYTHON
     - run: pnpm --filter @arcforgelabs/accounts-theme build:jar
     - name: Start pinned Keycloak with the theme, the test realm and a mail catcher
       run: |
