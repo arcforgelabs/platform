@@ -81,7 +81,7 @@ test('tool does not return CLI output on failure',async()=>{
 })
 test('Maintenance exposes the Arc Forge icon and keeps its plugin and tool IDs',async()=>{
  const {readFileSync}=await import('node:fs')
- const root=new URL('../files/agent-maintenance/',import.meta.url)
+ const root=new URL('../files/agent-maintenance/public/',import.meta.url)
  const manifest=JSON.parse(readFileSync(new URL('openclaw.plugin.json',root)))
  const pkg=JSON.parse(readFileSync(new URL('package.json',root)))
  assert.equal(manifest.id,'agent-maintenance')

@@ -14,7 +14,7 @@ Extract the whole folder to a user-controlled path. Run ArcForgeOpenClaw.exe. Ad
 
 ## Validation and recovery
 
-Run node --test test/*.test.mjs from extensions/local-browser. Test navigation, switching and reopening saved gateways, Quick Chat, native dialogs and browser inspection on an isolated fixture. Keep production chats free of synthetic input. Verify the gateway hosting arrangement before retiring any subsystem. Native Ubuntu builds remain separate.
+Run node --test test/*.test.mjs from `extensions/local-browser` in Platform Core. Test navigation, switching and reopening saved gateways, Quick Chat, native dialogs and browser inspection on an isolated fixture. Keep production chats free of synthetic input. Verify the gateway hosting arrangement before retiring any subsystem. Native Ubuntu builds remain separate.
 
 ## Windows update release
 

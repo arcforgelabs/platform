@@ -146,7 +146,8 @@
       ansible.builtin.set_fact:
         maintenance_changed: >-
           {{ maintenance_adapter is changed or maintenance_policy is changed
-             or maintenance_payload is changed }}
+             or maintenance_payload is changed or maintenance_metadata is changed
+             or maintenance_assets is changed }}
       when: not ansible_check_mode
 
     - name: Keep the original maintenance tool on older gateways

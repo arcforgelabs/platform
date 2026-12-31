@@ -36,6 +36,46 @@
         group: root
       register: maintenance_payload
 
+    - name: Read the verified Maintenance manifest
+      ansible.builtin.slurp:
+        src: /opt/arcforge-agent-maintenance/public/openclaw.plugin.json
+      register: maintenance_data
+
+    - name: Use the released metadata with the managed entry point
+      vars:
+        manifest: "{{ maintenance_data.content | b64decode | from_json }}"
+        version: "{{ manifest.version if maintenance_public | bool else '1.0.0' }}"
+        adapter: >-
+          {{ manifest | combine({'version': version, 'skills': ['./public/skills'] if maintenance_public | bool else []}) }}
+        package:
+          name: "@arcforgelabs/agent-maintenance"
+          private: true
+          type: module
+          version: "{{ version }}"
+          description: "{{ manifest.description }}"
+          openclaw:
+            extensions: ["./index.mjs"]
+      ansible.builtin.copy:
+        content: "{{ item.data | to_nice_json }}"
+        dest: "/opt/arcforge-agent-maintenance/{{ item.name }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - { name: openclaw.plugin.json, data: "{{ adapter }}" }
+        - { name: package.json, data: "{{ package }}" }
+      register: maintenance_metadata
+
+    - name: Use the released icon
+      ansible.builtin.copy:
+        remote_src: true
+        src: /opt/arcforge-agent-maintenance/public/assets/
+        dest: /opt/arcforge-agent-maintenance/assets/
+        owner: root
+        group: root
+        mode: preserve
+      register: maintenance_assets
+
     - name: Install the same private policy used on older gateways
       ansible.builtin.copy:
         src: agent-maintenance/policy.mjs

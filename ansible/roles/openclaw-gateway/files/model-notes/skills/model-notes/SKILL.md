@@ -25,4 +25,4 @@ Review the effective guidance, press Enter at the number prompt and confirm only
 
 Wait for reload. Use fresh chats on the selected model and another available model to check scope. A previous reply in the same chat can influence the next answer. If local inference is unavailable, report the configuration check separately from a live test. Avoid provisioning a machine, changing providers or upgrading OpenClaw for this check.
 
-See the [Platform guide](https://github.com/arcforgelabs/platform/tree/main/extensions/model-instructions) for package requirements and configuration.
+See the [Platform guide](https://github.com/arcforgelabs/platform-core/tree/main/extensions/model-instructions) for package requirements and configuration.
