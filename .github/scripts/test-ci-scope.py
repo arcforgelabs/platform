@@ -1057,7 +1057,7 @@ class RoleParts(unittest.TestCase):
         draft["conclusion"] = "success"
         self.assertEqual(self.pending(), self.parts)
 
-    def test_native_proof_requires_the_exact_successful_build_and_upload(self):
+    def native_fixture(self):
         key = "f" * 40
         receipt = f"Native inputs v1 {self.ref} {key}"
         builds = [receipt, "Test CI owner at its source boundaries", "Test binary-safe package verification",
@@ -1071,6 +1071,44 @@ class RoleParts(unittest.TestCase):
             self.jobs[i].update(name=f"native-build ({label})",
                                 steps=[dict(name=name, conclusion="success") for name in builds])
         self.run["pull_requests"] = []
+        return key, job
+
+    def test_native_overlap_rechecks_only_the_verified_parent_builds_on_main(self):
+        self.ref = s.TRUSTED_REF
+        key, job = self.native_fixture()
+        for j in self.jobs[:3]:
+            j["runner_group_name"] = "GitHub Actions"
+        commits = [self.merge, self.head]
+        self.run.update(event="push", status="in_progress", conclusion=None)
+        page = self.api["actions/runs/22/attempts/1/jobs?per_page=100"]
+        with mock.patch.object(s, "prior_main_run", create=True, return_value=self.run) as lookup, \
+                mock.patch.object(s, "job_passes", return_value=({}, "")), \
+                mock.patch.object(s, "role_api", self.api.__getitem__), mock.patch.object(s.time, "sleep") as wait:
+            for env in (dict(EVENT="pull_request"), dict(EVENT="workflow_dispatch"),
+                        dict(GITHUB_RUN_ATTEMPT="2"), dict(REF="refs/heads/release/test")):
+                with mock.patch.dict(os.environ, env):
+                    self.assertIsNone(s.native_pass(key, commits))
+            self.assertIsNone(s.native_pass(key, commits[:1]))
+            lookup.assert_not_called()
+            self.assertEqual(s.native_pass(key, commits), "22/1/1")
+            lookup.assert_called_once_with(self.head, s.role_api)
+            self.assertIsNone(s.native_pass("e" * 40, commits))
+            for item, override in ((self.jobs[1], dict(runner_group_name="other")), (job, dict(run_attempt=2)),
+                                   (page, dict(total_count=99)), (self.run, dict(status="completed", conclusion="failure")),
+                                   (job["steps"][-1], dict(conclusion="skipped")), (job, dict(conclusion="failure"))):
+                with mock.patch.dict(item, override):
+                    self.assertIsNone(s.native_pass(key, commits))
+            wait.assert_not_called()
+            with mock.patch.dict(job, status="in_progress", conclusion=None):
+                self.assertIsNone(s.native_pass(key, commits))
+                wait.assert_called_once_with(15)
+                wait.reset_mock()
+                wait.side_effect = lambda _: job.update(status="completed", conclusion="success")
+                self.assertEqual(s.native_pass(key, commits), "22/1/1")
+                wait.assert_called_once_with(15)
+
+    def test_native_proof_requires_the_exact_successful_build_and_upload(self):
+        key, job = self.native_fixture()
         with mock.patch.object(s, "role_api", self.api.__getitem__):
             self.assertEqual(s.native_pass(key, [self.merge]), "22/1/1")
             self.assertIsNone(s.native_pass("e" * 40, [self.merge]))

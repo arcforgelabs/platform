@@ -57,6 +57,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 
 KEY_PREFIX = "ci-lane-pass-v1"
@@ -527,34 +528,84 @@ def job_passes(parts, keys, runner, get, *, merge_sha=None, overlap=None):
     return passed, "missing-or-mismatched-job"
 
 
-def native_steps(jobs, final, receipt):
-    def successful(job, steps):
-        return all([s["conclusion"] for s in job["steps"] if s["name"] == step] == ["success"]
-                   for step in steps)
+def native_success(job, steps):
+    return all([s["conclusion"] for s in job["steps"] if s["name"] == step] == ["success"]
+               for step in steps)
 
+
+def native_builds(jobs, expected, receipt):
     for label in ("a", "b"):
         matches = [j for j in jobs if j["name"] == f"native-build ({label})"]
         if len(matches) != 1:
             return False
         build = matches[0]
-        if any(build[k] != final[k] for k in ("run_id", "run_attempt", "head_sha", "labels", "status", "conclusion")):
+        if any(build[k] != v for k, v in expected.items()):
             return False
-        if not successful(build, (receipt, "Test CI owner at its source boundaries", "Test binary-safe package verification",
-                                  "Build and test offline with freshly verified inputs", "Verify this package against source pins",
-                                  "Stage verified bytes for comparison")):
+        if not native_success(build, (
+            receipt, "Test CI owner at its source boundaries", "Test binary-safe package verification",
+            "Build and test offline with freshly verified inputs", "Verify this package against source pins",
+            "Stage verified bytes for comparison",
+        )):
             return False
-    return successful(final, ("Download both verified builds from this run", "Compare every file and the complete packages",
-                              "Verify reproduced package against source pins", "Retain the verified native package and proof"))
+    return True
+
+
+def native_steps(jobs, final, receipt):
+    expected = {k: final[k] for k in ("run_id", "run_attempt", "head_sha", "labels", "status", "conclusion")}
+    return native_builds(jobs, expected, receipt) and native_comparison(final, receipt)
+
+
+def native_comparison(final, receipt):
+    return native_success(final, (
+        receipt, "Download both verified builds from this run", "Compare every file and the complete packages",
+        "Verify reproduced package against source pins", "Retain the verified native package and proof",
+    ))
+
+
+def prior_native_pass(key, sha, get):
+    """The preceding push can finish native before its unrelated jobs finish."""
+    run = prior_main_run(sha, get)
+    if not run:
+        return None
+    rid, attempt = int(run["id"]), int(run["run_attempt"])
+    if rid <= 0 or rid >= int(os.environ["GITHUB_RUN_ID"]) or attempt <= 0:
+        return None
+    expected = dict(run_id=rid, run_attempt=attempt, head_sha=sha, labels=["ubuntu-latest"],
+                    runner_group_name="GitHub Actions", status="completed", conclusion="success")
+    receipt = f"Native inputs v1 {TRUSTED_REF} {key}"
+    for check in range(2):
+        if not run or run["id"] != rid or run["run_attempt"] != attempt or (
+                run["status"], run["conclusion"]) not in (("in_progress", None), ("completed", "success")):
+            return None
+        page = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100")
+        jobs = page["jobs"]
+        if len(jobs) != page["total_count"] or not native_builds(jobs, expected, receipt):
+            return None
+        finals = [job for job in jobs if job["name"] == NATIVE]
+        if len(finals) != 1:
+            return None
+        final = finals[0]
+        if all(final[k] == v for k, v in expected.items()) and native_comparison(final, receipt):
+            return f"{rid}/{attempt}/{int(final['id'])}"
+        # One short grace period only after both identical builds are verified.
+        if check or run["status"] != "in_progress" or final["status"] not in ("queued", "in_progress"):
+            return None
+        time.sleep(15)
+        run = prior_main_run(sha, get)
 
 
 def native_pass(key, commits):
-    """Only reuse a real build on a merged PR in this push window or the previous attempt."""
+    """Use a merged PR, the previous attempt or the overlapping parent push."""
     try:
         retry = int(os.environ["GITHUB_RUN_ATTEMPT"]) > 1
         for sha in ([None] if retry else commits):
             passed, _ = job_passes([NATIVE], {NATIVE: key}, "ubuntu-latest", role_api, merge_sha=sha)
             if NATIVE in passed:
                 return passed[NATIVE]
+        if (os.environ["GITHUB_RUN_ATTEMPT"] == "1" and os.environ.get("EVENT") == "push"
+                and os.environ.get("REF") == TRUSTED_REF
+                and len(commits) > 1 and commits[0] == os.environ.get("HEAD") and commits[1] != commits[0]):
+            return prior_native_pass(key, commits[1], role_api)
     except Exception as exc:
         print(f"native proof lookup failed, rebuilding: {type(exc).__name__}", file=sys.stderr)
     return None
@@ -1051,15 +1102,6 @@ def main(console=()):
     back = unreuse(jobs, set(reused) - independent, selected)
     selected |= back
     reused = [lane for lane in reused if lane not in back]
-    if NATIVE in selected:
-        # Include the full workflow, selector, tests, package pins and native sources.
-        key = fingerprint(scopes[NATIVE], files or tracked())
-        print("native_key=" + key)
-        proof = native_pass(key, shas if event == "push" else []) if reuse_on else None
-        if proof:
-            print(f"{NATIVE} verified run/attempt/job {proof} for {key}", file=sys.stderr)
-            selected.remove(NATIVE)
-            reused.append(NATIVE)
     if ROLE_LANES <= scopes.keys():
         # Selector edits select every lane. Require the entire checkout to match
         # before accepting authenticated sibling records in this case.
@@ -1103,6 +1145,15 @@ def main(console=()):
             selected -= ROLE_LANES
         print("role_keys=" + json.dumps(keys, separators=(",", ":")))
         print("role_parts=" + json.dumps(longest_first("checks-roles", pending), separators=(",", ":")))
+    if NATIVE in selected:
+        # Include the full workflow, selector, tests, package pins and native sources.
+        key = fingerprint(scopes[NATIVE], files or tracked())
+        print("native_key=" + key)
+        proof = native_pass(key, shas if event == "push" else []) if reuse_on else None
+        if proof:
+            print(f"{NATIVE} verified run/attempt/job {proof} for {key}", file=sys.stderr)
+            selected.remove(NATIVE)
+            reused.append(NATIVE)
     for output, lane, parts in (("signin", "checks-ui-sign-in", ["desktop", "phone"]),
                                 ("monitoring", "checks-security-monitoring", ["events", "infrastructure"])):
         print(output + "_parts=" + json.dumps(longest_first(lane, parts), separators=(",", ":")))
