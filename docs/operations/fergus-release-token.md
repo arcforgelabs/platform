@@ -1,5 +1,8 @@
 # Optional gateway token placement (source only)
 
+> Historical record only. Platform publishing has been retired. Do not run
+> these steps or move private credentials into Core.
+
 Manual placement through the [GitHub UI](clawhub-release.md) is the selected
 setup route. It does not require this tool or gateway activation. Do not run
 this writer alongside manual setup. Keep every existing intent and receipt.

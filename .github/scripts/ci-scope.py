@@ -763,7 +763,7 @@ REVIEWED_JOBS = {
     "checks-bitwarden-e2e": "558a46930a7c1707f6be3a7d197a4a37d802abd017e25e85de8e09dd9fe848c4",
     "checks-ui": "3a15149bd60d59f14adaa59008d96367a09c3f2e473b4e06928e5ab6c0a7b9d6",
     "checks-ui-sign-in": "6c7e5ca5152c5794209cd3572a44c6c761b0f25034463550a7b5c9e67ba4263e",
-    "checks-customers-recommended-setup": "b52362f276fa8a7eacf3dff0980b1cdefe35cd28ba611a14fb7fdf331acf8649",
+    "checks-customers-recommended-setup": "d82706b4f3165f4313238069bdaa55052d08ebebb7123406a3f3a5cf792c9337",
 }
 
 

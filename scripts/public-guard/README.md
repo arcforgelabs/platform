@@ -153,75 +153,12 @@ variable. The owner rechecks before writing. An independent concurrent admin
 write can still race those checks. Keep other writers out during this cut.
 The helper never treats metadata as cryptographic proof.
 
-#### Stored-key proof before activation
+#### Stored-key proof retired
 
-GitHub does not return secret plaintext or a secret-value digest. Therefore
-secret metadata alone cannot prove that its stored value matches custody.
-Activation requires a separate supported GitHub Actions proof, before the
-repository switch is turned on. The existing leak-guard job cannot supply
-this proof: its condition already requires that switch.
-
-Reuse the existing `plugin-clawhub-release.yml` workflow. Run **Fergus**
-with **dry_run=true** from main. This is validation, not publication.
-The helper never dispatches a workflow or runs a publisher. An authorized
-workflow operator starts the existing validation run after placement.
-No new workflow, Actions-write grant or public release is added here.
-
-The trusted `pack` job gives the actual environment key only to its
-`Stage the self-contained payload (leak and symlink checks)` step.
-That step calls `Matcher.ready()` through the existing Fergus stage owner.
-It rejects a missing or wrong key, an empty list and unsafe payload content.
-Before assembly, the trusted entrypoint uses that matcher to check a clean
-fixture and reject a fixture containing one matching private term.
-Only a keyed content denial counts; an unrelated scan failure stops the run.
-The private fixture stays outside the staged tree and is removed on exit.
-The result names no private term, file content or key.
-The earlier test job runs npm without the key. The pack step itself runs no
-npm or PR code with the key. The existing workflow supplies the secret to
-that isolated step through GitHub's normal step environment. The gateway
-placement process never puts the key in its own environment.
-
-Start one validation run after the secret's update second. Do not use a
-rerun. Keep the returned placement ID with the original job. Use the proof
-run's full main source for `activate SHA`. A moving main can select a new
-source; that source must still pass helper, list, custody and proof checks.
-The release owner has Actions read only, so it cannot start or rerun jobs.
-
-Activation requires all of the following:
-
-- Exact reviewed workflow, Fergus stage owner and denylist owner bytes.
-  Their SHA-256 contracts are pinned in the helper. A changed contract needs
-  fresh review, not a silent fallback.
-- Exactly one fresh successful run at the selected full main source, from
-  this repository. Its title must be
-  `plugin-clawhub-release.yml [fergus] validation`. The pinned workflow
-  derives that title from the Fergus and dry-run inputs.
-- Event `workflow_dispatch`, branch `main`, first attempt, completed
-  success and a start time strictly after the stored secret update time.
-- One successful `pack` job with the completed successful stage step.
-  A skipped job or step is not proof. The bounded job list must be complete.
-- Unchanged secret metadata and exact environment protection after proof
-  and after the switch write.
-- The current merged list rebuilt from the current custody and private terms.
-
-The proof binds to the placement through the exact source, immutable
-placement receipt, fresh secret update time and unchanged secret metadata.
-Its run ID is fixed in the activation receipt before the switch write.
-A validation run from before placement is never proof for this placement.
-
-The secret's key-check must match that verified list. The proof does not export
-the key. A changed secret, list, environment or custody stops activation.
-Fergus publication and plugin installation remain separate work.
-
-### Acceptance still pending
-
-Offline fixtures prove the local contract only. They do not prove actual App
-permission acceptance, GitHub response shapes, environment-secret resolution,
-workflow identity, branch denial, hardware admission or installed bytes.
-Review and merge the source. Install it through the admitted role route.
-Run new hardware-admitted placement and activation jobs, with the existing
-Fergus dry-run proof between them, and record the actual results. Do not repeat the completed
-custody preparation or rotate its key. No earlier approval carries forward.
+The old proof depended on a private Fergus workflow that no longer exists.
+Keep the existing checks fail-closed. Never reactivate that workflow or
+use Core publishing as proof of private secret placement. Any replacement
+proof needs separate review before activation.
 
 ## Check
 

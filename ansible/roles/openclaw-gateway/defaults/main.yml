@@ -213,12 +213,8 @@ openclaw_gateway_chrome_key_fprs: # gitleaks:allow (public key fingerprint)
   - EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
 openclaw_gateway_chrome_path: /usr/bin/google-chrome-stable
 
-# HubSpot (Samuel 23 Nov 2026, first Team customer). Off unless the box's
-# customer file says `hubspot: true`. On, the box builds HubSpot by Arc Forge
-# from this commit's reviewed source (extensions/hubspot) and installs the
-# packed archive with the stock installer (tasks/hubspot.yml). The access
-# token is a protected store secret, HUBSPOT_TOKEN, that the box admin types
-# into a masked prompt (HubSpot private app). Nobody at Arc Forge reads it.
+# Install the published HubSpot package only on opted-in boxes.
+# The box administrator supplies HUBSPOT_TOKEN through the protected store.
 # Limited Access (Samuel 18 Nov 2026, the product default for new boxes;
 # platform#1542 builds the console switch). A box whose customer file says
 # `access: limited`, on Arc Forge sign-in only: box administrators chat on the
@@ -232,8 +228,7 @@ openclaw_gateway_limited_access: >-
      and (openclaw_gateway_customer | default({})).login | default('') == 'arcforge'
      and openclaw_gateway_profile | default('customer') == 'customer' }}
 openclaw_gateway_hubspot: "{{ (openclaw_gateway_customer | default({})).hubspot | default(false) | bool }}"
-openclaw_gateway_hubspot_source: "{{ role_path }}/../../../extensions/hubspot"
-openclaw_gateway_hubspot_files: [package.json, package-lock.json, tsconfig.json, openclaw.plugin.json, README.md, LICENSE, src, skills]
+openclaw_gateway_hubspot_version: "0.1.10"
 
 # Bitwarden autofill (Samuel 27 Nov 2026: test on the team server first). Off
 # unless the box's customer file says `bitwarden: true`. On, the box builds

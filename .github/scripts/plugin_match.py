@@ -14,7 +14,7 @@ GROUPS = {
         "flow",
     ),
     "Test and build (desktop and tools)": (
-        "bitwarden", "chatwoot", "coordinator", "local-browser", "maintenance", "model-instructions",
+        "bitwarden", "chatwoot", "coordinator",
     ),
 }
 
@@ -26,9 +26,6 @@ PINS = {
     "chatwoot": "4bf072fd7317a0aa617f80010ea997e0860cc448a9afde0a74bb0ddcf7c9f0f7",
     "coordinator": "bee949bd7d0741318d514333d6b1e5551796eecd9b58f6d86eb6c690b11181c4",
     "flow": "2d9d263baa6abbe84263d84e0fd39a7e06eced88541a5471328b332b842ef12a",
-    "local-browser": "da91cdb7e101678111a8b5213d430e989394460202beeba2f1bd85f1709431d0",
-    "maintenance": "3103a72758456ab46da9d72d7db74c634c05cb9525321c68dea8a171b5b62376",
-    "model-instructions": "cef6e3c5033667ee902f968f3696f28426f48132a15b2e973362452e1250038b",
 }
 
 

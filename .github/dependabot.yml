@@ -38,22 +38,6 @@ updates:
     commit-message:
       prefix: chore(deps)
 
-  # Shared Console and plugin updates start in platform-core.
-  # Xero is the only private npm plugin.
-  - package-ecosystem: npm
-    directory: /extensions/xero
-    schedule:
-      interval: weekly
-      day: monday
-      timezone: Australia/Sydney
-    cooldown:
-      default-days: 7
-    groups:
-      minor-and-patch:
-        update-types: ["minor", "patch"]
-    commit-message:
-      prefix: chore(deps)
-
   # Upstream OpenClaw skills: .agents/skills links unchanged skills into this
   # submodule, so a bump pull request brings in upstream skill changes.
   - package-ecosystem: gitsubmodule

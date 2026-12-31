@@ -1,5 +1,6 @@
-import {updateCommand} from './command.mjs'
-import {updates} from './updates.mjs'
+import maintenance,{exclusive} from './public/index.mjs'
+import {updateCommand} from './public/command.mjs'
+import {updates} from './public/updates.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 
@@ -24,33 +25,30 @@ async function cli(args) {
   }
   return args.includes('--json') ? JSON.parse(stdout) : stdout
 }
-let busy=false
-async function exclusive(fn) {
-  if (busy) blocked()
-  busy=true
-  try { return await fn() } finally { busy=false }
-}
 const legacy = {
-  id:'agent-maintenance', name:'Maintenance',
-  description:'Check for plugin updates and approve them in chat.',
+  ...maintenance,
   register(api) {
-    api.registerCommand(updateCommand({run:cli,exclusive,log:message=>api.logger.info(message)}))
-    api.registerTool({
-      name:'agent_maintenance',
-      description:'Find plugin updates for you to review and approve in chat.',
-      parameters:{type:'object',additionalProperties:false,required:['action'],
-        properties:{
-          action:{type:'string',enum:['check_updates'],
-            description:'Use check_updates to list updates. Ask the user to run /pluginupdates review <id> in chat. Never submit approval commands.'},
-        }},
-      async execute(_id,input) {
-        let details
-        try {
-          if (input.action!=='check_updates' || Object.keys(input).length!==1) blocked()
-          details={packages:await updates(cli,undefined,api.config?.update?.channel)}
-        }
-        catch { details={ok:false,message:'Could not verify maintenance. Check status before retrying. No automatic permission changes.'} }
-        return {details,content:[{type:'text',text:JSON.stringify(details)}]}
+    // Older hosts lack openclaw/cli-entry. Reuse the release's tool contract
+    // and supply the system CLI only for this compatibility adapter.
+    maintenance.register({
+      ...api,
+      registerCommand() {
+        api.registerCommand(updateCommand({run:cli,exclusive,log:message=>api.logger.info(message)}))
+      },
+      registerTool(tool) {
+        api.registerTool({
+          ...tool,
+          async execute(_id,input) {
+            let details
+            try {
+              if (input?.action !== 'check_updates' || Object.keys(input).length !== 1) blocked()
+              details={packages:await updates(cli,undefined,api.config?.update?.channel)}
+            } catch {
+              details={ok:false,message:'Could not verify maintenance. Check status before retrying.'}
+            }
+            return {details,content:[{type:'text',text:JSON.stringify(details)}]}
+          }
+        })
       }
     })
   }

@@ -44,7 +44,7 @@ class PluginMatchTest(unittest.TestCase):
         self.assertEqual(self.check("Test and build (review and field work)"), [])
         self.assertTrue({"field", "deputy"}.isdisjoint(matcher.PINS))
         self.assertEqual(self.check("Test and build (desktop and tools)"), [
-            "bitwarden", "chatwoot", "coordinator", "local-browser", "maintenance", "model-instructions"])
+            "bitwarden", "chatwoot", "coordinator"])
         self.assertEqual(self.check("Autofill with a local test vault"), [])
         self.public = None
         self.assertEqual(self.check(), [])

@@ -9,6 +9,7 @@ import urllib.request
 
 REPO = "arcforgelabs/platform-core"
 REPO_ID = 1518809529
+CLAWPACK_WORKFLOW = "c3e3c705b4b6fa2782adeeab30f384d3bd818c72"
 # Workflow ID, file name, reviewed Git blob, hosted runner, required jobs and steps.
 # Review the actual commands and the matching input rules before updating a pin.
 CHECKS = {
@@ -101,13 +102,16 @@ def verified(kind, get, expected=None, tree=None):
         if snapshot["truncated"] is not False:
             return None
         tree = {entry["path"]: (entry["mode"], entry["sha"]) for entry in snapshot["tree"]}
-    if tree.get(path) != ("100644", blob):
+    packs = kind == "plugins" and tree.get(path) == ("100644", CLAWPACK_WORKFLOW)
+    if not packs and tree.get(path) != ("100644", blob):
         return None
     attempt = run["run_attempt"]
     jobs = get(f"actions/runs/{run_id}/attempts/{attempt}/jobs")
     passed = set()
     for job in jobs["jobs"]:
         done = {s["name"] for s in job["steps"] if s["conclusion"] == "success"}
+        if packs and job["name"].startswith("Test and build (") and "Verify public ClawPacks without publishing" not in done:
+            continue
         if (job["run_id"] == run_id and job["head_sha"] == sha and job["run_attempt"] == attempt
                 and job["name"] in required and job["conclusion"] == "success"
                 and job["runner_group_name"] == "GitHub Actions" and job["labels"] == [runner]

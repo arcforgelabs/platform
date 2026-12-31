@@ -1,4 +1,4 @@
-import {updateCommand} from '../files/agent-maintenance/command.mjs'
+import {updateCommand} from '../files/agent-maintenance/public/command.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import plugin,{maintain} from '../files/agent-maintenance/index.mjs'
@@ -81,7 +81,7 @@ test('tool does not return CLI output on failure',async()=>{
 })
 test('Maintenance exposes the Arc Forge icon and keeps its plugin and tool IDs',async()=>{
  const {readFileSync}=await import('node:fs')
- const root=new URL('../files/agent-maintenance/',import.meta.url)
+ const root=new URL('../files/agent-maintenance/public/',import.meta.url)
  const manifest=JSON.parse(readFileSync(new URL('openclaw.plugin.json',root)))
  const pkg=JSON.parse(readFileSync(new URL('package.json',root)))
  assert.equal(manifest.id,'agent-maintenance')
@@ -279,7 +279,7 @@ test('a channel owner gets the final result in the originating thread only',asyn
 
 test('Platform adds the private operations without changing the public tool or approval boundary',async()=>{
   const {managed}=await import('../files/agent-maintenance/policy.mjs')
-  const release=await import('../../../../extensions/maintenance/index.mjs')
+  const release=await import('../files/agent-maintenance/public/index.mjs')
   const {plugin:adapter,maintain:managedAction}=managed(release)
   function register(entry) {
     let tool,command

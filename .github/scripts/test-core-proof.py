@@ -46,6 +46,12 @@ class ProofTests(unittest.TestCase):
             return proof["verified"]("plugins", lambda _: next(data))
 
         self.assertEqual(result()[0], 42)
+        self.tree["tree"][0]["sha"] = proof["CLAWPACK_WORKFLOW"]
+        self.assertIsNone(result())
+        for job in jobs:
+            if job["name"].startswith("Test and build ("):
+                job["steps"].append(dict(name="Verify public ClawPacks without publishing", conclusion="success"))
+        self.assertEqual(result()[0], 42)
         review = next(j for j in jobs if j["name"] == "Test and build (review and Fergus)")
         review["name"] = "Test and build (review and field work)"
         self.assertIsNone(result())

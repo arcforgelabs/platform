@@ -94,8 +94,22 @@ class ModelNotes(unittest.TestCase):
             # Exercise the real copy and config tasks with a temporary, unprivileged owner.
             block = tasks[0]
             block['vars']['notes_dir'] = str(dest)
-            block['vars']['notes_src'] = str(ROLE.parents[2] / 'extensions/model-instructions')
+            import hashlib
+            import tarfile
+            archive = work / 'fixture.tgz'
+            payload = work / 'package'
+            payload.mkdir()
+            for name in ('index.mjs', 'picker.mjs', 'cli-input.mjs', 'README.md', 'LICENSE'):
+                (payload / name).write_text(name)
+            (payload / 'openclaw.plugin.json').write_text('{"id":"model-instructions"}')
+            with tarfile.open(archive, 'w:gz') as tar:
+                tar.add(payload, arcname='package')
+            block['vars']['notes_url'] = archive.as_uri()
+            block['vars']['notes_sha'] = hashlib.sha256(archive.read_bytes()).hexdigest()
             for task in block['block']:
+                unpack = task.get('ansible.builtin.unarchive')
+                if unpack:
+                    self.assertEqual((unpack.pop('owner'), unpack.pop('group')), ('root', 'root'))
                 copy = task.get('ansible.builtin.copy')
                 if copy:
                     self.assertEqual((copy.pop('owner'), copy.pop('group')), ('root', 'root'))
@@ -137,7 +151,7 @@ class ModelNotes(unittest.TestCase):
             self.assertEqual(json.loads((dest / 'openclaw.plugin.json').read_text())['skills'], ['./skills'])
             self.assertTrue((dest / 'skills/model-notes/SKILL.md').is_file())
             for name in ('index.mjs', 'picker.mjs', 'cli-input.mjs'):
-                self.assertEqual((dest / name).read_bytes(), (Path(block['vars']['notes_src']) / name).read_bytes())
+                self.assertEqual((dest / name).read_bytes(), (payload / name).read_bytes())
             retry = render({}, openclaw_gateway_new_box=False,
                            openclaw_gateway_name_pending={'stat': {'exists': True}})
             self.assertNotIn('allow', retry)

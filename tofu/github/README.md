@@ -371,8 +371,8 @@ It permits versions of that workflow, not other workflow paths or repositories.
 workflow-path entries and the `*` wildcard.
 
 With this policy, the organization does not select an exact executable version.
-Repository review still selects the full immutable workflow commit and matching
-CLI source in `plugin-clawhub-release.yml`. Keep those two commits equal.
+Platform has retired its publisher. The following controls are historical.
+Do not use these routes to enable publishing in Platform.
 Other eligible repositories can select mutable refs unless their own controls
 prevent that. This allowance does not update any upstream source automatically.
 Existing GitHub-owned and verified-creator allowances remain unchanged; the
@@ -489,9 +489,8 @@ Use the provider's repository:environment:rule-id import format. Do not create
 a duplicate rule. Retain the legacy environment and any secrets or receipts.
 No token enters state. Do not apply this stack as part of manual token entry.
 
-Follow [manual setup](../../docs/operations/clawhub-release.md). The workflow
-requires live protection and secret metadata before and after approval.
-Shared names do not enable other plugins. Only Fergus has an upload path.
+These private resources are retained for custody only. See the
+[Core release path](../../docs/operations/clawhub-release.md).
 
 
 ### Separate the private CI and security results

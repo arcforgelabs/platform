@@ -69,7 +69,7 @@ Never export the private tree. Review renames as an addition and a removal.
 The Console and shared plugins use Core's package manifests and lockfiles.
 Review their Dependabot proposals in Core, then import the reviewed revision.
 Use the [grouped SDK refresh](https://github.com/arcforgelabs/platform-core/blob/main/extensions/README.md)
-for OpenClaw changes. Keep Xero updates here. When adding a plugin, choose
+for OpenClaw changes. The seven ClawHub plugins, including Xero, live only in Core. Never add them to this lock. When adding a plugin, choose
 one repository for updates and include shared package files in the lock.
 Field is retired. Deputy stays out of routine builds and release choices
 until its dependencies, tests and staging checks have been reviewed.
@@ -82,7 +82,7 @@ in Core first. Import the complete reviewed set together.
 
 Unrelated PRs can check tracked copies and reject private shadows offline.
 A changed lock requires a fresh check against Core main history and passing
-public test results. Releases still use the private approval process.
+public test results. Release public plugins only from the approved Core workflow.
 A missing source or mismatch stops the PR. CI never pushes to Core.
 
 ## Issue, PR, and contact routing

@@ -85,6 +85,10 @@ paths = ["customers/**", "catalogue/**", "testboxes/**", "island/**"]
 outside = "customer, catalogue, test box or staging island data: the order runner, the console, a test box sweep or an island step"
 
 [[rule]]
+paths = ["integrations/**"]
+outside = "private integration notes, policy templates and app configuration require separate review"
+
+[[rule]]
 paths = ["ui/**", "extensions/**"]
 outside = "the console or an extension: its own release"
 
