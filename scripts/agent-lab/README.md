@@ -84,7 +84,7 @@ lab user. Only synthetic accounts belong here. Stop the combined setup with
 `sudo bash scripts/support-lab/lab stop` and `sudo bash scripts/agent-lab/lab stop`.
 
 Use only with the synthetic Agents preview on a trusted single-user workstation. Build the connector on Windows as the checkout owner before starting the lab.
-Run this from the repository root in PowerShell.
+Use a local Windows drive with Git, Python 3 and Node 26.13.1. Windows npm cannot build from a WSL network path. Run this from the repository root in PowerShell.
 
 ```powershell
 ./scripts/agent-lab/build-connector.ps1
