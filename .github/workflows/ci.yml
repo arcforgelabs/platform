@@ -321,6 +321,7 @@ jobs:
       id: scope
       env:
         ROLE_RUNNER: ${{ steps.runner.outputs.disposable == 'true' && 'platform-build' || steps.runner.outputs.box == 'true' && 'box' || steps.runner.outputs.blacksmith == 'true' && steps.runner.outputs.boat || steps.runner.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+        CORE_PROOF_VERSION: "1"
         REUSE_LANES: checks-ui,checks-extensions,checks-ui-sign-in,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
         REUSE: ${{ steps.runner.outputs.disposable == 'true' && vars.PLATFORM_CI_GOOGLE != 'on' && 'off' || vars.PLATFORM_CI_REUSE }}
         GH_TOKEN: ${{ github.token }}

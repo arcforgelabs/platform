@@ -631,7 +631,9 @@ def matrix_parts(lane, globs, diff, all_parts):
 
 def core_allowed(event, repo, base):
     """PRs changing the proof rules must still run the original private checks."""
-    if repo != "arcforgelabs/platform":
+    # Older pinned reusable workflows call this selector but cannot run
+    # tool-shelf-smoke. Require the caller to support this matrix shape.
+    if repo != "arcforgelabs/platform" or os.environ.get("CORE_PROOF_VERSION") != "1":
         return False
     if event == "push":
         return os.environ.get("REF") == TRUSTED_REF

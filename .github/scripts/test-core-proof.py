@@ -4,7 +4,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).parent
 proof = runpy.run_path(str(HERE / "core-proof.py"))
@@ -45,13 +45,17 @@ class ProofTests(unittest.TestCase):
                 self.assertIsNone(self.result())
 
     def test_api_failure_keeps_private_checks(self):
-        for get in (lambda _: {}, lambda _: 1 / 0):
+        for get in (lambda _: {}, Mock(side_effect=TimeoutError)):
             self.assertFalse(proof["check"]("plugins", get))
 
     def test_selector_boundaries(self):
         allowed = scope["core_allowed"]
         repo = "arcforgelabs/platform"
         with patch.dict(os.environ, HEAD_REPO=repo, REF="refs/heads/main"), patch("subprocess.run") as run:
+            os.environ.pop("CORE_PROOF_VERSION", None)
+            self.assertFalse(allowed("push", repo, ""))
+            self.assertFalse(allowed("pull_request", repo, "a" * 40))
+            os.environ["CORE_PROOF_VERSION"] = "1"
             self.assertTrue(allowed("push", repo, ""))
             os.environ["REF"] = "refs/heads/release/demo"
             self.assertFalse(allowed("push", repo, ""))
