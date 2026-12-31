@@ -616,6 +616,41 @@ class RealWorkflow(unittest.TestCase):
         self.assertEqual(outputs["ui_full"], "false")
         self.assertIn("needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true'", self.text)
 
+    def test_core_coverage_preserves_private_jobs_and_never_saves_partial_pass(self):
+        _, jobs, scopes, _ = s.split_workflow(self.text)
+        lanes = {"checks-ui", "checks-ui-sign-in", "checks-customers-recommended-setup"}
+        repo = "arcforgelabs/platform"
+        env = dict(SCOPES=json.dumps({k: scopes[k] for k in lanes}), EVENT="pull_request",
+                   REUSE_LANES="", REPO=repo, HEAD_REPO=repo, GH_TOKEN="test", PR_REF="")
+        for enabled, matched in ((True, True), (True, False), (False, True)):
+            use = enabled and matched
+            with self.subTest(enabled=enabled, matched=matched), \
+                    mock.patch.dict(os.environ, **env, REUSE="on" if enabled else "off"), \
+                    mock.patch.object(s, "changed", return_value=None), \
+                    mock.patch.object(s, "core_allowed", return_value=True), \
+                    mock.patch.object(s, "fixture_proven", return_value=matched) as proof, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                s.main({"console-browser", "console-signin"} if matched else set())
+                result = dict(line.split("=", 1) for line in out.getvalue().splitlines())
+                self.assertEqual(proof.call_count, int(enabled))
+                self.assertEqual(result["core_gateway"], str(use).lower())
+                for key, full, drop in (("ui", s.UI_PARTS, "browser"), ("customer", s.CUSTOMER_PARTS, "settings")):
+                    self.assertCountEqual(json.loads(result[key + "_parts"]), [p for p in full if not use or p != drop])
+                    self.assertEqual(result[key + "_full"], str(not use).lower())
+                self.assertEqual(result["checks_ui_sign_in"], str(not use).lower())
+                self.assertCountEqual(json.loads(result["selected_jobs"]), lanes - ({"checks-ui-sign-in"} if use else set()))
+        self.assertIn("matrix.part == 'internal' && env.CORE_GATEWAY == 'true'", jobs["checks-customers-recommended-setup"])
+        self.assertIn("node --test e2e/*.test.mjs e2e/fixtures/*.test.mjs", jobs["checks-ui"])
+
+    def test_changes_to_private_commands_restore_affected_checks(self):
+        console = {"console-browser", "console-signin"}
+        for lane, part in (("checks-ui", "browser"), ("checks-ui-sign-in", "signin"),
+                           ("checks-customers-recommended-setup", "gateway")):
+            changed = self.text.replace(f"  {lane}:\n", f"  {lane}:\n    name: changed\n")
+            with mock.patch.object(s, "fixture_proven", return_value=True):
+                self.assertEqual(s.core_parts(self.text, {lane}, console), {part})
+                self.assertEqual(s.core_parts(changed, {lane}, console), set())
+
     def test_matrix_leaf_inputs_and_marker_safety(self):
         _, jobs, scopes, _ = s.split_workflow(self.text)
         env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
