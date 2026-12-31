@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """First set-up of one named OpenTofu stack: its state key and its two key files. Root only.
 
+    platform-stack-setup stage-read|stage-read-end clawrouter-staging <full main SHA>
     platform-stack-setup revoke-staging clawrouter-staging <full main SHA>
     platform-stack-setup state-key|keys <stack> <full main SHA>
     platform-stack-setup retire-read-key|retire-read-key-resend retire <full main SHA>
@@ -42,6 +43,7 @@ caller file, path, scope, credential, shell or option is admitted, and "main"
 is not a commit.
 """
 import importlib.machinery
+import hashlib
 import importlib.util
 import json
 import os
@@ -51,6 +53,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 
 # Bind source checks to the immutable installed shelf.
@@ -74,7 +77,8 @@ PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
 MINT = f"{TOOLS}/sbin/mint-token"
 RETIRE_MODES = ("retire-read-key", "retire-read-key-resend")
 STAGE = "clawrouter-staging"
-MODES = ("state-key", "keys", "revoke-staging", *RETIRE_MODES)
+STAGE_ONLY = ("revoke-staging", "stage-read", "stage-read-end")
+MODES = ("state-key", "keys", *STAGE_ONLY, *RETIRE_MODES)
 SHA = re.compile(r"[0-9a-f]{40}")
 SECRETS = Path("/etc/arcforge/secrets/platform")
 JOB = SECRETS / "stack-setup-job"
@@ -333,7 +337,9 @@ def names_of(path):
     return {line.split("=", 1)[0] for line in private(path).decode().splitlines() if line}
 
 
-def keys(stack, *, delivery=None):
+def keys(stack, *, delivery=None, read_only=False):
+    if read_only and stack != STAGE:
+        raise Refused("read-only setup is staging only")
     # mint-token never writes over a file and never makes a second token with
     # a name in use, so a run that stopped after the first key goes on here.
     # Every check that needs no approval comes before the batch starts.
@@ -350,6 +356,8 @@ def keys(stack, *, delivery=None):
                                and all(names_of(t) == env_names(stack) for t in targets.values())):
             raise Refused(f"the key files of tofu/{stack} are part made; reconcile them, this job never adds to a file")
     for kind, right in (("plan", "Read"), ("apply", "Write")):
+        if read_only and kind != "plan":
+            continue
         target = targets[kind]
         if os.path.lexists(target):
             fields = names_of(target)
@@ -369,10 +377,12 @@ def keys(stack, *, delivery=None):
             extra += ["--set", f"GITHUB_APP_PERMISSIONS={table['github']}:secrets={right.lower()}"]
         # The file is missing, so no one holds a key of a token with this name:
         # end it (only one bound to the gateway's address), then mint it again.
-        steps.append(["revoke", f"platform-{stack}-{kind}", "--only-ip", GATEWAY_IP, "--missing-ok"])
+        # A preview never retires an existing token to make room.
+        if not read_only:
+            steps.append(["revoke", f"platform-{stack}-{kind}", "--only-ip", GATEWAY_IP, "--missing-ok"])
         steps.append(["mint", f"platform-{stack}-{kind}", *perms,
                       "--perm", f"Workers R2 Storage Bucket Item {right}",
-                      "--bucket", f"arcforge-platform-tfstate-{stack}", *extra, "--ttl", table.get("ttl", "90d"), "--allow-ip", GATEWAY_IP,
+                      "--bucket", f"arcforge-platform-tfstate-{stack}", *extra, "--ttl", "1h" if read_only else table.get("ttl", "90d"), "--allow-ip", GATEWAY_IP,
                       "--env-file", str(target), "--fields", "cf,s3"])
         done.append(kind)
     if steps and "upload" in table:
@@ -443,9 +453,52 @@ def add_upload(upload, targets):
     os.unlink(upload)
 
 
-def run(mode, stack, dest, *, delivery=None):
+def stage_identity(target):
+    data = private(target)
+    ids = re.findall(rb"^AWS_ACCESS_KEY_ID=([0-9a-f]{32})$", data, re.M)
+    if len(ids) != 1:
+        raise Refused("missing staging plan identity")
+    return ids[0].decode("ascii"), hashlib.sha256(data).hexdigest()
+
+
+def stage_read(mode, stack, delivery, source):
+    if stack != STAGE or delivery is None or not SHA.fullmatch(source):
+        raise Refused("attended staging plan required")
+    custody()
+    receipt = JOB / "clawrouter-stage-plan-02.attempt"
+    target = SECRETS / "plan" / f"{STAGE}.env"
+    if mode == "stage-read":
+        if os.path.lexists(receipt):
+            raise Refused("staging read already reserved")
+        started = int(time.time())
+        keys(stack, delivery=delivery, read_only=True)
+        identity, digest = stage_identity(target)
+        exclusive(receipt, json.dumps([source, started, identity, digest]).encode())
+        return
+    saved = json.loads(private(receipt))
+    identity, digest = stage_identity(target)
+    if (not isinstance(saved, list) or len(saved) != 4 or type(saved[1]) is not int
+            or not 0 <= time.time() - saved[1] < 3600
+            or saved != [source, saved[1], identity, digest]):
+        raise Refused("staging plan provenance differs")
+    step = ["revoke", f"platform-{STAGE}-plan", "--only-ip", GATEWAY_IP, "--expected-id", identity]
+    batch = Batch([step], delivery=delivery)
+    try:
+        batch.step(step)
+    finally:
+        batch.close()
+    if stage_identity(target) != (identity, digest):
+        raise Refused("staging plan file changed during removal")
+    target.unlink()
+    # Keep the original attempt record. This order cannot be minted again.
+    print("Staging plan token removal verified", flush=True)
+
+
+def run(mode, stack, dest, *, delivery=None, source=""):
     if mode in RETIRE_MODES:
         retire_read_key(resend=mode == "retire-read-key-resend")
+    elif mode in ("stage-read", "stage-read-end"):
+        stage_read(mode, stack, delivery, source)
     elif mode == "revoke-staging":
         if stack != STAGE or delivery is None:
             raise Refused("staging revocation needs the operator terminal")
@@ -470,7 +523,7 @@ def main(argv):
             or (argv[1] != "retire" if argv[0] in RETIRE_MODES else argv[1] not in STACKS)):
         raise SystemExit(__doc__)
     mode, stack, commit = argv
-    if mode == "revoke-staging" and stack != STAGE:
+    if mode in STAGE_ONLY and stack != STAGE:
         raise SystemExit(__doc__)
     if stack == STAGE and os.environ.get("SUDO_USER") != "samuel":
         raise Refused("staging setup needs the designated operator")
@@ -497,7 +550,7 @@ def main(argv):
     sha = RS.resolve(tt.github, repo, token, commit, trains=False) if mode in RETIRE_MODES or stack == STAGE else RS.resolve(tt.github, repo, token, commit)
     delivery = None
     if ((mode, stack, os.environ.get("SUDO_USER")) == ("keys", "sure-host", "samuel")
-            or (stack == STAGE and mode in ("keys", "revoke-staging"))):
+            or (stack == STAGE and mode in ("keys", *STAGE_ONLY))):
         pickup = RS.load("sure_pickup", RS.LIBEXEC + "/platform-device-pickup")
         delivery = pickup.sure_terminal(RS, argv)
     with tempfile.TemporaryDirectory(prefix="platform-stack-setup-", dir="/run") as dest:
@@ -509,7 +562,9 @@ def main(argv):
                 raise Refused("installed retirement key owner differs from selected source")
             if Path(MINT).read_bytes() != (Path(dest) / "scripts/cloudflare/mint-token").read_bytes():
                 raise Refused("installed mint owner differs from selected source")
-        if delivery is None:
+        if mode in ("stage-read", "stage-read-end"):
+            run(mode, stack, dest, delivery=delivery, source=sha)
+        elif delivery is None:
             run(mode, stack, dest)
         else:
             run(mode, stack, dest, delivery=delivery)

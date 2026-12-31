@@ -520,6 +520,8 @@ class Effects(unittest.TestCase):
                              else ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"])
                     data = b"CLOUDFLARE_API_TOKEN=synthetic-a\n" if fields == "cf,s3" else b""
                     data += f"{names[0]}=synthetic-b\n{names[1]}=synthetic-c\n".encode()
+                    if "--ttl" in step and step[step.index("--ttl")+1] == "1h":
+                        data = data.replace(b"synthetic-b", b"b" * 32)
                     m.exclusive(Path(step[step.index("--env-file") + 1]),
                                 data)
                 self.out.append(json.dumps({"batch_step": len(self.ran), "of": len(self.steps), "done": step[0]}))
@@ -817,6 +819,71 @@ class Effects(unittest.TestCase):
         with patch.object(m.subprocess, "Popen", self.batch()), self.assertRaises(m.Refused):
             m.keys(STACK)
         self.assertEqual(self.children, [])
+
+    def test_staging_read_only_then_end(self):
+        for mode in ("stage-read", "stage-read-end"):
+            with self.assertRaises(SystemExit):
+                m.main([mode, "clawrouter-router", "a" * 40])
+            with self.assertRaises(m.Refused):
+                m.run(mode, m.STAGE, "")
+        approvals = []
+        def delivery(child, action):
+            approvals.append(child.steps)
+        with patch.object(m.subprocess, "Popen", self.batch()), contextlib.redirect_stdout(io.StringIO()):
+            m.run("stage-read", m.STAGE, "", delivery=delivery, source="a"*40)
+            with self.assertRaises(m.Refused):
+                m.run("stage-read", m.STAGE, "", delivery=delivery, source="a"*40)
+            def end():
+                m.run("stage-read-end", m.STAGE, "", delivery=delivery, source="a"*40)
+            path = self.root / "plan" / "clawrouter-staging.env"
+            record = m.JOB / "clawrouter-stage-plan-02.attempt"
+            original = path.read_bytes()
+            path.write_bytes(original + b"changed")
+            with self.assertRaises(m.Refused):
+                end()
+            path.write_bytes(original)
+            with self.assertRaises(m.Refused):
+                m.run("stage-read-end", m.STAGE, "", delivery=delivery, source="c"*40)
+            with patch.object(m.time, "time", return_value=m.time.time()+3601), self.assertRaises(m.Refused):
+                end()
+            saved = record.read_bytes()
+            record.unlink()
+            with self.assertRaises(FileNotFoundError):
+                end()
+            m.exclusive(record, saved)
+            end()
+            self.assertFalse(path.exists())
+            with self.assertRaises(m.Refused):
+                m.run("stage-read", m.STAGE, "", delivery=delivery, source="a"*40)
+        (mint,), (end,) = approvals
+        name = "platform-clawrouter-staging-plan"
+        target = str(self.root / "plan" / "clawrouter-staging.env")
+        self.assertEqual(mint[:2], ["mint", name])
+        self.assertEqual([mint[i+1] for i, arg in enumerate(mint) if arg == "--perm"],
+                         ["Workers Scripts Read", "Workers KV Storage Read", "Queues Read",
+                          "Zone Read", "Workers Routes Read", "Workers R2 Storage Bucket Item Read"])
+        for flag, value in (("--ttl", "1h"), ("--allow-ip", m.GATEWAY_IP), ("--env-file", target),
+                            ("--bucket", "arcforge-platform-tfstate-clawrouter-staging"),
+                            ("--zone-name", "arcforge.au")):
+            self.assertEqual(mint[mint.index(flag) + 1], value)
+        self.assertEqual(end, ["revoke", name, "--only-ip", m.GATEWAY_IP, "--expected-id", "b"*32])
+        loader = importlib.machinery.SourceFileLoader("selected_mint", str(FILES.parents[3] / "scripts/cloudflare/mint-token"))
+        tool = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(tool)
+        args = tool.parser().parse_args(end)
+        token = dict(name=name, id="b"*32, condition={"request_ip": {"in": [m.GATEWAY_IP]}})
+        from unittest.mock import Mock
+        for rows in ([], [dict(token, id="c"*32)], [token, token]):
+            api = Mock()
+            api.tokens.return_value = rows
+            with self.assertRaises(SystemExit):
+                tool.cmd_revoke(api, args)
+            api.request.assert_not_called()
+        api = Mock()
+        api.tokens.side_effect = [[token], []]
+        tool.cmd_revoke(api, args)
+        api.request.assert_called_once()
+        self.assertEqual(api.tokens.call_count, 2)
 
     def test_staging_only_attended_one_day_then_revoke_apply_first(self):
         with self.assertRaises(SystemExit):

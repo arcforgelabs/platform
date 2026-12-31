@@ -32,6 +32,8 @@ CONSOLE_PLAN_ROOT = "/run"
 STAGE_CHECK = ("stage-check-2377", "stage-check-2377-status")
 STAGE_CHECK_ORDER = "clawrouter-2377-stage-check-01"
 STAGE_CHECK_ACCOUNT = "samuel-direct-stage-2377-check"
+STAGE_FRESH_ORDER = "clawrouter-2377-stage-plan-02"
+STAGE_FRESH_ACCOUNT = "samuel-direct-stage-2377-fresh"
 STAGE_PREVIEW = ("stage-plan-2377", "stage-plan-2377-status")
 STAGE_PREVIEW_ORDER = "clawrouter-2377-stage-plan-01"
 STAGE_PREVIEW_ACCOUNT = "samuel-direct-stage-2377-plan"
@@ -413,8 +415,8 @@ def parse_request(argv):
         raise ValueError("invalid fixed direct role argv")
     if len(argv) == 3 and argv[0] in STAGE_CHECK and SHA.fullmatch(argv[1]) and argv[2] == STAGE_CHECK_ORDER:
         return argv[1], STAGE_CHECK_ORDER, None
-    if len(argv) == 3 and argv[0] in STAGE_PREVIEW and SHA.fullmatch(argv[1]) and argv[2] == STAGE_PREVIEW_ORDER:
-        return argv[1], STAGE_PREVIEW_ORDER, None
+    if len(argv) == 3 and argv[0] in STAGE_PREVIEW and SHA.fullmatch(argv[1]) and argv[2] in (STAGE_PREVIEW_ORDER, STAGE_FRESH_ORDER):
+        return argv[1], argv[2], None
     if len(argv) == 3 and argv[0] in ACCESS_PLAN and SHA.fullmatch(argv[1]) and argv[2] == ACCESS_ORDER:
         return argv[1], ACCESS_ORDER, None
     if len(argv) == 3 and argv[0] in ACCESS_DIAG and SHA.fullmatch(argv[1]) and argv[2] in (DIAG_ORDER, FIELD_ORDER):
@@ -2810,6 +2812,20 @@ def require_failed_preview(journals, trusted):
         raise ValueError("staging prerequisite differs")
 
 
+def require_missing_input(journals, trusted):
+    require_failed_preview(journals, trusted)
+    private_journal(journals.journal_file(STAGE_CHECK_ACCOUNT), trusted)
+    rows = journals.journal_entries(STAGE_CHECK_ACCOUNT, strict=True)
+    if ([r.get("event") for r in rows] != ["open", "start", "end"]
+            or any(r.get("journal") != STAGE_CHECK_ORDER or r.get("target") != "tofu/clawrouter-staging"
+                   or r.get("source") != "3f63e40cab8f77767d9c8ac3683976596feaaf83" for r in rows)
+            or any(r.get("job") != "stage-check" or r.get("caller") != "samuel"
+                   or r.get("command") != "platform-tofu plan tofu/clawrouter-staging" for r in rows[1:])
+            or rows[-1].get("exit") != 1 or rows[-1].get("provider_exit") != 1
+            or rows[-1].get("tail") != ["plan-input-absent"]):
+        raise ValueError("staging diagnosis differs")
+
+
 def stage_preview_summary(output):
     # Fixed labels only. The attended write still validates its own saved plan.
     counts = re.findall(rb"^Plan: .*?$", output, re.M)
@@ -2831,6 +2847,8 @@ def access_plan(approval, launcher):
     staging = checking or approval.argv[0] in STAGE_PREVIEW
     if checking:
         account, order = STAGE_CHECK_ACCOUNT, STAGE_CHECK_ORDER
+    elif staging and approval.argv[2] == STAGE_FRESH_ORDER:
+        account, order = STAGE_FRESH_ACCOUNT, STAGE_FRESH_ORDER
     elif staging:
         account, order = STAGE_PREVIEW_ACCOUNT, STAGE_PREVIEW_ORDER
     if diagnosis and approval.argv[2] == FIELD_ORDER:
@@ -2852,6 +2870,8 @@ def access_plan(approval, launcher):
         raise ValueError("reconcile the original Access journal")
     if checking:
         require_failed_preview(journals, approval.trusted)
+    elif order == STAGE_FRESH_ORDER:
+        require_missing_input(journals, approval.trusted)
     repo = "arcforgelabs/platform"
     if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
         raise ValueError("unexpected Access repository")

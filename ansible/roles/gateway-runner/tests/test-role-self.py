@@ -2636,6 +2636,41 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             self.assertEqual(d.stage_check_label(output, 0), "preview-shape-matched")
             self.assertEqual(d.stage_check_label(output * 2, 0), "preview-shape-differs")
 
+            fresh = journals[d.STAGE_FRESH_ACCOUNT] = []
+            for verb in d.STAGE_PREVIEW:
+                self.assertEqual(d.parse_request([verb, SHA, d.STAGE_FRESH_ORDER]), (SHA, d.STAGE_FRESH_ORDER, None))
+                with self.assertRaises(ValueError):
+                    d.parse_request([verb, SHA, "clawrouter-2377-stage-plan-03"])
+            a.argv = [d.STAGE_PREVIEW[0], SHA, d.STAGE_FRESH_ORDER]
+            run.reset_mock()
+            with self.assertRaisesRegex(ValueError, "diagnosis"):
+                d.access_plan(a, launcher)
+            for row in checks:
+                row["source"] = "3f63e40cab8f77767d9c8ac3683976596feaaf83"
+            for change in (dict(tail=["provider-auth-failed"]), dict(provider_exit=0), dict(caller="other")):
+                with mock.patch.dict(checks[-1], change), self.assertRaisesRegex(ValueError, "diagnosis"):
+                    d.access_plan(a, launcher)
+            release.append({"event": "open"})
+            with self.assertRaisesRegex(ValueError, "prerequisite"):
+                d.access_plan(a, launcher)
+            release.clear()
+            run.assert_not_called()
+            def capture_fresh(account, row, *, durable):
+                self.assertTrue(durable)
+                self.assertEqual(account, d.STAGE_FRESH_ACCOUNT)
+                fresh.append(row)
+            j.journal_append.side_effect = capture_fresh
+            run.return_value = mock.Mock(returncode=0, stdout=output)
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            self.assertEqual(run.call_args.args[0][1:], ["plan", "tofu/clawrouter-staging"])
+            self.assertEqual(fresh[-1]["tail"], d.stage_preview_summary(output))
+            self.assertEqual(checks[-1]["tail"], ["plan-input-absent"])
+            with self.assertRaisesRegex(ValueError, "reconcile"):
+                d.access_plan(a, launcher)
+            a.argv[0] = d.STAGE_PREVIEW[1]
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            run.assert_called_once()
+
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
         request = mock.Mock(argv=[direct.CONSOLE_PLAN[0], SHA, direct.CONSOLE_ORDER], sha=SHA)
