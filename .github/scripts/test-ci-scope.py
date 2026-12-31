@@ -902,6 +902,52 @@ class RoleParts(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def test_gate_requires_exact_tree_complete_attempt_and_requested_work(self):
+        tree = "d" * 40
+        scopes = {"check-docs": [], "check-shard": [], s.UI: [], "security-fast": []}
+        lanes = {"check-additional": {"check-docs", "check-shard"}, s.UI: {s.UI},
+                 "security-fast": {"security-fast"}}
+        self.run["run_started_at"] = s.datetime.datetime.now(s.datetime.timezone.utc).isoformat()
+        code = s.tested_lanes(scopes, set(scopes) - {"check-shard"}, set(), {s.UI})
+        stamp = dict(name=f"PR coverage v1 {tree} {code}", conclusion="success")
+        gate = dict(self.jobs[0], name="platform/ci-gate",
+                    steps=[dict(name="Every selected lane passed", conclusion="success"), stamp])
+        names = ["check-additional", "preflight", "security-fast",
+                 *(f"checks-ui ({p})" for p in s.UI_PARTS if p != "browser")]
+        self.jobs[:] = [gate, *(dict(self.jobs[0], name=n) for n in names)]
+        source = self.run, self.jobs, self.ref
+        def proof(sha=tree, covered=("browser",)):
+            return s.verified_lanes(source, sha, scopes, lanes, covered)
+        self.assertEqual(proof(), {"check-docs", s.UI})
+        self.assertEqual(proof(covered=()), {"check-docs"})
+        self.assertEqual(proof("e" * 40), set())
+        with mock.patch.dict(self.run, run_started_at="2020-01-01T00:00:00Z"):
+            self.assertEqual(proof(), set())
+        for change in (dict(run_attempt=2), dict(head_sha=self.merge), dict(conclusion="skipped")):
+            with mock.patch.dict(self.jobs[-1], change):
+                self.assertEqual(proof(), {"check-docs"})
+        for change in (dict(name=stamp["name"] + "p"), dict(conclusion="failure")):
+            with mock.patch.dict(stamp, change):
+                self.assertEqual(proof(), set())
+        with mock.patch.dict(self.run, run_started_at=None):
+            self.assertEqual(proof(), set())
+        for job in self.jobs:
+            job["name"] = "disposable / " + job["name"]
+        self.assertEqual(proof(), {"check-docs", s.UI})
+        self.jobs[-1]["name"] = self.jobs[-1]["name"].removeprefix("disposable / ")
+        self.assertEqual(proof(), {"check-docs"})
+        self.jobs.append(gate)
+        self.assertEqual(proof(), set())
+
+    def test_partial_workers_and_private_vault_fallback(self):
+        self.assertEqual(s.tested_lanes({s.UI: []}, {s.UI}, {s.UI}, {s.UI}), "-")
+        text = (HERE.parent / "workflows" / "ci.yml").read_text()
+        lane = {"checks-bitwarden-e2e"}
+        self.assertEqual(s.core_parts(text, lane, ["vault-e2e"]), {"vault"})
+        self.assertFalse(s.core_parts(text, lane, ["bitwarden"]))
+        self.assertFalse(s.core_parts(text.replace("extensions/bitwarden/e2e/run.sh", "other.sh"),
+                                      lane, ["vault-e2e"]))
+
     def pending(self, reuse=True):
         with mock.patch.object(s, "role_api", self.api.__getitem__), contextlib.redirect_stderr(io.StringIO()):
             return s.role_matrix({"checks-roles", "roles-tool-shelf"}, reuse, self.keys)

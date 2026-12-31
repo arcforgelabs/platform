@@ -85,6 +85,9 @@ pass cannot replace a failed Core run.
 - Seven plugins can skip matching npm work when Core owns both package
   files and the imported files match. Changes to private inputs keep the
   affected plugin in private tests. Deputy is dormant and Field is retired.
+- Core runs the Bitwarden test with a temporary vault. Platform checks
+  the package, versions, test scripts and install tasks. Any difference
+  outside the reviewed files restores the private test.
 - Core runs the browser and desktop and phone sign-in tests. Platform
   checks the shared files and the reviewed differences in settings and
   test data. If they change, Platform runs the affected tests too.
@@ -108,6 +111,14 @@ After a merge, Platform can reuse matching role and native build results
 from one passing PR run. A cancelled draft only counts as empty when the
 full job list shows one failed gate and every other job skipped. If any
 test started or the list is incomplete, Platform runs the checks again.
+
+Blacksmith stores cache entries outside GitHub. Its jobs skip the extra
+cache writer. Instead, the final PR check records the Git tree and which
+tests ran. On the first push to main, Platform reads the passing PR jobs
+from GitHub. It reuses a result only for the same files and UTC date.
+A partial test group cannot stand in for a full one. A group split with
+Core needs fresh Core proof. Missing evidence runs the private tests.
+Security scans and the final approval still run on main.
 
 ## Boat notes
 

@@ -811,7 +811,7 @@ def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
     run, jobs, _ = source
     # Box and network exceptions can expire even on identical source.
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    if not run.get("run_started_at", "").startswith(today + "T"):
+    if not isinstance(run.get("run_started_at"), str) or not run["run_started_at"].startswith(today + "T"):
         return set()
 
     def passed(name):
@@ -825,8 +825,13 @@ def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
             return j
         return None
 
-    gate = passed("platform/ci-gate")
-    if not gate or not passed("preflight") or not SHA.fullmatch(tree):
+    # Never mix a reusable workflow's workers with the outer gate.
+    prefixes = [p for p in ("", "disposable / ") if passed(p + "preflight")]
+    if len(prefixes) != 1 or not SHA.fullmatch(tree):
+        return set()
+    prefix = prefixes[0]
+    gate = passed(prefix + "platform/ci-gate")
+    if not gate:
         return set()
     steps = gate["steps"]
     records = [s for s in steps if s["name"].startswith("PR coverage v1 ")]
@@ -842,7 +847,7 @@ def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
         if job not in PR_JOBS:
             continue
         if job not in MATRICES:
-            if passed(job):
+            if passed(prefix + job):
                 result.update(l for l in lanes if codes[l] == "p")
             continue
         parts = MATRICES[job]
@@ -853,7 +858,7 @@ def verified_lanes(source, tree, scopes, jobs_by_lane, covered):
             parts = [p for p in parts if p != omitted]
         elif codes[job] != "p":
             continue
-        if all(passed(f"{job} ({p})") for p in parts):
+        if all(passed(f"{prefix}{job} ({p})") for p in parts):
             result.add(job)
     return result
 
@@ -868,7 +873,7 @@ def merged_lanes(scopes, text, covered):
         proven = verified_lanes(source, tree, scopes, lane_jobs(text, scopes) or {}, covered)
         print(f"Matching PR checks from {source[0]['id']}: {', '.join(sorted(proven))}", file=sys.stderr)
         return proven
-    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
         print(f"PR coverage unavailable: {type(exc).__name__}", file=sys.stderr)
         return set()
 

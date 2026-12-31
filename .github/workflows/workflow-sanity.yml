@@ -40,7 +40,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-    uses: arcforgelabs/platform/.github/workflows/disposable-workflow-sanity.yml@9292456eda81a70b89c190bd93620d9d5bcea275
+    uses: arcforgelabs/platform/.github/workflows/disposable-workflow-sanity.yml@ed793ff869c67db447975e8bf42096d77800762f
   actionlint:
     needs: disposable
     if: ${{ !cancelled() && needs.disposable.result == 'skipped' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
