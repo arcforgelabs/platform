@@ -7,13 +7,14 @@ import {
   type CreditsEnv,
 } from '../credits'
 import { consoleData, type DataEnv } from '../data'
+import { installation } from '../installation'
 import { signedBody } from './receiver'
 import { startVolume, settleVolume, type Volume } from './volume-checkout'
 
 // Verified in the Metronome sandbox. A mode label alone cannot identify
 // an opaque API token. Require access to this sandbox-only card before writes.
-const card = 'cdf72c4a-ffd1-436c-8450-280717703301'
-const aud = '876f700e-bb2a-48d4-85e6-aa30f23fa150'
+const card = installation.sandboxRateCard
+const aud = installation.sandboxCreditType
 const sku = faceValueSku
 type Bindings = {
   storage: DataEnv
@@ -77,7 +78,7 @@ export function creditSandbox(b: Bindings) {
       !/^whsec_[a-zA-Z0-9]+$/.test(b.signingSecret) ||
       !b.origin.startsWith('https://') ||
       new URL(b.origin).origin !== b.origin ||
-      b.creditProductId !== 'b846d824-874b-4071-93c5-d276fc168314' ||
+      b.creditProductId !== installation.sandboxCreditProduct ||
       !/^price_[a-zA-Z0-9]+$/.test(b.priceId)
     )
       unavailable()

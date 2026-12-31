@@ -1,0 +1,1 @@
+import{t as ee}from"./general-lAfoxat0.js";var te=ee;export{te as component};
