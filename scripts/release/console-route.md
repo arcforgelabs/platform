@@ -340,3 +340,26 @@ Never retry the write or transfer a grant to the fallback runner.
 No transport, credential issuer, provider permissions or runtime enrollment
 are installed by this adapter. The protected plan, approval, current binding
 checks and postchecks above remain required.
+
+## Private inventory in the direct executor
+
+After the public checkout split, the release archive supplies only
+`tofu/console` and `catalogue`. Customer data never comes from that archive.
+The authenticated session must bind a Snapshot (private main commit and
+customer Git tree) into its confirmed cut. The installed reader verifies the
+private repository identity, non-fork status, main tip and untruncated tree
+independently. It must supply only plain 100644 blobs through
+`inventory.open_verified(snapshot)`. Hold the inventory writer lock through
+the entire owner session. Closing the input stream must not release the lock.
+
+The executor reconstructs the tree, checks the installed forms and stages
+only the YAML files in private scratch. Keep the source, catalogue and
+customer files together under the existing read-only mount. The snapshot
+is bound to the plan state through the configuration digest. The reader's
+`current(snapshot)` must verify the same live pin and lock before and after
+credential issuance and at the final write guard. An unavailable reader,
+stale pin or missing input stops the job. Never log the records or put
+them in CI, the image or approval artifacts.
+
+This change supplies no private reader credentials, live enrollment or
+Cloudflare dispatch. The compatibility image remains provider-free.

@@ -45,8 +45,8 @@ def _manifest(archive):
 def inputs(source, bundle):
     require(re.fullmatch("[0-9a-f]{40}", source), "bad source")
     files = _manifest(subprocess.check_output(
-        ["git", "-c", "tar.umask=0000", "archive", "--format=tar", source,
-         "tofu/console", "customers", "catalogue"], cwd=route.ROOT,
+        ["git", "--no-replace-objects", "-c", "tar.umask=0000", "archive", "--format=tar", source,
+         "tofu/console", "catalogue"], cwd=route.ROOT,
         stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90))
     require({k: v for k, v in files.items() if k.startswith("tofu/console/bundle/")}
             == _manifest(bundle), "workspace bundle mismatch")
@@ -239,7 +239,14 @@ def _run(owner, observer, approval, authority, pin, request, runner):
         desired = route.artifacts(archive, receipt)
         require(observer.backend() == BACKEND and owner.preflight(request, desired) is True,
                 "installation not admitted")
-        plan = Plan(owner, inputs(request.source, archive))
+        require(callable(getattr(owner, "staged_inputs", None)), "private inventory required")
+        files = owner.staged_inputs()
+        code = inputs(request.source, archive)
+        require({k: v for k, v in files.items() if not k.startswith("customers/")} == code,
+                "unapproved deployment code")
+        require(any(re.fullmatch(r"customers/c[0-9a-hjkmnp-tv-z]{5}\.yaml", k)
+                    for k in files), "no private records")
+        plan = Plan(owner, files)
         state = plan.state()
         with plan.create():
             draft = route.Order(request.deploy, request.prior, desired, digest(plan.read()),
@@ -281,6 +288,7 @@ def _run(owner, observer, approval, authority, pin, request, runner):
                         return ((runner is None or runner.current()) and lease.check()
                                 and store.started(route.attempt(order))
                                 and store.approval_receipt(route.attempt(order)) == grant.receipt
+                                and owner.current() is True
                                 and time.time() < expires and time.monotonic() < until)
 
                     plan.guard = final_check

@@ -11,6 +11,7 @@ import tempfile
 import time
 
 import console_executor as executor
+from console_inventory import Snapshot
 import console_route as route
 from console_route import require
 
@@ -29,6 +30,7 @@ class Cut:
     workflow: str
     confirmation: str
     desired: route.Artifacts
+    snapshot: Snapshot
 
     def verify(self):
         # The runner's commit and the confirmed deployment are different inputs.
@@ -40,7 +42,7 @@ class Cut:
         return bundle
 
     @contextmanager
-    def stage(self, parent):
+    def stage(self, parent, reader):
         """Inside a private supervisor-owned mount before opening a credential session."""
         require(isinstance(parent, Path) and parent.resolve(strict=True) == parent
                 and parent.is_dir() and parent.stat().st_uid == os.geteuid()
@@ -48,7 +50,7 @@ class Cut:
         bundle = self.verify()
         source = self.desired.source
         expected = executor.inputs(source, bundle)
-        data = archive(source, "tofu/console", "customers", "catalogue")
+        data = archive(source, "tofu/console", "catalogue")
         require(executor._manifest(data) == expected, "input manifest changed")
         with tempfile.TemporaryDirectory(dir=parent) as tmp:
             base = Path(tmp)
@@ -66,8 +68,12 @@ class Cut:
                         dest.write(tree.extractfile(member).read())
                     path.chmod(0o400)
             root = base / "tofu/console"
+            require(type(self.snapshot) is Snapshot, "unbound inventory")
+            with reader.open_verified(self.snapshot) as records:
+                inventory = self.snapshot.stage(base / "customers", records)
+            expected = {**expected, **inventory}
             executor.check_tree(root, expected)
-            yield root, bundle
+            yield root, bundle, expected
 
 
 @dataclass(frozen=True)
@@ -133,11 +139,11 @@ class Owner:
                 "unapproved direct route")
         self.verify = self.host.verify
         self.preflight = self.host.preflight
-        self.configuration = self.host.configuration
+        self.reader = runner.session.inventory
         self.generation = self.host.generation
         self.delivery = self.host.delivery
         self.variable_names = self.host.variable_names
-        self.root = self.bundle = self.access = None
+        self.files = self.root = self.bundle = self.access = None
 
     @contextmanager
     def session(self, request):
@@ -147,17 +153,17 @@ class Owner:
         complete = False
         try:
             with self.host.session(request):
-                with self.cut.stage(self.host.private_parent()) as (root, bundle):
+                with self.cut.stage(self.host.private_parent(), self.reader) as (root, bundle, files):
                     with self.host.mount_readonly(root):
-                        self.root, self.bundle = root, bundle
+                        self.root, self.bundle, self.files = root, bundle, files
                         self.access = Access(self.runner.session.broker, self.runner.ticket,
-                                             self.generation(), self.runner.current)
+                                             self.generation(), self.current)
                         try:
                             yield
                             require(self.access.spent and not self.access.held, "access unresolved")
                             complete = True
                         finally:
-                            self.root = self.bundle = self.access = None
+                            self.files = self.root = self.bundle = self.access = None
         finally:
             require(self.host.retired(self.runner.ticket) is True, "retirement incomplete")
         require(complete, "session interrupted")
@@ -170,6 +176,16 @@ class Owner:
         require(self.bundle is not None and source == self.cut.desired.source, "unbound archive")
         return self.bundle
 
+    def current(self):
+        return self.runner.current() and self.reader.current(self.cut.snapshot) is True
+
+    def staged_inputs(self):
+        require(self.files is not None, "no private workspace")
+        return dict(self.files)
+
+    def configuration(self):
+        return self.cut.snapshot.configuration(self.host.configuration())
+
     def workspace(self):
         paths = self.host.workspace()
         require(self.root is not None and paths[0] == self.root, "workspace substitution")
@@ -178,4 +194,5 @@ class Owner:
     def credentials(self, purpose):
         require(self.access is not None and self.generation() == self.access.generation,
                 "runner changed")
+        require(self.reader.current(self.cut.snapshot) is True, "inventory changed")
         return self.access.credentials(purpose, self.runner.start_receipt)
