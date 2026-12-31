@@ -21,6 +21,11 @@ def load(name, path):
     return module
 
 
+ROBOFORGE_HOST = load(
+    "operator_host", Path(__file__).with_name("fixtures") / "operator-host.py"
+).roboforge_host()
+
+
 m = load("dates", FILES / "platform-grafana-key-dates")
 ra = load("apply", FILES / "platform-reviewed-apply")
 forced = load("forced", FILES / "platform-operator-command")
@@ -607,7 +612,7 @@ class Admission(unittest.TestCase):
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(wire, {"machine_identity": "prod-arc-haven"})
             with self.assertRaises(client.Refused):
-                client.request(wire, {"machine_identity": "prod-gw-c235hc-01"})
+                client.request(wire, {"machine_identity": ROBOFORGE_HOST})
             for invalid in (wire + " --force", wire.replace(SHA, "main"), wire.replace(SHA, SHA[:7]), wire + " /tmp/key"):
                 with self.assertRaises(ValueError):
                     forced.commands(invalid)

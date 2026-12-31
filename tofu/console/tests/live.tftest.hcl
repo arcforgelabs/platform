@@ -61,11 +61,11 @@ run "the_switches_as_they_stand" {
   }
 }
 
-run "only_robo_forge_can_start_a_new_archive_with_the_account_bindings" {
+run "archive_with_account_bindings_names_only_the_selected_box" {
   command = plan
 
   variables {
-    box_archive_ids               = ["c235hc"]
+    box_archive_ids               = ["c2t2pv"]
     keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
     keycloak_client_secret        = "test-client-secret"
     keycloak_access_client_id     = "test-id.access"
@@ -73,14 +73,14 @@ run "only_robo_forge_can_start_a_new_archive_with_the_account_bindings" {
   }
 
   assert {
-    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "BOX_ARCHIVE_IDS"]) == "c235hc"
-    error_message = "The production archive pilot admits only Robo Forge."
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "BOX_ARCHIVE_IDS"]) == "c2t2pv"
+    error_message = "The archive pilot must list only the selected box."
   }
 }
 
 run "archive_pilot_refuses_a_deploy_without_account_bindings" {
   command = plan
-  variables { box_archive_ids = ["c235hc"] }
+  variables { box_archive_ids = ["c2t2pv"] }
 
   expect_failures = [cloudflare_zero_trust_access_application.console]
 }

@@ -25,6 +25,11 @@ def load(name, path):
     loader.exec_module(module)
     return module
 
+
+ROBOFORGE_HOST = load(
+    "operator_host", Path(__file__).with_name("fixtures") / "operator-host.py"
+).roboforge_host()
+
 ra = load("profile_apply", FILES / "platform-reviewed-apply")
 oc = load("profile_operator", FILES / "platform-operator-command")
 client = load("profile_client", ROOT / "scripts/gateway/operator-client.py")
@@ -165,7 +170,7 @@ class FixedEntry(unittest.TestCase):
                 with self.assertRaises(client.Refused): client.request(bad, {})
             for form in (wire, "admit " + wire, "job-start-as arc in warp-test " + wire):
                 with self.assertRaisesRegex(KeyError, "gateway_host"): client.request(form, {"machine_identity": "prod-arc-haven"})
-                for identity in ("prod-gw-c235hc-01", "prod-arc-maint-01"):
+                for identity in (ROBOFORGE_HOST, "prod-arc-maint-01"):
                     with self.assertRaises(client.Refused): client.request(form, {"machine_identity": identity})
         sitting = oc.commands("sitting - - | 1118 warp-profile-apply " + SHA)
         self.assertTrue(oc.admitted(sitting, "arc-operator"))

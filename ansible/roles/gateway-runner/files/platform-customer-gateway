@@ -935,7 +935,7 @@ def run_bwrap_profile(dest: str, env: dict, sha: str, lock_fds: tuple[int, ...])
         raise ValueError("installed profile worker custody unavailable")
     with open(library, "rb") as stream:
         worker = stream.read(65537)
-    with open(os.path.join(dest, relative, "c235hc-bwrap-profile-worker.py"), "rb") as stream:
+    with open(os.path.join(dest, relative, "fixed-bwrap-profile-worker.py"), "rb") as stream:
         if len(worker) > 65536 or stream.read() != worker:
             raise ValueError("installed profile worker differs from reviewed main")
     binding = roboforge_binding(dest, env)
@@ -1010,7 +1010,7 @@ def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
             raise ValueError("installed Git owner differs from reviewed source")
     worker = Path(TOOLS) / "libexec/platform-runner/c235hc-git-repair.py"
     payload = worker.read_bytes()
-    if payload != (Path(dest) / "ansible/files/c235hc-git-repair.py").read_bytes():
+    if payload != (Path(dest) / "ansible/files/fixed-git-repair.py").read_bytes():
         raise ValueError("installed Git worker differs from reviewed source")
     helper = rs.load("fixed_git_worker", str(worker))
     binding = roboforge_binding(dest, env)
@@ -1261,7 +1261,7 @@ def run_octopool(dest: str, env: dict, mode: str, lock_fds: tuple[int, int]) -> 
     binding = roboforge_binding(dest, env)
     run_env = pinned_c235hc_env(dest, env)
     with pinned_c235hc_inventory(dest, binding["server_id"]) as inventory:
-        cmd = ["ansible-playbook", "-i", inventory, "playbooks/c235hc-octopool.yml"]
+        cmd = ["ansible-playbook", "-i", inventory, "playbooks/pinned-octopool.yml"]
         if mode == "check":
             cmd += ["--check", "--diff"]
         # Keep both locks for the lifetime of the play, even if its wrapper exits.

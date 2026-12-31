@@ -25,13 +25,18 @@ def load(name, path):
     return module
 
 
+ROBOFORGE_HOST = load(
+    "operator_host", ROOT / "ansible/roles/gateway-runner/tests/fixtures/operator-host.py"
+).roboforge_host()
+
+
 client = load("client", ROOT / "scripts/gateway/operator-client.py")
 forced = load("forced", ROOT / "ansible/roles/gateway-runner/files/platform-operator-command")
 SHA = "c" * 40
 
 
 class Selector(unittest.TestCase):
-    def test_c235hc_writes_require_open_journal_and_records_detached_wire(self):
+    def test_deployment_writes_require_open_journal_and_records_detached_wire(self):
         for mode in ("groups-recover-drained", "client-refresh"):
             wire = f"1585 roboforge-{mode} {SHA}"
             self.assertEqual(self.wire("job-start " + wire), (2, None))
@@ -160,14 +165,14 @@ class Selector(unittest.TestCase):
 
     def test_the_journal_on_the_gateway_records_the_order_each_job_and_its_receipt(self):
         order = "https://github.com/arcforgelabs/platform/issues/1#issuecomment-1"
-        code, opened = self.wire("job-journal-open 2026-11-26-hubspot-cw42km " + order)
-        self.assertEqual((code, opened), (0, {"journal": "2026-11-26-hubspot-cw42km", "state": "open", "order": order}))
+        code, opened = self.wire("job-journal-open 2026-11-26-hubspot-c9v6zy " + order)
+        self.assertEqual((code, opened), (0, {"journal": "2026-11-26-hubspot-c9v6zy", "state": "open", "order": order}))
         lines = ["PLAY RECAP\n"] + [f"line {n}\n" for n in range(60)] + ["localhost : ok=3 changed=0 failed=1\n"]
         with patch.object(forced.subprocess, "Popen", side_effect=self.owner(lines, code=2)):
-            code, started = self.wire("job-start-as arc in 2026-11-26-hubspot-cw42km tofu-plan-console " + SHA)
-        self.assertEqual((code, started["journal"], started["caller"]), (0, "2026-11-26-hubspot-cw42km", "arc"))
+            code, started = self.wire("job-start-as arc in 2026-11-26-hubspot-c9v6zy tofu-plan-console " + SHA)
+        self.assertEqual((code, started["journal"], started["caller"]), (0, "2026-11-26-hubspot-c9v6zy", "arc"))
         self.finish(started["job"])
-        code, read = self.wire("job-journal-read 2026-11-26-hubspot-cw42km")
+        code, read = self.wire("job-journal-read 2026-11-26-hubspot-c9v6zy")
         self.assertEqual((code, read["state"]), (0, "open"))
         self.assertEqual([e["event"] for e in read["entries"]], ["open", "start", "end"])
         start, end = read["entries"][1], read["entries"][2]
@@ -176,18 +181,18 @@ class Selector(unittest.TestCase):
                          (started["job"], 2, forced.TAIL_LINES, "localhost : ok=3 changed=0 failed=1"))
         code, listed = self.wire("job-journal-list")
         self.assertEqual(listed["journals"][0] | {"opened": None},
-                         {"journal": "2026-11-26-hubspot-cw42km", "opened": None, "order": order, "state": "open", "jobs": 1, "failed": 1})
-        self.assertEqual(self.wire("job-journal-close 2026-11-26-hubspot-cw42km stopped"),
-                         (0, {"journal": "2026-11-26-hubspot-cw42km", "state": "closed", "result": "stopped"}))
+                         {"journal": "2026-11-26-hubspot-c9v6zy", "opened": None, "order": order, "state": "open", "jobs": 1, "failed": 1})
+        self.assertEqual(self.wire("job-journal-close 2026-11-26-hubspot-c9v6zy stopped"),
+                         (0, {"journal": "2026-11-26-hubspot-c9v6zy", "state": "closed", "result": "stopped"}))
         # A closed journal takes no more jobs, and its name is not used again.
-        for command in ("job-start in 2026-11-26-hubspot-cw42km tofu-plan-console " + SHA,
-                        "job-journal-open 2026-11-26-hubspot-cw42km " + order,
-                        "job-journal-close 2026-11-26-hubspot-cw42km done"):
+        for command in ("job-start in 2026-11-26-hubspot-c9v6zy tofu-plan-console " + SHA,
+                        "job-journal-open 2026-11-26-hubspot-c9v6zy " + order,
+                        "job-journal-close 2026-11-26-hubspot-c9v6zy done"):
             with self.subTest(command=command):
                 self.assertEqual(self.wire(command), (2, None))
         # Another account cannot see or use this journal.
         self.account("aegis-operator")
-        self.assertEqual(self.wire("job-journal-read 2026-11-26-hubspot-cw42km"), (2, None))
+        self.assertEqual(self.wire("job-journal-read 2026-11-26-hubspot-c9v6zy"), (2, None))
 
     def test_a_full_journal_starts_no_job_and_a_running_job_holds_the_close(self):
         order = "https://github.com/arcforgelabs/platform/issues/1"
@@ -461,20 +466,20 @@ class Client(unittest.TestCase):
     def test_the_client_opens_reads_and_closes_a_journal_and_starts_jobs_in_it(self):
         order = "https://github.com/arcforgelabs/platform/issues/1#issuecomment-2"
         with patch.object(client, "request", return_value=b'{"job": "20261113T000000Z-00000001"}') as request:
-            client.start("role-run " + SHA, {}, caller="arc", journal="hubspot-cw42km")
-            client.start("role-run " + SHA, {}, journal="hubspot-cw42km")
+            client.start("role-run " + SHA, {}, caller="arc", journal="hubspot-c9v6zy")
+            client.start("role-run " + SHA, {}, journal="hubspot-c9v6zy")
         self.assertEqual([call.args[0] for call in request.call_args_list],
-                         ["job-start-as arc in hubspot-cw42km role-run " + SHA, "job-start in hubspot-cw42km role-run " + SHA])
-        opened = json.dumps({"journal": "hubspot-cw42km", "state": "open", "order": order}).encode()
+                         ["job-start-as arc in hubspot-c9v6zy role-run " + SHA, "job-start in hubspot-c9v6zy role-run " + SHA])
+        opened = json.dumps({"journal": "hubspot-c9v6zy", "state": "open", "order": order}).encode()
         with patch.object(client, "request", return_value=opened) as request:
-            client.journal_open("hubspot-cw42km", order, {})
-        request.assert_called_once_with("job-journal-open hubspot-cw42km " + order, {})
-        closed = json.dumps({"journal": "hubspot-cw42km", "state": "closed", "result": "done"}).encode()
+            client.journal_open("hubspot-c9v6zy", order, {})
+        request.assert_called_once_with("job-journal-open hubspot-c9v6zy " + order, {})
+        closed = json.dumps({"journal": "hubspot-c9v6zy", "state": "closed", "result": "done"}).encode()
         with patch.object(client, "request", return_value=closed):
-            client.journal_close("hubspot-cw42km", "done", {})
-        read = json.dumps({"journal": "hubspot-cw42km", "state": "closed", "entries": []}).encode()
+            client.journal_close("hubspot-c9v6zy", "done", {})
+        read = json.dumps({"journal": "hubspot-c9v6zy", "state": "closed", "entries": []}).encode()
         with patch.object(client, "request", return_value=read):
-            self.assertEqual(client.journal_read("hubspot-cw42km", {})["state"], "closed")
+            self.assertEqual(client.journal_read("hubspot-c9v6zy", {})["state"], "closed")
         for call in (lambda: client.journal_open("Bad", order, {}), lambda: client.journal_open("good-name", "http://x", {}),
                      lambda: client.journal_close("good-name", "maybe", {}), lambda: client.journal_read("x", {}),
                      lambda: client.start("role-run " + SHA, {}, journal="Bad Name")):
@@ -482,8 +487,8 @@ class Client(unittest.TestCase):
                 call()
             request.assert_not_called()
         # RoboForge (the deploy operator since 26 Nov 2026) opens and closes its own journals.
-        robo = {"machine_identity": "prod-gw-c235hc-01"}
-        for wire in ("job-journal-open hubspot-cw42km " + order, "job-journal-close hubspot-cw42km done"):
+        robo = {"machine_identity": ROBOFORGE_HOST}
+        for wire in ("job-journal-open hubspot-c9v6zy " + order, "job-journal-close hubspot-c9v6zy done"):
             with self.subTest(wire=wire), self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(wire, robo)
 
@@ -558,7 +563,7 @@ class Client(unittest.TestCase):
             client.request("key-window-status", {"machine_identity": "prod-arc-maint-01"})
         read.assert_not_called()
         with self.assertRaisesRegex(KeyError, "gateway_host"):
-            client.request("key-window-status", {"machine_identity": "prod-gw-c235hc-01"})
+            client.request("key-window-status", {"machine_identity": ROBOFORGE_HOST})
 
 
 class WindowRoutes(unittest.TestCase):

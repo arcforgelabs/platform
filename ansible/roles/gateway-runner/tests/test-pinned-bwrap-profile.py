@@ -23,7 +23,7 @@ import types
 import unittest
 from unittest.mock import patch
 
-WORKER = Path(__file__).resolve().parent.parent / "files/c235hc-bwrap-profile-worker.py"
+WORKER = Path(__file__).resolve().parent.parent / "files/fixed-bwrap-profile-worker.py"
 SERVER = "00000000-0000-0000-0000-000000000001"
 BINARIES = {"bwrap": b"fixture bwrap policy\x00v1",
             "unpriv_bwrap": b"fixture unpriv_bwrap policy\x00v1"}

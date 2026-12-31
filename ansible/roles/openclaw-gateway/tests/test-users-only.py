@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -30,11 +31,16 @@ def baseline():
         'agents': {'defaults': {'model': 'private/model'}}, 'storage': {'private': True}}
 
 
-CUSTOMER = {'login': 'arcforge', 'support_email': 'support@arcforge.au'}
+CUSTOMER = {'login': 'arcforge', 'support_email': 'support@example.invalid'}
 LISTS = {'users': ['member@example.com'], 'administrators': ['admin@example.com']}
-TEAM = {'support_email': 'support@arcforge.au',
-        'staff': {'emails': ['support@arcforge.au', 'member@arcforge.au', 'admin@arcforge.au']},
-        'administrators': ['admin@arcforge.au']}
+# Staff policy requires the real domain. These local parts are fictional.
+STAFF_DOMAIN = 'arcforge.au'
+TEAM_SUPPORT = f'fixture-help@{STAFF_DOMAIN}'
+TEAM_MEMBER = f'fixture-member@{STAFF_DOMAIN}'
+TEAM_ADMIN = f'fixture-admin@{STAFF_DOMAIN}'
+TEAM = {'support_email': TEAM_SUPPORT,
+        'staff': {'emails': [TEAM_SUPPORT, TEAM_MEMBER, TEAM_ADMIN]},
+        'administrators': [TEAM_ADMIN]}
 
 
 class Merge(unittest.TestCase):
@@ -46,7 +52,7 @@ class Merge(unittest.TestCase):
         expected = copy.deepcopy(original)
         expected['gateway']['auth']['trustedProxy']['allowUsers'] = ['admin@example.com', 'member@example.com']
         expected['gateway']['auth']['identityScopes'] = {
-            'admin@example.com': ['operator.admin'], 'support@arcforge.au': ['operator.admin']}
+            'admin@example.com': ['operator.admin'], 'support@example.invalid': ['operator.admin']}
         expected['gateway']['roles']['default'] = 'member'
         self.assertEqual(want, expected)
 
@@ -67,9 +73,9 @@ class Merge(unittest.TestCase):
         self.assertEqual(want['gateway']['roles']['default'], 'unassigned')
         self.assertEqual(want['gateway']['roles']['definitions'], now['gateway']['roles']['definitions'])
         scopes = want['gateway']['auth']['identityScopes']
-        self.assertEqual(scopes['support@arcforge.au'], ['operator.admin'])
-        self.assertEqual(scopes['admin@arcforge.au'], ['operator.admin'])
-        self.assertEqual(scopes['member@arcforge.au'],
+        self.assertEqual(scopes[TEAM_SUPPORT], ['operator.admin'])
+        self.assertEqual(scopes[TEAM_ADMIN], ['operator.admin'])
+        self.assertEqual(scopes[TEAM_MEMBER],
                          ['operator.read', 'operator.write', 'operator.approvals', 'operator.questions'])
         self.assertEqual(set(scopes), set(TEAM['staff']['emails']))
 
@@ -88,9 +94,12 @@ class Merge(unittest.TestCase):
             access.user_access_merge(baseline(), 'customer', dict(CUSTOMER, login='email_code'), LISTS)
 
     def test_team_refuses_guest_service_and_missing_support_lists(self):
-        for staff in ([], ['guest@example.com', 'support@arcforge.au'],
-                      ['identity@arcforge.au', 'support@arcforge.au'], ['member@arcforge.au']):
-            with self.subTest(staff=staff), self.assertRaises(ValueError):
+        # Check the filter against the service mailbox excluded by the role.
+        rules = (ROLE / 'tasks/identity.yml').read_text()
+        service, = re.findall(r"'([^']+@[^']+)' not in openclaw_gateway_internal[.]staff[.]emails", rules)
+        for staff in ([], ['guest@example.com', TEAM_SUPPORT, TEAM_ADMIN],
+                      [service, TEAM_SUPPORT, TEAM_ADMIN], [TEAM_MEMBER]):
+            with self.subTest(size=len(staff), has_support=TEAM_SUPPORT in staff), self.assertRaises(ValueError):
                 access.user_access_merge(baseline(), 'team', dict(TEAM, staff={'emails': staff}), {})
         with self.assertRaises(ValueError):
             access.user_access_merge(baseline(), 'maintenance', TEAM, {})

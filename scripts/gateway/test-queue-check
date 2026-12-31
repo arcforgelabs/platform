@@ -17,7 +17,7 @@ loader.exec_module(qc)
 
 MAIN, NEW = "a" * 40, "b" * 40
 NOW = datetime.datetime(2026, 11, 4, 1, 0, tzinfo=datetime.timezone.utc)
-RECORD = """queue = "hubspot-cw42km"
+RECORD = """queue = "hubspot-c9v6zy"
 mode = "%s"
 
 [[job]]

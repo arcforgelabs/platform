@@ -35,7 +35,7 @@ def load(name, path):
 
 base = load('fixed_git_base_fixture', Path(__file__).with_name('test-platform-customer-gateway.py'))
 gateway = base.pcg
-worker = load('fixed_git_host_worker', ROOT / 'ansible/files/c235hc-git-repair.py')
+worker = load('fixed_git_host_worker', ROOT / 'ansible/files/fixed-git-repair.py')
 claim = load('fixed_git_go_claim', FILES / 'platform-go-claim')
 forced = load('fixed_git_forced', FILES / 'platform-operator-command')
 client = load('fixed_git_client', ROOT / 'scripts/gateway/operator-client.py')
@@ -202,10 +202,14 @@ class OwnerTests(unittest.TestCase):
             source = root / 'source'; source.mkdir()
             controller = source / 'ansible/roles/gateway-runner/files/platform-customer-gateway'
             controller.parent.mkdir(parents=True); controller.write_bytes(gateway.INSTALLED_SOURCE)
-            target = source / 'ansible/files/c235hc-git-repair.py'; target.parent.mkdir(parents=True)
-            target.write_bytes((ROOT / 'ansible/files/c235hc-git-repair.py').read_bytes())
+            target = source / 'ansible/files/fixed-git-repair.py'; target.parent.mkdir(parents=True)
+            target.write_bytes((ROOT / 'ansible/files/fixed-git-repair.py').read_bytes())
             shelf = root / 'shelf/libexec/platform-runner'; shelf.mkdir(parents=True)
-            shutil.copy(target, shelf / target.name)
+            manifest = (ROOT / 'ansible/roles/gateway-runner/defaults/main.yml').read_text()
+            entry, = [line for line in manifest.splitlines() if f'src: ansible/files/{target.name},' in line]
+            installed = entry.split('dest: ', 1)[1].split(',', 1)[0]
+            self.assertEqual(Path(installed).name, installed)
+            shutil.copy(target, shelf / installed)
             enrollment = source / 'hosts/prod-gw-c235hc-01/operator-enrollment.json'
             enrollment.parent.mkdir(parents=True)
             enrollment.write_text(json.dumps({'server_id': SUBJECT, 'gateway_host_key': 'fixture-host-key'}))
@@ -215,7 +219,7 @@ class OwnerTests(unittest.TestCase):
                 self.assertIn('StrictHostKeyChecking=yes', argv)
                 self.assertIn('IdentityAgent=none', argv)
                 self.assertEqual(kw['pass_fds'], (17, 18))
-                payload = (ROOT / 'ansible/files/c235hc-git-repair.py').read_bytes()
+                payload = (ROOT / 'ansible/files/fixed-git-repair.py').read_bytes()
                 self.assertTrue(kw['input'].startswith(payload))
                 namespace = {}
                 exec(compile(payload, '<fixed-git-payload>', 'exec'), namespace)
@@ -375,7 +379,7 @@ class OwnerTests(unittest.TestCase):
             with self.subTest(fault=fault), self.installed() as (source, rs, effects, calls, approved_claim, root):
                 plan = self.check(source, rs); ident = plan['plan_id']
                 with contextlib.ExitStack() as stack:
-                    if fault == 'source':(source / 'ansible/files/c235hc-git-repair.py').write_text('# changed')
+                    if fault == 'source':(source / 'ansible/files/fixed-git-repair.py').write_text('# changed')
                     elif fault == 'target':stack.enter_context(patch.object(gateway, 'roboforge_provider_id', return_value=APPROVAL))
                     elif fault == 'choices':
                         saved = root / 'work/git-repair' / (ident + '.plan')
@@ -661,7 +665,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(worker.official(version, 'noble')['version'], version.version)
         version.origins = [status]
         with self.assertRaises(ValueError):worker.official(version, 'noble')
-        self.assertIn('apt.Cache(memonly=True)', (ROOT / 'ansible/files/c235hc-git-repair.py').read_text())
+        self.assertIn('apt.Cache(memonly=True)', (ROOT / 'ansible/files/fixed-git-repair.py').read_text())
 
     def test_managed_service_path_runs_only_as_actual_service_user(self):
         account = types.SimpleNamespace(pw_dir='/home/openclaw', pw_uid=1002)

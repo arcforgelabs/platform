@@ -24,6 +24,7 @@
 [[rule]]
 paths = [
   "ansible/files/c235hc-git-repair.py",
+  "ansible/files/fixed-git-repair.py",
   "ansible/roles/gateway-runner/**",
   "ansible/playbooks/gateway-runner.yml",
   "versions.yaml",

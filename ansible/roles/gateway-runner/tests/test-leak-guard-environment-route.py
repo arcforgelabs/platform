@@ -36,6 +36,11 @@ def load(name, path):
     loader.exec_module(module)
     return module
 
+
+ROBOFORGE_HOST = load(
+    "operator_host", Path(__file__).with_name("fixtures") / "operator-host.py"
+).roboforge_host()
+
 forced = load("env_forced", ROOT / "ansible/roles/gateway-runner/files/platform-operator-command")
 client = load("env_client", ROOT / "scripts/gateway/operator-client.py")
 reviewed = load("env_reviewed", ROOT / "ansible/roles/gateway-runner/files/platform-reviewed-apply")
@@ -65,7 +70,7 @@ class Route(unittest.TestCase):
             for form in (wire, "admit " + wire, "job-start-as arc in env-cut " + wire):
                 with self.assertRaisesRegex(KeyError, "gateway_host"):
                     client.request(form, {"machine_identity": "prod-arc-haven"})
-                for identity in ("prod-arc-maint-01", "prod-gw-c235hc-01"):
+                for identity in ("prod-arc-maint-01", ROBOFORGE_HOST):
                     with self.assertRaises(client.Refused):
                         client.request(form, {"machine_identity": identity})
         wire = f"1646 leak-guard-environment-apply {SHA} {ID}"

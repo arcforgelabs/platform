@@ -24,6 +24,11 @@ def load(name, path):
     return module
 
 
+ROBOFORGE_HOST = load(
+    "operator_host", os.path.join(HERE, "fixtures/operator-host.py")
+).roboforge_host()
+
+
 po = load("platform_openbao", os.path.join(FILES, "platform-openbao"))
 SHA = "a" * 40
 
@@ -125,7 +130,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
                     withdrawal_source = os.path.join(folder, "scripts/openbao")
                     os.makedirs(withdrawal_source)
                     with open(os.path.join(withdrawal_source, "roboforge-withdrawn"), "w") as f:
-                        f.write("prod-gw-c235hc-01\n")
+                        f.write(ROBOFORGE_HOST + "\n")
                     installed.require_roboforge_staff_source(folder)
                     self.assertEqual(po.main([step, "b" * 40]), 1)
                     run.assert_not_called()
@@ -573,7 +578,7 @@ class HavenClientRouteTests(unittest.TestCase):
                 self.assertEqual(allowed(mode + " " + SHA), account == "arc-operator")
                 for args in (mode + " main", mode + " " + SHA + " --limit other", mode + " " + SHA + " --tags client"):
                     self.assertFalse(allowed(args))
-            for identity in ("prod-gw-c235hc-01", "prod-arc-maint-01"):
+            for identity in (ROBOFORGE_HOST, "prod-arc-maint-01"):
                 for command in (wire, "admit " + wire, sitting, "job-start " + wire):
                     with (
                         mock.patch.object(client, "trusted_file", side_effect=AssertionError("credential boundary reached")),

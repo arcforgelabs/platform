@@ -241,7 +241,7 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-grafana-key-dates, dir: libexec, dest: platform-grafana-key-dates, mode: "0644"}
   # Fixed attended hardware-only org policy stdin route; not a mint menu.
   - {src: ansible/roles/gateway-runner/files/platform-org-actions-pin, dir: sbin, dest: platform-org-actions-pin, mode: "0755"}
-  - {src: ansible/roles/gateway-runner/files/c235hc-bwrap-profile-worker.py, dest: c235hc-bwrap-profile-worker.py, dir: libexec, mode: "0644"}
+  - {src: ansible/roles/gateway-runner/files/fixed-bwrap-profile-worker.py, dest: c235hc-bwrap-profile-worker.py, dir: libexec, mode: "0644"}
   # Installed inert on other hosts. No generic mint or sudo entry.
   - {src: ansible/roles/gateway-runner/files/platform-replacement-setup, dir: sbin, dest: platform-replacement-setup, mode: "0700"}
   # Fixed GET-only c235hc provider reader; never execute a job-tree adapter
@@ -278,7 +278,7 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-reef-diagnostics, dir: libexec, dest: platform-reef-diagnostics, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/reef_diagnostics.py, dir: libexec, dest: reef_diagnostics.py, mode: "0600"}
   # The job-owned staff device flow and its public issuer pins (mint-token).
-  - {src: ansible/files/c235hc-git-repair.py, dir: libexec, dest: c235hc-git-repair.py, mode: "0644"}
+  - {src: ansible/files/fixed-git-repair.py, dir: libexec, dest: c235hc-git-repair.py, mode: "0644"}
   - {src: scripts/openbao/staff-login.py, dir: libexec, dest: staff-login.py, mode: "0644"}
   - {src: scripts/openbao/staff-jwt.json, dir: libexec, dest: staff-jwt.json, mode: "0644"}
   - {src: ansible/roles/gateway-runner/files/platform-device-pickup, dir: libexec, dest: platform-device-pickup, mode: "0700"}

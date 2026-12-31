@@ -27,6 +27,11 @@ def load(name, path):
     return module
 
 
+ROBOFORGE_HOST = load(
+    "operator_host", Path(__file__).with_name("fixtures") / "operator-host.py"
+).roboforge_host()
+
+
 ra = load("reset_owner", FILES / "platform-reviewed-apply")
 oldtests = load("preserving_tests", FILES.parent / "tests/test-platform-reviewed-apply.py")
 
@@ -693,7 +698,7 @@ class Reset(unittest.TestCase):
             with self.subTest(wire=wire):
                 with self.assertRaisesRegex(KeyError, "gateway_host"):
                     client.request(wire, {"machine_identity": "prod-arc-haven"})
-                for identity in ("prod-gw-c235hc-01", "prod-arc-maint-01"):
+                for identity in (ROBOFORGE_HOST, "prod-arc-maint-01"):
                     with self.assertRaises(client.Refused):client.request(wire, {"machine_identity": identity})
 
     def test_full_owner_saved_custody_separate_invocations(self):

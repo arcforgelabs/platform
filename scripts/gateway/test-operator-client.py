@@ -22,6 +22,9 @@ def load(name, path):
     loader.exec_module(module)
     return module
 client = load("client", ROOT / "scripts/gateway/operator-client.py")
+ROBOFORGE_HOST = load(
+    "operator_host", ROOT / "ansible/roles/gateway-runner/tests/fixtures/operator-host.py"
+).roboforge_host()
 pickup = load("pickup", ROOT / "ansible/roles/gateway-runner/files/platform-device-pickup")
 forced = load("forced", ROOT / "ansible/roles/gateway-runner/files/platform-operator-command")
 
@@ -52,7 +55,7 @@ class IntegrationTests(unittest.TestCase):
         for form in (wire, "sitting - - | " + wire):
             self.assertFalse(forced.admitted(forced.commands(form), "roboforge-operator"))
             with self.assertRaises(client.Refused):
-                client.request(form, {"machine_identity": "prod-gw-c235hc-01"})
+                client.request(form, {"machine_identity": ROBOFORGE_HOST})
         with self.assertRaisesRegex(KeyError, "gateway_host"):
             client.request(wire, {"machine_identity": "prod-arc-haven"})
         for bad in (f"{mode} main", f"{wire} extra", f"console-list-c0test {sha}"):
@@ -79,7 +82,7 @@ class IntegrationTests(unittest.TestCase):
         for form in (wire, "admit " + wire, "sitting - - | " + wire):
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(form, {"machine_identity": "prod-arc-haven"})
-            for machine in ("prod-gw-c235hc-01", "prod-arc-maint-01"):
+            for machine in (ROBOFORGE_HOST, "prod-arc-maint-01"):
                 with self.assertRaisesRegex(client.Refused, "Haven only"):
                     client.request(form, {"machine_identity": machine})
             if not form.startswith("admit "):
@@ -116,9 +119,9 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(wire, {"machine_identity": "prod-arc-haven"}, packed + b"\n")
             with self.assertRaisesRegex(client.Refused, "Haven only"):
-                client.request(wire, {"machine_identity": "prod-gw-c235hc-01"}, packed + b"\n")
+                client.request(wire, {"machine_identity": ROBOFORGE_HOST}, packed + b"\n")
             with self.assertRaisesRegex(client.Refused, "Haven only"):
-                client.request(sitting, {"machine_identity": "prod-gw-c235hc-01"})
+                client.request(sitting, {"machine_identity": ROBOFORGE_HOST})
 
     def test_reset_id_arities_and_human_view_are_not_generic_routes(self):
         sha, ident = 'a' * 40, 'b' * 64
@@ -130,7 +133,7 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(KeyError, 'gateway_host'):
                 client.request(wire, {'machine_identity': 'prod-arc-haven'})
             with self.assertRaises(client.Refused):
-                client.request(wire, {'machine_identity': 'prod-gw-c235hc-01'})
+                client.request(wire, {'machine_identity': ROBOFORGE_HOST})
         for wire in ('c0test-reset ' + sha, 'c0test-reset-reconcile ' + sha,
                      'c0test-reset-view ' + sha + ' ' + ident):
             with self.assertRaises(ValueError):forced.commands(wire)
@@ -153,7 +156,7 @@ class IntegrationTests(unittest.TestCase):
             for form in (wire, "admit " + wire, "job-start-as arc in guard-window " + wire):
                 with self.assertRaisesRegex(KeyError, "gateway_host"):
                     client.request(form, {"machine_identity": "prod-arc-haven"})
-                for identity in ("prod-gw-c235hc-01", "prod-arc-maint-01"):
+                for identity in (ROBOFORGE_HOST, "prod-arc-maint-01"):
                     with self.assertRaises(client.Refused):
                         client.request(form, {"machine_identity": identity})
             if mode != "list":
@@ -194,7 +197,7 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(form, {"machine_identity": "prod-arc-haven"})
             with self.assertRaises(client.Refused):
-                client.request(form, {"machine_identity": "prod-gw-c235hc-01"})
+                client.request(form, {"machine_identity": ROBOFORGE_HOST})
         for bad in (wire.replace("c235hc", "c0test"), wire.replace(sha, "main"), wire + " --force", wire + " /tmp/profile"):
             with self.assertRaises(ValueError):
                 forced.commands(bad)
@@ -220,7 +223,7 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(form, {"machine_identity": "prod-arc-haven"})
             with self.assertRaises(client.Refused):
-                client.request(form, {"machine_identity": "prod-gw-c235hc-01"})
+                client.request(form, {"machine_identity": ROBOFORGE_HOST})
         with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
                 patch.object(forced.subprocess, "run") as run:
             self.assertEqual(forced.main(), 2)
@@ -294,7 +297,7 @@ class IntegrationTests(unittest.TestCase):
         with patch.object(forced, "job_root") as root, self.assertRaises(ValueError):
             forced.start_job("support-receipt-1534 " + request_id, "roboforge-operator")
         root.assert_not_called()
-        robot = {"machine_identity": "prod-gw-c235hc-01"}
+        robot = {"machine_identity": ROBOFORGE_HOST}
         for wire in ("support-receipt-1534 c0test", "support-receipt-1534 run",
                      "support-receipt-1534 " + request_id + " --write",
                      "job-start support-receipt-1534", "846 team-check " + "a" * 40):
@@ -367,7 +370,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertTrue(forced.needs_go(rows), wire)
             self.assertIsNone(forced.gate(wire, rows), wire)
             with self.assertRaisesRegex(KeyError, "gateway_host"):
-                client.request(wire, {"machine_identity": "prod-gw-c235hc-01"})
+                client.request(wire, {"machine_identity": ROBOFORGE_HOST})
 
     def test_own_product_users_are_automatic_not_an_infrastructure_sitting(self):
         wire = "customer-users c235hc " + "a" * 40
@@ -380,7 +383,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_roboforge_own_server_admission_preserves_unrelated_arc_targets(self):
         sha = "a" * 40
-        config = {"machine_identity": "prod-gw-c235hc-01"}
+        config = {"machine_identity": ROBOFORGE_HOST}
         wires = ("customer-apply c235hc " + sha, "customer-bubblewrap-only c235hc " + sha,
                  "1585 roboforge-install " + sha, "1585 roboforge-repair-output-c235hc " + sha,
                  "1534 support-ssh-apply-c235hc " + sha, "customer-check c235hc " + sha,
@@ -442,7 +445,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertFalse(forced.admitted(rows, "aegis-operator"))
             self.assertTrue(forced.admitted(rows, "roboforge-operator"))
             with self.assertRaisesRegex(KeyError, "gateway_host"):
-                client.request(wire, {"machine_identity": "prod-gw-c235hc-01"})
+                client.request(wire, {"machine_identity": ROBOFORGE_HOST})
             for invalid in (f"1585 {mode} main", f"1585 {mode} c0test {sha}"):
                 with self.assertRaises(ValueError):
                     forced.commands(invalid)
@@ -883,7 +886,7 @@ class IntegrationTests(unittest.TestCase):
                       for rule in line.split("NOPASSWD:", 1)[1].split(", ")]
             return any(owner == candidate[0] and re.fullmatch(args, " ".join(candidate[1:])) for owner, args in grants)
 
-        for identity in ("prod-arc-haven", "prod-gw-c235hc-01", "prod-arc-maint-01", "unknown"):
+        for identity in ("prod-arc-haven", ROBOFORGE_HOST, "prod-arc-maint-01", "unknown"):
             allowed = identity == "prod-arc-haven"
             for form in (wire, "admit " + wire, "job-start " + wire, "job-start-as arc in retirement-read " + wire):
                 with self.subTest(identity=identity, form=form), \
@@ -950,7 +953,7 @@ class IntegrationTests(unittest.TestCase):
         class CredentialBoundary(Exception):
             pass
         wire = "199 retire-state-inspect " + sha
-        for identity in ("prod-arc-haven", "prod-gw-c235hc-01"):
+        for identity in ("prod-arc-haven", ROBOFORGE_HOST):
             with patch.object(client, "trusted_file", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
                 client.request(wire, dict(cfg, machine_identity=identity))
         with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):

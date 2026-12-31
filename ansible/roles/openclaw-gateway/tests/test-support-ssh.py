@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 import getpass
 from itertools import count
 from pathlib import Path
+import re
 import runpy
 import shutil
 import socket
@@ -22,7 +23,7 @@ import jinja2
 import yaml
 
 ROLE = Path(__file__).resolve().parents[1]
-REHEARSAL = ROLE.parents[1] / 'playbooks/host_vars/prod-gw-b2ka0z-01.yml'
+PLAYBOOKS = ROLE.parents[1] / 'playbooks'
 
 
 class GroupSupportSSH(unittest.TestCase):
@@ -57,6 +58,15 @@ class GroupSupportSSH(unittest.TestCase):
 
 
 class SupportSSH(unittest.TestCase):
+    def test_rehearsal_uses_the_protected_support_address(self):
+        plays = yaml.safe_load((PLAYBOOKS / 'rehearsal-monitoring.yml').read_text())
+        host, = (play['hosts'] for play in plays if play['hosts'] != 'localhost')
+        self.assertTrue(re.fullmatch(r'prod-gw-[a-z0-9]+-[0-9]+', host))
+        config = PLAYBOOKS / 'host_vars' / f'{host}.yml'
+        self.assertTrue(config.is_file(), 'Missing rehearsal host settings')
+        host_vars = yaml.safe_load(config.read_text())
+        self.assertTrue('ssh_support_email | default' in host_vars['openclaw_gateway_support_ssh_email'])
+
     def test_role_principal_gates_new_connections_not_established_shells(self):
         sshd = shutil.which('sshd') or '/usr/sbin/sshd'
         if not Path(sshd).exists():
@@ -65,10 +75,8 @@ class SupportSSH(unittest.TestCase):
         task = next(t for t in role_tasks
                     if t.get('ansible.builtin.copy', {}).get('dest') == '/etc/ssh/arcforge-principals/arcforge')
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
-        host_vars = yaml.safe_load(REHEARSAL.read_text())
         named_principal = 'operator'
         named_support = {'openclaw_gateway_support_ssh_email': named_principal + '@example.invalid'}
-        self.assertIn('ssh_support_email | default', host_vars['openclaw_gateway_support_ssh_email'])
         with tempfile.TemporaryDirectory(prefix='support-sshd-') as tmp:
             root = Path(tmp)
             for key in ('host', 'ca', 'client', 'legacy'):
