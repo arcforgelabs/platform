@@ -850,15 +850,35 @@ def main():
     print("reused=" + ",".join(reused))
 
 
+def core_preflight():
+    """Require live Core results for imports, shared builds and every deployable push."""
+    is_pr = os.environ.get("EVENT") == "pull_request"
+    base = os.environ["BASE"] if is_pr else None
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_OUTPUT")}
+    command = [sys.executable, "-BI", "scripts/platform-core.py", "check"]
+    if base:
+        command += ["--base", base]
+    # Only unaffected PRs can use the previously accepted lock offline.
+    # Check drift even then. A missing base, manual run or release always goes live.
+    inputs = ["platform-core.lock", "scripts/platform-core.py", "scripts/test-platform-core.py",
+              ".gitattributes", "components/.gitattributes", "extensions", "ui",
+              "components/openclaw-linux-desktop", ".github", "scripts/public-guard",
+              "scripts/support-lab"]
+    live = not base or not git_ok("diff", "--quiet", base, "HEAD", "--", *inputs)
+    if live:
+        command.append("--ci")
+    result = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, env=env, timeout=120)
+    plugins = result.stdout.split() if live else []
+    if any(not re.fullmatch("[a-z][a-z-]*", name) for name in plugins):
+        sys.exit("Unexpected Core check output")
+    if base and not git_ok("diff", "--quiet", base, "HEAD", "--", "scripts/platform-core.py",
+                           "scripts/test-platform-core.py"):
+        subprocess.run([sys.executable, "-BI", "scripts/test-platform-core.py"],
+                       check=True, stdout=sys.stderr, env=env, timeout=60)
+    # Operators can force additional private tests but cannot waive Core proof.
+    print("core_plugins=" + (" ".join(plugins) if os.environ.get("REUSE") != "off" else ""))
+
+
 if __name__ == "__main__":
-    # Reject drift in the PR merge checkout before lane selection or reuse.
-    if os.environ.get("EVENT") == "pull_request":
-        base = os.environ["BASE"]
-        env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_OUTPUT")}
-        subprocess.run([sys.executable, "-BI", "scripts/platform-core.py", "check", "--base", base],
-                       check=True, stdout=sys.stderr, env=env, timeout=120)
-        if not git_ok("diff", "--quiet", base, "HEAD", "--", "scripts/platform-core.py",
-                      "scripts/test-platform-core.py"):
-            subprocess.run([sys.executable, "-BI", "scripts/test-platform-core.py"],
-                           check=True, stdout=sys.stderr, env=env, timeout=60)
+    core_preflight()
     main()

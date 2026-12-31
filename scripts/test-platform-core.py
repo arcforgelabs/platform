@@ -74,6 +74,21 @@ class ImportTest(unittest.TestCase):
         self.lock.write_text(f"{self.pin}\nui/app\n")
         self.cli("check", error="Core mismatch")
 
+    def test_rollback_restores_pin_and_shared_code_together(self):
+        (self.core / "ui/app").write_text("fixed")
+        self.cli("update", self.commit(self.core))
+        self.commit(self.private)
+        self.cli("update", self.pin)
+        self.assertEqual(self.git(self.private, "show", ":ui/app"), "old")
+        self.assertEqual(self.lock.read_text().splitlines()[0], self.pin)
+        self.cli("check")
+
+    def test_live_proof_is_required_even_for_unchanged_lock(self):
+        (self.private / ".github/scripts").mkdir(parents=True)
+        (self.private / ".github/scripts/core-proof.py").write_text(
+            "def import_proof(*args): raise SystemExit('fixture: no public pass')\n")
+        self.cli("check", "--base", self.base, "--ci", error="fixture: no public pass")
+
     def test_offline_guard_and_dirty_update(self):
         self.core.rename(self.root / "offline")
         self.cli("check", "--base", self.base)

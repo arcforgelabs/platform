@@ -60,23 +60,36 @@ boat ci               # recent jobs and refusals
 The GitHub billing page of the enterprise shows the included amount. The API
 does not.
 
-## When a public check can save a private run
+## Which checks run in Core?
 
-Platform reads the latest main push for each matching workflow in
-[platform-core](https://github.com/arcforgelabs/platform-core). It checks the
-workflow, jobs and files before it skips work. It sends no private files or
-tokens and downloads no build output.
+Edit shared files in [Core](https://github.com/arcforgelabs/platform-core).
+Follow the [import steps](../CONTRIBUTING.md) to bring a version into Platform.
+Run `python3 -BI scripts/platform-core.py check --ci` to check the staged copy.
 
-- Nine plugins can skip npm tests and builds. Release checks stay here.
-- The tool shelf still checks our list of tools and installs them once.
-- The connector still checks how the package fits into our setup.
-- Desktop pull requests can skip a repeat build. Start a manual build for a package.
+Platform checks the public results for the console, plugins and Linux desktop.
+It uses the last change to each workflow or its inputs at the pinned version.
+An unrelated private PR can compare its copy with the approved base offline.
+Pushes and manual runs check Core live.
 
-A changed input, missing result or timeout runs the private check. Set
-`PLATFORM_CI_REUSE=off` to turn off reuse for new runs. Release branches
-keep their full checks. This does not sync code. After a public change,
-compare both sets of inputs and commands before updating the reviewed Git
-IDs in [the checker](../.github/scripts/core-proof.py) and its match files.
+If a required result is missing or red, stop. Fix the code in Core, wait
+for the full workflow to pass and import the fixed version. If GitHub is
+down, retry when it returns. For a temporary Core failure, rerun all jobs in
+the original public push workflow. They must pass in one attempt. A private
+pass cannot replace a failed Core run.
+
+- Desktop PRs use the public build. Start a private manual build for a package.
+- Nine plugins can skip matching npm work. Changes to dependencies or new
+  private files keep the affected plugin in private tests.
+- The console still needs private tests for settings, generated files
+  and database changes that differ from Core.
+- The tool shelf and connector belong to Platform. Without a matching
+  public result, run their tests here. Always check real tool paths and
+  connector setup here.
+
+`PLATFORM_CI_REUSE=off` adds private checks. It cannot turn off the required
+Core check. Keep releases and customer deployments private. Review changes
+to public workflows and inputs before updating the pins in
+[the checker](../.github/scripts/core-proof.py).
 
 ## Boat notes
 

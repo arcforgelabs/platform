@@ -3,6 +3,7 @@
 import argparse
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -55,7 +56,9 @@ def compare(paths, source):
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("check").add_argument("--base", type=sha)
+    check = commands.add_parser("check")
+    check.add_argument("--base", type=sha)
+    check.add_argument("--ci", action="store_true", help="require public workflow results")
     commands.add_parser("update").add_argument("commit", type=sha)
     args = parser.parse_args()
     pin, paths = read_lock()
@@ -70,7 +73,7 @@ def run():
                 print(f"  {path!r}", file=sys.stderr)
         # Once verified, an unchanged lock can use the accepted base tree offline.
         old = git("ls-tree", args.base, "--", str(LOCK))
-        if old and git("show", f"{args.base}:{LOCK}") == LOCK.read_bytes():
+        if not args.ci and old and git("show", f"{args.base}:{LOCK}") == LOCK.read_bytes():
             compare(paths, entries(git("ls-tree", "-rz", args.base)))
             return
     if args.command == "update":
@@ -99,6 +102,13 @@ def run():
             LOCK.write_text("\n".join([pin, *paths, ""]), encoding="utf-8")
             git("add", "--", str(LOCK))
         compare(paths, source)
+        if args.command == "check" and args.ci:
+            checker = runpy.run_path(".github/scripts/core-proof.py")
+            private = {name: (mode.decode(), blob.decode()) for name, (mode, blob)
+                       in entries(git("ls-files", "-sz")).items()}
+            plugins = checker["import_proof"](upstream, pin, paths, private)
+            print(" ".join(plugins))
+            return
     print(f"Verified {len(paths)} tracked files against platform-core {pin}")
 
 

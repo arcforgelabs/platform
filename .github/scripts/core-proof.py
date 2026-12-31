@@ -1,6 +1,6 @@
-"""Reuse a reviewed platform-core check. A miss means run it privately."""
-import runpy
+"""Require Core checks for imports. Private infrastructure can reuse matching fixtures."""
 import json
+import runpy
 from pathlib import Path
 import re
 import subprocess
@@ -17,6 +17,11 @@ CHECKS = {
                     "Install upstream Linux build and test dependencies",
                     "Build and exercise the Linux installer",
                     "Verify the package and source receipt"}),
+    "console": (475057759, "console", "ddb74c69460594e786fddabbb5b61f22b55d9eaf",
+                "ubuntu-latest", {f"checks-ui ({part})" for part in
+                                  ("worker-1", "worker-2", "worker-3", "build", "browser")}
+                | {"checks-ui-sign-in (desktop)", "checks-ui-sign-in (phone)"},
+                {"Run pnpm install --frozen-lockfile"}),
     "connector": (475057757, "connector-package", "7ff19506e73ea8fafa350b535cb4f07cdba826d6",
                   "ubuntu-24.04", {"package"}, {
                       "Test the vendor package in a disposable Ubuntu container"}),
@@ -26,8 +31,8 @@ CHECKS = {
                   "Exercise local installs and atomic updates in temporary directories"}),
     "plugins": (475055810, "extensions", "3d3f81374fc17b93497e5bceb1c93b9d7bcac174",
                 "ubuntu-latest", {f"Test and build ({group})" for group in (
-                    "review and field work", "accounts and support", "desktop and tools")},
-                {"Install locked dependencies, test and build"}),
+                    "review and field work", "accounts and support", "desktop and tools")}
+                | {"Autofill with a local test vault"}, set()),
 }
 
 
@@ -39,68 +44,127 @@ def read_public(path):
         return json.load(response)
 
 
-def local_tree():
+def local_tree(*repo, ref="HEAD"):
     result = {}
-    for record in subprocess.check_output(["git", "ls-tree", "-rtz", "HEAD"]).split(b"\0")[:-1]:
+    for record in subprocess.check_output(["git", *repo, "ls-tree", "-rtz", ref]).split(b"\0")[:-1]:
         info, name = record.decode().split("\t", 1)
         mode, _, sha = info.split()
         result[name] = (mode, sha)
     return result
 
 
-def verified(kind, get):
+def required_steps(job):
+    if job.startswith("Test and build ("):
+        return {"Install locked dependencies, test and build"}
+    if job == "Autofill with a local test vault":
+        return {"Check both approval choices with a disposable account"}
+    if job.startswith("checks-ui (worker-"):
+        return {"Run both Worker database projects"}
+    if job.startswith("checks-ui-sign-in"):
+        return {'Run pnpm test:sign-in --project="$PROJECT"'}
+    return {
+        "checks-ui (browser)": {"Run pnpm test:ui", "Run pnpm test:demo-state"},
+        "checks-ui (build)": {"Run pnpm lint", "Run pnpm build", "Run pnpm build:worker"},
+    }.get(job, set())
+
+
+def verified(kind, get, expected=None, tree=None):
     workflow_id, name, blob, runner, required, steps = CHECKS[kind]
     path = f".github/workflows/{name}.yml"
-    runs = get(f"actions/workflows/{workflow_id}/runs?branch=main&event=push&per_page=1")
+    query = "branch=main&event=push&per_page=1"
+    if expected:
+        query += f"&head_sha={expected}"
+    runs = get(f"actions/workflows/{workflow_id}/runs?{query}")
     run = runs["workflow_runs"][0]
     sha, run_id = run["head_sha"], run["id"]
     if not (run["repository"]["id"] == run["head_repository"]["id"] == REPO_ID
             and run["repository"]["full_name"] == run["head_repository"]["full_name"] == REPO
             and run["repository"]["private"] is False and run["head_branch"] == "main"
             and run["workflow_id"] == workflow_id and run["path"] == path
-            and run["event"] == "push" and run["run_attempt"] == 1
+            and run["event"] == "push" and (expected is None or sha == expected)
+            and type(run["run_attempt"]) is int and run["run_attempt"] >= 1
             and run["status"] == "completed" and run["conclusion"] == "success"
             and re.fullmatch("[a-f0-9]{40}", sha) and type(run_id) is int):
         return None
-    snapshot = get(f"git/trees/{sha}?recursive=1")
-    if snapshot["truncated"] is not False:
-        return None
-    tree = {entry["path"]: (entry["mode"], entry["sha"]) for entry in snapshot["tree"]}
+    if tree is None:
+        snapshot = get(f"git/trees/{sha}?recursive=1")
+        if snapshot["truncated"] is not False:
+            return None
+        tree = {entry["path"]: (entry["mode"], entry["sha"]) for entry in snapshot["tree"]}
     if tree.get(path) != ("100644", blob):
         return None
-    jobs = get(f"actions/runs/{run_id}/attempts/1/jobs")
+    attempt = run["run_attempt"]
+    jobs = get(f"actions/runs/{run_id}/attempts/{attempt}/jobs")
     passed = set()
     for job in jobs["jobs"]:
-        if (job["run_id"] == run_id and job["head_sha"] == sha and job["run_attempt"] == 1
+        done = {s["name"] for s in job["steps"] if s["conclusion"] == "success"}
+        if (job["run_id"] == run_id and job["head_sha"] == sha and job["run_attempt"] == attempt
                 and job["name"] in required and job["conclusion"] == "success"
                 and job["runner_group_name"] == "GitHub Actions" and job["labels"] == [runner]
-                and steps <= {s["name"] for s in job["steps"] if s["conclusion"] == "success"}):
+                and (steps | required_steps(job["name"])) <= done):
             passed.add(job["name"])
     if passed == required:
         return run_id, tree, passed
     return None
 
 
+# These are the complete push filters in the reviewed workflows, including
+# the two files each project reads from its sibling. The workflow is an input.
+INPUTS = {
+    "desktop": ("components/openclaw-linux-desktop",),
+    "plugins": ("extensions", "ui/src/components/mascots.json"),
+    "console": ("ui", "extensions/connector/src/signed-inventory.ts"),
+}
+
+
+def matcher(kind):
+    name = kind.removesuffix("s") + "_match.py"
+    return runpy.run_path(str(Path(__file__).with_name(name)))
+
+
+def import_proof(upstream, pin, owned, private, get=read_public):
+    """Called only after checking pin ancestry and comparing the whole import."""
+    public = local_tree(*upstream, ref=pin)
+    if not matcher("desktop")["matches"](private, public):
+        raise SystemExit("Desktop inputs differ from Core. Review the desktop import.")
+    plugins = []
+    owned = set(owned)
+    for kind, inputs in INPUTS.items():
+        workflow = f".github/workflows/{CHECKS[kind][1]}.yml"
+        # A docs-only push need not rerun every workflow. Require the check
+        # for the last first-parent change to any input, never today's tip.
+        commit = subprocess.check_output(
+            ["git", *upstream, "log", "-1", "--first-parent", "--format=%H", pin,
+             "--", workflow, *inputs], text=True).strip()
+        if not re.fullmatch("[a-f0-9]{40}", commit):
+            raise SystemExit(f"No Core source found for {kind}")
+        try:
+            result = verified(kind, get, commit, public)
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            print(f"Could not confirm Core {kind} ({type(exc).__name__})", file=sys.stderr)
+            result = None
+        if not result:
+            raise SystemExit(f"Core {kind} must pass at {commit}. Check the workflow in "
+                             f"https://github.com/{REPO}/actions/workflows/{CHECKS[kind][1]}.yml "
+                             "and retry after a complete green run.")
+        run_id, _, groups = result
+        print(f"Core {kind} {commit}: https://github.com/{REPO}/actions/runs/{run_id}", file=sys.stderr)
+        if kind == "plugins":
+            matches = matcher(kind)["matches"]
+            plugins = sorted(p for group in groups for p in matches(private, public, owned, group))
+    return plugins
+
+
 def check(kind, get=read_public, local=local_tree):
+    """Only private infrastructure fixtures may fall back to local tests."""
     try:
         result = verified(kind, get)
         if not result:
             return False
-        run_id, public, groups = result
-        private = local()
-        # Load only the relevant sibling under python -I, without adding a search path.
-        name = kind.rstrip("s") + "_match"
-        matcher = runpy.run_path(str(Path(__file__).with_name(name + ".py")))
-        if kind == "plugins":
-            matches = sorted(p for group in groups for p in matcher["matches"](private, public, group))
-        elif kind == "connector":
-            matches = matcher["connector_matches"](private, public)
-        else:
-            matches = matcher["matches"](private, public)
-        if matches:
+        run_id, public, _ = result
+        matches = matcher(kind)["connector_matches" if kind == "connector" else "matches"]
+        if matches(local(), public):
             print(f"Matched https://github.com/{REPO}/actions/runs/{run_id}", file=sys.stderr)
-            if kind == "plugins":
-                print(" ".join(matches))
             return True
     except Exception as error:
         print(f"Public check unavailable ({type(error).__name__})", file=sys.stderr)
@@ -108,4 +172,4 @@ def check(kind, get=read_public, local=local_tree):
 
 
 if __name__ == "__main__":
-    sys.exit(0 if check(sys.argv[1]) else 1)
+    sys.exit(0 if sys.argv[1] in ("connector", "shelf") and check(sys.argv[1]) else 1)
