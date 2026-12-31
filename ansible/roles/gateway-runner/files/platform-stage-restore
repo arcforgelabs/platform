@@ -333,8 +333,11 @@ def observe_stage_host(approval, source, sha, native, customer, meta, env):
         if approval.admitted_session(native) != approval.session or source.selected() != sha:
             raise ValueError("lost admission")
     guard()
-    compare_stage_host(customer, meta, customer.ssh_env(meta,env), approval.trusted)
+    observation = compare_stage_host(customer, meta, customer.ssh_env(meta,env), approval.trusted)
     guard()
+    if approval.argv[0] == "stage-host-enroll":
+        approval.host_observation = observation
+        return
     print("Provider, guest, stable boot and pinned Ed25519 host identity agree. No enrollment.", flush=True)
 
 
@@ -369,6 +372,10 @@ def compare_stage_host(customer, meta, env, trusted):
             or boot != final or host != HOST or instance != meta["server"]
             or public.split()[:2] != key.split() or time.monotonic() - started > 60):
         raise ValueError("inconsistent machine evidence")
+    machine = hashlib.sha256(json.dumps(["host-v1", host, instance, key],
+                                        separators=(",", ":")).encode()).hexdigest()
+    current = hashlib.sha256(("boot-v1:" + machine + ":" + boot).encode()).hexdigest()
+    return machine, current
 
 
 def start_peer(customer, meta, env, order=ORDER):
@@ -613,7 +620,8 @@ def execute(approval, launcher):
                           ["stage-engine", sha, "stage-2835-engine"]):
         allowed = [approval.argv]
         account = "samuel-direct-standard"
-    if approval.argv == ["stage-host-proof", sha, "stage-2835-host-proof"]:
+    if approval.argv in (["stage-host-proof", sha, "stage-2835-host-proof"],
+                         ["stage-host-enroll", sha, "stage-2835-host-enroll"]):
         allowed = [approval.argv]
         account = "samuel-direct-host-proof"
     if (approval.argv not in allowed or approval.account != account
@@ -683,8 +691,11 @@ def run_pinned(approval, launcher, setup, host_fds):
     reconcile = approval.argv[0] == "stage-runtime-check"
     standard = reconcile or engine or approval.argv[0] == "stage-standard"
     browser = standard or approval.argv[0] in ("stage-inspect","stage-relink")
+    enroll = approval.argv[0] == "stage-host-enroll"
     proof = approval.argv[0] == "stage-host-proof"
-    if proof:
+    if enroll:
+        print("Recheck staged identity and register private fingerprints only. No guest change.", flush=True)
+    elif proof:
         print("Read staged machine identity and compare the existing host pin only.", flush=True)
     elif reconcile:
         print("Check interrupted runtime and existing writer. No installation.", flush=True)
@@ -714,7 +725,7 @@ def run_pinned(approval, launcher, setup, host_fds):
                     raise ValueError("binding failed")
             meta = json.loads(result.stdout)
             customer = approval.load("stage_customer",shelf/"sbin/platform-customer-gateway")
-            if proof:
+            if proof or enroll:
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 observe_stage_host(approval, source, sha, native, customer, meta, env)
             elif browser:
@@ -764,6 +775,8 @@ def run_pinned(approval, launcher, setup, host_fds):
             print("Stage incomplete. Reconcile the account, journal and unit. Do not retry.")
             return 1
         approval.finish(0)
+        if enroll:
+            print("Host fingerprints registered privately. No Staff login or grant issued.", flush=True)
         return 0
 
 

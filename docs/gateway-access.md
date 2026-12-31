@@ -2842,3 +2842,21 @@ is constrained to that host key path and algorithm. No terminal is started.
 The success receipt records agreement at observation time only. Recheck
 identity at enrollment and at session start. Never treat this journal as a
 grant, a saved host pin or proof of a working Staff endpoint.
+
+### Register the staged machine identity
+
+Run only after the comparison closed successfully. Use the active reviewed
+source and the original operator. Check both journals before the fresh
+hardware approval. Keep the single-use registration separate from login.
+
+    sudo -n /usr/local/sbin/platform-role-direct status stage-2835-host-proof
+    sudo -n /usr/local/sbin/platform-role-direct status stage-2835-host-enroll
+    sudo -n /usr/local/sbin/platform-role-direct stage-host-enroll FULL_SHA stage-2835-host-enroll
+
+The gateway repeats the live checks under the host and workspace locks.
+The private completion row binds a stable machine digest to the observed
+boot digest. No raw host identifiers, public keys or digests appear in
+operator status. Require a successful end row and recheck both digests
+before use. Treat any mismatch or missing completion as unresolved.
+Do not replay a started registration. Registration changes no guest files,
+routes, operator permissions or support grants. It cannot open a shell.
