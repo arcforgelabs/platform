@@ -335,6 +335,29 @@ result for a missing status. Stop on source drift, incomplete inventory,
 a competing queue or an unexpected charge. After draining, remove the SHA
 and branch, verify empty groups and remove temporary workflow grants.
 
+#### Verify the Node tool cache before taking a job
+
+The UI checks use Node 22 and other checks use Node 24. A worker can
+pass preflight with one version and still fail at setup on the next job.
+For example, the browser check in [run 52864458528](https://github.com/arcforgelabs/platform/actions/runs/52864458528)
+could not create the Node 22 directory under a root-owned cache.
+
+Preload both pinned versions in the worker image or its startup script.
+Run this check as the runner user on first boot and after restoring the
+clean cache. Use the versions from the reviewed worker image. If either
+check fails, keep the worker out of the queue.
+
+```bash
+set -eu
+cache=/opt/hostedtoolcache/node
+for version in 22.24.0 24.22.1; do
+  test -f "$cache/$version/x64.complete"
+  test "$("$cache/$version/x64/bin/node" -v)" = "v$version"
+done
+probe=$(mktemp -d "$cache/verify.XXXXXXXX")
+rmdir "$probe"
+```
+
 #### Match the build workflow revision
 
 Allow only the four disposable reusable workflows in the
