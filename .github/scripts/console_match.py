@@ -14,11 +14,11 @@ import json
 # local diagnostics target. Sign-in uses a test support address in the mail
 # template and its assertion, and the same Keycloak image and test realm.
 # On drift, run the private jobs until the differences have been reviewed.
-# Core b8ef5dd0 adds Worker tests in support-grants.test.ts. They run
+# Core 051abf56 extends the Worker tests in support-grants.test.ts. They run
 # separately from the browser and sign-in jobs. No private exception changed.
 PINS = {
-    "console-browser": "1e3ce526977fc3c04bd139d18a4324bc2f9128a0596bd02b4c313f588db7fe80",
-    "console-signin": "8d2a37c5b9ff825eefa1b041a9423110085c83ff03169a43419ce53e93b6b856",
+    "console-browser": "edfd8dd24197b1e784f7b5be1a54831b5846845c6aa9021382dd55e9e416dc87",
+    "console-signin": "3c40d8e26e613ce22200e0c4e56608971460fa8abebe78c424ed246b52f562a1",
 }
 ROOT_INPUTS = {".gitattributes", ".npmrc", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"}
 REQUIRED = {"ui/package.json", "ui/pnpm-lock.yaml", "ui/pnpm-workspace.yaml", "ui/vite.config.ts",
