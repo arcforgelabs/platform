@@ -22,7 +22,12 @@ class HostedLanes(unittest.TestCase):
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         jobs = re.split(r"^  [a-z0-9-]+:$", text.split("\njobs:\n", 1)[1], flags=re.M)[1:]
         self.assertGreater(len(jobs), 1)
+        self.assertEqual(text.count('    uses: ./.github/workflows/shared-tests.yml'), 1)
         for job in jobs:
+            if '    uses: ./.github/workflows/shared-tests.yml' in job:
+                self.assertNotIn('secrets:', job)
+                self.assertNotIn(': write', job)
+                continue
             labels = re.findall(r"^    runs-on: (.*)$", job, re.M)
             self.assertEqual(len(labels), 1)
             self.assertIn(labels[0], {"ubuntu-latest", "ubuntu-slim", "ubuntu-24.04"})
@@ -126,7 +131,7 @@ class HostedLanes(unittest.TestCase):
     def test_google_default_is_scoped_to_the_reviewed_jobs(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
         private = "vars.PLATFORM_CI_GOOGLE == 'on'"
-        extra = {"console-release-staging", "cato-runtime"}
+        extra = {"cato-runtime"}
         selected = {f.stem for f in root.glob("*.yml") if private in f.read_text()}
         self.assertEqual(selected, extra | {"labeler", "leak-guard", "leak-guard-private",
                                            "native-boat", "workflow-sanity", "security-review"})
@@ -197,6 +202,10 @@ class HostedLanes(unittest.TestCase):
             checked.add(name)
             guard = body.split("    if: ", 1)[1].splitlines()[0]
             expected = "!cancelled() && needs.preflight.result == 'success' && "
+            if name == "shared-tests":
+                self.assertIn(expected[:-4], guard)
+                self.assertIn("uses: ./.github/workflows/shared-tests.yml", body)
+                continue
             if name == "checks-c0test-native":
                 expected += "needs.native-build.result == 'success' && "
             self.assertIn(expected + "(", guard, name)

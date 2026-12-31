@@ -4,97 +4,28 @@ Platform is public. Use standard GitHub-hosted runners with synthetic data.
 Leave paid and private runner routes off. The private-only setup instructions
 below do not apply to this public repository.
 
-One repository variable, `PLATFORM_CI_RUNNER`, picks a paid or other runner for
-[ci.yml](../.github/workflows/ci.yml). The lanes and their checks are the same on
-every runner. `PLATFORM_CI_BOX=on` overrides this value and sends the heavy lanes
-to our own box. `security-fast` then runs on GitHub.
+[CI](../.github/workflows/ci.yml) selects standard GitHub runner labels directly.
+Runner variables cannot switch these jobs to a paid provider.
 
-With Blacksmith selected, an operator can give Boat priority for the
-shared CI lanes after preflight by setting `PLATFORM_CI_BOAT_UNTIL` to a Unix timestamp in
-seconds up to ten minutes ahead. Renew only after checking included credit.
-Preflight stays on Blacksmith to check expiry before choosing a provider.
-Missing, invalid or expired timestamps keep new jobs on Blacksmith.
-The firewall test and native package verification keep their GitHub requirements.
-Connected hybrid slots keep their existing reservations. Forks and ordinary retries stay on GitHub. See the scoped retry below. Delete
-the timestamp to stop this preference. Already assigned jobs stay put.
-The separate read-only security policy proof uses Blacksmith directly when
-selected, as do workflow lint, the native acceleration request, Cato checks,
-Console rehearsals, theme dry runs and the backlog diagnostic. These checks
-do not need a Boat lease. Security Review keeps status writes and app keys
-on GitHub and reads no policy artifact from CI. The policy proof must pass
-both the normal gate and the independent security-fast check used for
-prior-failure attribution. Claw Router staging enforces GitHub hosting itself.
+## Where do shared tests run?
 
-The workstation is the last resort. With Blacksmith selected, a protected
-operator dispatch with the exact main commit, zero hybrid slots and
-`recovery_provider=local` starts preflight on the restricted runner group.
-Eligible jobs then use disposable workstation guests. The two Boat lanes can
-still use a fresh allowance. Remaining hosted jobs need GitHub capacity.
-The watcher uses this path only on evidence of a Blacksmith spend block.
-A dispatch with `recovery_provider=blacksmith` skips Boat for that run.
-Neither option changes the repository selector or moves existing jobs.
+Platform builds directly from the checkout. CI calls
+[shared tests](../.github/workflows/shared-tests.yml) after preflight and
+requires their success at the final gate. The Linux Desktop workflow
+checks the package digest and upstream revision against the Platform
+checkout. See the [installer checks](../components/openclaw-linux-desktop/README.md).
 
-In the standalone Boat modes, Boat is kept for jobs that need big images or a long setup, not to save minutes
-on ordinary lanes. A Boat value moves only the sign-in lane (browser, Keycloak
-and mail server) and the security monitoring lane (Wazuh manager install). Every
-other lane stays on GitHub. The native package build and the Support Lab have
-their own Boat workflows, which this variable does not change.
-
-| Value | Lanes move to | Cost |
-| --- | --- | --- |
-| `local` | Eligible first attempts on protected main | Workstation, other jobs stay hosted |
-| `off` | GitHub-hosted | Enterprise included minutes, then the Actions budget |
-| `boat-small` | The two lanes above: Boat, 2 vCPU and 4 GB | USD 0.00175 a minute |
-| `boat` | The two lanes above: Boat, 4 vCPU and 8 GB | USD 0.0035 a minute |
-| `blacksmith` | Heavy lanes: Blacksmith. Keep off unless Samuel authorises it | Blacksmith invoice |
-
-Boat bills CI by the second, from the plan's included money first and then the
-wallet. CI costs more than an ordinary Boat sandbox, so read the money left, not
-the VM hours. See [Boat CI](https://docs.boat.dev/ci). CI jobs do not count
-against Boat's start limits. Never pick a size above `boat-large`.
-
-Check the money left in both places before and during use.
-
-```sh
-gh api "organizations/arcforgelabs/settings/billing/usage?year=$(date +%Y)&month=$(date +%-m)"
-boat limits --json    # subscriptionRemainingSeconds / 100000 = USD left
-boat ci               # recent jobs and refusals
-```
-
-The GitHub billing page of the enterprise shows the included amount. The API
-does not.
-
-## Which checks run in Core?
-
-Build from the Platform checkout. Follow the [import steps](../CONTRIBUTING.md)
-for files listed in the Core lock. Run `python3 -BI scripts/platform-core.py check --ci`
-to verify the tracked inputs and the public checks. Platform owns the six
-ClawHub packages. Their tests run here. The other restored plugin tests
-must match the reviewed Core inputs during the transition.
-
-Platform checks all eight public workflows at the last first-parent change
-to their inputs at the locked revision. An unrelated PR can verify an
-unchanged lock against its accepted base. Pushes and manual runs check
-Core live. Missing or incomplete evidence stops the import. Fix the failure
-in Core and import its passing revision. If GitHub is unreachable, retry
-after service returns. Platform CI cannot run a second copy.
-
-`PLATFORM_CI_REUSE=off` adds Platform checks. It cannot turn off the required
-Core check. Keep deployment credentials and customer data private. Review changes
-to public workflows and inputs before updating the pins in
-[the checker](../.github/scripts/core-proof.py).
+Set `PLATFORM_CI_REUSE=off` to run without optional reuse.
+Keep deployment credentials and customer data private.
 
 After a merge, Platform can reuse matching role and native build results
 from one passing PR run. A cancelled draft only counts as empty when the
 full job list shows one failed gate and every other job skipped. If any
 test started or the list is incomplete, Platform runs the checks again.
 
-Blacksmith stores cache entries outside GitHub. Its jobs skip the extra
-cache writer. Instead, the final PR check records the Git tree and which
-tests ran. On the first push to main, Platform reads the passing PR jobs
+On the first push to main, Platform reads the passing PR jobs
 from GitHub. It reuses a result only for the same files and UTC date.
-A partial test group cannot stand in for a full one. A group split with
-Core needs fresh Core proof. Missing evidence runs the Platform tests.
+A partial test group cannot stand in for a full one. Missing evidence runs the Platform tests.
 Security scans and the final approval still run on main.
 
 When two merges overlap, Platform checks once more if the earlier push
@@ -489,7 +420,7 @@ changes and release pushes keep broad coverage. The Google switch allows
 reads of existing eligible pass records. Disposable jobs still cannot
 publish cache markers. Keep reuse off during the attended single-head trial.
 
-Core owns the Worker timing snapshot and shards. Refresh the Platform
+Platform owns the Worker timing snapshot and shards. Refresh the Platform
 matrix order from a successful original run with
 `python3 -I .github/scripts/refresh-ci-times.py RUN_ID HEAD_SHA`.
 Review the timing changes before committing. Timing never authorizes a skip.

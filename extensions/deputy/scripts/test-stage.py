@@ -27,16 +27,31 @@ class StageTests(unittest.TestCase):
             git('init', '-q')
             root = repo / 'extensions/deputy'
             original = stage.ROOT.parents[1]
-            lock = original / 'platform-core.lock'
-            files = [name for name in lock.read_text().splitlines() if name.startswith('extensions/deputy/')]
-            (repo / lock.name).write_bytes(lock.read_bytes())
+            files = ['extensions/deputy/' + name for name in stage.SOURCE_FILES]
+            self.assertEqual(len(set(files)), 14)
             for name in files:
                 dest = repo / name
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes((original / name).read_bytes())
-            git('add', '-f', '--', lock.name, *files)
+            git('add', '-f', '--', *files)
             git('commit', '-qm', 'Reviewed inputs')
             with patch.object(stage, 'ROOT', root):
+                stage.require_clean_source()
+                nested = root / 'src/nested'
+                nested.mkdir()
+                test = nested / 'extra.test.ts'
+                test.write_text('export {}')
+                git('add', '-f', '--', str(test))
+                git('commit', '-qm', 'Test file excluded by tsconfig')
+                stage.require_clean_source()
+                added = nested / 'extra.ts'
+                added.write_text('export {}')
+                git('add', '-f', '--', str(added))
+                git('commit', '-qm', 'Unexpected build input')
+                with self.assertRaisesRegex(ValueError, 'build inputs'):
+                    stage.require_clean_source()
+                git('rm', '-q', '--', str(added))
+                git('commit', '-qm', 'Restore source list')
                 stage.require_clean_source()
                 extra = root / 'unexpected.txt'
                 extra.write_text('fixture')

@@ -2,8 +2,8 @@
 
 Arc Forge's OpenClaw plugins, one folder each, as upstream OpenClaw keeps its
 official plugins in `extensions/<name>/`. Build and test each plugin from this checkout.
-See [the shared file guide](../CONTRIBUTING.md#shared-code-from-platform-core)
-before editing a listed file. Each folder is a self-contained npm
+See [the shared file guide](../CONTRIBUTING.md#build-and-edit-in-platform)
+before editing a plugin. Each folder is a self-contained npm
 package with its own lockfile, tests and `openclaw.plugin.json`.
 
 | Folder | Package | Plugin ID | What it does |

@@ -16,10 +16,17 @@ case "$track" in
   *) echo "Usage: $0 OUTPUT [linux-native]" >&2; exit 2 ;;
 esac
 out=$(mkdir -p -- "$1" && cd -- "$1" && pwd)
-work=$(realpath "$(mktemp -d)")
+phase=${3:-all}
+case "$phase" in
+  all|runtime) work=$(realpath "$(mktemp -d)") ;;
+  compile) work="$RUNNER_TEMP/desktop-build"; mkdir "$work" ;;
+  package) work="$RUNNER_TEMP/desktop-build"; test -d "$work/openclaw" ;;
+  *) exit 2 ;;
+esac
 trap 'rm -rf -- "$work"' EXIT
 source="$work/openclaw"
 
+if [[ "$phase" != package ]]; then
 git init -q "$source"
 git -C "$source" -c protocol.version=2 fetch --depth=1 --no-tags https://github.com/openclaw/openclaw.git "refs/tags/$tag"
 [[ "$(git -C "$source" rev-parse 'FETCH_HEAD^{commit}')" == "$upstream" ]]
@@ -71,21 +78,47 @@ for before, after in replacements.items():
 file.write_text(source)
 PY
 
+fi
+
 cd -- "$source"
+test "$(git rev-parse HEAD)" = "$upstream"
 corepack enable
 export npm_config_cache="$work/npm-cache"
+runtime=apps/linux/src-tauri/target/desktop-runtime
+if [[ "$phase" == compile ]]; then
+  # Cargo compiles the dependency graph on a separate runner. The upstream
+  # build script explicitly supports a missing runtime for local Cargo builds.
+  cd apps/linux/src-tauri
+  export ARCFORGE_DESKTOP_DEB=1 ARCFORGE_DESKTOP_RUNTIME_VERSION="${tag#v}"
+  cargo build --release --locked --features tauri/custom-protocol
+  cargo clean --release -p openclaw-desktop-linux
+  trap - EXIT
+  exit 0
+elif [[ "$phase" == package ]]; then
+  (cd "$RUNNER_TEMP/runtime-input" && sha256sum -c SHA256SUMS && test "$(cat revision)" = "$platform_commit")
+  rm -rf -- "$runtime"
+  mkdir -p "$runtime"
+  tar --zstd -xf "$RUNNER_TEMP/runtime-input/runtime.tar.zst" -C "$runtime"
+  rm -- "$RUNNER_TEMP/runtime-input/runtime.tar.zst"
+else
 pnpm install --frozen-lockfile --prefer-offline \
   --store-dir "$work/pnpm-store" \
   --config.ignore-scripts=false --config.engine-strict=false \
   --config.enable-pre-post-scripts=true --config.side-effects-cache=true
 
-# Stage the bundled runtime first. The JS build and package-manager stores
-# would otherwise fill the hosted runner's disk during compilation and bundling.
+# Keep the standalone build sequential to limit peak disk use.
 df -h "$work"
 TAURI_ENV_TARGET_TRIPLE=x86_64-unknown-linux-gnu node apps/linux/scripts/stage-runtime.mjs
-runtime=apps/linux/src-tauri/target/desktop-runtime
+fi
 jq -e '.platform == "linux" and .arch == "x64" and .runtime.entry == "package/node_modules/openclaw/openclaw.mjs"' "$runtime/manifest.json" >/dev/null
 test -s "$runtime/package/node_modules/openclaw/openclaw.mjs"
+if [[ "$phase" == runtime ]]; then
+  tar -C "$runtime" -cf - . | zstd -1 -T2 -o "$out/runtime.tar.zst"
+  cd "$out"
+  echo "$platform_commit" > revision
+  sha256sum runtime.tar.zst revision > SHA256SUMS
+  exit 0
+fi
 test "$(realpath "$work")" = "$(dirname "$source")"
 rm -rf -- "$work/npm-cache" "$work/pnpm-store" "$source/node_modules" "$source/dist"
 df -h "$work"

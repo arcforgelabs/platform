@@ -55,20 +55,46 @@ class Repo(unittest.TestCase):
 
 
 class Changed(Repo):
-    def test_core_drift_blocks_pr_before_any_lane_outputs(self):
-        Path("scripts").mkdir()
-        Path("scripts/platform-core.py").write_text(
-            "import os, sys\n"
-            f"assert sys.argv[1:] == ['check', '--base', '{self.one}']\n"
-            "assert 'GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ\n"
-            "sys.exit('fixture: Core drift')\n")
+    def test_shared_groups_do_not_depend_on_lane_cache(self):
+        for path in (s.WORKFLOW, ".github/workflows/shared-tests.yml"):
+            self.assertEqual(s.shared_groups([path], set()), ["components", "plugins", "ui"])
+        self.assertEqual(s.shared_groups(["extensions/connector/src/signed-inventory.ts"], set()), ["plugins", "ui"])
+        self.assertEqual(s.shared_groups(["ui/src/components/mascots.json"], set()), ["plugins", "ui"])
+        self.assertIn("ui", s.shared_groups(["tofu/keycloak/main.tf"], set()))
+        self.assertIn("plugins", s.shared_groups([], {"checks-bitwarden-e2e"}))
+        for path in ("defaults/main.yml", "tasks/bitwarden.yml"):
+            self.assertIn("plugins", s.shared_groups(["ansible/roles/openclaw-gateway/" + path], set()))
+        for path in ("ansible/a", "scripts/check", "versions.yaml"):
+            self.assertEqual(s.shared_groups([path], set()), ["components"])
+        self.assertEqual(s.shared_groups(["docs/note.md"], set()), [])
+
+    def test_no_importer_needed_for_preflight(self):
         result = subprocess.run([sys.executable, "-I", str(HERE / "ci-scope.py")],
                                 env=dict(os.environ, EVENT="pull_request", BASE=self.one, HEAD=self.two,
-                                         SCOPES="{}", REUSE="off", GH_TOKEN="", GITHUB_TOKEN=""),
+                                         SCOPES="{}", REPO="", REUSE_LANES="", REUSE="off", GH_TOKEN="", GITHUB_TOKEN=""),
                                 capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("fixture: Core drift", result.stderr)
-        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("selected_jobs=", result.stdout)
+
+    def test_selector_boundaries(self):
+        allowed = s.platform_allowed
+        repo = "arcforgelabs/platform"
+        with mock.patch.dict(os.environ, HEAD_REPO=repo, REF="refs/heads/main"), mock.patch("subprocess.run") as run:
+            os.environ.pop("PLATFORM_PROOF_VERSION", None)
+            self.assertFalse(allowed("push", repo, ""))
+            self.assertFalse(allowed("pull_request", repo, "a" * 40))
+            os.environ["PLATFORM_PROOF_VERSION"] = "1"
+            self.assertTrue(allowed("push", repo, ""))
+            os.environ["REF"] = "refs/heads/release/demo"
+            self.assertFalse(allowed("push", repo, ""))
+            run.return_value.returncode = 0
+            self.assertTrue(allowed("pull_request", repo, "a" * 40))
+            run.return_value.returncode = 1
+            self.assertFalse(allowed("pull_request", repo, "a" * 40))
+            os.environ["HEAD_REPO"] = "fork/platform"
+            run.return_value.returncode = 0
+            self.assertFalse(allowed("pull_request", repo, "a" * 40))
+
 
     def test_push_selects_only_the_changed_paths(self):
         self.assertEqual(s.changed("push", self.one, self.two), ["docs/b.md"])
@@ -680,7 +706,7 @@ class RealWorkflow(unittest.TestCase):
                         "extensions/bitwarden/e2e/run.sh", "npm test", "cloudflared-package-test.sh"):
             self.assertNotIn(command, self.text)
         for lane in ("checks-roles", "roles-tool-shelf", "checks-customers-recommended-setup"):
-            for path in ("platform-core.lock", ".github/scripts/console_match.py"):
+            for path in (".github/scripts/console_match.py",):
                 self.assertFalse(any(s.regex(g).match(path) for g in scopes[lane]))
 
     def test_native_inputs_exclude_unrelated_lane_commands(self):
@@ -805,8 +831,13 @@ class RealWorkflow(unittest.TestCase):
         def needs(roles, ui, selected='["checks-roles"]'):
             return {"preflight": {"result": "success", "outputs": {"selected_jobs": selected}},
                     "checks-roles": {"result": roles, "outputs": {}}, "checks-ui": {"result": ui, "outputs": {}},
+                    "shared-tests": {"result": "success"},
                     "pr-failure-report": {"result": "skipped", "outputs": {}}}
         self.assertEqual(self.gate(needs("success", "skipped")).returncode, 0)
+        for result in ("skipped", "failure", "cancelled"):
+            work = needs("success", "skipped")
+            work["shared-tests"]["result"] = result
+            self.assertNotEqual(self.gate(work).returncode, 0)
         for bad in (needs("skipped", "success"), needs("failure", "skipped"),
                     needs("success", "skipped", selected="null"), needs("success", "skipped", selected=""),
                     needs("success", "skipped", selected='["checks-roles", "checks-new"]')):

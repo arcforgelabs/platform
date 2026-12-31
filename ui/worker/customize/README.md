@@ -75,7 +75,7 @@ Require a separate exact-agent compare-and-set capability for the second signatu
 
 ## Signed connector integration
 
-The [opt-in producer](https://github.com/arcforgelabs/platform-core/blob/main/extensions/connector/src/signed-inventory.ts) exports signedInventory(port, key). It has no listener and does not change v1 wanted settings. Construct a port per authenticated actor with a generation-specific signing key. Supply a current grant and verified stable-to-upstream mapping independently of the request. Return no authority on disconnect. Never share a port between actors or load keys from reply data.
+The [opt-in producer](https://github.com/arcforgelabs/platform/blob/main/extensions/connector/src/signed-inventory.ts) exports signedInventory(port, key). It has no listener and does not change v1 wanted settings. Construct a port per authenticated actor with a generation-specific signing key. Supply a current grant and verified stable-to-upstream mapping independently of the request. Return no authority on disconnect. Never share a port between actors or load keys from reply data.
 
 Supply actual snapshot timestamps and revisions. Map agents.list and node.list to the private runtime roster and paired node reports. Map plugins.list and skills.status to the native methods above. Pass the explicit upstream ID for skills. For profile.read, supply the exact configuration entries and their configuration revision. This producer exposes only the name. An existing unnamed entry returns an explicit null with the current revision. A missing entry has no profile. It omits settings until a portable settings projection is available.
 
