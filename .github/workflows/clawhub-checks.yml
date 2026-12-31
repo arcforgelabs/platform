@@ -1,0 +1,69 @@
+name: ClawHub package checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/clawhub.yml
+      - .github/workflows/clawhub-checks.yml
+      - extensions/release/**
+      - extensions/fergus/**
+      - extensions/hubspot/**
+      - extensions/local-browser/**
+      - extensions/maintenance/**
+      - extensions/model-instructions/**
+      - extensions/xero/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clawhub-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plugins:
+    name: Test and build (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: Fergus and Xero
+            plugins: fergus xero
+          - group: accounts and support
+            plugins: hubspot maintenance
+          - group: desktop and tools
+            plugins: local-browser model-instructions
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install locked dependencies, test and build
+        env:
+          PLUGINS: ${{ matrix.plugins }}
+        run: |
+          failed=()
+          for plugin in $PLUGINS; do
+            echo "::group::$plugin"
+            (cd "extensions/$plugin" && npm ci --no-audit --no-fund && npm test && npm run build --if-present) || failed+=("$plugin")
+            echo "::endgroup::"
+          done
+          if (( ${#failed[@]} )); then
+            echo "::error::Failed plugins ${failed[*]}"
+            exit 1
+          fi
+
+      - name: Verify public ClawPacks without publishing
+        env:
+          PLUGINS: ${{ matrix.plugins }}
+        run: |
+          python3 -B extensions/release/test_pack.py
+          npm ci --prefix extensions/release --ignore-scripts --no-audit --no-fund
+          for plugin in $PLUGINS; do
+            bash extensions/release/check.sh "$plugin" "$RUNNER_TEMP/$plugin"
+          done

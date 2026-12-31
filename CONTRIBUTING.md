@@ -1,18 +1,21 @@
 # Contributing
 
-## Start in Core
+## Choose the source repository
+
+Work on [ClawHub plugins](extensions/README.md#update-an-existing-clawhub-plugin) here in Platform.
+Both repositories are public. Use only made-up data.
 
 Use [Platform Core](https://github.com/arcforgelabs/platform-core) for shared
-console, plugin and Linux desktop work. Start with a
+console, other shared plugin and Linux desktop work. Start with a
 [Core issue](https://github.com/arcforgelabs/platform-core/issues) and a branch
 from Core `main`. Follow the [Core guide](https://github.com/arcforgelabs/platform-core/blob/main/CONTRIBUTING.md).
 You can [try the console](https://github.com/arcforgelabs/platform-core/blob/main/ui/README.md#try-the-console-locally)
 with sample data. You only need the Core checkout for that preview.
 
-Work here for private settings, customer data rules, infrastructure, live
+Work here for public configuration, customer data rules, infrastructure, live
 services and deployment checks. Agent work lives in GitHub issues and pull requests.
 If a change needs both projects, write a public example with made-up data.
-Keep private steps here. Link to the public issue from here only.
+Keep private steps and records outside both repositories.
 Never copy a private issue, screenshot or log into a public report.
 
 ## Shared code from Platform Core
@@ -92,9 +95,8 @@ Never export the private tree. Review renames as an addition and a removal.
 The Console and shared plugins use Core's package manifests and lockfiles.
 Review their Dependabot proposals in Core, then import the reviewed revision.
 Use the [grouped SDK refresh](https://github.com/arcforgelabs/platform-core/blob/main/extensions/README.md)
-for OpenClaw changes. The [ClawHub packages](https://github.com/arcforgelabs/platform-core/blob/main/.github/workflows/clawhub.yml),
-including Xero, live in Core. Keep their source out of this lock. When adding a plugin, choose
-one repository for updates and include shared package files in the lock.
+for OpenClaw changes. The [six ClawHub packages](.github/workflows/clawhub.yml)
+live in Platform. Keep their source out of the Core lock.
 Field is retired. Deputy stays out of routine builds and release choices
 until its dependencies, tests and staging checks have been reviewed.
 Run `python3 -BI scripts/platform-core.py materialize plugins` before working
@@ -109,7 +111,7 @@ in Core first. Import the complete reviewed set together.
 
 Unrelated PRs can check tracked copies and reject private shadows offline.
 A changed lock requires a fresh check against Core main history and passing
-public test results. Release public plugins only from the approved Core workflow.
+public test results. Release public plugins only from the approved Platform workflow after handover.
 A missing source or mismatch stops the PR. CI never pushes to Core.
 
 ## Issue, PR, and contact routing
