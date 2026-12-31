@@ -3002,7 +3002,7 @@ def applied_tree(deps: dict, applied: str, stack: str):
         yield tree, code, data
 
 
-def test_order_cut(order, approved, root):
+def test_order_cut(order, approved):
     """Only the root-installed binding can nominate a test build."""
     if order.get("livemode") is not False:
         return None
@@ -3023,9 +3023,10 @@ def test_order_cut(order, approved, root):
         oid, account, sha = match.groups()
         if oid != order["order_id"]:
             return None
-        if account != order["account_id"] or account not in load_catalogue(root())[1]:
+        if account != order["account_id"] or account not in load_catalogue(approved.snapshot(sha))[1]:
             raise Refused("test order does not match an approved catalogue account")
-        approved.snapshot(sha)
+        if account not in load_catalogue(approved.snapshot(approved.selected()))[1]:
+            raise Refused("test order does not match an approved catalogue account")
         return sha
     except (OSError, ValueError, KeyError) as error:
         raise Wait("invalid test order binding or unverified candidate installation") from error
@@ -3049,7 +3050,9 @@ def repin(state: dict, deps: dict, save) -> None:
             return
     if "cut" in state and not state.get("stopped"):
         return
-    new = deps["cut"]()
+    # The test binding already proved its own installed snapshot. Compare
+    # the configured promotion pointer without executing that older source.
+    new = deps.get("configured_cut", deps["cut"])() if candidate else deps["cut"]()
     old = state.get("cut")
     if new is None:
         raise Wait("no successfully installed order cut is selected")
@@ -3539,6 +3542,19 @@ def leases(deps: dict, row: dict, order_id: str):
     return held
 
 
+def order_input(row, root, deps):
+    """Only an explicitly bound sandbox subscription can use its candidate for intake."""
+    if (row.get("sandbox") is True and "funding" not in row and "candidate_root" in deps):
+        candidate = deps["candidate"]({**row, "livemode": False})
+        if candidate is None:
+            raise Wait("sandbox order requires its installed binding")
+        promoted = deps["configured_cut"]()
+        if not promoted or promoted == candidate:
+            raise Wait("sandbox order needs a distinct configured promotion")
+        return deps["candidate_root"](candidate)
+    return root() if callable(root) else root
+
+
 def tick(deps: dict, root, main_sha: str, *, grant_request=None, pool=False) -> int:
     """One worker's pass over the console's open orders, oldest first.
 
@@ -3633,7 +3649,7 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None, pool=False) -> 
             continue  # another worker builds it, or another order of its account
         deps["progress"].forget(order_id)
         try:
-            state = to_merge(row, root() if callable(root) else root, main_sha, deps)
+            state = to_merge(row, order_input(row, root, deps), main_sha, deps)
             build_box(state, deps)
             print(f"platform-order-runner: {order_id}: built box {state['box']}")
             return 0
@@ -6962,7 +6978,9 @@ def run_once(grant_request=None, *, archive_only=False, signed_claim=None, staff
                 return run_fixed_grant(grant_request, root(), main_sha, deps, signed_claim=signed_claim)
             if archive_only:
                 return archive_tick(deps, main_sha)
-            deps["candidate"] = lambda order: test_order_cut(order, approved, root)
+            deps["candidate"] = lambda order: test_order_cut(order, approved)
+            deps["configured_cut"] = lambda: read_commit(ORDER_CUT)
+            deps["candidate_root"] = lambda code: stack.enter_context(checkout(code, data=main_sha))
             deps["trial_for"] = lambda oid: installed_trial(stack, deps, root, oid)
             if sweep_order is not None:
                 wallet = deps["trial_for"](sweep_order)
