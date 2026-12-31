@@ -29,6 +29,9 @@ CONSOLE_ISSUE = "https://github.com/arcforgelabs/platform/issues/2766"
 CONSOLE_ACCOUNT = "samuel-direct-console-release"
 CONSOLE_PLAN = ("console-plan-2766", "console-plan-2766-status")
 CONSOLE_PLAN_ROOT = "/run"
+STAGE_CHECK = ("stage-check-2377", "stage-check-2377-status")
+STAGE_CHECK_ORDER = "clawrouter-2377-stage-check-01"
+STAGE_CHECK_ACCOUNT = "samuel-direct-stage-2377-check"
 STAGE_PREVIEW = ("stage-plan-2377", "stage-plan-2377-status")
 STAGE_PREVIEW_ORDER = "clawrouter-2377-stage-plan-01"
 STAGE_PREVIEW_ACCOUNT = "samuel-direct-stage-2377-plan"
@@ -402,6 +405,8 @@ def parse_request(argv):
         raise ValueError("wrong Reef journal")
     if argv and argv[0].startswith("console-d1-0055") and argv[-1] != "console-2766-d1":
         raise ValueError("invalid fixed direct role argv")
+    if len(argv) == 3 and argv[0] in STAGE_CHECK and SHA.fullmatch(argv[1]) and argv[2] == STAGE_CHECK_ORDER:
+        return argv[1], STAGE_CHECK_ORDER, None
     if len(argv) == 3 and argv[0] in STAGE_PREVIEW and SHA.fullmatch(argv[1]) and argv[2] == STAGE_PREVIEW_ORDER:
         return argv[1], STAGE_PREVIEW_ORDER, None
     if len(argv) == 3 and argv[0] in ACCESS_PLAN and SHA.fullmatch(argv[1]) and argv[2] == ACCESS_ORDER:
@@ -2719,6 +2724,42 @@ def access_summary(output):
     return ["add=3 change=0 destroy=0", *sorted(address.decode() for address in expected)]
 
 
+def stage_check_label(output, status):
+    # No untrusted text, even for unknown or multi-line provider errors.
+    if status == 0:
+        return "preview-shape-matched" if stage_preview_summary(output) else "preview-shape-differs"
+    lines = output.splitlines()
+    for marker, label in (
+        (b"the stack has no plan keys on this host", "plan-input-absent"),
+        (b"see tofu/bootstrap/README.md, state keys", "state-input-absent"),
+        (b"OpenBao gave no plan keys for clawrouter-staging", "plan-source-refused"),
+        (b"ClawRouter preview requires live refresh", "refresh-disabled"),
+        (b"Error: Failed to get existing workspaces", "state-list-failed"),
+        (b"Error: Error refreshing state", "state-read-failed"),
+        (b"Error: Failed to query available provider packages", "provider-init-failed"),
+        (b"Error: Invalid provider configuration", "provider-config-failed"),
+        (b"Error: Authentication error", "provider-auth-failed"),
+        (b"Error: failed to make http request", "provider-request-failed"),
+        (b"OpenTofu has been successfully initialized", "after-init-failed"),
+    ):
+        if any(marker in line for line in lines):
+            return label
+    return "preview-failed-unclassified"
+
+
+def require_failed_preview(journals, trusted):
+    release = STAGING_JOBS["clawrouter-2377-release-01"]
+    for account in (STAGE_PREVIEW_ACCOUNT, release):
+        private_journal(journals.journal_file(account), trusted)
+    prior = journals.journal_entries(STAGE_PREVIEW_ACCOUNT, strict=True)
+    if ([r.get("event") for r in prior] != ["open", "start", "end"]
+            or any(r.get("journal") != STAGE_PREVIEW_ORDER or r.get("target") != "tofu/clawrouter-staging"
+                   or r.get("source") != "c2569d9fa4b3ef9a222b9f377262b26d59f9ae26" for r in prior)
+            or prior[-1].get("exit") != 1 or prior[-1].get("provider_exit") != 1
+            or journals.journal_entries(release, strict=True)):
+        raise ValueError("staging prerequisite differs")
+
+
 def stage_preview_summary(output):
     # Fixed labels only. The attended write still validates its own saved plan.
     counts = re.findall(rb"^Plan: .*?$", output, re.M)
@@ -2736,8 +2777,11 @@ def access_plan(approval, launcher):
     role, shelf, sha = approval.role, approval.shelf, approval.sha
     diagnosis = approval.argv[0] in ACCESS_DIAG
     account, order = (DIAG_ACCOUNT, DIAG_ORDER) if diagnosis else (ACCESS_ACCOUNT, ACCESS_ORDER)
-    staging = approval.argv[0] in STAGE_PREVIEW
-    if staging:
+    checking = approval.argv[0] in STAGE_CHECK
+    staging = checking or approval.argv[0] in STAGE_PREVIEW
+    if checking:
+        account, order = STAGE_CHECK_ACCOUNT, STAGE_CHECK_ORDER
+    elif staging:
         account, order = STAGE_PREVIEW_ACCOUNT, STAGE_PREVIEW_ORDER
     if diagnosis and approval.argv[2] == FIELD_ORDER:
         account, order = FIELD_ACCOUNT, FIELD_ORDER
@@ -2749,13 +2793,15 @@ def access_plan(approval, launcher):
         raise ValueError("Access launcher changed")
     journals = approval.journal_owner()
     rows = journals.journal_entries(account, strict=True)
-    if approval.argv[0] in (ACCESS_PLAN[1], ACCESS_DIAG[1], STAGE_PREVIEW[1]):
+    if approval.argv[0] in (ACCESS_PLAN[1], ACCESS_DIAG[1], STAGE_PREVIEW[1], STAGE_CHECK[1]):
         if any(r.get("journal") != order or r.get("source") != sha for r in rows):
             raise ValueError("different Access order or source")
         print(json.dumps(rows))
         return 0
     if rows:
         raise ValueError("reconcile the original Access journal")
+    if checking:
+        require_failed_preview(journals, approval.trusted)
     repo = "arcforgelabs/platform"
     if json.loads(approval.trusted(role.CONFIG).read_bytes())["repo"] != repo:
         raise ValueError("unexpected Access repository")
@@ -2797,7 +2843,9 @@ def access_plan(approval, launcher):
         if diagnosis:
             args = [str(tofu), "access-diagnose-2377"]
         job = "group-diagnose" if diagnosis else "group-plan"
-        record.update(job="stage-preview" if staging else job, caller="samuel",
+        if staging:
+            job = "stage-check" if checking else "stage-preview"
+        record.update(job=job, caller="samuel",
                       command="platform-tofu " + " ".join(args[1:]))
         journals.journal_append(account, dict(record, event="start"), durable=True)
         result = subprocess.run(args, cwd=dest, stdin=subprocess.DEVNULL,
@@ -2810,6 +2858,9 @@ def access_plan(approval, launcher):
             if order == FIELD_ORDER and not guard.complete(summary):
                 summary = []
         code = 0 if summary else 1
+        if checking:
+            # A diagnostic cannot satisfy the release preview receipt.
+            summary = [stage_check_label(result.stdout, result.returncode)]
         receipt = dict(record, event="end", exit=code, provider_exit=result.returncode,
                        tail=summary or ["Access plan needs reconciliation"])
         journals.journal_append(account, receipt, durable=True)
@@ -4492,7 +4543,7 @@ def main(argv):
         return module.execute(approval, launcher)
     if argv[0] in LOCAL_DELIVERIES:
         return local_handoff(approval, launcher)
-    if argv[0] in ACCESS_PLAN + ACCESS_DIAG + STAGE_PREVIEW:
+    if argv[0] in ACCESS_PLAN + ACCESS_DIAG + STAGE_PREVIEW + STAGE_CHECK:
         return access_plan(approval, launcher)
     if argv[0] in CONSOLE_PLAN:
         return console_plan(approval, launcher)

@@ -2586,6 +2586,56 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             self.assertEqual(d.access_plan(a, launcher), 0)
             run.assert_called_once()
 
+            checks = []
+            j.journal_file.side_effect = lambda account: account
+            d.private_journal = mock.Mock(side_effect=ValueError("custody unavailable"))
+            journals = {d.STAGE_CHECK_ACCOUNT: checks, d.STAGE_PREVIEW_ACCOUNT: preview,
+                        d.STAGING_JOBS["clawrouter-2377-release-01"]: []}
+            j.journal_entries.side_effect = lambda account, strict: journals[account]
+            def capture_check(account, row, *, durable):
+                self.assertTrue(durable)
+                self.assertEqual(account, d.STAGE_CHECK_ACCOUNT)
+                checks.append(row)
+            j.journal_append.side_effect = capture_check
+            for verb in d.STAGE_CHECK:
+                self.assertEqual(d.parse_request([verb, SHA, d.STAGE_CHECK_ORDER]), (SHA, d.STAGE_CHECK_ORDER, None))
+                for bad in ([verb, SHA, d.STAGE_PREVIEW_ORDER], [verb, SHA, d.STAGE_CHECK_ORDER, "apply"]):
+                    with self.assertRaises(ValueError):
+                        d.parse_request(bad)
+            a.argv = [d.STAGE_CHECK[0], SHA, d.STAGE_CHECK_ORDER]
+            run.reset_mock()
+            with self.assertRaisesRegex(ValueError, "custody"):
+                d.access_plan(a, launcher)
+            d.private_journal.side_effect = None
+            for row in preview:
+                row["source"] = "c2569d9fa4b3ef9a222b9f377262b26d59f9ae26"
+            with self.assertRaisesRegex(ValueError, "prerequisite"):
+                d.access_plan(a, launcher)
+            preview[-1].update(exit=1, provider_exit=1)
+            release = journals[d.STAGING_JOBS["clawrouter-2377-release-01"]]
+            release.append({"event":"open"})
+            with self.assertRaisesRegex(ValueError, "prerequisite"):
+                d.access_plan(a, launcher)
+            release.clear()
+            run.assert_not_called()
+            run.return_value = mock.Mock(returncode=1, stdout=b"private: the stack has no plan keys on this host")
+            self.assertEqual(d.access_plan(a, launcher), 1)
+            self.assertEqual(run.call_args.args[0][1:], ["plan", "tofu/clawrouter-staging"])
+            self.assertEqual([r["event"] for r in checks], ["open","start","end"])
+            d.private_journal.assert_any_call(d.STAGE_PREVIEW_ACCOUNT, a.trusted)
+            d.private_journal.assert_any_call(d.STAGING_JOBS["clawrouter-2377-release-01"], a.trusted)
+            self.assertEqual(checks[-1]["tail"], ["plan-input-absent"])
+            self.assertNotIn("private", str(checks))
+            with self.assertRaisesRegex(ValueError, "reconcile"):
+                d.access_plan(a, launcher)
+            a.argv[0] = d.STAGE_CHECK[1]
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            run.assert_called_once()
+            self.assertEqual(d.stage_check_label(b"private", 1), "preview-failed-unclassified")
+            self.assertEqual(d.stage_check_label(b"Error: Authentication error private", 1), "provider-auth-failed")
+            self.assertEqual(d.stage_check_label(output, 0), "preview-shape-matched")
+            self.assertEqual(d.stage_check_label(output * 2, 0), "preview-shape-differs")
+
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
         request = mock.Mock(argv=[direct.CONSOLE_PLAN[0], SHA, direct.CONSOLE_ORDER], sha=SHA)
