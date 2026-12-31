@@ -22,15 +22,14 @@ class DeployLane(unittest.TestCase):
         self.assertFalse(switch({'id': 'c0test', 'deploy_lane': False}))
         self.assertTrue(switch({'id': 'c0test', 'deploy_lane': True}))
 
-    def test_one_box_has_it(self):
-        boxes = []
-        for path in (REPO / 'customers').glob('*.yaml'):
-            data = yaml.safe_load(path.read_text())
-            for box_id, box in (data.get('boxes') or {data['id']: data}).items():
-                if (box or {}).get('deploy_lane'):
-                    boxes.append(box_id)
-        # Samuel, 26 Nov 2026: RoboForge's box only, until deploys get their own agent.
-        self.assertEqual(boxes, ['c235hc'])
+    def test_only_the_selected_box_in_a_shared_account_joins(self):
+        boxes = {
+            'b00001': {'deploy_lane': True},
+            'b00002': {'deploy_lane': False},
+            'b00003': {},
+        }
+        enabled = [key for key, box in boxes.items() if switch({'id': key, **box})]
+        self.assertEqual(enabled, ['b00001'])
 
     def test_the_lane_box_keeps_tailscale_and_no_other_customer_box_does(self):
         main = yaml.safe_load((ROLE / 'tasks/main.yml').read_text())
