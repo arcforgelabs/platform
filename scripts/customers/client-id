@@ -14,6 +14,7 @@ those files only: no network, no secret.
 """
 import pathlib
 import re
+import runpy
 import secrets
 import sys
 
@@ -57,8 +58,8 @@ def boxes(folder: pathlib.Path) -> dict:
     return out
 
 
-def new(folder: pathlib.Path, prefix: str = "c") -> str:
-    used = set(files(folder)) | RESERVED | {b for bs in boxes(folder).values() for b in bs}
+def new(folder: pathlib.Path, prefix: str = "c", *, retired=()) -> str:
+    used = set(files(folder)) | RESERVED | set(retired) | {b for bs in boxes(folder).values() for b in bs}
     while True:
         cid = prefix + "".join(secrets.choice(ALPHABET) for _ in range(5))
         if cid not in used:
@@ -75,15 +76,31 @@ def whois(folder: pathlib.Path, text: str) -> list:
 def main(argv: list) -> int:
     folder = CUSTOMERS
     if len(argv) >= 2 and argv[0] == "--dir":
+        if not argv[1].strip():
+            print("Supply a private customer folder.", file=sys.stderr)
+            return 2
         folder, argv = pathlib.Path(argv[1]), argv[2:]
-    if argv and argv[0] in ("new", "whois") and not any(folder.glob("*.yaml")):
-        print("Use --dir with the complete private customer folder.", file=sys.stderr)
-        return 2
-    if argv == ["new"]:
-        print(new(folder))
-        return 0
-    if argv == ["new", "--box"]:
-        print(new(folder, "b"))
+    retired = set()
+    if argv and argv[0] in ("new", "whois"):
+        forms = runpy.run_path(str(pathlib.Path(__file__).with_name("forms.py")))
+        try:
+            records = list(folder.glob("*.yaml"))
+            if not records:
+                raise ValueError
+            for path in records:
+                if path.is_symlink() or not path.is_file() or not ID.fullmatch(path.stem):
+                    raise ValueError
+                text = path.read_text()
+                forms["check"](text)
+                row = forms["parse"](text)
+                if row["id"] != path.stem:
+                    raise ValueError
+                retired.update(row.get("removed", {}))
+        except (OSError, ValueError, KeyError, TypeError):
+            print("Use --dir with the complete private customer folder.", file=sys.stderr)
+            return 2
+    if argv in (["new"], ["new", "--box"]):
+        print(new(folder, "b" if "--box" in argv else "c", retired=retired))
         return 0
     if len(argv) == 2 and argv[0] == "whois":
         hits = whois(folder, argv[1])
