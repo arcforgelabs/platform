@@ -431,10 +431,15 @@ function gatewayHandler(run) {
 }
 
 function registerGateway(api, config, env) {
-  const setup = setupHandler(connectorRoot(config), env);
+  const gateway = api.config?.gateway;
+  const port = gateway?.port;
+  const localCallback = gateway?.bind === "loopback" && !gateway.publicOrigin && !gateway.tls?.enabled &&
+    Number.isInteger(port) && port > 0 && port <= 65535
+    ? "http://localhost:" + port + "/xero/oauth/callback" : null;
+  const setup = setupHandler(connectorRoot(config), env, undefined, localCallback);
   api.registerGatewayMethod("xero.setup", async (request) => {
     if (request.params?.action === "browser") {
-      return request.respond(true, { page: browserPage(api.config?.gateway) });
+      return request.respond(true, { page: browserPage(gateway), localCallback });
     }
     const health = await probeSharedService();
     if (health) {

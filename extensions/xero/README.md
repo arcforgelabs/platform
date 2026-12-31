@@ -11,7 +11,16 @@ Give your AI agent access to your Xero organisation and choose how much it can d
 
 Choose between **Basic**, **Full read** and **Full access**. Review proposed changes before they are posted to Xero.
 
-## Desktop setup in 2026.12.10
+## Local desktop setup in 2026.12.11
+
+For local testing, open **Pages → Xero** on the same computer as your Gateway.
+With an explicit loopback bind and port, no public origin and TLS off, the
+desktop app shows the setup form directly. Register the exact URL shown,
+for example `http://localhost:18789/xero/oauth/callback`. Keep the Gateway
+running while you sign in. Xero returns to the existing Gateway listener.
+No public address or second listener is needed. Use HTTPS for hosted setups.
+
+## Hosted desktop setup
 
 Select the coins icon in the sidebar. If you see **Browser required**, choose
 **Open in browser** and sign in to the Gateway. The link uses the Gateway's
@@ -32,7 +41,7 @@ upgrade. If you configured an external connector, update it too.
 ## Connect to Xero in OpenClaw
 
 1. Enable the plugin, restart the Gateway, and reload OpenClaw. As a Gateway
-   administrator open **Pages → Xero** on your HTTPS Gateway. If the page is
+   administrator open **Pages → Xero** on your local or HTTPS Gateway. If the page is
    missing, check that custom plugin UI is allowed or use the CLI below.
 2. Copy the redirect URL shown there. In [Xero Developer](https://developer.xero.com/app/manage)
    select **New app → Multiple organisations → Mobile or desktop apps, or AI

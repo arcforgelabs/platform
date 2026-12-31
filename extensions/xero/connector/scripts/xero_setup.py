@@ -127,9 +127,11 @@ def connect(store, client, email, redirect, *, reports=False, attachments=False,
         if not set(original["scope"].split()) <= set(scopes.split()):
             raise SetupError("scope")
         client, email = original["client_id"], original["xero_user_email"]
+    # The admin RPC checks the exact port against the loopback Gateway config.
+    local = re.fullmatch(r"http://localhost:([1-9][0-9]{0,4})/xero/oauth/callback", redirect)
     if not (re.fullmatch(r"[A-Fa-f0-9]{32}", client) and
             re.fullmatch(r"[^#\s@]+@[^#\s@]+", email) and
-            re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/xero/oauth/callback", redirect)):
+            ((local and int(local[1]) <= 65535) or re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/xero/oauth/callback", redirect))):
         raise SetupError("input")
     if not upgrade:
         ensure_available(store, email, client)
@@ -191,7 +193,7 @@ def connect(store, client, email, redirect, *, reports=False, attachments=False,
         try:
             if not core.resolve_client_id_info()[0]:
                 config = dict(schema_version=1, provider="xero", app_owner="customer", client_id=client,
-                              redirect_uris=core.configured_redirect_uris(core.DEFAULT_CALLBACK_PORT, redirect),
+                              redirect_uris=[redirect] if local else core.configured_redirect_uris(core.DEFAULT_CALLBACK_PORT, redirect),
                               client_secret_required=False)
                 create(core.public_oauth_config_paths()[0], json.dumps(config, indent=2) + "\n")
             emails = core.approved_email_allowlist_path()

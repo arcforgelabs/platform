@@ -2,7 +2,7 @@ const levels = { basic: "Basic", custom: "Custom read", read: "Full read", full:
 const errors = {
   changed: "The connection changed during sign-in. Check the connection before trying again.",
   service: "The Gateway’s Xero service is not running yet. Check again shortly. For a separately managed service, use the connector CLI on its host.",
-  input: "Check the 32-character Client ID, Xero login email and HTTPS address.",
+  input: "Check the 32-character Client ID, Xero login email and redirect URL.",
   existing: "A connection already exists. Check it before making changes.",
   client: "This host already has a different Xero app. Ask the owner to check its Client ID.",
   email: "Use the approved Xero login email and choose that same account at Xero.",
@@ -32,7 +32,7 @@ function mount(container, { host }) {
     a.rel = "noopener noreferrer";
     return a;
   }
-  const callback = location.origin + "/xero/oauth/callback";
+  let callback = location.origin + "/xero/oauth/callback";
   const head = add(root, "header", "");
   const mark = add(head, "span", "", "af-mark");
   mark.setAttribute("aria-hidden", "true");
@@ -68,13 +68,13 @@ function mount(container, { host }) {
   add(steps, "li", "Name the app. Choose Multiple organisations, then Mobile or desktop apps, or AI assistants (PKCE). You’ll connect just one organisation here.");
   add(steps, "li", "Enter your company or application URL. Paste this exact Redirect URL into Xero.");
   const row = add(guide, "div", "", "af-copy");
-  add(row, "code", callback);
+  const redirectText = add(row, "code", callback);
   const copy = add(row, "button", "Copy URL");
   copy.onclick = async () => {
     try { await navigator.clipboard.writeText(callback); copy.textContent = "Copied"; }
     catch { copy.textContent = "Select and copy the URL"; }
   };
-  add(guide, "p", "Using a reverse proxy? Forward GET /xero/oauth/callback at the site root to the Gateway, including the query string, even if OpenClaw uses a path prefix.");
+  const guidance = add(guide, "p", "Using a reverse proxy? Forward GET /xero/oauth/callback at the site root to the Gateway, including the query string, even if OpenClaw uses a path prefix.");
   add(guide, "p", "Review Xero’s terms. If you agree, create the app and copy its Client ID from Configuration. You don’t need a client secret.");
   const heading = add(setup, "h2", "2. Sign in to Xero");
   const form = add(setup, "form", "");
@@ -248,7 +248,9 @@ function mount(container, { host }) {
     else void request("start", { client: client.value.trim(), email: email.value.trim(), redirect: callback, level, autoConnect: true });
   };
   refresh.onclick = () => request("check");
-  if (location.protocol === "https:") void request("check");
+  const desktop = location.hostname === "tauri.localhost" ||
+    (location.protocol === "tauri:" && location.hostname === "localhost");
+  if (location.protocol === "https:" && !desktop) void request("check");
   else {
     badge.textContent = "Browser required";
     refresh.hidden = true;
@@ -256,8 +258,18 @@ function mount(container, { host }) {
     // Keep the manual instructions available even if the Gateway is offline.
     async function showBrowserLink() {
       try {
-        const { page } = await host.request("xero.setup", { action: "browser" });
-        if (closed || !page) return;
+        const { page, localCallback } = await host.request("xero.setup", { action: "browser" });
+        if (closed) return;
+        const localBrowser = location.protocol === "http:" &&
+          ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+        const match = /^http:\/\/localhost:([1-9][0-9]{0,4})\/xero\/oauth\/callback$/.exec(localCallback);
+        if (!page && match && Number(match[1]) <= 65535 &&
+            (desktop || (localBrowser && (location.port || "80") === match[1]))) {
+          callback = redirectText.textContent = localCallback;
+          guidance.textContent = "For local testing, sign in on this computer. Keep OpenClaw running and use localhost exactly as shown.";
+          return request("check");
+        }
+        if (!page) return;
         const url = new URL(page);
         if (url.protocol !== "https:" || url.username || url.password) return;
         status.textContent = "Continue on " + url.host + " to connect Xero securely.";
