@@ -27,7 +27,7 @@ class SupportPilotTests(unittest.TestCase):
         root = tempfile.TemporaryDirectory(prefix="support-pilot-")
         self.addCleanup(root.cleanup)
         self.root = Path(root.name)
-        self.target = ("offline-account", "c235hc", "offline-instance", "offline-host-pin")
+        self.target = ("offline-account", model.FIXTURE_BOX, "offline-instance", "offline-host-pin")
         self.attestor, self.approver, self.host = (os.urandom(32) for _ in range(3))
         self.pilot = self.open_pilot(enabled=True)
         self.revision = self.pilot.replace_enrollment(None)
@@ -283,7 +283,7 @@ class SignedWorkloadTests(unittest.TestCase):
         self.operation = self.key("operation")
         self.deploy = self.key("deploy")
         self.approver, self.host = os.urandom(32), os.urandom(32)
-        self.target = ("fixture-account", "c235hc", "fixture-instance", "fixture-pin")
+        self.target = ("fixture-account", model.FIXTURE_BOX, "fixture-instance", "fixture-pin")
         self.now = 100 * model.SECOND
         self.broker = self.open_broker(None)
         self.revision = self.broker.replace_enrollment(None)

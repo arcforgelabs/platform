@@ -8,8 +8,9 @@ import sqlite3
 import uuid
 
 
-SUBJECT = "arc-support-c235hc-inspect"
-AUDIENCE = "arcforge:platform:support-pilot:c235hc"
+FIXTURE_BOX = "c2t2pv"
+SUBJECT = f"arc-support-{FIXTURE_BOX}-inspect"
+AUDIENCE = f"arcforge:platform:support-pilot:{FIXTURE_BOX}"
 SECOND = 1_000_000_000
 
 
