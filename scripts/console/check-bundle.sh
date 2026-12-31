@@ -40,7 +40,15 @@ if [ "$write" = 1 ]; then
   cp -R "$work/out/dist" "$work/out/dist-worker" "$bundle/"
   echo "wrote $bundle from ui/"
 else
-  diff -r --exclude=SOURCE "$work/out" "$bundle" || {
-    echo "$bundle is not a build of ui/: run scripts/console/check-bundle.sh --write" >&2; exit 1; }
+  # Generated files and source maps can contain private data, even in a one-line diff.
+  diff -r --exclude=SOURCE "$work/out" "$bundle" >/dev/null 2>&1 || {
+    status=$?
+    if [ "$status" -eq 1 ]; then
+      echo "Console bundle differs from ui/. Run scripts/console/check-bundle.sh --write" >&2
+    else
+      echo "Console bundle comparison failed. Check the bundle directory and permissions." >&2
+    fi
+    exit "$status"
+  }
   echo "OK: $bundle is a build of ui/"
 fi
