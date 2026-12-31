@@ -164,7 +164,7 @@ plan() {""" + plan + "\n}\nplan tofu/console --console-baseline"
                 self.assertEqual(r.stdout, b"")
 
     def test_other_stack_workspace_or_flags_refuse_before_tofu(self):
-        for args in (["retire-state", "tofu/customers"], ["retire-state", "tofu/retire", "box-c235hc"],
+        for args in (["retire-state", "tofu/customers"], ["retire-state", "tofu/retire", "box-c2t2pv"],
                      ["retire-state", "tofu/retire", "", "-refresh"]):
             with self.subTest(args=args):
                 r = self.run_worker(args)

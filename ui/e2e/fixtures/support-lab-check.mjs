@@ -191,7 +191,7 @@ async function verify() {
     const seen = new Set([note.conversation])
     for (const [mode, account] of [
       ['member', 'c7k2mq'],
-      ['team', 'c235hc'],
+      ['team', 'c2t2pv'],
       ['team', 'c7k2mq'],
     ]) {
       const other = await (

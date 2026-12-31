@@ -194,7 +194,7 @@ class Internal(unittest.TestCase):
 
     def test_lists_a_box_only_when_its_stack_is_on(self):
         import base64, types
-        pcg = types.SimpleNamespace(STAFF_ACCOUNT="c235hc", TEAM_BOX="bvmb6e", MAINTENANCE_BOX="bhkbde")
+        pcg = types.SimpleNamespace(STAFF_ACCOUNT="c2t2pv", TEAM_BOX="bvmb6e", MAINTENANCE_BOX="bhkbde")
         on = 'variable "account_access" {\n  default = true\n}\n'
 
         def github(method, path, token):
@@ -206,7 +206,7 @@ class Internal(unittest.TestCase):
 
         # Only the team box: the maintenance host is not in the console.
         self.assertEqual(s.internal_boxes(github, "o/r", "t", "a" * 40, pcg),
-                         {"bvmb6e": ("c235hc", "/usr/local/sbin/platform-team-gateway")})
+                         {"bvmb6e": ("c2t2pv", "/usr/local/sbin/platform-team-gateway")})
         self.assertEqual(s.internal_boxes(no_answer, "o/r", "t", "a" * 40, pcg), {})
         self.assertEqual(s.internal_boxes(github, "o/r", "t", "a" * 40, types.SimpleNamespace()), {})
 
@@ -221,7 +221,7 @@ class EntryPoint(unittest.TestCase):
         pcg = SimpleNamespace(keycloak_box_users=mock.Mock(return_value=ANN))
         commands = []
         def sync(boxes, read_lists, run_job, now):
-            self.assertEqual(boxes, [('c7k2mq', 'b4x9tz'), ('c235hc', 'bvmb6e')])
+            self.assertEqual(boxes, [('c7k2mq', 'b4x9tz'), ('c2t2pv', 'bvmb6e')])
             for account, box in boxes:
                 self.assertEqual(read_lists(account, box)['users'], ANN['users'])
                 self.assertEqual(run_job(box), 0)
@@ -231,7 +231,7 @@ class EntryPoint(unittest.TestCase):
                 mock.patch('builtins.open', mock.mock_open(read_data='{"repo":"o/r"}')), \
                 mock.patch.object(s, 'role_commit', return_value=sha), \
                 mock.patch.object(s, 'boxes_on_main', return_value=[('c7k2mq', 'b4x9tz')]), \
-                mock.patch.object(s, 'internal_boxes', return_value={'bvmb6e': ('c235hc', '/fixture/team')}), \
+                mock.patch.object(s, 'internal_boxes', return_value={'bvmb6e': ('c2t2pv', '/fixture/team')}), \
                 mock.patch.object(s, 'built_boxes', return_value={}), \
                 mock.patch.object(s, 'later_boxes', return_value={}), \
                 mock.patch.object(s, 'sync', side_effect=sync), \

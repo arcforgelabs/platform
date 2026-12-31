@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """recommended-setup.yml validates the merged config before the Gateway stops.
 
-c235hc (23 Nov 2026, Deploy #1692): a Dev-channel OpenClaw rejected
+Regression (23 Nov 2026, Deploy #1692): a Dev-channel OpenClaw rejected
 `skills.workshop` after the role had stopped the Gateway and written the
 config, and the box stayed down. A synthetic CLI here accepts or rejects
 configs the way such a release does. No credentials, no network.
@@ -110,7 +110,7 @@ class ConfigCandidate(unittest.TestCase):
         self.assertEqual(written['skills']['workshop'], {'autonomous': {'mode': 'off'}})
 
     def test_a_release_without_skills_workshop_gets_the_plugin_setting(self):
-        # The live c235hc case, including the key the failed run left on disk.
+        # The original failure, including the key the failed run left on disk.
         result, written, calls, leftovers = self.run_setup('no-workshop', {
             'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
             'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}}})
@@ -251,7 +251,7 @@ class ConfigRepair(unittest.TestCase):
         calls = (cli.parent / 'calls.log').read_text().splitlines()
         return result, json.loads(config.read_text()), calls
 
-    def test_the_c235hc_config_is_repaired(self):
+    def test_the_dev_channel_config_is_repaired(self):
         result, written, calls = self.run_repair('only-workshop', {
             'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
             'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}}})

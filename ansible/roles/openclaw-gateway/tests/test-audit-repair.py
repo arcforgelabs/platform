@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit drift repairs and the audit gate, against the c235hc finding shapes."""
+"""Audit drift repairs and the audit gate, against the original finding shapes."""
 import json
 import os
 from pathlib import Path

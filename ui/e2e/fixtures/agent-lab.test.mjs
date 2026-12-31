@@ -149,7 +149,7 @@ test('preview profile changes use account grants, wanted and confirmed gateway r
     system: pools.system,
     client,
   })
-  const pip = { account: 'c235hc', id: 'bst234', host: 'bst234' }
+  const pip = { account: 'c2t2pv', id: 'bst234', host: 'bst234' }
   assert.equal((await lab.launch('bst234', [pip])).status, 303)
   assert.equal((await lab.launch('bst234', [{ ...pip, account: 'c7k2mq' }])).status, 404)
   assert.equal((await lab.launch('bnv789', rows)).status, 303)

@@ -189,7 +189,7 @@ class Run(unittest.TestCase):
             return subprocess.CompletedProcess(row, 7 if fail and fail in row else 0)
         with mock.patch.object(batch.subprocess, "run", side_effect=owner), \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
-            code = batch.run("hubspot-cw42km", SHA, "arc-operator", gh)
+            code = batch.run("hubspot-c9v6zy", SHA, "arc-operator", gh)
         return code, out.getvalue()
 
     def test_exact_successful_attended_runs_recover_batch_without_candidate_execution(self):
@@ -280,9 +280,9 @@ class Run(unittest.TestCase):
             (self.state / "timer-on").write_text('{"by": "x"}')
             with self.assertRaisesRegex(batch.Refused, "names no journal"):
                 batch.timer_run()
-            self.assertEqual(batch.timer("on", "arc-operator", "hubspot-cw42km")["timer"]["record"], "hubspot-cw42km")
+            self.assertEqual(batch.timer("on", "arc-operator", "hubspot-c9v6zy")["timer"]["record"], "hubspot-c9v6zy")
             batch.timer_run()
-            run.assert_called_once_with("hubspot-cw42km", "main", "timer")
+            run.assert_called_once_with("hubspot-c9v6zy", "main", "timer")
             self.assertEqual(batch.timer("off", "arc-operator"), {"timer": "off"})
             self.assertEqual(batch.timer_run(), 0)
             run.assert_called_once()
@@ -363,10 +363,10 @@ class Repo(unittest.TestCase):
 
 class Menu(unittest.TestCase):
     """The fixed menu rows (Samuel, 14 November 2026, 02:53 UTC)."""
-    GOOD = {"batch-status": ["status"], "batch-timer-on hubspot-cw42km": ["timer", "on", "hubspot-cw42km"], "batch-timer-off": ["timer", "off"],
-            f"batch-plan {SHA}": ["plan", SHA], f"batch-run hubspot-cw42km {SHA}": ["run", "hubspot-cw42km", SHA]}
-    BAD = ["batch-plan main", f"batch-run Big {SHA}", f"batch-run hubspot-cw42km main", f"batch-run hubspot-cw42km {SHA} --x",
-           "batch-timer-run", "batch-timer on", "batch-timer-on", "batch-timer-on ab", "batch-timer-off hubspot-cw42km", f"batch-plan {SHA[:39]}", f"batch-run {SHA}", "batch-baseline " + SHA]
+    GOOD = {"batch-status": ["status"], "batch-timer-on hubspot-c9v6zy": ["timer", "on", "hubspot-c9v6zy"], "batch-timer-off": ["timer", "off"],
+            f"batch-plan {SHA}": ["plan", SHA], f"batch-run hubspot-c9v6zy {SHA}": ["run", "hubspot-c9v6zy", SHA]}
+    BAD = ["batch-plan main", f"batch-run Big {SHA}", f"batch-run hubspot-c9v6zy main", f"batch-run hubspot-c9v6zy {SHA} --x",
+           "batch-timer-run", "batch-timer on", "batch-timer-on", "batch-timer-on ab", "batch-timer-off hubspot-c9v6zy", f"batch-plan {SHA[:39]}", f"batch-run {SHA}", "batch-baseline " + SHA]
 
     def sudo_rules(self, account):
         from jinja2 import Template
@@ -390,7 +390,7 @@ class Menu(unittest.TestCase):
                     self.assertEqual(rows, [("/usr/local/sbin/platform-batch", *args)])
                     self.assertTrue(forced.admitted(rows, account))
                     self.assertTrue(allowed(" ".join(args)))
-            for args in ("timer-run", "plan main", f"run hubspot-cw42km main", "timer on", "timer on ab", "timer off x-one", f"run -x {SHA}", "status --x"):
+            for args in ("timer-run", "plan main", f"run hubspot-c9v6zy main", "timer on", "timer on ab", "timer off x-one", f"run -x {SHA}", "status --x"):
                 self.assertFalse(allowed(args), args)
 
     def test_bad_wires_are_refused_by_the_selector_and_the_client(self):

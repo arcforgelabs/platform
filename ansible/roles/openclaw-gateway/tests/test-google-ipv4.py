@@ -50,7 +50,7 @@ class GoogleIPv4(unittest.TestCase):
         subprocess.run(['nft', '-c', '-f', str(ROLE / 'files/google-ipv4.nft')], check=True)
 
     def test_a_first_check_run_does_not_start_the_predicted_unit(self):
-        # c235hc 26 Nov 2026: the check run predicted the new unit file, then asked
+        # 26 Nov 2026: the check run predicted the new unit file, then asked
         # systemd to start a unit that was not there yet. Same guard as box-roles.yml.
         for path, task in (('tasks/google-ipv4.yml', 'Turn the Google IPv4 rule on'),
                            ('tasks/metadata-guard.yml', 'Turn the metadata guard on')):

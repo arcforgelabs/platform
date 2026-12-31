@@ -26,7 +26,7 @@ export default withInventory({
       client.connect.device?.id !== device ||
       client.connect.client.id !== "cli" ||
       client.connect.role !== "operator" ||
-      binding.accountId !== (host === "bst234" ? "c235hc" : "c7k2mq") ||
+      binding.accountId !== (host === "bst234" ? "c2t2pv" : "c7k2mq") ||
       binding.gatewayId !== host ||
       binding.computerId !== host ||
       binding.generation !== 1

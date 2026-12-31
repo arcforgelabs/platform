@@ -2,11 +2,11 @@ BEGIN;
 CREATE SCHEMA fixture;
 -- Local substitutes for the directory, KV, gateway and service providers.
 CREATE TABLE fixture.org(id text primary key, name text, shadow text);
-INSERT INTO fixture.org VALUES ('c7k2mq','North Shore','test:c7k2mq:cus_local'),('c235hc','Studio',null);
+INSERT INTO fixture.org VALUES ('c7k2mq','North Shore','test:c7k2mq:cus_local'),('c2t2pv','Studio',null);
 CREATE TABLE fixture.person(uid text primary key, first text, last text, email text);
 INSERT INTO fixture.person VALUES ('owner','Jordan','Lee','jordan@example.test'),('member','Alex','Chen','alex@example.test');
 CREATE TABLE fixture.membership(account text references fixture.org,uid text references fixture.person,role text,primary key(account,uid));
-INSERT INTO fixture.membership VALUES ('c7k2mq','owner','owner'),('c235hc','owner','owner'),('c7k2mq','member','member');
+INSERT INTO fixture.membership VALUES ('c7k2mq','owner','owner'),('c2t2pv','owner','owner'),('c7k2mq','member','member');
 CREATE TABLE fixture.viewer(mode text primary key,uid text references fixture.person,staff boolean,pilot boolean,only_org text references fixture.org,unassigned boolean);
 INSERT INTO fixture.viewer VALUES ('team','owner',false,false,null,false),('solo','owner',false,false,'c7k2mq',false),('connected','owner',false,true,'c7k2mq',false),('new','owner',false,false,null,true),('staff','owner',true,false,null,false),('member','member',false,false,null,false);
 CREATE TABLE fixture.agent(account text references fixture.org,id text primary key,label text,palette text,status text,users text[],metrics jsonb,retention int,last_backup timestamptz);
@@ -58,7 +58,7 @@ INSERT INTO fixture.service VALUES
 (null,'/api/staff/box-build-requests','{"requests":[]}'),
 (null,'/api/staff/adoptions','{"adoptions":[]}'),
 (null,'/api/orders','{"products":[]}'),
-('c7k2mq','local-gateways','[]'),('c235hc','local-gateways','[]');
+('c7k2mq','local-gateways','[]'),('c2t2pv','local-gateways','[]');
 -- Proposed provider snapshots are deliberately outside the console schema.
 CREATE TABLE fixture.funding(account text primary key references fixture.org,wallet jsonb,rate jsonb);
 INSERT INTO fixture.funding VALUES ('c7k2mq',
