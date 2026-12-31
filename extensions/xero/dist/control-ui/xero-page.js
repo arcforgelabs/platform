@@ -250,8 +250,23 @@ function mount(container, { host }) {
   refresh.onclick = () => request("check");
   if (location.protocol === "https:") void request("check");
   else {
-    status.textContent = "Open this Gateway over HTTPS to connect Xero.";
+    badge.textContent = "Browser required";
     refresh.hidden = true;
+    status.textContent = "To connect Xero, open this Gateway in your browser over HTTPS and choose Pages → Xero.";
+    // Keep the manual instructions available even if the Gateway is offline.
+    async function showBrowserLink() {
+      try {
+        const { page } = await host.request("xero.setup", { action: "browser" });
+        if (closed || !page) return;
+        const url = new URL(page);
+        if (url.protocol !== "https:" || url.username || url.password) return;
+        status.textContent = "Continue on " + url.host + " to connect Xero securely.";
+        link(pending, "Open in browser", url.href).className = "af-primary";
+      } catch {
+        // Older Gateways may not provide a browser link.
+      }
+    }
+    void showBrowserLink();
   }
   return { dispose() { closed = true; clearTimeout(timer); root.remove(); } };
 }
@@ -260,6 +275,6 @@ export default {
   id: "arcforgelabs-xero",
   activate(host) {
     host.ui.registerPage({ id: "connect", label: "Xero", mount });
-    host.ui.registerNavigation({ id: "connect", label: "Xero", page: { id: "connect" } });
+    host.ui.registerNavigation({ id: "connect", label: "Xero", icon: "coins", page: { id: "connect" } });
   },
 };

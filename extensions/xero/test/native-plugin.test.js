@@ -430,6 +430,7 @@ test("the Xero setup page shows the exact callback and submits only operator inp
   };
   ui.activate(host);
   assert.equal(page.id, nav.page.id);
+  assert.equal(nav.icon, "coins");
   const documentBefore = globalThis.document, locationBefore = globalThis.location;
   globalThis.document = { createElement(tag) {
     const node = { tag, append() {}, remove() {}, replaceChildren() {}, setAttribute() {} };
@@ -478,4 +479,54 @@ test("setup refuses to enrol against a separately managed service", async (t) =>
     params: { action: "check" }, respond: (_, payload) => resolve(payload),
   }));
   assert.deepEqual(result, { state: "error", reason: "service" });
+});
+
+test("desktop opens only the configured HTTPS Xero page without starting OAuth", async () => {
+  const { default: ui } = await import("../dist/control-ui/xero-page.js");
+  const api = mockApi();
+  const gateway = { controlUi: { basePath: "/team ops/" } };
+  api.config = { gateway };
+  plugin.register(api);
+  const method = api.gatewayMethods.find(m => m.name === "xero.setup");
+  let page;
+  const calls = [];
+  const host = {
+    ui: { registerPage(value) { page = value; }, registerNavigation() {} },
+    request(name, params) {
+      calls.push([name, params]);
+      return new Promise(resolve => method.handler({ params, respond: (_, data) => resolve(data) }));
+    },
+  };
+  ui.activate(host);
+  const documentBefore = globalThis.document, locationBefore = globalThis.location;
+  const nodes = [];
+  globalThis.document = { createElement(tag) {
+    const node = { tag, append() {}, remove() {}, replaceChildren() {}, setAttribute() {} };
+    nodes.push(node);
+    return node;
+  } };
+  globalThis.location = new URL("tauri://localhost/plugin?private=desktop");
+  try {
+    for (const origin of [undefined, "http://box.test", "https://user@box.test", "https://box.test/?private=value", "https://box.test/"]) {
+      nodes.length = 0;
+      gateway.publicOrigin = origin;
+      const view = page.mount({ replaceChildren() {} }, { host });
+      await Promise.resolve();
+      assert.deepEqual(calls.splice(0), [["xero.setup", { action: "browser" }]]);
+      assert.equal(nodes.find(n => n.className === "af-badge").textContent, "Browser required");
+      const link = nodes.find(n => n.textContent === "Open in browser");
+      if (origin === "https://box.test/") {
+        assert.equal(link.href, "https://box.test/team%20ops/plugin?plugin=arcforgelabs-xero&id=connect");
+        assert.equal(link.target, "_blank");
+        assert.equal(link.rel, "noopener noreferrer");
+      } else {
+        assert.equal(link, undefined);
+        assert.match(nodes.find(n => n.className === "af-status").textContent, /HTTPS/);
+      }
+      view.dispose();
+    }
+  } finally {
+    globalThis.document = documentBefore;
+    globalThis.location = locationBefore;
+  }
 });

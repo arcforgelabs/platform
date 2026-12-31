@@ -233,10 +233,24 @@ function oauthPendingDir() {
     : path.join(os.homedir(), ".config", "arc-forge-tools", "xero", "oauth-pending");
 }
 
-function oauthCallbackHtml(nonce, basePath) {
+function xeroPagePath(basePath) {
   const parts = String(basePath ?? "").trim().split("/").filter(Boolean);
   // Keep existing URL escapes while encoding attribute delimiters and raw spaces.
   const prefix = parts.map(part => "/" + encodeURIComponent(part).replace(/%25(?=[0-9a-f]{2})/gi, "%")).join("");
+  return prefix + "/plugin?plugin=arcforgelabs-xero&id=connect";
+}
+
+function browserPage(gateway) {
+  const origin = gateway?.publicOrigin;
+  if (typeof origin !== "string" || !URL.canParse(origin)) return null;
+  const url = new URL(origin);
+  if (url.protocol !== "https:" || url.username || url.password ||
+      url.pathname !== "/" || url.search || url.hash) return null;
+  return url.origin + xeroPagePath(gateway.controlUi?.basePath);
+}
+
+function oauthCallbackHtml(nonce, basePath) {
+  const page = xeroPagePath(basePath).replaceAll("&", "&amp;");
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Xero · OpenClaw</title>
@@ -245,7 +259,7 @@ function oauthCallbackHtml(nonce, basePath) {
   main{max-width:30rem;padding:2rem}h1{font-size:1.35rem}a{color:inherit;font-weight:600}
 </style>
 <main><h1>Return to OpenClaw</h1><p>Check your Xero connection in the original tab or open the connection page below.</p>
-<a href="${prefix}/plugin?plugin=arcforgelabs-xero&amp;id=connect">Open Xero in OpenClaw →</a></main>
+<a href="${page}">Open Xero in OpenClaw →</a></main>
 <script nonce="${nonce}">
   history.replaceState(null, "", location.pathname);
   window.close();
@@ -419,6 +433,9 @@ function gatewayHandler(run) {
 function registerGateway(api, config, env) {
   const setup = setupHandler(connectorRoot(config), env);
   api.registerGatewayMethod("xero.setup", async (request) => {
+    if (request.params?.action === "browser") {
+      return request.respond(true, { page: browserPage(api.config?.gateway) });
+    }
     const health = await probeSharedService();
     if (health) {
       return request.respond(true, { state: "error", reason: "service" });
