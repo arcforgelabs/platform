@@ -89,6 +89,27 @@ class ImportTest(unittest.TestCase):
         self.assertTrue(all(not (self.private / name).exists() for name in self.direct))
         self.assertEqual((self.private / "ui/config").read_text(), "private")
 
+    def test_lab_exports_select_only_required_inputs(self):
+        lab = {"ui/gateway-placement.ts", "ui/index.html", "ui/tsconfig.app.json",
+               "ui/vite.config.ts", "ui/worker/data.ts"}
+        channel = {"extensions/chatwoot/staff.mjs"}
+        other = {"ui/theme/src/login.tsx", "ui/e2e/accounts.ts",
+                 "extensions/connector/src/index.ts", "extensions/bitwarden/vitest.config.ts"}
+        for name in lab | channel | other:
+            path = self.core / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        pin = self.commit(self.core)
+        self.lock.write_text("\n".join([pin, *sorted(lab | channel | other), ""]))
+        for group, expected in (("lab", lab), ("chatwoot", channel),
+                                ("plugins", channel | {p for p in other if p.startswith("extensions/")}),
+                                ("ui", lab | {p for p in other if p.startswith("ui/")})):
+            dest = self.root / group
+            dest.mkdir()
+            self.cli("materialize", group, "--dest", dest)
+            self.assertEqual({f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file()},
+                             expected)
+
     def test_modified_and_staged_direct_files_are_preserved(self):
         self.add_direct()
         self.cli("materialize", "all")

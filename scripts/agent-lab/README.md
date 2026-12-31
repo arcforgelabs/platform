@@ -83,7 +83,18 @@ The profile client runs through a private Unix socket restricted to the local
 lab user. Only synthetic accounts belong here. Stop the combined setup with
 `sudo bash scripts/support-lab/lab stop` and `sudo bash scripts/agent-lab/lab stop`.
 
-Use only with the synthetic Agents preview on a trusted single-user workstation. Build the connector first with `npm ci` and `npm run build` from `extensions/connector` on Windows. The launcher installs the build with the lab entry selecting `withInventory`. Run from a root shell in Ubuntu WSL2 with systemd. The router uses the [Support Lab](../support-lab/README.md) Node 26.13.1 cache. `prepare-runtime` requires Podman, jq and network access on first build. It stages Node 24.24.0 and the locked OpenClaw 2026.12.17 release independently, checking the gateway role version. Restart the three units after changing the dependency lock or sandbox image. Set LAB_USER to the non-root Linux cache owner if different from arcforge-local-pilot. The launcher copies dependencies once into /opt/arc-agent-lab. No existing OpenClaw profile or credentials are reused.
+Use only with the synthetic Agents preview on a trusted single-user workstation. Build the connector on Windows as the checkout owner before starting the lab.
+Run this from the repository root in PowerShell.
+
+```powershell
+./scripts/agent-lab/build-connector.ps1
+```
+
+The script loads pinned plugin files alongside the private connector sources,
+then runs `npm ci` and `npm run build` in `extensions/connector`. Allow network
+access for the first build. After a Core update, rebuild before restarting
+the lab. The WSL installer uses the local build with the lab entry selecting
+`withInventory`. Run from a root shell in Ubuntu WSL2 with systemd. The router uses the [Support Lab](../support-lab/README.md) Node 26.13.1 cache. `prepare-runtime` requires Podman, jq and network access on first build. It stages Node 24.24.0 and the locked OpenClaw 2026.12.17 release independently, checking the gateway role version. Restart the three units after changing the dependency lock or sandbox image. Set LAB_USER to the non-root Linux cache owner if different from arcforge-local-pilot. The launcher copies dependencies once into /opt/arc-agent-lab. No existing OpenClaw profile or credentials are reused.
 
 ```sh
 bash scripts/agent-lab/lab

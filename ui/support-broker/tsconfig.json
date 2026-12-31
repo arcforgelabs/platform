@@ -1,7 +1,0 @@
-{
-  "extends": "../tsconfig.worker.json",
-  "compilerOptions": {
-    "tsBuildInfoFile": "../node_modules/.tmp/support-broker.tsbuildinfo"
-  },
-  "include": ["index.ts"]
-}

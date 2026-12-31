@@ -1,4 +1,0 @@
-{
-  "database": "CHECKOUT_DB",
-  "secrets": ["TEST_STRIPE", "TEST_SIGNATURE", "TEST_METRONOME"]
-}

@@ -49,18 +49,21 @@ pnpm="$cache/pnpm-10.28.0/bin/pnpm.cjs"
 # Core and needs neither Git nor access to the source repository.
 complete_ui() {
   if [[ -e ../platform-core.lock || -e ../scripts/platform-core.py ]]; then
-    (cd .. && python3 -BI scripts/platform-core.py materialize ui --dest "$tmp")
+    (cd .. && python3 -BI scripts/platform-core.py materialize "$1" --dest "$tmp")
   fi
   [[ -d "$tmp/ui/vendor" ]] || { echo 'Missing Console vendor files' >&2; exit 1; }
 }
 snapshot_ui() {
   local sources=(src public worker)
-  if [[ -d vendor ]]; then sources+=(vendor); fi
+  local file
+  for file in vendor index.html gateway-placement.ts tsconfig*.json vite.config.ts; do
+    if [[ -e $file ]]; then sources+=("$file"); fi
+  done
   mkdir "$tmp/ui"
   tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' \
-    -cf - "${sources[@]}" index.html package.json tsconfig*.json vite.config.ts "$@" |
+    -cf - "${sources[@]}" gateway-plans.json package.json "$@" |
     tar xf - -C "$tmp/ui"
-  complete_ui
+  complete_ui lab
 }
 case ${1:-} in
   --candidate|--release|--interactive)
@@ -79,7 +82,7 @@ case ${1:-} in
     done |
       tar --exclude=node_modules --exclude='.env*' --exclude='.dev.vars*' \
         -cf - --null -T - | tar xf - -C "$tmp/ui"
-    if [[ $1 != --release ]]; then complete_ui; fi
+    if [[ $1 != --release ]]; then complete_ui ui; fi
     repo=$(cd .. && pwd)
     if [[ $1 == --release ]]; then
       (cd "$repo" && "$git_cmd" archive --format=tar HEAD tofu/console/bundle \

@@ -7,9 +7,10 @@ Agent work lives in GitHub issues and pull requests.
 Check [platform-core.lock](platform-core.lock) before editing the console, plugins
 or Linux desktop. The first line pins a commit in
 [platform-core](https://github.com/arcforgelabs/platform-core). Each remaining
-line names a file owned there. The desktop recipe, Flow, Coordinator and much
-of the console come directly from this commit. The remaining listed files
-stay in Git for callers such as gateway setup and release packaging.
+line names a file owned there. The console, Linux desktop, Chatwoot, Connector,
+Coordinator and Flow build with files from this commit. Platform still
+tracks files needed by release guards, frozen workspace installs, host
+packaging and gateway setup. Keep private inputs out of public releases.
 
 ### Build shared code locally
 
@@ -28,7 +29,15 @@ These are untracked build inputs. Stage private changes by name, never with
 `git add .`. To remove the inputs before switching pins or branches, run
 `python3 -BI scripts/platform-core.py clean all`. The tool stops on local
 edits. Save them separately and resolve them before retrying. Bundle builds
-and portable lab packaging assemble their own temporary copies.
+and portable lab packaging assemble their own temporary copies. The lab
+uses the narrower `lab` and `chatwoot` groups to keep unrelated files out
+of the kit. Run [the Connector build](scripts/agent-lab/build-connector.ps1)
+before installing the local agent lab.
+
+Keep deployable snapshots self-contained. Use the reviewed commit to
+assemble mixed source builds. For self-contained binaries, verify the
+published package digest and build provenance before adopting a release.
+A new Core revision never updates an installed package on its own.
 
 ### Update the pin
 

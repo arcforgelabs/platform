@@ -46,20 +46,48 @@ def entries(raw):
     return result
 
 
+# Consumers that need files before Core assembly or read a private Git revision.
+TRACKED = {
+    "ui/public/icon-192.png",  # Windows Host packager
+    "ui/src/components/mascots.json",  # Connector test
+    "ui/e2e/realm-arcforge.json",  # release archive
+    "ui/worker/pg/backup.ts",  # offline gateway contract
+    "ui/worker/billing/credit-sandbox.sql",  # console ledger checks
+    "ui/theme/package.json",  # frozen workspace installs and portable kits
+    "extensions/connector/src/signed-inventory.ts",  # standalone console tests
+    "extensions/connector/.gitignore",  # exclude local build outputs after cleanup
+}
+
+
 def group(path):
-    # Keep checkout-only consumers (Host packaging and connector tests) local.
-    if path in ("ui/public/icon-192.png", "ui/src/components/mascots.json"):
+    if path in TRACKED:
         return None
-    if path.startswith(("ui/src/", "ui/public/", "ui/vendor/")):
+    if path.startswith(("ui/src/", "ui/public/", "ui/vendor/", "ui/worker/", "ui/e2e/",
+                        "ui/theme/", "ui/support-broker/", "ui/scripts/")):
         return "ui"
-    if (path.startswith("ui/worker/") and path.endswith(".ts")
-            and (path.endswith(".test.ts") or not path.startswith(("ui/worker/pg/", "ui/worker/billing/")))):
+    if path in ("ui/index.html", "ui/gateway-placement.ts", "ui/components.json",
+                "ui/eslint.config.js", "ui/knip.config.ts", "ui/vite.config.ts") or (
+            path.startswith("ui/tsconfig") and path.endswith(".json")):
         return "ui"
-    if path.startswith(("extensions/flow/", "extensions/coordinator/")):
+    if path.startswith(("extensions/flow/", "extensions/coordinator/",
+                        "extensions/connector/", "extensions/chatwoot/")):
+        return "plugins"
+    if path in ("extensions/bitwarden/src/bitwarden.test.ts", "extensions/bitwarden/vitest.config.ts"):
         return "plugins"
     if path.startswith("components/openclaw-linux-desktop/"):
         return "desktop"
     return None
+
+
+def selected_for(name, path):
+    # Narrow exports preserve the portable lab's input list.
+    if name == "lab":
+        return (path.startswith(("ui/src/", "ui/public/", "ui/worker/", "ui/vendor/"))
+                or path in ("ui/index.html", "ui/vite.config.ts", "ui/gateway-placement.ts")
+                or (path.startswith("ui/tsconfig") and path.endswith(".json")))
+    if name == "chatwoot":
+        return path.startswith("extensions/chatwoot/")
+    return name in ("all", group(path))
 
 
 def check_direct(paths, index, source=None):
@@ -131,7 +159,7 @@ def run():
     commands.add_parser("update").add_argument("commit", type=sha)
     for name in ("materialize", "clean"):
         cmd = commands.add_parser(name)
-        cmd.add_argument("group", choices=("ui", "desktop", "plugins", "all"))
+        cmd.add_argument("group", choices=("ui", "desktop", "plugins", "lab", "chatwoot", "all"))
         if name == "materialize":
             cmd.add_argument("--dest", type=Path, default=Path.cwd())
     args = parser.parse_args()
@@ -139,7 +167,7 @@ def run():
     direct = [p for p in paths if group(p)]
     tracked = [p for p in paths if not group(p)]
     if args.command in ("materialize", "clean"):
-        selected = [p for p in direct if args.group in ("all", group(p))]
+        selected = [p for p in direct if selected_for(args.group, p)]
         if not selected:
             raise SystemExit("No pinned inputs for this group")
         materialize(pin, selected, getattr(args, "dest", Path.cwd()), args.command == "clean")
