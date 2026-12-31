@@ -55,6 +55,21 @@ class Repo(unittest.TestCase):
 
 
 class Changed(Repo):
+    def test_core_drift_blocks_pr_before_any_lane_outputs(self):
+        Path("scripts").mkdir()
+        Path("scripts/platform-core.py").write_text(
+            "import os, sys\n"
+            f"assert sys.argv[1:] == ['check', '--base', '{self.one}']\n"
+            "assert 'GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ\n"
+            "sys.exit('fixture: Core drift')\n")
+        result = subprocess.run([sys.executable, "-I", str(HERE / "ci-scope.py")],
+                                env=dict(os.environ, EVENT="pull_request", BASE=self.one, HEAD=self.two,
+                                         SCOPES="{}", REUSE="off", GH_TOKEN="", GITHUB_TOKEN=""),
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fixture: Core drift", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_push_selects_only_the_changed_paths(self):
         self.assertEqual(s.changed("push", self.one, self.two), ["docs/b.md"])
 
@@ -91,14 +106,20 @@ class Reuse(Repo):
         self.assertFalse(s.reusable("x", "f", lambda k: {"refs/pull/8/merge"}, allowed))
         self.assertFalse(s.reusable("x", "f", lambda k: set(), allowed))
 
-    def run_main(self, head_repo, refs, reuse="", repo="o/r", event="pull_request"):
+    def run_main(self, head_repo, refs, reuse="", repo="o/r", event="pull_request", native=False):
         env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-shard": ["ansible/**"]}', "REUSE_LANES": "checks-roles",
                "EVENT": event, "BASE": self.two, "HEAD": git("rev-parse", "HEAD"),
                "GH_TOKEN": "t", "REPO": repo, "PR_REF": "refs/pull/7/merge", "HEAD_REPO": head_repo, "REUSE": reuse}
         out = io.StringIO()
-        with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: refs), \
+        if native:
+            env["SCOPES"] = '{"checks-c0test-native": ["scripts/c0test-native/**"]}'
+            env["REUSE_LANES"] = "checks-c0test-native"
+        lookup = mock.Mock(return_value=refs)
+        with mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), mock.patch.object(s, "cache_refs", lookup), \
                 contextlib.redirect_stdout(out):
             s.main()
+        if reuse == "off":
+            lookup.assert_not_called()
         return out.getvalue()
 
     def test_fork_entry_on_its_own_ref_runs_the_lane(self):
@@ -118,13 +139,13 @@ class Reuse(Repo):
         # The kill switch wins over a good entry.
         self.assertIn("checks_roles=true\n", self.run_main("o/r", own, reuse="off"))
 
-    def run_push(self, refs, pr_ref, reuse="", green=None, before=None, ref="refs/heads/main"):
+    def run_push(self, refs, pr_ref, reuse="", green=None, before=None, ref="refs/heads/main", runner=""):
         env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-docs": ["docs/**"]}', "REUSE_LANES": "checks-roles",
-               "EVENT": "push", "REF": ref, "BASE": before or self.two, "HEAD": git("rev-parse", "HEAD"),
+               "RUNNER_NAME": runner, "EVENT": "push", "REF": ref, "BASE": before or self.two, "HEAD": git("rev-parse", "HEAD"),
                "GH_TOKEN": "t", "REPO": "o/r", "PR_REF": "", "HEAD_REPO": "", "REUSE": reuse}
         prs = pr_ref if callable(pr_ref) else (lambda repo, token, sha: pr_ref)
         out = io.StringIO()
-        with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: refs), \
+        with mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), mock.patch.object(s, "cache_refs", lambda *a: refs), \
                 mock.patch.object(s, "last_green", lambda *a: self.two if green is None else green), \
                 mock.patch.object(s, "merged_pr_ref", prs), contextlib.redirect_stdout(out):
             s.main()
@@ -151,6 +172,44 @@ class Reuse(Repo):
         out = self.run_push(set(), "", green=four, before=three)
         self.assertIn("checks_roles=false\n", out)
         self.assertIn("check_docs=true\n", out)
+
+    def test_disposable_pr_does_not_read_pass_markers(self):
+        self.commit(".github/scripts/test-ci-scope.py")
+        output = self.run_main("o/r", {"refs/pull/7/merge"}, reuse="off")
+        self.assertIn("checks_roles=true\n", output)
+        self.assertIn("check_shard=true\n", output)
+        self.assertIn("reused=\n", output)
+
+    def test_disposable_pr_requires_fresh_native_builds(self):
+        self.commit("scripts/c0test-native/build.py")
+        with mock.patch.object(s, "native_pass", return_value="22/1/1") as proof:
+            out = self.run_main("o/r", {"refs/pull/7/merge"}, reuse="off", native=True)
+        proof.assert_not_called()
+        self.assertIn("checks_c0test_native=true\n", out)
+        self.assertIn("reused=\n", out)
+
+    def test_google_main_uses_same_selector_as_hosted(self):
+        self.commit("docs/c.md")
+        refs = {"refs/heads/main"}
+        hosted = self.run_push(refs, "", green=self.two)
+        self.assertIn("checks_roles=false\n", hosted)
+        out = self.run_push(refs, "", green=self.two, runner="platform-gce-main-" + "a" * 32)
+        self.assertEqual(out, hosted)
+        self.assertIn("check_docs=true\n", out)
+
+    def test_worker_inputs_only_for_modifications(self):
+        path = "ui/worker/example.ts"
+        self.commit(path)
+        self.assertEqual(s.worker_changes([path], self.two, "HEAD"), [])
+        Path(path).write_text("export const changed = true")
+        git("commit", "-qam", "modify")
+        self.assertEqual(s.worker_changes([path], "HEAD^", "HEAD"), ["worker/example.ts"])
+        self.assertEqual(s.worker_changes(["ui/worker/pg/setup.ts"], self.two, "HEAD"), [])
+        self.assertEqual(s.worker_changes(["ui/vite.config.ts"], self.two, "HEAD"), [])
+
+    def test_timing_order_preserves_unknown_and_tied_parts(self):
+        with mock.patch.object(s, "read", return_value='{"seconds":{"x (a)":3,"x (b)":9,"x (c)":9}}'):
+            self.assertEqual(s.longest_first("x", "abcd"), list("dbca"))
 
     def test_a_release_branch_push_runs_every_lane_and_reuses_nothing(self):
         self.commit("docs/c.md")
@@ -392,7 +451,7 @@ class WorkflowRun(Repo):
                "EVENT": "pull_request", "BASE": base, "HEAD": git("rev-parse", "HEAD"), "GH_TOKEN": "", "REPO": "o/r",
                "PR_REF": "refs/pull/7/merge", "HEAD_REPO": "o/r", "REUSE": ""}
         out = io.StringIO()
-        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+        with mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), contextlib.redirect_stdout(out):
             s.main()
         return out.getvalue()
 
@@ -429,7 +488,7 @@ class ReuseAcrossJobs(Repo):
                "EVENT": "pull_request", "BASE": base, "HEAD": git("rev-parse", "HEAD"), "GH_TOKEN": "t", "REPO": "o/r",
                "PR_REF": "refs/pull/7/merge", "HEAD_REPO": "o/r", "REUSE": ""}
         out = io.StringIO()
-        with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: {"refs/heads/main"}), \
+        with mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), mock.patch.object(s, "cache_refs", lambda *a: {"refs/heads/main"}), \
                 contextlib.redirect_stdout(out):
             s.main()
         return out.getvalue()
@@ -528,7 +587,7 @@ class RealWorkflow(unittest.TestCase):
             ([".github/scripts/ci-scope.py"], base + shelf + bao),
             (None, base + shelf + bao),
         ]:
-            with self.subTest(paths=paths), mock.patch.dict(os.environ, env), \
+            with self.subTest(paths=paths), mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), \
                     mock.patch.object(s, "changed", return_value=paths), \
                     mock.patch.object(s, "merge_base", return_value="before"), \
                     mock.patch.object(s, "show", return_value=self.text), \
@@ -536,11 +595,26 @@ class RealWorkflow(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
                 s.main()
                 outputs = dict(line.split("=", 1) for line in out.getvalue().splitlines())
-                self.assertEqual(json.loads(outputs["role_parts"]), expected)
+                self.assertCountEqual(json.loads(outputs["role_parts"]), expected)
                 jobs = json.loads(outputs["selected_jobs"])
                 self.assertEqual("checks-roles" in jobs, bool(expected))
                 if paths == ["scripts/support-lab/lab"]:
                     self.assertIn("checks-extensions", jobs)
+
+    def test_partial_worker_selection_never_proves_the_full_lane(self):
+        _, _, scopes, _ = s.split_workflow(self.text)
+        env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
+        with (mock.patch.dict(os.environ, env),
+              mock.patch.object(s, "changed", return_value=["ui/worker/access.ts"]),
+              mock.patch.object(s, "worker_changes", return_value=["worker/access.ts"]),
+              mock.patch.object(s, "tracked", return_value=[]),
+              contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO())):
+            s.main()
+        outputs = dict(line.split("=", 1) for line in out.getvalue().splitlines())
+        self.assertCountEqual(json.loads(outputs["ui_parts"]), s.UI_PARTS)
+        self.assertEqual(json.loads(outputs["worker_inputs"]), ["worker/access.ts"])
+        self.assertEqual(outputs["ui_full"], "false")
+        self.assertIn("needs.checks-ui.result == 'success' && needs.preflight.outputs.ui_full == 'true'", self.text)
 
     def test_matrix_leaf_inputs_and_marker_safety(self):
         _, jobs, scopes, _ = s.split_workflow(self.text)
@@ -565,13 +639,13 @@ class RealWorkflow(unittest.TestCase):
             ([css, ".github/scripts/ci-scope.py"], "ui", ui, ui),
             (None, "customer", setup, setup),
         ]:
-            with self.subTest(paths=paths), mock.patch.dict(os.environ, env), \
+            with self.subTest(paths=paths), mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), \
                     mock.patch.object(s, "changed", return_value=paths), \
                     mock.patch.object(s, "tracked", return_value=[]), \
                     contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
                 s.main()
                 outputs = dict(line.split("=", 1) for line in out.getvalue().splitlines())
-                self.assertEqual(json.loads(outputs[key + "_parts"]), expected)
+                self.assertCountEqual(json.loads(outputs[key + "_parts"]), expected)
                 self.assertEqual(outputs[key + "_full"], str(expected == full).lower())
                 lane = "checks-ui" if key == "ui" else "checks-customers-recommended-setup"
                 self.assertIn(lane, json.loads(outputs["selected_jobs"]))
@@ -623,7 +697,7 @@ class RealWorkflow(unittest.TestCase):
         env = dict(SCOPES=json.dumps(scopes), EVENT="pull_request", REUSE_LANES="", GH_TOKEN="")
         for path in ("tofu/prod-forge-gateway/replacement/main.tf",
                      "tofu/prod-forge-gateway/replacement/state-backend.tf.example"):
-            with self.subTest(selection=path), mock.patch.dict(os.environ, env), \
+            with self.subTest(selection=path), mock.patch.dict(os.environ, {"RUNNER_NAME": "", **env}), \
                     mock.patch.object(s, "changed", return_value=[path]), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 s.main()

@@ -59,32 +59,57 @@ jobs:
       ${{ !github.event.pull_request.draft && github.actor_id == '7961255' &&
           (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
           github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
           github.event.pull_request.base.ref == 'main' &&
-          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
-          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) }}
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
-    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@75af3493be73aab8dc6423c1a99f6589f56fbc04
+    uses: arcforgelabs/platform/.github/workflows/disposable-ci.yml@1bc78288408caeaad47364156b4df8713b5b75f1
   disposable-verdict:
     needs: disposable
     if: >-
       ${{ always() && !github.event.pull_request.draft && github.actor_id == '7961255' &&
           (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
           github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id &&
           github.event.pull_request.base.ref == 'main' &&
-          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
-          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) }}
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
     permissions: {}
-    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@75af3493be73aab8dc6423c1a99f6589f56fbc04
+    uses: arcforgelabs/platform/.github/workflows/disposable-verdict.yml@1bc78288408caeaad47364156b4df8713b5b75f1
     with:
       graph: ${{ needs.disposable.result }}
       gate: ${{ needs.disposable.outputs.gate }}
+  disposable-result:
+    # Security Review looks up exactly one unprefixed check in this attempt.
+    name: ${{ needs.disposable.result == 'skipped' && 'Disposable gate (inactive)' || 'platform/ci-gate' }}
+    needs: [disposable, disposable-verdict]
+    if: >-
+      ${{ always() && needs.disposable.result != 'skipped' &&
+          github.event_name == 'pull_request' && github.run_attempt == 1 &&
+          github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
+          github.event.repository.private && github.actor_id == '7961255' &&
+          github.event.pull_request.head.repo.id == github.event.repository.id &&
+          github.event.pull_request.base.ref == 'main' && !github.event.pull_request.draft &&
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.triggering_actor == github.actor) || (vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) }}
+    permissions: {}
+    runs-on: [self-hosted, linux, x64, platform-build, "google-${{ github.run_id }}"]
+    timeout-minutes: 2
+    steps:
+    - name: Require the complete graph, selected lanes and independent verdict
+      env:
+        GRAPH: ${{ needs.disposable.result }}
+        GATE: ${{ needs.disposable.outputs.gate }}
+        VERDICT: ${{ needs.disposable-verdict.result }}
+      run: |
+        test "$GRAPH" = success && test "$GATE" = success && test "$VERDICT" = success
   pr-local:
     # A skipped ancestor suppresses implicit success() downstream. Each selected lane checks its direct prerequisites explicitly.
     if: >-
@@ -92,6 +117,7 @@ jobs:
       github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
       github.event.repository.private && github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
+      !(vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) &&
       (github.event.pull_request.head.sha != vars.PLATFORM_CI_DISPOSABLE_SHA ||
        github.event.pull_request.head.ref != vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
       github.run_attempt == 1 && vars.PLATFORM_CI_PR_LOCAL == 'on' &&
@@ -113,8 +139,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha) &&
           'ubuntu-slim' ||
           (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
@@ -170,10 +196,15 @@ jobs:
       check_shard: ${{ steps.scope.outputs.check_shard }}
       security_fast: ${{ steps.scope.outputs.security_fast }}
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
+      signin_parts: ${{ steps.scope.outputs.signin_parts }}
+      monitoring_parts: ${{ steps.scope.outputs.monitoring_parts }}
+      worker_inputs: ${{ steps.scope.outputs.worker_inputs }}
       ui_parts: ${{ steps.scope.outputs.ui_parts }}
       ui_full: ${{ steps.scope.outputs.ui_full }}
       customer_parts: ${{ steps.scope.outputs.customer_parts }}
       customer_full: ${{ steps.scope.outputs.customer_full }}
+      core_plugins: ${{ steps.scope.outputs.core_plugins }}
+      core_reuse: ${{ steps.scope.outputs.core_reuse }}
       role_parts: ${{ steps.scope.outputs.role_parts }}
       role_keys: ${{ steps.scope.outputs.role_keys }}
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
@@ -251,7 +282,7 @@ jobs:
         RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
         ATTEMPT: ${{ github.run_attempt }}
         # Bind role reuse to the actual preflight host, never a stale Boat lease.
-        DISPOSABLE: ${{ runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-build-') && github.event_name == 'pull_request' && github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA || (runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-gce-main-') && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 && vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) }}
+        DISPOSABLE: ${{ runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-build-') && github.event_name == 'pull_request' && ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) || (runner.environment == 'self-hosted' && startsWith(runner.name, 'platform-gce-main-') && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 && ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) }}
         PR_LOCAL: ${{ needs.pr-local.result == 'success' && needs.pr-local.outputs.tested_merge == github.sha }}
         RETRY_BLACKSMITH: ${{ github.run_attempt > 1 && startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2604-') }}
         EVENT: ${{ github.event_name }}
@@ -291,8 +322,9 @@ jobs:
       id: scope
       env:
         ROLE_RUNNER: ${{ steps.runner.outputs.disposable == 'true' && 'platform-build' || steps.runner.outputs.box == 'true' && 'box' || steps.runner.outputs.blacksmith == 'true' && steps.runner.outputs.boat || steps.runner.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+        CORE_PROOF_VERSION: "1"
         REUSE_LANES: checks-ui,checks-extensions,checks-ui-sign-in,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
-        REUSE: ${{ steps.runner.outputs.disposable == 'true' && 'off' || vars.PLATFORM_CI_REUSE }}
+        REUSE: ${{ steps.runner.outputs.disposable == 'true' && vars.PLATFORM_CI_GOOGLE != 'on' && 'off' || vars.PLATFORM_CI_REUSE }}
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         PR_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
@@ -302,8 +334,8 @@ jobs:
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"checks-c0test-native": ["scripts/c0test-package/**", "scripts/c0test-native/**", ".github/scripts/c0test-native-ci.py", ".github/scripts/test-c0test-native-ci.py", ".github/scripts/c0test-parallel.py", ".github/scripts/c0test-route.py", ".github/workflows/native-boat.yml"], "check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": ["scripts/billing/daily_fx.py", "scripts/billing/target2_pair.py", "scripts/billing/target2_day.py", "ansible/files/c235hc-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
-          ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**", "scripts/public-guard/**", "scripts/support-lab/**"], "checks-bitwarden-e2e": ["extensions/bitwarden/**", "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "ansible/roles/openclaw-gateway/defaults/main.yml"], "checks-ui-sign-in": ["ui/theme/**", "ui/src/styles/**", "ui/public/themes/knot.css", "ui/e2e/**", "ui/worker/keycloak.ts", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
+          "docs/box-exceptions.md"], "checks-roles": [".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": [".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "scripts/billing/daily_fx.py", "scripts/billing/target2_pair.py", "scripts/billing/target2_day.py", "ansible/files/c235hc-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
+          ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["platform-core.lock", ".github/scripts/*_match.py", ".github/scripts/*core-proof.py", "extensions/**", "scripts/public-guard/**", "scripts/support-lab/**"], "checks-bitwarden-e2e": ["extensions/bitwarden/**", "ansible/roles/openclaw-gateway/tasks/bitwarden.yml", "ansible/roles/openclaw-gateway/defaults/main.yml"], "checks-ui-sign-in": ["ui/theme/**", "ui/src/styles/**", "ui/public/themes/knot.css", "ui/e2e/**", "ui/worker/keycloak.ts", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**",
@@ -344,8 +376,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -519,8 +551,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -689,8 +721,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -834,8 +866,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -909,8 +941,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1000,8 +1032,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1184,8 +1216,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1259,8 +1291,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1329,8 +1361,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-native-{0}"]', github.run_id)) ||
           'ubuntu-latest' }}
     timeout-minutes: 90
     permissions:
@@ -1398,8 +1430,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           'ubuntu-latest' }}
     timeout-minutes: 90
     permissions:
@@ -1440,8 +1472,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1585,10 +1617,14 @@ jobs:
     - name: Check real tool sources and callers on implementation-only edits
       if: matrix.part == 'tool-shelf-list'
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py ShelfList
+    - name: Check real tool sources, callers and a full private installation
+      if: matrix.part == 'tool-shelf-smoke'
+      run: |
+        sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py ShelfList ToolShelf.test_a_role_run_fills_its_shelf_and_links_each_fixed_path_through_current
     - name: Each role run fills its own tool shelf before it moves current
       # Root, because the shelf tasks make root-owned files; only in a temporary folder.
       # Each runner takes a disjoint slice of every unittest class.
-      if: startsWith(matrix.part, 'tool-shelf-') && matrix.part != 'tool-shelf-list'
+      if: startsWith(matrix.part, 'tool-shelf-') && matrix.part != 'tool-shelf-list' && matrix.part != 'tool-shelf-smoke'
       env:
         SHELF_PART: ${{ matrix.part }}
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 "SHELF_PART=$SHELF_PART" python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
@@ -1781,8 +1817,15 @@ jobs:
       if: matrix.part == 'deployment'
       run: |
         PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
+    - name: Check the public connector package proof
+      id: connector-proof
+      if: matrix.part == 'deployment' && needs.preflight.outputs.core_reuse == 'true'
+      run: |
+        if timeout 20s python3 -BI .github/scripts/core-proof.py connector; then
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+        fi
     - name: Connector package lifecycle in a throwaway Ubuntu container
-      if: matrix.part == 'deployment'
+      if: matrix.part == 'deployment' && steps.connector-proof.outputs.verified != 'true'
       run: |
         docker run --rm --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE \
           --cap-add=FOWNER --cap-add=SETUID --cap-add=SETGID \
@@ -1882,8 +1925,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -1927,6 +1970,8 @@ jobs:
         package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 22
     - run: pnpm install --frozen-lockfile
+    - run: node --experimental-strip-types --test scripts/ci-worker.test.mjs
+      if: matrix.part == 'build'
     - run: pnpm lint
       if: matrix.part == 'build'
     - run: pnpm format:check
@@ -1947,8 +1992,9 @@ jobs:
         docker logs console-ci-pg | tail -20; exit 1
     - name: Run both Worker database projects
       if: startsWith(matrix.part, 'worker-')
-      run: pnpm test:worker --shard="${PART#worker-}/3"
+      run: node --experimental-strip-types scripts/ci-worker.mjs
       env:
+        WORKER_INPUTS: ${{ needs.preflight.outputs.worker_inputs }}
         PART: ${{ matrix.part }}
         CONSOLE_PG_TEST_URL: postgres://postgres:ci-disposable-db@127.0.0.1:55432/postgres
     - name: Stop the disposable Postgres
@@ -1984,8 +2030,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2023,12 +2069,22 @@ jobs:
       with:
         package-manager-cache: false  # a release-branch push must write no cache that main restores
         node-version: 24
+    - name: Test required Core checks and private input matching
+      run: |
+        python3 -BI .github/scripts/test-core-proof.py
+        python3 -BI -m unittest discover -s .github/scripts -p 'test_*_match.py'
     - name: Check synthetic Support Lab runner safeguards
       run: python3 -B -I scripts/support-lab/ci_test.py
     - name: npm ci, test and build each plugin
+      env:
+        CORE_PLUGINS: ${{ needs.preflight.outputs.core_plugins }}
       run: |
         failed=
         for plugin in artifact-review bitwarden chatwoot connector coordinator deputy fergus field flow hubspot local-browser maintenance model-instructions xero; do
+          if [[ " $CORE_PLUGINS " == *" $plugin "* ]]; then
+            echo "Verified platform-core npm test and build for $plugin"
+            continue
+          fi
           echo "::group::$plugin"
           (cd "extensions/$plugin" && npm ci --no-audit --no-fund && npm test && npm run build --if-present) || failed="$failed $plugin"
           echo "::endgroup::"
@@ -2071,8 +2127,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2131,13 +2187,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [desktop, phone]
+        project: ${{ fromJSON(needs.preflight.outputs.signin_parts) }}
     runs-on: >-
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2221,8 +2277,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2351,13 +2407,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [events, infrastructure]
+        part: ${{ fromJSON(needs.preflight.outputs.monitoring_parts) }}
     runs-on: >-
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2534,8 +2590,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -2636,8 +2692,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2679,6 +2735,7 @@ jobs:
       actions: read
       pull-requests: read
     needs:
+    - disposable
     - preflight
     - check-additional
     - checks-services
@@ -2698,13 +2755,13 @@ jobs:
     - checks-customers-recommended-setup
     - checks-security-monitoring
     - checks-workstation
-    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    if: ${{ always() && needs.disposable.result == 'skipped' && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: >-
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&
@@ -2770,8 +2827,8 @@ jobs:
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
           github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE) &&
-          fromJSON('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}') ||
+          ((vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_GCE_BASE != '' && github.event.before == vars.PLATFORM_CI_GCE_BASE)) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id)) ||
           (needs.preflight.outputs.retry_eligible == 'true' &&
            github.run_attempt > 1 && github.triggering_actor == 'IAMSamuelRodda' &&
            vars.PLATFORM_CI_RUNNER == 'blacksmith' && (vars.PLATFORM_CI_BOX == '' || vars.PLATFORM_CI_BOX == 'off') &&

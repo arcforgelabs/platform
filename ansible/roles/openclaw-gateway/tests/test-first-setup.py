@@ -42,6 +42,49 @@ def play(work, tasks, extra_vars, env=None):
                           env=run_env, text=True, capture_output=True, timeout=120)
 
 
+class SupportCutoff(unittest.TestCase):
+    def test_only_stage_guard_on_selected_customer_builds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            activation = (ROLE / 'tasks/activate.yml').read_text()
+            self.assertLess(activation.index('register: openclaw_gateway_existing_config'),
+                            activation.index('import_tasks: support-cutoff.yml'))
+            self.assertLess(activation.index('import_tasks: support-cutoff.yml'), activation.index("'onboard'"))
+            tasks = yaml.safe_load((ROLE / 'tasks/support-cutoff.yml').read_text())
+            target = work / 'package'
+            source = ROLE.parents[2] / 'components/support-session'
+            block = tasks[0]
+            block['vars'].update(cutoff_source=str(source), cutoff_dir=str(target))
+            for task in block['block']:
+                module = next(value for key, value in task.items() if key.startswith('ansible.builtin.'))
+                self.assertEqual((module.pop('owner'), module.pop('group')), ('root', 'root'))
+            def install(host='prod-gw-c00001-01', new=False, **extra):
+                block['when'][-1] = original.replace('inventory_hostname', 'test_inventory_name')
+                result = play(work, tasks, {'test_inventory_name': host,
+                                           'openclaw_gateway_existing_config': {'stat': {'exists': not new}}, 'openclaw_gateway_profile': 'customer',
+                                           'openclaw_gateway_customer': {'id': 'c00001'}, **extra})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return result.stdout
+            original = block['when'][-1]
+            install()
+            install(openclaw_gateway_profile='team', new=True)
+            install(openclaw_gateway_customer={'id': 'brtnrg'})
+            install(new=True, openclaw_gateway_archive_action='archive-restore')
+            self.assertFalse(target.exists())
+            install(new=True)
+            self.assertEqual(sorted(f.name for f in target.iterdir()),
+                             ['arc-support-lease.py', 'arc-support-lease@.service'])
+            for path in target.iterdir():
+                self.assertEqual(path.read_bytes(), (source / path.name).read_bytes())
+            (target / 'arc-support-lease@.service').unlink()
+            install(new=True)
+            self.assertTrue((target / 'arc-support-lease@.service').exists())
+            self.assertIn('changed=0', install(new=True))
+            (target / 'arc-support-lease.py').unlink()
+            install('prod-gw-brtnrg-01', openclaw_gateway_customer={'id': 'brtnrg'})
+            self.assertTrue((target / 'arc-support-lease.py').exists())
+
+
 class ModelNotes(unittest.TestCase):
     def test_customer_defaults_and_preservation(self):
         with tempfile.TemporaryDirectory() as folder:

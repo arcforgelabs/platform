@@ -112,7 +112,12 @@ outside = "an encrypted secret that its owner's job reads at its own commit"
 paths = ["scripts/**"]
 outside = "a script that a job fetches at its own commit, or that runs off the gateway"
 
-# Disabled support-session sources have no installer or batch job.
+# The customer role stages the cutoff package without installing SSH.
+[[rule]]
+paths = ["components/support-session/arc-support-lease.py", "components/support-session/arc-support-lease@.service"]
+outside = "customer first setup and the attended support pilot through the customer role"
+
+# Remaining disabled support-session sources have no installer or batch job.
 [[rule]]
 paths = ["components/support-session/**"]
 
@@ -122,6 +127,7 @@ paths = [
   "docs/**",
   "package.json",
   "pnpm-lock.yaml",
+  "platform-core.lock",
   "packages/normalization-core/**",
   "src/shared/deferred.ts",
   "test/scripts/pr-*",

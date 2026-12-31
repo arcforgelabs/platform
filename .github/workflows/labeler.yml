@@ -26,13 +26,15 @@ jobs:
     runs-on: >-
       ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
           github.ref == 'refs/heads/main' && github.ref_protected &&
-          (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          (github.event_name == 'pull_request_target' && !github.event.pull_request.draft && github.event.pull_request.user.id == 7961255 &&
+          (github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || github.event.action == 'ready_for_review') &&
+          github.event.pull_request.head.repo.id == github.event.repository.id &&
           github.event.pull_request.base.ref == 'main' &&
-          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
-          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) &&
-          fromJSON('{"group":"platform-security-trusted","labels":"platform-security"}') ||
+          ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
+          ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA))) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-security","google-{0}"]', github.run_id)) ||
           'ubuntu-slim' }}
     timeout-minutes: 5
     steps:

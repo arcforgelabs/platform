@@ -1,0 +1,29 @@
+name = "console-compatibility-2059"
+main = "worker.mjs"
+compatibility_date = "2026-12-30"
+workers_dev = false
+preview_urls = false
+
+[vars]
+APPROVED_IMAGE = ""
+CHECK_ID = ""
+START_BEFORE = ""
+
+[[workflows]]
+name = "console-compatibility-2059"
+binding = "COMPATIBILITY"
+class_name = "Compatibility"
+
+[[containers]]
+class_name = "ConsoleCheck"
+scheduling_policy = "durable_object"
+[containers.images.base]
+image = "REVIEWED_REGISTRY_DIGEST"
+
+[[durable_objects.bindings]]
+name = "CHECK"
+class_name = "ConsoleCheck"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ConsoleCheck"]

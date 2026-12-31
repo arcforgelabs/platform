@@ -31,6 +31,10 @@
   register: openclaw_gateway_existing_config
   when: openclaw_gateway_profile == 'customer'
 
+# Stage before onboarding so a failed copy remains eligible on the next build.
+- name: Stage the attended support cutoff on first setup and the pilot
+  ansible.builtin.import_tasks: support-cutoff.yml
+
 # Keep the marker through a failed or interrupted first build. An existing
 # box with token auth never gets a marker just because it runs this role.
 - name: Record that the new customer agent needs its first display name

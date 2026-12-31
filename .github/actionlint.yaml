@@ -2,6 +2,7 @@
 self-hosted-runner:
   labels:
     - platform-pr
+    - platform-build
     - platform-security
     - blacksmith-2vcpu-ubuntu-2404
     - boat-large
@@ -17,6 +18,3 @@ paths:
   .github/workflows/platform-release.yml:
     ignore:
       - 'reusable workflow call "\$/.github/workflows/console-release-staging\.yml".*not following the format'
-  .github/workflows/leak-guard.yml:
-    ignore:
-      - 'reusable workflow call "\$/.github/workflows/leak-guard-private\.yml".*not following the format'

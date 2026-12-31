@@ -148,7 +148,10 @@ class ScopeAndProof(unittest.TestCase):
    route=job.split('    runs-on: >-',1)[1].split('    timeout-minutes:',1)[0]
    self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected",route)
    self.assertIn("github.event.before == vars.PLATFORM_CI_GCE_BASE",route)
-   self.assertIn('{"group":"platform-gce-main","labels":["self-hosted","linux","x64","platform-gce-main"]}',route)
+   label='google-native-{0}' if job==self.parts[1]['native-build'] else 'google-{0}'
+   self.assertIn("""fromJSON(format('["self-hosted","linux","x64","platform-gce-main","%s"]', github.run_id))"""%label,route)
+   self.assertIn("vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor",route)
+   self.assertIn("github.event.repository.private && github.run_attempt == 1",route)
    self.assertTrue(route.strip().endswith("'ubuntu-latest' }}"))
    job=job.replace(route,'')
    self.assertNotIn("platform-disposable-build",job)

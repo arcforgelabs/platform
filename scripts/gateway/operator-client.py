@@ -168,6 +168,7 @@ STAFF_INVITE = r"1166 keycloak-staff-invite [0-9a-f]{40}"
 # output issuer). A config's staff_issuer wins; without one the client uses this.
 STAFF_ISSUER = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
 JOURNAL_NAME = r"[a-z0-9][a-z0-9-]{2,63}"  # platform-operator-command JOURNAL_NAME
+SUPPORT_RECORD = r"job-journal-support (brtnrg|new-customer-vps) ([a-f0-9]{40})"
 ORDER_LINK = r"https://[!-~]{1,500}"
 STAFF_EMAIL = r"(?!identity@)[a-z0-9][a-z0-9._+-]{0,63}@arcforge[.]au"
 
@@ -185,6 +186,7 @@ def request(command, config, data=None):
     # The deploy journal on the gateway: each operator account keeps its own; read, open and close it.
     reads = reads or bool(re.fullmatch(r"job-journal-read " + JOURNAL_NAME, command)) or command == "job-journal-list"
     journal = re.fullmatch(r"job-journal-open " + JOURNAL_NAME + r" " + ORDER_LINK + r"|job-journal-close " + JOURNAL_NAME + r" (done|stopped)", command)
+    journal = journal or re.fullmatch(SUPPORT_RECORD, command)
     if started and started[1].startswith("781 "):
         raise Refused("the private pickup cannot run as a job")
     # "admit <job>" asks the gateway if it would admit <job>, and runs nothing (deploy gate step 2).
@@ -484,6 +486,19 @@ def jobs(config, *, sleep=time.sleep):
     return json.loads(read_again("job-list", config, sleep=sleep))["jobs"]
 
 
+def record_support_order(target, source, config):
+    """Record the v0 installation request. Never launch or authorize a job."""
+    command = f"job-journal-support {target} {source}"
+    if not re.fullmatch(SUPPORT_RECORD, command):
+        raise Refused("invalid support order")
+    answer = json.loads(request(command, config))
+    expected = {"journal": f"v0-{target}-{source}", "state": "recorded",
+                "target": target, "source": source}
+    if answer != expected:
+        raise Refused("unexpected support order answer")
+    return answer
+
+
 def journal_open(name, order, config):
     """Open a deploy journal on the gateway, bound to the link of Samuel's order."""
     if not re.fullmatch(JOURNAL_NAME, name) or not re.fullmatch(ORDER_LINK, order):
@@ -509,7 +524,7 @@ def journal_read(name, config, *, sleep=time.sleep):
     if not re.fullmatch(JOURNAL_NAME, name):
         raise Refused("invalid journal name")
     answer = json.loads(read_again("job-journal-read " + name, config, sleep=sleep))
-    if answer.get("journal") != name or answer.get("state") not in ("open", "closed"):
+    if answer.get("journal") != name or answer.get("state") not in ("open", "closed", "recorded"):
         raise Refused("unexpected journal-read answer")
     return answer
 

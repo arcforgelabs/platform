@@ -629,6 +629,35 @@ def matrix_parts(lane, globs, diff, all_parts):
     return tuple(p for p in all_parts if p in needed) or all_parts
 
 
+def core_allowed(event, repo, base):
+    """PRs changing the proof rules must still run the original private checks."""
+    # Older pinned reusable workflows call this selector but cannot run
+    # tool-shelf-smoke. Require the caller to support this matrix shape.
+    if repo != "arcforgelabs/platform" or os.environ.get("CORE_PROOF_VERSION") != "1":
+        return False
+    if event == "push":
+        return os.environ.get("REF") == TRUSTED_REF
+    if event != "pull_request" or os.environ.get("HEAD_REPO") != repo or not SHA.fullmatch(base):
+        return False
+    try:
+        return subprocess.run(["git", "diff", "--quiet", base, "HEAD", "--", WORKFLOW,
+                               *SCRIPT_FILES, ".github/scripts/core-proof.py",
+                               ".github/scripts/*_match.py"], timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def shelf_proven():
+    """A failed or unavailable public proof keeps all private shards."""
+    try:
+        result = subprocess.run(["python3", "-BI", ".github/scripts/core-proof.py", "shelf"],
+                                stdout=sys.stderr, timeout=20,
+                                env={k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")})
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def role_matrix(selected, reuse, keys, needed=None, commits=(), shelf_parts=SHELF_PARTS):
     parts = [p for p in BASE_PARTS if needed is None or p in needed]
     if "roles-tool-shelf" in selected:
@@ -671,6 +700,31 @@ def superseded(ref, head, get):
     return isinstance(current, str) and bool(SHA.fullmatch(current)) and current != head
 
 
+def longest_first(lane, parts):
+    """Advisory order only. Unknown jobs go first and ties keep declaration order."""
+    try:
+        seconds = json.loads(read(".github/scripts/matrix-times.json"))["seconds"]
+        return sorted(parts, key=lambda part: -int(seconds.get(f"{lane} ({part})", 86400)))
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, OverflowError):
+        return parts
+
+
+def worker_changes(diff, base, head):
+    # Narrow only existing modules modified in place. Moves, additions, shared
+    # setup and non-worker changes require both complete database projects.
+    if not diff or len(diff) > 32 or not all(
+        re.fullmatch(r"ui/worker/(?!pg/)[a-zA-Z0-9_/-]+(?:[.][a-zA-Z0-9_-]+)*[.]ts", f)
+        and not f.endswith(".d.ts") for f in diff
+    ):
+        return []
+    modified = subprocess.run(
+        ["git", "diff", "--diff-filter=M", "--no-renames", "--name-only", "-z", f"{base}...{head}"],
+        capture_output=True, text=True)
+    if modified.returncode or set(modified.stdout.split("\0")[:-1]) != set(diff):
+        return []
+    return [f[3:] for f in diff]
+
+
 def main():
     scopes = json.loads(os.environ["SCOPES"])
     event = os.environ.get("EVENT")
@@ -700,11 +754,10 @@ def main():
     files = tracked() if reuse_lanes else []
     parts = lane_parts(read(WORKFLOW), reuse_lanes) if reuse_lanes else None
     prints = {lane: fingerprint(scopes[lane], files, parts[lane] if parts else None) for lane in reuse_lanes}
-    if os.environ.get("RUNNER_NAME", "").startswith("platform-gce-main-"):
-        every = True
-        os.environ["REUSE"] = "off"
     reuse_on = (event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
                 and not release_push)
+    core = bool(reuse_on and core_allowed(event, repo, base))
+    print("core_reuse=" + str(core).lower())
     if event == "push":
         # The entries of the pull requests merged since the last green commit.
         shas = main_commits(base, head) if base else [head]
@@ -766,6 +819,10 @@ def main():
                 else:
                     shelf_parts = ("tool-shelf-list",)
                     keys["tool-shelf-list"] = keys["tool-shelf-1"]
+        # Never let a smoke receipt qualify as a full shard on a later push.
+        if core and "roles-tool-shelf" in selected and shelf_parts == SHELF_PARTS and shelf_proven():
+            shelf_parts = ("tool-shelf-smoke",)
+            keys["tool-shelf-smoke"] = keys["tool-shelf-1"]
         pending = role_matrix(selected, allow, keys, needed, shas if event == "push" else (),
                               shelf_parts) if selected & ROLE_LANES else []
         if pending:
@@ -773,12 +830,17 @@ def main():
         else:
             selected -= ROLE_LANES
         print("role_keys=" + json.dumps(keys, separators=(",", ":")))
-        print("role_parts=" + json.dumps(pending, separators=(",", ":")))
+        print("role_parts=" + json.dumps(longest_first("checks-roles", pending), separators=(",", ":")))
+    for output, lane, parts in (("signin", "checks-ui-sign-in", ["desktop", "phone"]),
+                                ("monitoring", "checks-security-monitoring", ["events", "infrastructure"])):
+        print(output + "_parts=" + json.dumps(longest_first(lane, parts), separators=(",", ":")))
+    inputs = worker_changes(None if every else diff, base, head)
+    print("worker_inputs=" + json.dumps(inputs, separators=(",", ":")))
     for key, lane, full in (("ui", "checks-ui", UI_PARTS),
                             ("customer", "checks-customers-recommended-setup", CUSTOMER_PARTS)):
         subset = matrix_parts(lane, scopes.get(lane, []), None if every else diff, full)
-        print(key + "_parts=" + json.dumps(subset, separators=(",", ":")))
-        print(key + "_full=" + str(subset == full).lower())
+        print(key + "_parts=" + json.dumps(longest_first(lane, subset), separators=(",", ":")))
+        print(key + "_full=" + str(subset == full and not (key == "ui" and inputs)).lower())
     for lane in scopes:
         print(f"{lane.replace('-', '_')}={'true' if lane in selected else 'false'}")
     # platform/ci-gate fails when one of these jobs is skipped: a broken
@@ -788,5 +850,35 @@ def main():
     print("reused=" + ",".join(reused))
 
 
+def core_preflight():
+    """Require live Core results for imports, shared builds and every deployable push."""
+    is_pr = os.environ.get("EVENT") == "pull_request"
+    base = os.environ["BASE"] if is_pr else None
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_OUTPUT")}
+    command = [sys.executable, "-BI", "scripts/platform-core.py", "check"]
+    if base:
+        command += ["--base", base]
+    # Only unaffected PRs can use the previously accepted lock offline.
+    # Check drift even then. A missing base, manual run or release always goes live.
+    inputs = ["platform-core.lock", "scripts/platform-core.py", "scripts/test-platform-core.py",
+              ".gitattributes", "components/.gitattributes", "extensions", "ui",
+              "components/openclaw-linux-desktop", ".github", "scripts/public-guard",
+              "scripts/support-lab"]
+    live = not base or not git_ok("diff", "--quiet", base, "HEAD", "--", *inputs)
+    if live:
+        command.append("--ci")
+    result = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, env=env, timeout=120)
+    plugins = result.stdout.split() if live else []
+    if any(not re.fullmatch("[a-z][a-z-]*", name) for name in plugins):
+        sys.exit("Unexpected Core check output")
+    if base and not git_ok("diff", "--quiet", base, "HEAD", "--", "scripts/platform-core.py",
+                           "scripts/test-platform-core.py"):
+        subprocess.run([sys.executable, "-BI", "scripts/test-platform-core.py"],
+                       check=True, stdout=sys.stderr, env=env, timeout=60)
+    # Operators can force additional private tests but cannot waive Core proof.
+    print("core_plugins=" + (" ".join(plugins) if os.environ.get("REUSE") != "off" else ""))
+
+
 if __name__ == "__main__":
+    core_preflight()
     main()

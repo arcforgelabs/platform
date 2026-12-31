@@ -125,6 +125,39 @@ class Selector(unittest.TestCase):
                 return
             time.sleep(0.02)
 
+    def test_support_order_is_never_a_deployment_approval(self):
+        for target in ("brtnrg", "new-customer-vps"):
+            wire = "job-journal-support " + target + " " + SHA
+            with patch.object(forced.subprocess, "Popen") as spawn:
+                with patch.object(forced, "durable_journal_append") as replace_file:
+                    code, answer = self.wire(wire)
+                    replace_file.assert_not_called()
+                self.assertEqual(code, 0)
+                self.assertNotEqual(self.wire(wire)[0], 0)
+                name = answer["journal"]
+                read = self.wire("job-journal-read " + name)[1]
+                self.assertEqual(read["state"], "recorded")
+                self.assertEqual(read["entries"][0]["order"], "install-attended-support")
+                with patch.object(client, "read_again", return_value=json.dumps(read).encode()):
+                    self.assertEqual(client.journal_read(name, {}), read)
+                self.assertNotEqual(self.wire("job-journal-open " + name + " https://example.test/o")[0], 0)
+                self.assertNotEqual(self.wire("job-start in " + name + " customer-check brtnrg " + SHA)[0], 0)
+                self.assertNotEqual(self.wire("job-journal-close " + name + " done")[0], 0)
+                spawn.assert_not_called()
+            with patch.object(client, "request", return_value=json.dumps(answer).encode()) as request:
+                self.assertEqual(client.record_support_order(target, SHA, {}), answer)
+                request.assert_called_once_with(wire, {})
+            with patch.object(client, "request", return_value=json.dumps(dict(answer, state="open")).encode()):
+                with self.assertRaises(client.Refused):
+                    client.record_support_order(target, SHA, {})
+        rows = self.wire("job-journal-list")[1]["journals"]
+        self.assertCountEqual([(r["state"], r["target"], r["jobs"]) for r in rows],
+                         [("recorded", "brtnrg", 0), ("recorded", "new-customer-vps", 0)])
+        for target, source in (("all", SHA), ("brtnrg", "main"), ("brtnrg", SHA + " extra")):
+            self.assertNotEqual(self.wire(f"job-journal-support {target} {source}")[0], 0)
+            with self.assertRaises(client.Refused):
+                client.record_support_order(target, source, {})
+
     def test_the_journal_on_the_gateway_records_the_order_each_job_and_its_receipt(self):
         order = "https://github.com/arcforgelabs/platform/issues/1#issuecomment-1"
         code, opened = self.wire("job-journal-open 2026-11-26-hubspot-cw42km " + order)

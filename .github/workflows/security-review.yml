@@ -77,21 +77,25 @@ jobs:
     runs-on: >-
       ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_DISPOSABLE_SHA != '' &&
+          ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') &&
           github.ref == 'refs/heads/main' && github.ref_protected &&
-          ((github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          ((github.event_name == 'pull_request_target' && !github.event.pull_request.draft && github.event.pull_request.user.id == 7961255 &&
+          (github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || github.event.action == 'ready_for_review' ||
+           (github.event.action == 'closed' && github.event.pull_request.merged &&
+            github.event.pull_request.merge_commit_sha == github.sha)) &&
+          github.event.pull_request.head.repo.id == github.event.repository.id &&
           github.event.pull_request.base.ref == 'main' &&
-          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
-          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) ||
+          ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
+          ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) ||
           (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
            github.event.workflow_run.workflow_id == 413289633 && github.event.workflow_run.run_attempt == 1 &&
            github.event.workflow_run.head_repository.id == github.event.repository.id &&
-           github.event.workflow_run.head_branch == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+           ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.workflow_run.head_branch == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
            github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
-           github.event.workflow_run.pull_requests[0].head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+           github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha &&
            !github.event.workflow_run.pull_requests[1] &&
-           github.event.workflow_run.head_sha == vars.PLATFORM_CI_DISPOSABLE_SHA))) &&
-          fromJSON('{"group":"platform-security-trusted","labels":"platform-security"}') ||
+           ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.workflow_run.head_sha == vars.PLATFORM_CI_DISPOSABLE_SHA)))) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-security","google-{0}"]', github.run_id)) ||
           github.event_name == 'workflow_dispatch' && 'ubuntu-24.04' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 85 || 15 }}
     outputs:
@@ -174,24 +178,26 @@ jobs:
     runs-on: >-
       ${{ (github.repository_id == '1409878220' && github.repository == 'arcforgelabs/platform' &&
           github.event.repository.private && github.run_attempt == 1 &&
-          vars.PLATFORM_CI_DISPOSABLE_SHA != '' && matrix.head == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+          ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || vars.PLATFORM_CI_DISPOSABLE_SHA != '') && matrix.head == (github.event.pull_request.head.sha || github.event.workflow_run.head_sha) &&
           ((github.event_name == 'pull_request_target' && matrix.pr == github.event.pull_request.number) ||
            (github.event_name == 'workflow_run' && matrix.pr == github.event.workflow_run.pull_requests[0].number &&
             matrix.ciRunId == github.event.workflow_run.id && matrix.ciRunAttempt == 1)) &&
           github.ref == 'refs/heads/main' && github.ref_protected &&
-          ((github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.id == github.event.repository.id &&
+          ((github.event_name == 'pull_request_target' && !github.event.pull_request.draft && github.event.pull_request.user.id == 7961255 &&
+          (github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened' || github.event.action == 'ready_for_review') &&
+          github.event.pull_request.head.repo.id == github.event.repository.id &&
           github.event.pull_request.base.ref == 'main' &&
-          github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
-          github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA) ||
+          ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.ref == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
+          ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.pull_request.head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA)) ||
           (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
            github.event.workflow_run.workflow_id == 413289633 && github.event.workflow_run.run_attempt == 1 &&
            github.event.workflow_run.head_repository.id == github.event.repository.id &&
-           github.event.workflow_run.head_branch == vars.PLATFORM_CI_DISPOSABLE_BRANCH &&
+           ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.workflow_run.head_branch == vars.PLATFORM_CI_DISPOSABLE_BRANCH) &&
            github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
-           github.event.workflow_run.pull_requests[0].head.sha == vars.PLATFORM_CI_DISPOSABLE_SHA &&
+           github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha &&
            !github.event.workflow_run.pull_requests[1] &&
-           github.event.workflow_run.head_sha == vars.PLATFORM_CI_DISPOSABLE_SHA))) &&
-          fromJSON('{"group":"platform-security-trusted","labels":"platform-security"}') ||
+           ((vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && vars.PLATFORM_CI_GOOGLE == 'on' && github.actor_id == '7961255' && github.triggering_actor == github.actor) || github.event.workflow_run.head_sha == vars.PLATFORM_CI_DISPOSABLE_SHA)))) &&
+          fromJSON(format('["self-hosted","linux","x64","platform-security","google-{0}"]', github.run_id)) ||
           'ubuntu-24.04' }}
     timeout-minutes: 85
     env:

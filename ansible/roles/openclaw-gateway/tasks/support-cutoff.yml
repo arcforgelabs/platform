@@ -1,0 +1,35 @@
+---
+# Only the withdrawal guard. Never install a login, principal or SSH service.
+- name: Stage the session cutoff without starting a service
+  vars:
+    cutoff_source: "{{ role_path }}/../../../components/support-session"
+    cutoff_dir: /usr/libexec/arc-support
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - not (reef_private_start | default(false) | bool)
+    - openclaw_gateway_archive_action | default('') == ''
+    - >-
+      (not openclaw_gateway_existing_config.stat.exists)
+      or (openclaw_gateway_customer.id == 'brtnrg' and inventory_hostname == 'prod-gw-brtnrg-01')
+  block:
+    - name: Keep the cutoff package under system ownership
+      ansible.builtin.file:
+        path: "{{ cutoff_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+        follow: false
+
+    - name: Stage only the lease guard and its inactive unit template
+      ansible.builtin.copy:
+        src: "{{ cutoff_source }}/{{ item }}"
+        dest: "{{ cutoff_dir }}/{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+        follow: false
+      loop:
+        - arc-support-lease.py
+        - arc-support-lease@.service
+      when: not ansible_check_mode

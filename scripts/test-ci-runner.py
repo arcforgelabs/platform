@@ -17,6 +17,53 @@ spec.loader.exec_module(ci)
 
 
 class HostedLanes(unittest.TestCase):
+    def test_disposable_result_requires_all_three_successes(self):
+        from itertools import product
+        import subprocess
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        result = text.split("  disposable-result:\n")[1].split("  pr-local:\n")[0]
+        self.assertIn("|| 'platform/ci-gate' }}", result)
+        self.assertIn("needs: [disposable, disposable-verdict]", result)
+        self.assertIn("permissions: {}", result)
+        self.assertIn("VERDICT: ${{ needs.disposable-verdict.result }}", result)
+        self.assertIn("GATE: ${{ needs.disposable.outputs.gate }}", result)
+        self.assertIn("GRAPH: ${{ needs.disposable.result }}", result)
+        script = result.split("      run: |\n", 1)[1].strip()
+        for states in product(("success", "failure", "cancelled", "skipped", ""), repeat=3):
+            env = dict(zip(("GRAPH", "GATE", "VERDICT"), states))
+            rc = subprocess.run(["bash", "-ec", script], env=env).returncode
+            self.assertEqual(rc == 0, states == ("success",) * 3, states)
+
+    def test_runner_labels_stay_in_unprivileged_routes(self):
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        target = """fromJSON(format('["self-hosted","linux","x64","platform-gce-main","google-{0}"]', github.run_id))"""
+        for name, count in (("ci", 22), ("workflow-sanity", 1), ("native-boat", 1)):
+            text = (root / (name + ".yml")).read_text()
+            native = target.replace("google-", "google-native-")
+            self.assertEqual(text.count(native), int(name == "ci"))
+            if name == "ci":
+                native_job = text.split("\n  native-build:", 1)[1].split("\n    steps:", 1)[0]
+                self.assertIn(native, native_job)
+            text = text.replace(native, target)
+            self.assertEqual(text.count(target), count)
+            for route in text.split("    runs-on: >-")[1:]:
+                if target in route:
+                    guard = route.split(target)[0]
+                    for term in ("github.ref_protected", "github.event_name == 'push'",
+                                 "github.event.before == vars.PLATFORM_CI_GCE_BASE",
+                                 "github.run_attempt == 1"):
+                        self.assertIn(term, guard)
+        trial = (root / "ci-security-canary.yml").read_text()
+        self.assertIn("runs-on: [self-hosted, linux, x64, platform-security]", trial)
+        self.assertIn("permissions: {}", trial)
+        self.assertNotIn("secrets.", trial)
+        self.assertNotIn("uses:", trial)
+        for name in ("security-review", "leak-guard-private", "labeler"):
+            flow = (root / (name + ".yml")).read_text()
+            self.assertIn("platform-security", flow)
+            self.assertNotIn("platform-security-trusted", flow)
+            self.assertNotIn(target, flow)
+
     def test_disposable_verdict_requires_graph_and_lane_gate(self):
         import re
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
@@ -50,13 +97,15 @@ class HostedLanes(unittest.TestCase):
         for name in ("ci", "native-boat", "workflow-sanity", "security-review", "leak-guard-private", "labeler"):
             workflow = (root / (name + ".yml")).read_text()
             security = name in ("security-review", "leak-guard-private", "labeler")
-            group = "platform-security-trusted" if security else "platform-disposable-build"
+            group = ('[self-hosted, linux, x64, platform-security, "google-${{ github.run_id }}"]' if name == 'leak-guard-private'
+                     else '["self-hosted","linux","x64","platform-security","google-{0}"]')
             if security:
                 self.assertIn(group, workflow)
             else:
                 self.assertNotIn(group, workflow)
                 self.assertIn("uses: arcforgelabs/platform/.github/workflows/disposable-" + name + ".yml@", workflow)
-            self.assertNotIn("platform-disposable-build" if security else "platform-security-trusted", workflow)
+            self.assertNotIn("platform-disposable-build", workflow)
+            self.assertNotIn("platform-security-trusted", workflow)
             if not security:
                 self.assertNotRegex(workflow, r"\bsecrets(?:\.|\[)[A-Z_]+")
             for route in re.findall(r"^    runs-on: >-\n((?:      .*\n)+)", workflow, re.M):
@@ -77,18 +126,50 @@ class HostedLanes(unittest.TestCase):
         public = (root / "leak-guard.yml").read_text()
         private = (root / "leak-guard-private.yml").read_text()
         self.assertIn("runs-on: ubuntu-slim", public)
-        self.assertIn("uses: $/.github/workflows/leak-guard-private.yml", public)
-        self.assertIn("github.workflow_ref == 'arcforgelabs/platform/.github/workflows/leak-guard.yml@refs/heads/main'", private)
-        self.assertEqual(public.split("    timeout-minutes:", 1)[1].split("\n  private:", 1)[0].strip(),
+        self.assertNotIn("workflow_call", private)
+        self.assertIn("environment: leak-guard", private)
+        self.assertIn("github.workflow_ref == 'arcforgelabs/platform/.github/workflows/leak-guard-private.yml@refs/heads/main'", private)
+        self.assertEqual(public.split("    timeout-minutes:", 1)[1].strip(),
                          private.split("    timeout-minutes:", 1)[1].strip())
-        hosted, local = public.split("\n  private:", 1)
-        self.assertEqual(hosted.split("    if: >-", 1)[1].split(" }}", 1)[0].replace("!(", "("),
-                         local.split("    if: >-", 1)[1].split(" }}", 1)[0])
+        self.assertEqual(public.split("  pull_request_target:", 1)[1].split("permissions:", 1)[0],
+                         private.split("  pull_request_target:", 1)[1].split("permissions:", 1)[0])
+        self.assertEqual(public.split("    if: >-", 1)[1].split(" }}", 1)[0].replace("!(", "("),
+                         private.split("    if: >-", 1)[1].split(" }}", 1)[0].replace("leak-guard-private.yml@", "leak-guard.yml@"))
         review = (root / "security-review.yml").read_text()
-        for rule in ("matrix.head == vars.PLATFORM_CI_DISPOSABLE_SHA", "matrix.ciRunAttempt == 1",
+        for rule in ("matrix.head == (github.event.pull_request.head.sha || github.event.workflow_run.head_sha)", "matrix.ciRunAttempt == 1",
                      "matrix.ciRunId == github.event.workflow_run.id", "workflow_run.workflow_id == 413289633"):
             self.assertIn(rule, review)
         self.assertEqual(review.count("!startsWith(runner.name, 'security-slot-')"), 2)
+
+    def test_google_default_is_scoped_to_the_reviewed_jobs(self):
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        private = "vars.PLATFORM_CI_GOOGLE == 'on'"
+        extra = {"console-release-staging", "cato-runtime"}
+        selected = {f.stem for f in root.glob("*.yml") if private in f.read_text()}
+        self.assertEqual(selected, extra | {"ci", "labeler", "leak-guard", "leak-guard-private",
+                                           "native-boat", "workflow-sanity", "security-review"})
+        for name in extra:
+            text = (root / (name + ".yml")).read_text()
+            self.assertEqual(text.count("platform-google-extra"), 1)
+            self.assertNotIn("secrets.", text)
+            self.assertNotIn(": write", text)
+            guard = text.split(private, 1)[1].split("platform-google-extra", 1)[0]
+            for term in ("github.event.repository.private", "github.actor_id == '7961255'",
+                         "github.run_attempt == 1", "github.ref_protected",
+                         "github.event.pull_request.head.repo.id == github.event.repository.id"):
+                self.assertIn(term, guard, name)
+            self.assertIn("github.workflow_ref == 'arcforgelabs/platform/.github/workflows/" + name + ".yml@refs/heads/main'", guard)
+            self.assertNotIn("platform-release.yml", guard)
+        trusted = {f.stem for f in root.glob("*.yml") if "vars.PLATFORM_CI_GOOGLE_SECURITY" in f.read_text()}
+        self.assertEqual(trusted, {"labeler", "leak-guard", "leak-guard-private", "security-review"})
+        for name in trusted:
+            text = (root / (name + ".yml")).read_text()
+            self.assertEqual(text.count(private), text.count("vars.PLATFORM_CI_GOOGLE_SECURITY == 'on' && " + private))
+            for term in ("!github.event.pull_request.draft", "github.event.pull_request.user.id == 7961255",
+                         "github.event.pull_request.head.repo.id == github.event.repository.id"):
+                self.assertIn(term, text, name)
+        review = (root / "security-review.yml").read_text()
+        self.assertEqual(review.count("github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha"), 2)
 
     def test_auxiliary_jobs_avoid_a_paused_blacksmith(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"

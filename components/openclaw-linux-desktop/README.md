@@ -1,14 +1,21 @@
 # Arc Forge OpenClaw for native Ubuntu
 
-Platform owns the release recipe. OpenClaw owns the base app, build scripts,
-and bundled runtime. The local-browser plugin still ships through ClawHub.
+[Platform Core](https://github.com/arcforgelabs/platform-core/tree/main/components/openclaw-linux-desktop)
+owns the patches and build recipe. Platform stages releases. OpenClaw owns
+the base app, build scripts and bundled runtime. The local-browser plugin still ships through ClawHub.
 This package adds the Linux WebKit bridge that the plugin talks to.
 
 ## Build
 
-[OpenClaw Linux Desktop](../../.github/workflows/openclaw-linux-desktop.yml)
-builds a native Linux candidate for a pull request that changes this component. Run it
-manually from merged `main` to stage a release. It checks that the upstream tag
+Make build changes in Core first. Wait for the [Core Linux build](https://github.com/arcforgelabs/platform-core/actions/workflows/openclaw-linux-desktop.yml)
+to pass on `main`. In a clean Platform checkout, run
+`python3 scripts/platform-core.py update <full-core-commit>`. Review all
+staged files, since this updates every path in `platform-core.lock`.
+Platform checks the files and test result during pull request preflight.
+It does not build a second installer.
+
+To stage a release, run [OpenClaw Linux Desktop](../../.github/workflows/openclaw-linux-desktop.yml)
+manually from merged `main`. It checks that the upstream tag
 still points to the commit in `release.json`, applies the WebKit patches, and uses
 OpenClaw's Tauri build to produce the native Ubuntu x64 package. The
 `linux-native` package starts the desktop directly and uses Linux dialogs.

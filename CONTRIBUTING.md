@@ -2,6 +2,47 @@
 
 Agent work lives in GitHub issues and pull requests.
 
+## Shared code from Platform Core
+
+Check [platform-core.lock](platform-core.lock) before editing the console, plugins
+or Linux desktop. The first line pins a commit in
+[platform-core](https://github.com/arcforgelabs/platform-core). Each remaining
+line names a file owned there. We commit these copies so existing builds,
+releases and offline deployments can read the same paths without GitHub access.
+
+1. Change shared code in Core first. Use public examples only. Never copy a
+   private diff or production data into a public PR.
+2. After review and merge there, start with a clean Platform checkout. Run
+   `python3 -BI scripts/platform-core.py update FULL_CORE_COMMIT_SHA`.
+   This stages the pin and listed files from Core main. Review the whole
+   `git diff --cached`, including any intervening Core changes.
+3. Run `python3 -BI scripts/platform-core.py check` to compare the index
+   with Core. Open a private PR for integration checks and independent review.
+   Revert the import commit to roll back both files and pin together.
+
+New files are private here by default. To adopt another file, stage the exact
+Core copy at the same path and add its path in sorted order to the lock.
+Review deletions, mode changes and ownership removals explicitly. Explain
+any exception in the PR. Keep private deployment settings, migrations,
+dependency automation and release steps here. If a change needs private
+details, separate that logic from the shared file before importing it.
+
+For a new file in a shared directory, the PR warning lists paths that stay
+private. Check whether a public-safe implementation belongs in Core first.
+Never export the private tree. Review renames as an addition and a removal.
+
+Each repo owns its package manifests and lockfiles. Keep Platform Dependabot
+updates here. Check the equivalent Core dependency separately, including
+after bot updates, and test both builds when changing a shared API. Regenerate
+`ui/src/routeTree.gen.ts` with TanStack Router and `ui/theme/src/kc.gen.tsx`
+with Keycloakify in each workspace. Review the generated diff with its inputs.
+For vendor refreshes, use the upstream source and verify notices and checksums
+in Core first. Import the complete reviewed set together.
+
+PR checks compare listed blobs and executable modes with the accepted base
+offline. A changed lock requires a fresh check against Core main history.
+A missing source or mismatch stops the PR. CI never pushes to Core.
+
 ## Issue, PR, and contact routing
 
 This follows upstream OpenClaw's routing. Start here before you create a GitHub item:

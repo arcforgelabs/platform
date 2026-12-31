@@ -104,6 +104,33 @@ Sign in with the spare. `kc_admin.py keys <username>`, then
 
 ## OpenBao sign-in
 
+### Attended support eligibility
+
+For single-team support, `support_request_client_enabled` stages one Staff
+device client, `staff-support-deep-request`. Creating a customer VPS never
+changes this client. Its role only makes Samuel eligible to request support.
+It is distinct from the OpenBao saved-plan approval client below. Neither
+a customer login nor the request token is an SSH credential.
+
+Both switches default off. The legacy `support_deep_identity_enabled`
+pilot is mutually exclusive. Never switch an installed pilot in place.
+Review retirement separately after closing sessions and verifying removal.
+
+Keep the consumer off during enrollment. The attended Staff apply must show
+only the eight new resources from `support-deep.tf`, with no replacements,
+deletions or changes to existing assignments. Check for a clean second plan.
+
+Before admitting a session, verify the Staff issuer and signature, the
+dedicated audience and authorized party, the enrolled subject and a single
+`support-deep` entry in `support_roles`. Check that another Staff member and
+the gateway role client cannot satisfy this contract. Verify removal with a
+fresh sign-in. A device code or role alone never authorizes a session.
+Require a fresh human decision for the exact job and instance, an active
+host lease, alerts and verified closure as described in
+[Staff support access](../../docs/support-access.md). End any active job and
+verify closure before removing the client. Role removal alone does not end
+an existing SSH connection.
+
 ### Native support SSH approval
 
 The client and both ends of the private connection default to off. The
