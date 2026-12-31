@@ -25,6 +25,11 @@ def load(name, path):
     return module
 
 
+ROBOFORGE_HOST = load(
+    "operator_host", ROOT / "ansible/roles/gateway-runner/tests/fixtures/operator-host.py"
+).roboforge_host()
+
+
 client = load("client", ROOT / "scripts/gateway/operator-client.py")
 forced = load("forced", ROOT / "ansible/roles/gateway-runner/files/platform-operator-command")
 SHA = "c" * 40
@@ -482,7 +487,7 @@ class Client(unittest.TestCase):
                 call()
             request.assert_not_called()
         # RoboForge (the deploy operator since 26 Nov 2026) opens and closes its own journals.
-        robo = {"machine_identity": "prod-gw-c235hc-01"}
+        robo = {"machine_identity": ROBOFORGE_HOST}
         for wire in ("job-journal-open hubspot-c9v6zy " + order, "job-journal-close hubspot-c9v6zy done"):
             with self.subTest(wire=wire), self.assertRaisesRegex(KeyError, "gateway_host"):
                 client.request(wire, robo)
@@ -558,7 +563,7 @@ class Client(unittest.TestCase):
             client.request("key-window-status", {"machine_identity": "prod-arc-maint-01"})
         read.assert_not_called()
         with self.assertRaisesRegex(KeyError, "gateway_host"):
-            client.request("key-window-status", {"machine_identity": "prod-gw-c235hc-01"})
+            client.request("key-window-status", {"machine_identity": ROBOFORGE_HOST})
 
 
 class WindowRoutes(unittest.TestCase):
