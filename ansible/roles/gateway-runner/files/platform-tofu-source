@@ -103,6 +103,9 @@ def main(argv: list[str]) -> int:
             if os.path.lexists(dest):
                 raise rs.Refused("source destination already exists")
             approved.checkout(sha, dest)
+            if admitted.get("stack"):
+                rs.provider_customers(admitted["stack"], dest,
+                                      artifact=admitted["authority"]["kind"] == "console-release")
         else:
             raise rs.Refused("unknown installed owner source authority")
     except rs.Refused as reason:

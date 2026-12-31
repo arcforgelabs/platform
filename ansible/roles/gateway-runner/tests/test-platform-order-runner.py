@@ -1097,18 +1097,52 @@ class SplitCustomerRepo(unittest.TestCase):
         role = mock.patch.object(r, "ROLE_SELF", str(FILES / "platform-role-self"))
         role.start()
         self.addCleanup(role.stop)
+        rs = load("split_role", FILES / "platform-role-self")
+        rs.host_lock = lambda *args, **kwargs: os.open(os.devnull, os.O_RDONLY)
+        loader = mock.patch.object(r, "load_module", return_value=rs)
+        loader.start()
+        self.addCleanup(loader.stop)
         self.root = "/repos/" + self.repo
         self.info = dict(full_name=self.repo, private=True, default_branch="main", fork=False)
         self.fake = FakeGitHub()
         self.path = "customers/c7k2mq.yaml"
         self.calls = []
+        self.text = r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_A}})
+        self.other = r.emit("c12345", {"c12345": {"agent_name": "Other", "order": ORDER_B}})
+        self.truncated = False
+        import runpy
+        forms = mock.patch.object(r, "private_forms", return_value=runpy.run_path(str(INSTALLED_ROOT / r.FORMS)))
+        forms.start()
+        self.addCleanup(forms.stop)
+
+    def inventory(self, sha):
+        import hashlib
+        entries = [dict(path="customers", type="tree", mode="040000", sha=HEAD)]
+        for name in ("README.md", "support-ssh.json", "deny-terms.txt"):
+            entries.append(dict(path="customers/" + name, type="blob", mode="100644", sha=MAIN))
+        for name, text in (("customers/c12345.yaml", self.other), (self.path, self.text)):
+            if sha == MAIN and name == self.path:
+                continue
+            raw = text.encode()
+            oid = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+            entries.append(dict(path=name, type="blob", mode="100644", sha=oid))
+        return dict(sha=sha, tree=entries, truncated=self.truncated)
 
     def gh(self, method, path, body=None):
         self.calls.append((method, path))
         self.assertTrue(path == self.root or path.startswith(self.root + "/"))
         if method == "GET":
+            if "/git/commits/" in path:
+                sha = path.split("/")[-1]
+                return dict(sha=sha, tree=dict(sha=sha), parents=[dict(sha=MAIN)])
+            if "/git/trees/" in path:
+                return self.inventory(path.split("/")[-1].split("?")[0])
+            if "/contents/customers/c12345.yaml?" in path:
+                return dict(encoding="base64", content=base64.b64encode(self.other.encode()).decode())
             if path == self.root:
                 return self.info
+            if path == self.root + "/commits/" + MERGE:
+                return dict(files=[dict(filename=self.path)], parents=[dict(sha=MAIN)])
             if path == self.root + "/commits/main":
                 return dict(sha=MAIN)
             if path == self.root + "/pulls/77":
@@ -1116,7 +1150,7 @@ class SplitCustomerRepo(unittest.TestCase):
         result = self.fake(method, path, body)
         if method == "POST" and path.endswith("/pulls"):
             result["head"].update(ref=body["head"], repo=self.info.copy())
-            result["base"] = dict(ref="main", repo=self.info.copy())
+            result["base"] = dict(ref="main", sha=MAIN, repo=self.info.copy())
         return result
 
     def test_checkout_uses_data_token_main_only_and_exact_tree(self):
@@ -1149,12 +1183,41 @@ class SplitCustomerRepo(unittest.TestCase):
         rs.overlay_customers.assert_called_once_with("installed", "scratch", expected_tree=HEAD)
 
     def write(self, sha=MAIN, path=None):
-        return r.pull_request(self.gh, order(), "c7k2mq", path or self.path, "synthetic", sha)
+        return r.pull_request(self.gh, order(), "c7k2mq", path or self.path, self.text, sha)
 
     def test_writer_only_changes_customer_in_private_data_repository(self):
         self.assertEqual(self.write(), MERGE)
         self.assertTrue(self.fake.merged)
-        self.assertEqual(self.fake.files[(MERGE, self.path)], "synthetic")
+        self.assertEqual(self.fake.files[(MERGE, self.path)], self.text)
+
+        self.assertFalse(any("/check-runs" in path for _, path in self.calls))
+
+    def test_invalid_sibling_or_moved_base_blocks_private_merge(self):
+        with mock.patch.object(self, "other", "invalid private value"):
+            with self.assertRaises(Refused) as caught:
+                self.write()
+            self.assertNotIn("invalid private value", str(caught.exception))
+        with mock.patch.dict(self.fake.pr["base"], sha=HEAD):
+            self.assertRaises(Refused, self.write)
+        self.assertFalse(self.fake.merged)
+
+    def test_lost_merge_response_rechecks_squash_ancestry_and_current_record(self):
+        self.assertEqual(self.write(), MERGE)
+        current = "f" * 40
+        normal = self.gh
+        def retry(method, path, body=None):
+            self.assertEqual(method, "GET")
+            if path.endswith("/commits/main"):
+                return dict(sha=current)
+            if path.endswith(f"/compare/{MERGE}...{current}?per_page=1"):
+                return dict(status="ahead")
+            return normal(method, path, body)
+        self.gh = retry
+        self.fake.files[current, self.path] = self.text
+        for base in (MAIN, current):
+            self.assertEqual(self.write(base), MERGE)
+        self.fake.files[current, self.path] = "different"
+        self.assertRaises(Refused, self.write)
 
     def interrupted_writer(self):
         branch = r.BRANCH_PREFIX + ORDER_A
@@ -1179,7 +1242,7 @@ class SplitCustomerRepo(unittest.TestCase):
                     return self.pending
                 if path == self.root + "/commits/" + HEAD:
                     return self.commit
-                if path == self.root + "/git/trees/" + MERGE + "?recursive=1":
+                if not self.fake.pr and path == self.root + "/git/trees/" + MERGE + "?recursive=1":
                     return self.listing
                 if path == self.root + "/contents/" + self.path + "?ref=" + HEAD and not self.fake.pr:
                     return dict(encoding="base64", content=base64.b64encode(
@@ -1189,16 +1252,16 @@ class SplitCustomerRepo(unittest.TestCase):
         self.interrupted = False
         self.gh = gh
         self.assertRaises(r.HTTPError, self.write)
-        self.assertEqual(self.fake.files[self.written], "synthetic")
+        self.assertEqual(self.fake.files[self.written], self.text)
         self.assertIsNone(self.fake.pr)
 
-    def test_interrupted_contents_write_recovers_once_with_ci_still_required(self):
+    def test_interrupted_contents_write_recovers_once_with_local_validation(self):
         self.interrupted_writer()
-        self.fake.ci = "running"
-        self.assertRaises(r.Wait, self.write)
+        self.truncated = True
+        self.assertRaises(Refused, self.write)
         self.assertFalse(self.fake.merged)
         self.assertIsNotNone(self.fake.pr)
-        self.fake.ci = "success"
+        self.truncated = False
         self.assertEqual(self.write(), MERGE)
         self.assertEqual(self.calls.count(("PUT", self.root + "/contents/" + self.path)), 1)
 
@@ -1231,9 +1294,9 @@ class SplitCustomerRepo(unittest.TestCase):
         self.assertTrue(all(method == "GET" for method, _ in self.calls))
 
     def test_reused_pr_requires_own_branch_and_main_before_merge(self):
-        self.fake.ci = "running"
-        self.assertRaises(r.Wait, self.write)
-        self.fake.ci = "success"
+        self.truncated = True
+        self.assertRaises(Refused, self.write)
+        self.truncated = False
         self.calls.clear()
         for side in ("base", "head"):
             for changes in (dict(ref="other"), dict(repo=dict(full_name=r.REPO))):

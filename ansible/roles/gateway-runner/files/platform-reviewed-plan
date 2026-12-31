@@ -287,6 +287,7 @@ def main(argv):
             selected_source = release_source.source(rs, sha, stack)
             print(f"platform-reviewed-plan: Console code {release_source.BASE}, artifact {sha}", file=sys.stderr)
         selected_source.checkout(sha, dest)
+        pin = rs.provider_customers(stack, dest, artifact=hasattr(selected_source, "approved"), planning=True, profile=profile)
         phase = "source-verification"
         if github_inventory:
             # Embedded installed code performs this read, never checkout
@@ -336,6 +337,14 @@ def main(argv):
         result = subprocess.run(command, cwd=dest, env=env,
                                 stdin=subprocess.DEVNULL).returncode
         phase = "receipt"
+        if result == 0 and isinstance(pin, tuple):
+            receipt, data = pin
+            with tempfile.NamedTemporaryFile(mode="w", dir=rs.LOCK_DIR, delete=False) as out:
+                out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(out.name, receipt)
+            print(f"platform-reviewed-plan: customer data commit {data}", file=sys.stderr)
         if github_inventory:
             print(json.dumps({"operation": "reviewed-plan", "source": sha,
                               "stack": stack, "exit_code": result}, sort_keys=True), flush=True)

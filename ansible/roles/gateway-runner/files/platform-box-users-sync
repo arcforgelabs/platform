@@ -349,16 +349,23 @@ def main(argv: list[str]) -> int:
     try:
         rs.host_lock(LOCK, wait=0)
         with open(rs.CONFIG) as f:
-            repo = json.load(f)["repo"]
+            config = json.load(f)
+            repo = config["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         sha = role_commit()
         token = token_tool.installation_token({"contents": "read"})
         sha = rs.resolve(token_tool.github, repo, token, sha)
         approved = rs.installed_source()
         approved.snapshot(sha)  # the pin selects installed code; never proves it
-        data = rs.resolve(token_tool.github, repo, token, "main")
         inventory = []
-        boxes = boxes_on_main(token_tool.github, repo, token, data, inventory=inventory)
+        data_repo = config.get("data_repo", repo)
+        if data_repo != repo:
+            data, files = rs.private_records(sha, data_repo)
+            boxes = [(account, box) for account, text in files for box in arcforge_boxes(account, text)]
+            inventory.append(files)
+        else:
+            data = rs.resolve(token_tool.github, repo, token, "main")
+            boxes = boxes_on_main(token_tool.github, repo, token, data, inventory=inventory)
     except Exception as error:  # GitHub, the lock or no commit: try again next tick.
         say(f"refused: {type(error).__name__}: {error if isinstance(error, ValueError) else ''}; nothing ran")
         return 1
@@ -375,7 +382,7 @@ def main(argv: list[str]) -> int:
     internal = internal_boxes(token_tool.github, repo, token, sha, pcg)
     # A customer file can never hold one of our box IDs (client-id reserves them).
     boxes = [pair for pair in boxes if pair[1] not in internal] + [(account, box) for box, (account, _) in internal.items()]
-    later = later_boxes(token_tool.github, repo, token, {box for _, box in boxes}, built_boxes())
+    later = {} if data_repo != repo else later_boxes(token_tool.github, repo, token, {box for _, box in boxes}, built_boxes())
     boxes += sorted(later)
     commits = {box: at for (_, box), at in later.items()}
     for box, at in list(commits.items()):

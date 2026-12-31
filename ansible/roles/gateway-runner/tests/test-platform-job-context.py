@@ -167,8 +167,13 @@ class JobContextTests(unittest.TestCase):
 def owner_wire(tool, args):
     return "reviewed fixture " + {SHA!r} if {SHA!r} in args else None
 ''')
+        source = (FILES / "platform-role-self").read_text()
+        provider = next(n for n in ast.parse(source).body
+                        if isinstance(n, ast.FunctionDef) and n.name == "provider_customers")
+        self.provider_customers = ast.get_source_segment(source, provider)
         put(self.shelf / "sbin/platform-role-self", f'''
-import importlib.machinery, importlib.util
+import importlib.machinery, importlib.util, json
+{self.provider_customers}
 LIBEXEC = {str(self.lib)!r}
 CONFIG = {str(self.base / "config.json")!r}
 class Refused(Exception): pass
@@ -514,6 +519,7 @@ def host_lock(*a, **kw): return os.open({str(self.base / 'owner-lock')!r}, os.O_
 def require_owner_go(*a): pass # hardware boundary only
 def resolve(github, repo, token, sha, **kw): return sha
 def unpack(stream, dest, tops): shutil.copytree(TREE, dest, dirs_exist_ok=True)
+{self.provider_customers}
 def installed_source(): return load("fixture_source", LIBEXEC + "/platform-approved-source")
 def operation_requires_go(tool, args):
     return load("real_operation_classifier", LIBEXEC + "/canonical-claims").operation_requires_go(tool, args)
@@ -599,6 +605,7 @@ def require_owner_go(tool, args):
     # physical hardware boundary only; never child admission
 def resolve(github, repo, token, sha, **kw): return sha
 def unpack(stream, dest, tops): shutil.copytree(TREE, dest, dirs_exist_ok=True)
+{self.provider_customers}
 def installed_source(): return load("fixture_source", LIBEXEC + "/platform-approved-source")
 def operation_requires_go(tool, args):
     return load("canonical_runtime", LIBEXEC + "/canonical-claims").operation_requires_go(tool, args)
