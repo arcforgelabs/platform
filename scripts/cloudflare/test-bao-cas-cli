@@ -27,6 +27,9 @@ m.TOOLS_BAO = shutil.which('bao')
 m.gateway_login = lambda: 'synthetic-not-a-live-token'
 
 
+PLAN_PATH = '/v1/kv-platform/data/stacks/synthetic/plan'
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -40,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
-        assert self.path == '/v1/kv-platform/data/stacks/synthetic/plan'
+        assert self.path == PLAN_PATH
         self.reply(200, {'data': {'data': self.server.value, 'metadata': {'version': self.server.version}}})
 
     def do_PUT(self):
@@ -49,7 +52,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        assert self.path == '/v1/kv-platform/data/stacks/synthetic/plan'
+        assert self.path == PLAN_PATH
         self.server.writes += 1
         if self.server.mode == 'lost-ack':
             data = json.loads(body)
@@ -61,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
         elif self.server.mode == 'redirect':
             self.send_response(307)
-            self.send_header('Location', f'https://127.0.0.1:{self.server.server_port}{self.path}')
+            self.send_header('Location', f'https://127.0.0.1:{self.server.server_port}{PLAN_PATH}')
             self.send_header('Content-Length', '0')
             self.end_headers()
         elif self.server.mode == 'cas':
@@ -79,6 +82,7 @@ with tempfile.TemporaryDirectory(prefix='bao-cas-cli-') as d:
                     '-keyout', key, '-out', cert], check=True, capture_output=True)
     server = HTTPServer(('127.0.0.1', 0), Handler)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(cert, key)
     server.socket = tls.wrap_socket(server.socket, server_side=True)
     os.environ['BAO_ADDR'] = f'https://127.0.0.1:{server.server_port}'

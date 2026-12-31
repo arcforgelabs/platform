@@ -72,6 +72,7 @@ class Boundary(unittest.TestCase):
 
     def invoke(self, pool, who, scope):
         client = ssl.create_default_context(cafile=str(self.server_cert))
+        client.minimum_version = ssl.TLSVersion.TLSv1_2
         client.load_cert_chain(*self.clients[who])
         client.set_alpn_protocols([transport.PROTOCOL])
         left, right = socket.socketpair()

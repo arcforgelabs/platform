@@ -1,5 +1,5 @@
 const registry = 'https://clawhub.ai'
-const api = `${registry}/api/v1`
+const api = '/api/v1'
 const cacheTime = 60_000
 const iconPath = /^\/api\/v1\/skill-icons\/([a-f0-9]{64})$/
 const previewIcon =
@@ -90,7 +90,12 @@ async function discoverTools({ kind, q, category, cursor }) {
       !q && typeof page.nextCursor === 'string' ? page.nextCursor : undefined,
   }
 }
-async function fetchBytes(url, limit) {
+async function fetchBytes(path, limit) {
+  const url = new URL(registry)
+  const query = path.indexOf('?')
+  url.pathname = query < 0 ? path : path.slice(0, query)
+  if (query >= 0) url.search = path.slice(query)
+  if (!url.pathname.startsWith(api + '/')) throw Error('Invalid ClawHub path')
   const response = await fetch(url, {
     redirect: 'error',
     signal: AbortSignal.timeout(6500),
@@ -106,8 +111,8 @@ async function fetchBytes(url, limit) {
   return Buffer.concat(chunks)
 }
 
-async function fetchJson(url, limit = 512 * 1024) {
-  return JSON.parse((await fetchBytes(url, limit)).toString('utf8'))
+async function fetchJson(path, limit = 512 * 1024) {
+  return JSON.parse((await fetchBytes(path, limit)).toString('utf8'))
 }
 
 async function pluginDetails(ref, version) {

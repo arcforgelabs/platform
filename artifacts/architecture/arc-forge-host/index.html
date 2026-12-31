@@ -130,9 +130,9 @@ function desk(v){
 function render(){
  marked.clear()
  let [key,item]=location.hash.slice(1).split('--')
- view=D.views[key]||P.views[key]?key:'design';design=!!D.views[view];pin=!!item
+ view=[...keys(D.views),...keys(P.views)].find(k=>k===key)??'design';design=Object.hasOwn(D.views,view);pin=!!item
  const views=design?D.views:P.views,v=views[view],list=ids(v)
- id=list.includes(item)?item:(!design&&list.includes(P.nextStep)?P.nextStep:list[0])
+ id=list.find(i=>i===item)??(!design&&list.includes(P.nextStep)?P.nextStep:list[0])
  if(design){lastD=url(view,id);const s=related(view,id);if(!s.includes(lastP.slice(1).split('--')[1]))lastP=s.length?url(stepView(s[0]),s[0]):'#map'}
  else{lastP=url(view,id);lastD=part(id)||'#design'}
  document.body.className=design?'atlas':'desk'

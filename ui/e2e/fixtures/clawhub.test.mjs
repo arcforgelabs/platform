@@ -96,6 +96,8 @@ test('full lab tools are live and templates stay frozen', async (t) => {
   assert.ok(calls.length)
   for (const { url, init } of calls) {
     assert.equal(url.origin, 'https://clawhub.ai')
+    assert.ok(url.pathname.startsWith('/api/v1/'))
+    assert.equal(init.redirect, 'error')
     assert.equal(url.searchParams.has('account'), false)
     assert.deepEqual(Object.keys(init).sort(), ['redirect', 'signal'])
   }
@@ -121,4 +123,17 @@ test('the lightweight console keeps live templates', async (t) => {
   const res = await request(hub, '/api/preview/clawhub-templates')
   assert.equal(res.status, 200)
   assert.deepEqual(JSON.parse(res.body), { templates: [] })
+})
+
+test('search terms stay in the ClawHub query', async (t) => {
+  const calls = mockClawHub(t, () => Response.json({ results: [] }))
+  const q = 'calendar & mail/notes?new'
+  const query = new URLSearchParams({ kind: 'plugin', q })
+  const res = await request(clawHubPreview(), '/api/preview/clawhub-tools?' + query)
+  assert.equal(res.status, 200)
+  assert.equal(calls.length, 1)
+  const [{ url }] = calls
+  assert.equal(url.origin, 'https://clawhub.ai')
+  assert.equal(url.pathname, '/api/v1/plugins/search')
+  assert.equal(url.searchParams.get('q'), q)
 })
