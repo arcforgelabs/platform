@@ -72,6 +72,10 @@ def base(**extra):
 
 
 class Build(unittest.TestCase):
+    def test_no_export_without_reference_inventory(self):
+        with self.assertRaisesRegex(im.ManifestError, "No customer inventory"):
+            Repo({"customers/README.md": "guide"}).build()
+
     def test_clean_tree_is_ok_and_allow_list_fails_closed(self):
         r = base().build()
         self.assertTrue(r["ok"], r["blockers"])

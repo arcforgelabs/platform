@@ -25,8 +25,9 @@ Keep the manifest and its reports private. The export tool skips handovers,
 live inventories, host and workstation folders and unreviewed test fixtures.
 It checks candidate file names and contents for account and box IDs taken from
 the customer records at the source commit. A match stops the export.
-This check cannot find every personal detail. It cannot check an ID after
-the source record is gone. Review the final files before sharing them.
+The public tree has no customer inventory, so the distribution build stops
+before writing a report. Never copy records back here to make it pass.
+The manifest check still works. Review the final files before sharing them.
 
 Use the [made-up examples](examples/) for local checks. Keep all live
 inputs separate. These examples cannot run a deployment.

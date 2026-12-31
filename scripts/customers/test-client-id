@@ -19,6 +19,36 @@ class ClientId(unittest.TestCase):
         self.dir = pathlib.Path(tempfile.mkdtemp())
         (self.dir / "c7k2mq.yaml").write_text("id: c7k2mq\ndisplay_name: Acme Pty Ltd  # client\nlegal_name: Acme Holdings Group Pty Ltd\nlogin: email_code\n")
 
+    def test_no_ids_from_an_empty_inventory(self):
+        with tempfile.TemporaryDirectory() as empty:
+            for args in (["new"], ["new", "--box"], ["whois", "example"]):
+                result = subprocess.run([str(HERE / "client-id"), "--dir", empty, *args],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+
+    def test_cli_refuses_blank_folder_and_invalid_records(self):
+        for directory in ("", str(self.dir)):
+            result = subprocess.run([str(HERE / "client-id"), "--dir", directory, "new"],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn("Acme", result.stderr)
+
+    def test_retired_box_is_never_reissued(self):
+        from unittest.mock import patch
+        with patch.object(tool.secrets, "choice", side_effect=iter("4x9tz4x9tw")):
+            self.assertEqual(tool.new(self.dir, "b", reserved={"b4x9tz"}), "b4x9tw")
+
+    def test_cli_reserves_active_boxes_after_a_comment(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            (pathlib.Path(folder) / "c7k2mq.yaml").write_text(
+                "id: c7k2mq\nlogin: arcforge\nsupport_email: support@example.com\nboxes:\n# Example\n  b4x9tz:\n    agent_name: Demo\n")
+            with patch.object(tool.secrets, "choice", side_effect=iter("4x9tz4x9tw")), patch("builtins.print") as emit:
+                self.assertEqual(tool.main(["--dir", folder, "new", "--box"]), 0)
+                emit.assert_called_once_with("b4x9tw")
+
     def test_new_id_has_the_shape_and_is_unused(self):
         for _ in range(200):
             cid = tool.new(self.dir)

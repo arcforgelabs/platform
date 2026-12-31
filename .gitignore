@@ -23,3 +23,7 @@ ansible/out/
 .local/
 node_modules/
 .worktrees/
+
+# Only the public guide belongs in this directory.
+/customers/*
+!/customers/README.md
