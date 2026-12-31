@@ -3,6 +3,6 @@
   "private": true,
   "dependencies": {
     "@oven/bun-linux-x64": "1.4.4",
-    "openclaw": "2026.12.4"
+    "openclaw": "2026.12.24"
   }
 }
