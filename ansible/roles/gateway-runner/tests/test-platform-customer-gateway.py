@@ -108,6 +108,68 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         tools.installation_token.assert_not_called()
         run.assert_not_called()
 
+    def test_split_timer_pins_private_data_before_forms_and_provider(self):
+        rs, work, secrets = self.fake()
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        repo = "arcforgelabs/sample-data"
+        rs.load("", "").repos.return_value["data"] = repo
+        runner = load("timer_runner", os.path.join(FILES, "platform-backup-runner"))
+        modes = set(runner.MODES.values()) | set(runner.DEVICE_MODES.values()) | {"backup-list", "reef-rpc"}
+        def overlay(dest, selected):
+            self.assertEqual(selected, repo)
+            self.assertEqual(Path(dest, ".platform-approved-source").read_text().strip(), SHA)
+            Path(dest, "customers", "proof").write_text("private")
+            return "c" * 40
+        def checked(dest):
+            self.assertEqual(Path(dest, "customers", "proof").read_text(), "private")
+        rs.private_customers = mock.Mock(side_effect=overlay)
+        with (self.patched(rs, work, secrets), mock.patch.dict(os.environ, {}, clear=True),
+              mock.patch.object(os, "geteuid", return_value=0),
+              mock.patch.object(pcg, "check_forms", side_effect=checked) as forms,
+              mock.patch.object(pcg, "start_provider_job", side_effect=ValueError("test boundary")) as provider,
+              mock.patch.object(pcg.subprocess, "run") as run):
+            for mode in sorted(modes):
+                with self.subTest(mode=mode):
+                    for call in (rs.private_customers, forms, provider):
+                        call.reset_mock()
+                    target = "c0test"
+                    kw = {}
+                    if mode == "reef-rpc":
+                        unit = Path(FILES, "platform-reef-diagnostics.service").read_text()
+                        target = next(line.split()[-2] for line in unit.splitlines() if line.startswith("ExecStart="))
+                        kw["diagnostics"] = mock.Mock()
+                    if mode in ("device-approve", "device-reject", "device-remove"):
+                        kw["point"] = "a" * 64 if mode == "device-remove" else "11111111-2222-4333-8444-555555555555"
+                    self.assertEqual(pcg.run_gateway(mode, target, "main", **kw), 1)
+                    rs.private_customers.assert_called_once()
+                    forms.assert_called_once()
+                    provider.assert_called_once()
+            run.assert_not_called()
+
+    def test_split_timer_never_falls_back_or_accepts_operator_inputs(self):
+        rs, work, secrets = self.fake()
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        rs.load("", "").repos.return_value["data"] = "arcforgelabs/sample-data"
+        rs.private_customers = mock.Mock(side_effect=rs.Refused("missing snapshot"))
+        with (self.patched(rs, work, secrets), mock.patch.dict(os.environ, {}, clear=True),
+              mock.patch.object(os, "geteuid", return_value=0),
+              mock.patch.object(pcg, "check_forms") as forms,
+              mock.patch.object(pcg, "start_provider_job") as provider):
+            self.assertEqual(pcg.run_gateway("backup-list", "c0test", "main"), 1)
+            rs.private_customers.assert_called_once()
+            rs.private_customers.reset_mock()
+            self.assertEqual(pcg.run_gateway("backup-list", "c0test", SHA), 1)
+            self.assertEqual(pcg.run_gateway("apply", "c0test", "main"), 1)
+            with mock.patch.dict(os.environ, {"SUDO_USER": "operator"}):
+                self.assertEqual(pcg.run_gateway("backup-list", "c0test", "main"), 1)
+            with mock.patch.object(os, "geteuid", return_value=1000), self.assertRaises(SystemExit):
+                pcg.run_gateway("backup-list", "c0test", "main")
+            rs.private_customers.assert_not_called()
+            forms.assert_not_called()
+            provider.assert_not_called()
+
     def test_split_reads_only_pinned_main_data_even_when_code_sha_matches(self):
         rs, work, secrets = self.fake()
         self.addCleanup(shutil.rmtree, work)
