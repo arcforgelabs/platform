@@ -1,8 +1,4 @@
-# The own state of one box (main.tf, One state for each box). The workspace
-# names the state, so each folder of tests/state is run in the workspace of
-# its name. Run from tofu/customers:
-#   tofu init -backend=false
-#   for d in tests/state/*; do TF_WORKSPACE="$(basename "$d")" tofu test -test-directory="$d"; done
+# Run the workspace suites with python3 -I tests/run-workspaces.py from tofu/customers.
 # Fake providers: no credential, no network.
 
 mock_provider "cloudflare" {

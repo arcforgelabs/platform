@@ -42,6 +42,49 @@ def play(work, tasks, extra_vars, env=None):
                           env=run_env, text=True, capture_output=True, timeout=120)
 
 
+class InventoryProfiles(unittest.TestCase):
+    def test_playbook_profiles_have_host_precedence(self):
+        # Local inventory only. Compare the stock host_vars loader with the
+        # replacement on conflicting inventory and an unrelated instance.
+        import ast
+        from hashlib import sha256
+
+        source = ROLE.parents[1] / 'playbooks/vars_plugins'
+        plugin = (source / 'inventory_profiles.py').read_text()
+        mapping = ast.literal_eval(next(n.value for n in ast.parse(plugin).body
+                                       if isinstance(n, ast.Assign) and n.targets[0].id == 'PROFILES'))
+        self.assertEqual(sorted(mapping.values()), ['profile_01.yml', 'profile_02.yml'])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            play = root / 'playbooks'
+            stock = play / 'host_vars'
+            stock.mkdir(parents=True)
+            hosts = {'prod-gw-sample-03': {'other': True}}
+            for key, name in mapping.items():
+                host = 'prod-gw-sample-' + name[-6:-4]
+                plugin = plugin.replace(key, sha256(host.encode()).hexdigest())
+                shutil.copyfile(source / name, stock / (host + '.yml'))
+                hosts[host] = {k: 'override' for k in yaml.safe_load((source / name).read_text())}
+            inventory = root / 'inventory.json'
+            inventory.write_text(json.dumps({'all': {'hosts': hosts}}))
+            cfg = root / 'ansible.cfg'
+            cfg.write_text('[defaults]\n')
+
+            def read():
+                result = subprocess.run(
+                    ['ansible-inventory', '--playbook-dir', str(play), '-i', str(inventory), '--list'],
+                    env=dict(os.environ, ANSIBLE_CONFIG=str(cfg)), cwd=root, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, 'local inventory failed')
+                return json.loads(result.stdout)['_meta']['hostvars']
+
+            before = read()
+            self.assertNotIn('override', json.dumps(before))
+            shutil.rmtree(stock)
+            shutil.copytree(source, play / 'vars_plugins')
+            (play / 'vars_plugins/inventory_profiles.py').write_text(plugin)
+            self.assertTrue(read() == before, 'profile settings or precedence changed')
+
+
 class SupportCutoff(unittest.TestCase):
     def test_only_stage_guard_on_selected_customer_builds(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -7,6 +7,7 @@ The executable fake parser only reads stdin and returns fixed binary/name data;
 it cannot parse real AppArmor rules or write/load host policy. No live commands,
 packages, service action, secrets or network are used. No pre-fix worker existed.
 """
+import runpy
 import contextlib
 import hashlib
 import importlib.util
@@ -22,6 +23,9 @@ import time
 import types
 import unittest
 from unittest.mock import patch
+
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+TEAM_BOX = operator_hosts["roboforge_box"]()
 
 WORKER = Path(__file__).resolve().parent.parent / "files/fixed-bwrap-profile-worker.py"
 SERVER = "00000000-0000-0000-0000-000000000001"
@@ -155,7 +159,7 @@ else:
         w.POLICY, w.DEST = self.policy, self.policy / "bwrap-userns-restrict"
         w.SECURITY, w.PARSER, w.GLOBALS = self.security, str(self.parser), self.global_paths
         self.provider_id = SERVER
-        self.hostname = "prod-gw-c235hc-01"
+        self.hostname = f"prod-gw-{TEAM_BOX}-01"
         self.ordinary = b"/usr/bin/bwrap\n1002\nunconfined\n"
         self.package_owner = b"bubblewrap: /usr/bin/bwrap\n"
         self.package_verify = b""
@@ -780,7 +784,7 @@ else:
 
     def test_complete_structure_acceptance_invariant_against_047f3042(self):
         revision = "047f30429aeeaa6017fa0c24c0b44f88adbfbbc5"
-        relative = "ansible/roles/gateway-runner/files/c235hc-bwrap-profile-worker.py"
+        relative = f"ansible/roles/gateway-runner/files/{TEAM_BOX}-bwrap-profile-worker.py"
         result = subprocess.run(["git", "show", revision + ":" + relative],
                                 cwd=WORKER.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if result.returncode:

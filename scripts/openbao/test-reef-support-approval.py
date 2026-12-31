@@ -6,6 +6,7 @@ import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import secrets
@@ -91,7 +92,9 @@ def exercise(call, root):
     call("POST", "identity/group/name/reef-support-approvers", root,
          {"type": "internal", "member_entity_ids": [identity]})
     plan = hashlib.sha256(b"fixture plan").hexdigest()
-    receipt = {"box": "cw42km", "source": "a" * 40, "plan_sha256": plan, "state_sha256": "b" * 64,
+    # The installed requester policy is the independent limit on this test.
+    box, = re.findall(r'^path "reef-support/data/jobs/([a-z0-9]+)/\*" ', (POLICY / "requester.hcl").read_text(), re.M)
+    receipt = {"box": box, "source": "a" * 40, "plan_sha256": plan, "state_sha256": "b" * 64,
                "tools": "c" * 40, "state_verified": True, "approved": False, "applied": False}
     wrapped = {}
 
@@ -107,7 +110,7 @@ def exercise(call, root):
     def approve(job, accessor):
         assert job == request
         assert accessor == wrapped["accessor"]
-        path = f"reef-support/data/jobs/cw42km/{job['request_sha256']}"
+        path = f"reef-support/data/jobs/{box}/{job['request_sha256']}"
         wrong = sign_in("wrong")["client_token"]
         assert call("POST", "sys/control-group/authorize", wrong, {"accessor": accessor})["data"]["approved"] is False
         assert call("POST", "sys/control-group/request", requester,

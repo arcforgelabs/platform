@@ -458,19 +458,45 @@ class PublicOutput(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("::error::" + name, result.stdout)
 
+    def test_suite_summary_preserves_exit_code_without_raw_output(self):
+        root = Path(__file__).resolve().parents[1]
+        self.assertIn("bash scripts/ci-test-summary python3 -I scripts/gateway/test-operator-client.py", self.workflow)
+        script = """bash scripts/ci-test-summary bash -c 'echo c0test; echo c0test >&2; exit "$RESULT"' tests/sample.py"""
+        for code in (0, 17):
+            with self.subTest(code=code):
+                result = self.run_step(script, root, RESULT=str(code))
+                self.assertEqual(code, result.returncode)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(result.stdout.strip(), "sample.py passed" if not code else
+                                 "::error::sample.py failed (exit 17)")
+
     def test_workspace_failures_are_aggregated_and_still_block(self):
         job = self.workflow.split("      name: One state for each box", 1)[1]
         step = job.split("      run: |\n", 1)[1].split("\n    - ", 1)[0]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stub = 'tofu() { echo "$TF_WORKSPACE"; echo "$*" >&2; echo ran >>calls; return "$FAIL"; }\n'
-            script = stub + textwrap.dedent(step)
+            import shutil
+            source = Path(__file__).resolve().parents[1] / "tofu/customers"
+            stack = root / "tofu/customers"
+            (stack / "tests").mkdir(parents=True)
+            shutil.copy(source / "tests/run-workspaces.py", stack / "tests")
+            shutil.copy(source / "reef-move.tf", stack)
+            shutil.copytree(source / "tests/fixtures/reef-move", stack / "tests/fixtures/reef-move")
+            stub = root / "tofu-bin/tofu"
+            stub.parent.mkdir()
+            stub.write_text('#!/bin/bash\necho "c0test $TF_WORKSPACE"\necho "$*" >&2\necho ran >>calls\nexit "$FAIL"\n')
+            stub.chmod(0o755)
+            script = 'export PATH="$PWD/tofu-bin:$PATH"\n' + textwrap.dedent(step)
             self.assertNotEqual(self.run_step(script, root, FAIL="0").returncode, 0)
-            for name in ("c0test", "other"):
-                (root / "tofu/customers/tests/state" / name).mkdir(parents=True)
+            shutil.copytree(source / "tests/state", stack / "tests/state")
+            count = len(list((stack / "tests/state").glob("*/")))
             self.assertNotEqual(self.run_step(script, root, FAIL="1").returncode, 0)
-            self.assertEqual((root / "calls").read_text().splitlines(), ["ran", "ran"])
+            self.assertEqual((stack / "calls").read_text().splitlines(), ["ran"] * count)
             self.assertEqual(self.run_step(script, root, FAIL="0").returncode, 0)
+            self.assertFalse(list(stack.glob("mock-workspaces-*")))
+            (stack / "reef-move.tf").write_text('  reef_move = terraform.workspace == "box-c0test" ? {} : {}')
+            self.assertNotEqual(self.run_step(script, root, FAIL="0").returncode, 0)
+            self.assertFalse(list(stack.glob("mock-workspaces-*")))
 
     def test_profile_command_requires_one_suite_and_propagates_failure(self):
         step = "        profiles=(" + self.workflow.split("        profiles=(", 1)[1].split("\n        python3 -I ", 1)[0]

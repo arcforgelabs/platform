@@ -122,6 +122,15 @@ The legacy `support_deep_identity_enabled`
 pilot is mutually exclusive. Never switch an installed pilot in place.
 Review retirement separately after closing sessions and verifying removal.
 
+Use the [attended procedure](#apply) with the following command for both
+the first plan and verification. This keeps other pending clients on their
+own release schedules. Confirm the pilot is absent before using the selector.
+A targeted plan cannot verify unrelated clients.
+
+```sh
+sudo platform-tofu apply tofu/staff-keycloak "$installed_commit" --support-request-only
+```
+
 Keep the consumer off during enrollment. The attended Staff apply must show
 only the eight new resources from `support-deep.tf`, with no replacements,
 deletions or changes to existing assignments. Check for a clean second plan.

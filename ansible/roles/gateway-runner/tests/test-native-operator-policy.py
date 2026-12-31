@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Isolated SSH parser/custody and native kernel-lineage contracts. No login."""
+import runpy
 import copy
 import hashlib
 import importlib.machinery
@@ -17,6 +18,9 @@ import unittest
 from unittest import mock
 
 import jinja2
+
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+REEF_BOX = operator_hosts["reef_box"]()
 
 ROLE = Path(__file__).resolve().parents[1]
 loader = importlib.machinery.SourceFileLoader('native_owner', str(ROLE / 'files/platform-ordinary-provider'))
@@ -158,9 +162,12 @@ class RehearsalPolicy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 owner.native_admission(["harbor-handoff", sha, "first-reply-2819-delivery"], direct_role=True)
             for command in ("console-plan-2766", "console-plan-2766-status", "access-plan-2377", "access-plan-2377-status",
+                            "stage-plan-2377", "stage-plan-2377-status",
                             "access-diagnose-2377", "access-diagnose-2377-status"):
                 if command.startswith("access-"):
                     order = "clawrouter-2377-groups-plan-01"
+                if command.startswith("stage-plan"):
+                    order = "clawrouter-2377-stage-plan-01"
                 if command.startswith("access-diagnose"):
                     order = "clawrouter-2377-groups-diagnose-01"
                 with self.assertRaisesRegex(ValueError, "checking installed owner"):
@@ -277,6 +284,7 @@ class NativePolicy(unittest.TestCase):
                 self.assertEqual(route + " ^harbor-handoff [0-9a-f]{40} harbor-1580-delivery$" in sudo, offered)
                 self.assertEqual(route + " ^console-plan-2766(-status)? [0-9a-f]{40} console-2766-release$" in sudo, offered)
                 self.assertEqual(route + " ^access-plan-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-plan-01$" in sudo, offered)
+                self.assertEqual(route + " ^stage-plan-2377(-status)? [0-9a-f]{40} clawrouter-2377-stage-plan-01$" in sudo, offered)
                 self.assertEqual(route + " ^access-diagnose-2377(-status)? [0-9a-f]{40} clawrouter-2377-groups-diagnose-0[12]$" in sudo, offered)
                 self.assertEqual(route + " ^(check|tools) " in sudo, offered)
                 self.assertEqual(route + " ^grafana-key-dates(-reconcile)? " in sudo, offered)
@@ -397,7 +405,7 @@ class NativePolicy(unittest.TestCase):
                              else ['apply', 'tofu/console', SHA])
         if reef_user:
             account = reef_user
-            argv = ["apply", "tofu/customers@box-cw42km", SHA]
+            argv = ["apply", f"tofu/customers@box-{REEF_BOX}", SHA]
         if fleet_user:
             account = fleet_user
             argv = ["apply", "tofu/grafana", SHA, "--fleet-retire-snapshot"]
@@ -427,7 +435,7 @@ class NativePolicy(unittest.TestCase):
     def test_reef_account_is_observed_not_inherited(self):
         for account in ("fixture", "samuel"):
             rows, floor = self.model(split=True)
-            args = ["apply", "tofu/customers@box-cw42km", SHA]
+            args = ["apply", f"tofu/customers@box-{REEF_BOX}", SHA]
             for pid in (10, 11):
                 rows[pid]["argv"] = ["sudo", "-n", "platform-tofu", *args]
             for pid in (13, 14):
@@ -443,7 +451,7 @@ class NativePolicy(unittest.TestCase):
         self.assertFalse(owner.reef_apply(["apply", "tofu/customers", SHA]))
 
     def test_reef_staging_requires_the_rechecked_operator(self):
-        args = ["apply", "tofu/customers@box-cw42km", SHA]
+        args = ["apply", f"tofu/customers@box-{REEF_BOX}", SHA]
         trusted = mock.MagicMock(LIBEXEC="/fixture", PATH="/usr/bin")
         def checkout(sha, dest):
             staging = Path(dest, "tofu/customers/reef-move.tf")

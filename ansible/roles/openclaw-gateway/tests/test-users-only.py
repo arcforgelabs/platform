@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 import os
+import runpy
 import re
 import shutil
 import subprocess
@@ -15,6 +16,10 @@ import yaml
 
 ROLE = Path(__file__).resolve().parents[1]
 ANSIBLE = ROLE.parents[1]
+operator_host = runpy.run_path(str(ANSIBLE / "roles/gateway-runner/tests/fixtures/operator-host.py"))
+ROBOFORGE_HOST = operator_host["roboforge_host"]()
+TEAM_BOX = operator_host["roboforge_box"]()
+
 spec = importlib.util.spec_from_file_location('user_access', ROLE / 'filter_plugins/user_access.py')
 access = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(access)
@@ -174,32 +179,32 @@ class ConfigTaskExecution(unittest.TestCase):
         calls = (root / 'calls').read_text().splitlines() if (root / 'calls').exists() else []
         return result, json.loads(config.read_text()), original, calls
 
-    def test_shared_customer_inventory_refuses_both_scoped_c235hc_markers(self):
+    def test_shared_customer_inventory_refuses_both_scoped_team_box_markers(self):
         with tempfile.TemporaryDirectory(prefix='users-inventory-proof-') as tmp:
             root = Path(tmp)
             (root / 'ansible/playbooks/tasks').mkdir(parents=True)
             (root / 'customers').mkdir()
-            host = root / 'hosts/prod-gw-c235hc-01'
+            host = root / f'hosts/{ROBOFORGE_HOST}'
             host.mkdir(parents=True)
-            (root / 'customers/c235hc.yaml').write_text(
-                'id: c235hc\nlogin: arcforge\nagent_name: Fixture\nsupport_email: support@arcforge.au\n')
+            (root / f'customers/{TEAM_BOX}.yaml').write_text(
+                f'id: {TEAM_BOX}\nlogin: arcforge\nagent_name: Fixture\nsupport_email: support@example.invalid\n')
             shutil.copy(ANSIBLE / 'playbooks/tasks/customer-gateway-hosts.yml',
                         root / 'ansible/playbooks/tasks/customer-gateway-hosts.yml')
             plays = yaml.safe_load((ANSIBLE / 'playbooks/customer-gateway-users.yml').read_text())
             plays[0]['tasks'].append({'ansible.builtin.assert': {'that': [
-                "groups['customer_gateways'] == ['prod-gw-c235hc-01']",
-                "hostvars['prod-gw-c235hc-01'].openclaw_gateway_customer.id == 'c235hc'"]}})
+                f"groups['customer_gateways'] == ['{ROBOFORGE_HOST}']",
+                f"hostvars['{ROBOFORGE_HOST}'].openclaw_gateway_customer.id == '{TEAM_BOX}'"]}})
             play = root / 'ansible/playbooks/inventory.json'
             play.write_text(json.dumps(plays[:1]))
             for marker in ('support-host-stage', 'octopool-only', None):
                 if marker:
                     (host / marker).touch()
                 result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play),
-                    '--extra-vars', 'customer=c235hc'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    '--extra-vars', f'customer={TEAM_BOX}'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, timeout=30, env=dict(os.environ, ANSIBLE_LOCAL_TEMP=str(root / 'tmp')))
                 if marker:
                     self.assertNotEqual(result.returncode, 0, result.stdout)
-                    self.assertIn('Refuse ordinary c235hc runs from scoped source', result.stdout)
+                    self.assertIn(f'Refuse ordinary {TEAM_BOX} runs from scoped source', result.stdout)
                     self.assertNotIn('TASK [Add one host', result.stdout)
                     (host / marker).unlink()
                 else:

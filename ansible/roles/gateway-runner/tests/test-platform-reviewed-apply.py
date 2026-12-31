@@ -23,6 +23,11 @@ import runpy
 from unittest.mock import patch
 from jinja2 import Template
 
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+TEAM_BOX = operator_hosts["roboforge_box"]()
+REEF_BOX = operator_hosts["reef_box"]()
+REHEARSAL_BOX = operator_hosts["rehearsal_box"]()
+
 FILES = Path(__file__).resolve().parent.parent / "files"
 # Keep the fixed repair boundary in this existing CI entrypoint.
 _key_dates_tests = runpy.run_path(str(Path(__file__).with_name("test-platform-grafana-key-dates.py")))
@@ -323,12 +328,12 @@ class SupportOwnState(unittest.TestCase):
                     run.assert_not_called()
 
     def shown(self):
-        before = {"domain": "c235hc-ssh.example", "policies": [{"id": "build", "precedence": 1}]}
+        before = {"domain": f"{TEAM_BOX}-ssh.example", "policies": [{"id": "build", "precedence": 1}]}
         after = dict(before, policies=[*before["policies"], {"id": "support", "precedence": 2}])
         shown = plan(typed(ra.SUPPORT_SSH, ["update"]))
         shown["resource_changes"][0]["change"].update(before=before, after=after, after_unknown={"id": False})
         shown["planned_values"] = {"root_module": {"child_modules": [{"resources": [{
-            "address": 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_policy.support',
+            "address": f'module.team_server["{TEAM_BOX}"].module.edge.cloudflare_zero_trust_access_policy.support',
             "values": {"id": "support"}}]}]}}
         return shown
 
@@ -336,7 +341,7 @@ class SupportOwnState(unittest.TestCase):
         shown = self.shown()
         self.assertEqual(ra.counts(shown, ra.SUPPORT_STACK), (0, 1))
         bad = []
-        for address in (ra.SUPPORT_SSH.replace("c235hc", "c0test"), ra.SUPPORT_SSH.replace("ssh[0]", "gateway")):
+        for address in (ra.SUPPORT_SSH.replace(TEAM_BOX, "c0test"), ra.SUPPORT_SSH.replace("ssh[0]", "gateway")):
             x = copy.deepcopy(shown); x["resource_changes"][0]["address"] = address; bad.append(x)
         for actions in (["create"], ["delete"], ["delete", "create"], ["forget"]):
             x = copy.deepcopy(shown); x["resource_changes"][0]["change"]["actions"] = actions; bad.append(x)
@@ -355,7 +360,7 @@ class SupportOwnState(unittest.TestCase):
         ra.STATE_LOCK = 8
         ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin", record=lambda sha, path: calls.append(("floor", sha)))
         def boundary(argv, **kwargs):
-            self.assertEqual(argv[2], "tofu/customers@box-c235hc")
+            self.assertEqual(argv[2], f"tofu/customers@box-{TEAM_BOX}")
             self.assertEqual(kwargs["pass_fds"], (8,))
             calls.append((argv[3],))
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(shown.pop(0)) if argv[3] == "show" else "")
@@ -434,12 +439,12 @@ class SupportOwnState(unittest.TestCase):
         text = (FILES / "platform-tofu").read_text()
         fn = text[text.index("\nlock() {") + 1:text.index("# After init, never before")]
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "customers@box-c235hc.lock"
+            path = Path(directory) / f"customers@box-{TEAM_BOX}.lock"
             with path.open("w") as held:
                 __import__("fcntl").flock(held, __import__("fcntl").LOCK_EX)
                 script = ('die() { exit 7; }; root_dir() { :; }; role_shared() { :; }; no_apply_running() { :; }; '
                           + fn + 'lock customers')
-                env = dict(os.environ, LOCK_DIR=directory, workspace="box-c235hc",
+                env = dict(os.environ, LOCK_DIR=directory, workspace=f"box-{TEAM_BOX}",
                            PLATFORM_TOFU_JOB="reviewed-apply", PLATFORM_TOFU_STATE_LOCK=str(held.fileno()))
                 self.assertEqual(subprocess.run(["bash", "-c", script], env=env, pass_fds=(held.fileno(),)).returncode, 0)
                 env["LOCK_DIR"] = directory + "/wrong"
@@ -535,12 +540,12 @@ class RoboForgeOutputRepair(unittest.TestCase):
     instance = "abcdef01-2345-6789-abcd-ef0123456789"
 
     def shown(self, *, repaired=False):
-        host = "prod-gw-c235hc-01"
-        entry = dict(account="c235hc", host=host, linode_id=None,
-                     ssh_hostname="c235hc-ssh.arcforge.space")
-        before = {"c235hc": dict(entry, server_id=self.instance if repaired else None)}
-        after = {"c235hc": dict(entry, server_id=self.instance)}
-        resource = row('module.team_server["c235hc"].vultr_bare_metal_server.gateway',
+        host = f"prod-gw-{TEAM_BOX}-01"
+        entry = dict(account=TEAM_BOX, host=host, linode_id=None,
+                     ssh_hostname=f"{TEAM_BOX}-ssh.arcforge.space")
+        before = {TEAM_BOX: dict(entry, server_id=self.instance if repaired else None)}
+        after = {TEAM_BOX: dict(entry, server_id=self.instance)}
+        resource = row(f'module.team_server["{TEAM_BOX}"].vultr_bare_metal_server.gateway',
                        ["no-op"], mode="managed")
         identity = dict(id=self.instance, label=host, hostname=host)
         resource["change"].update(before=identity.copy(), after=identity.copy())
@@ -560,13 +565,13 @@ class RoboForgeOutputRepair(unittest.TestCase):
                 Path(path).write_text(sha)
 
             def boundary(argv, **kwargs):
-                self.assertEqual(argv[2], "tofu/customers@box-c235hc")
+                self.assertEqual(argv[2], f"tofu/customers@box-{TEAM_BOX}")
                 self.assertEqual(kwargs["pass_fds"], (8,))
                 self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
                 command = argv[3]
                 calls.append(argv[3:])
                 if command == "apply":
-                    self.assertEqual(Path(floor_dir, "customers@box-c235hc").read_text(), SHA)
+                    self.assertEqual(Path(floor_dir, f"customers@box-{TEAM_BOX}").read_text(), SHA)
                 return subprocess.CompletedProcess(
                     argv, 0, stdout=json.dumps(plans.pop(0)) if command == "show" else "")
 
@@ -577,7 +582,7 @@ class RoboForgeOutputRepair(unittest.TestCase):
                     result = ra.repair_roboforge_output(dest)
                 except (ra.Refused, ra.Applied) as error:
                     result = error
-            return result, calls, Path(floor_dir, "customers@box-c235hc").exists()
+            return result, calls, Path(floor_dir, f"customers@box-{TEAM_BOX}").exists()
 
     def test_applies_only_the_saved_plan_and_rechecks_the_same_id(self):
         result, calls, recorded = self.run_fixture([self.shown(), self.shown(repaired=True)])
@@ -598,12 +603,12 @@ class RoboForgeOutputRepair(unittest.TestCase):
             "move": lambda p: p["resource_changes"][0].update(previous_address="other.host"),
             "import": lambda p: p["resource_changes"][0]["change"].update(importing={"id": self.instance}),
             "wrong box": lambda p: p["resource_changes"][0].update(address="different.gateway"),
-            "bad new id": lambda p: p["output_changes"]["gateways"]["after"]["c235hc"].update(server_id="wrong"),
+            "bad new id": lambda p: p["output_changes"]["gateways"]["after"][TEAM_BOX].update(server_id="wrong"),
             "other output": lambda p: p["output_changes"].update(other={"actions": ["create"]}),
-            "other field": lambda p: p["output_changes"]["gateways"]["after"]["c235hc"].update(account="other"),
+            "other field": lambda p: p["output_changes"]["gateways"]["after"][TEAM_BOX].update(account="other"),
             "sensitive": lambda p: p["output_changes"]["gateways"].update(after_sensitive=True),
             "unknown output": lambda p: p["output_changes"]["gateways"].update(after_unknown=True),
-            "existing id": lambda p: p["output_changes"]["gateways"]["before"]["c235hc"].update(
+            "existing id": lambda p: p["output_changes"]["gateways"]["before"][TEAM_BOX].update(
                 server_id=self.instance),
         }
         for label, change in cases.items():
@@ -615,8 +620,8 @@ class RoboForgeOutputRepair(unittest.TestCase):
                 self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
                 self.assertFalse(recorded)
 
-    POLICY = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_policy.support'
-    TUNNEL = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway'
+    POLICY = f'module.team_server["{TEAM_BOX}"].module.edge.cloudflare_zero_trust_access_policy.support'
+    TUNNEL = f'module.team_server["{TEAM_BOX}"].module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway'
 
     def drifted(self, shown, address, actions=("no-op",)):
         resource = row(address, list(actions), mode="managed")
@@ -659,9 +664,9 @@ class RoboForgeOutputRepair(unittest.TestCase):
     def with_after_field(self, name, value, *, repaired=False):
         shown = self.shown(repaired=repaired)
         if repaired:
-            shown["prior_state"]["values"]["outputs"]["gateways"]["value"]["c235hc"][name] = value
+            shown["prior_state"]["values"]["outputs"]["gateways"]["value"][TEAM_BOX][name] = value
         else:
-            shown["output_changes"]["gateways"]["after"]["c235hc"][name] = value
+            shown["output_changes"]["gateways"]["after"][TEAM_BOX][name] = value
         return shown
 
     def test_accepts_a_new_output_field_only_when_it_is_empty(self):
@@ -674,9 +679,9 @@ class RoboForgeOutputRepair(unittest.TestCase):
                 self.assertTrue(recorded)
 
     def test_restores_server_id_when_the_saved_output_has_no_such_field(self):
-        # Job 20261124T211810Z-ce6177e8: the saved c235hc output had no server_id key at all.
+        # Job 20261124T211810Z-ce6177e8: the saved team output had no server_id key at all.
         shown = self.with_after_field("hooks_hostname", "")
-        del shown["output_changes"]["gateways"]["before"]["c235hc"]["server_id"]
+        del shown["output_changes"]["gateways"]["before"][TEAM_BOX]["server_id"]
         result, calls, recorded = self.run_fixture(
             [shown, self.with_after_field("hooks_hostname", "", repaired=True)])
         self.assertEqual(result, 0)
@@ -684,8 +689,8 @@ class RoboForgeOutputRepair(unittest.TestCase):
 
     def test_refuses_a_wrong_server_id_when_the_saved_output_has_no_such_field(self):
         shown = self.shown()
-        del shown["output_changes"]["gateways"]["before"]["c235hc"]["server_id"]
-        shown["output_changes"]["gateways"]["after"]["c235hc"]["server_id"] = "wrong"
+        del shown["output_changes"]["gateways"]["before"][TEAM_BOX]["server_id"]
+        shown["output_changes"]["gateways"]["after"][TEAM_BOX]["server_id"] = "wrong"
         result, calls, recorded = self.run_fixture([shown])
         self.assertIsInstance(result, ra.Refused)
         self.assertIn("server_id differs", str(result))
@@ -693,9 +698,9 @@ class RoboForgeOutputRepair(unittest.TestCase):
 
     def test_names_the_output_field_that_breaks_the_repair(self):
         removed = self.shown()
-        del removed["output_changes"]["gateways"]["after"]["c235hc"]["linode_id"]
+        del removed["output_changes"]["gateways"]["after"][TEAM_BOX]["linode_id"]
         cases = {
-            "new non-empty hooks_hostname": self.with_after_field("hooks_hostname", "c235hc-hooks.arcforge.space"),
+            "new non-empty hooks_hostname": self.with_after_field("hooks_hostname", f"{TEAM_BOX}-hooks.arcforge.space"),
             "removed linode_id": removed,
             "changed account": self.with_after_field("account", "other"),
         }
@@ -734,7 +739,7 @@ class RoboForgeOutputRepair(unittest.TestCase):
 
     def test_reports_uncertain_result_if_postcheck_does_not_confirm_repair(self):
         wrong = self.shown(repaired=True)
-        wrong["prior_state"]["values"]["outputs"]["gateways"]["value"]["c235hc"]["account"] = "other"
+        wrong["prior_state"]["values"]["outputs"]["gateways"]["value"][TEAM_BOX]["account"] = "other"
         for label, after in (("pending change", self.shown()), ("wrong saved output", wrong)):
             with self.subTest(label=label):
                 result, calls, recorded = self.run_fixture([self.shown(), after])
@@ -846,7 +851,7 @@ class PlatformTofuGate(unittest.TestCase):
         def in_workspace(workspace):
             return subprocess.run(["bash", "-c", f"workspace='{workspace}'; " + self.fn + 'reviewed_apply_args "$@"', "x",
                                    "tofu/customers", *args]).returncode == 0
-        for workspace in ("box-c235hc", "box-c0test", "box-cw42km"):
+        for workspace in (f"box-{TEAM_BOX}", "box-c0test", f"box-{REEF_BOX}"):
             self.assertTrue(in_workspace(workspace), workspace)
         for workspace in ("default", "box-", "box-cw42k", "box-cw42kmm", "box-aw42km", "box-cw42kl", "box-../x", "box-c0test x"):
             self.assertFalse(in_workspace(workspace), workspace)
@@ -974,7 +979,7 @@ class VultrIdentitiesExact(unittest.TestCase):
 
 
 
-BOX = "cw42km"
+BOX = REEF_BOX
 HOST = f"{BOX}-hooks.arcforge.space"
 EDGE = f'module.team_cloud["{BOX}"].module.edge.'
 DNS = EDGE + f'cloudflare_dns_record.gateway["{HOST}"]'
@@ -1045,7 +1050,7 @@ class HooksApply(unittest.TestCase):
     def test_another_box_row_or_change_is_refused(self):
         other = hooks_plan()
         for r in other["resource_changes"]:
-            r["address"] = r["address"].replace(BOX, "c235hc")
+            r["address"] = r["address"].replace(BOX, TEAM_BOX)
         widened = INGRESS[:2] + [dict(HOOK, path=None)] + INGRESS[2:]
         moved = INGRESS[:2] + [dict(HOOK, service="http://localhost:3334")] + INGRESS[2:]
         two = INGRESS[:2] + [HOOK, HOOK] + INGRESS[2:]
@@ -1119,16 +1124,16 @@ class HooksApply(unittest.TestCase):
 
     def test_the_hooks_job_applies_one_one_or_the_name_only(self):
         self.assertEqual(self.apply_hooks(self.stack, hooks_plan())[0], 0)
-        code, calls = self.apply_hooks(ra.SUPPORT_STACK, self.name_only("c235hc"))
+        code, calls = self.apply_hooks(ra.SUPPORT_STACK, self.name_only(TEAM_BOX))
         self.assertEqual(code, 0)
-        self.assertEqual(calls, [("init",), ("plan",), ("show",), ("floor", ra.APPLIED_DIR + "/customers@box-c235hc"),
+        self.assertEqual(calls, [("init",), ("plan",), ("show",), ("floor", ra.APPLIED_DIR + f"/customers@box-{TEAM_BOX}"),
                                  ("apply",), ("plan",), ("show",)])
 
     def test_the_hooks_job_refuses_an_empty_plan(self):
         with self.assertRaisesRegex(ra.Refused, "nothing to apply"):
             self.apply_hooks(self.stack, plan(row(TUNNEL, ["no-op"])))
 
-    def test_the_c235hc_hooks_job_is_not_held_to_the_support_counts(self):
+    def test_the_roboforge_hooks_job_is_not_held_to_the_support_counts(self):
         # Job 20261125T012909Z-63403ecf stopped on "support activation requires
         # exactly 0 add, 1 change" before any source checkout. Now it reaches the
         # next gate (root) and the support activation keeps its 0/1 rule.
@@ -1208,7 +1213,7 @@ class WarpApply(unittest.TestCase):
         base = warp_plan()["resource_changes"][0]["change"]
         other_box = warp_plan()
         for r in other_box["resource_changes"]:
-            r["address"] = r["address"].replace(BOX, "c235hc")
+            r["address"] = r["address"].replace(BOX, TEAM_BOX)
         cases = {
             "other box": other_box,
             "switch off": warp_plan(before=dict(base["before"], allow_authenticate_via_warp=True),
@@ -1557,7 +1562,7 @@ class C0testRebuild(unittest.TestCase):
     def test_other_resources_and_destructive_modes_refuse(self):
         for address in ("cloudflare_zero_trust_device_default_profile.warp[0]",
                         'module.gateway["c0test"].module.edge.cloudflare_r2_bucket.backups',
-                        'module.gateway["cw42km"].module.host.linode_instance.gateway'):
+                        f'module.gateway["{REEF_BOX}"].module.host.linode_instance.gateway'):
             for actions in (["create"], ["update"], ["delete"], ["delete", "create"], ["forget"]):
                 bad = self.fixture()
                 bad["resource_changes"].append(row(address, actions))
@@ -1823,7 +1828,7 @@ class C0testRebuild(unittest.TestCase):
             ("tofu/customers", "box-c0test", args, 1),
             ("tofu/grafana", "", args, 1),
             ("tofu/customers", "", args + ["-refresh=false"], 1),
-            ("tofu/customers", "", [x.replace("c0test", "cw42km") for x in args], 1),
+            ("tofu/customers", "", [x.replace("c0test", REEF_BOX) for x in args], 1),
         ):
             result = subprocess.run(["bash", "-c", fn + 'reviewed_apply_args "$@"', "test", stack, *tail],
                                     env=dict(os.environ, workspace=workspace), timeout=5)
@@ -1847,7 +1852,7 @@ class C0testRebuild(unittest.TestCase):
             self.assertTrue(oc.admitted(rows, "arc-operator"))
             for account in ("aegis-operator", "roboforge-operator"):
                 self.assertFalse(oc.admitted(rows, account))
-        for text in ("c0test-rebuild main", f"c0test-rebuild {SHA} extra", f"cw42km-rebuild {SHA}"):
+        for text in ("c0test-rebuild main", f"c0test-rebuild {SHA} extra", f"{REEF_BOX}-rebuild {SHA}"):
             with self.assertRaises(ValueError):
                 oc.route(text)
 
@@ -1859,7 +1864,7 @@ class Console2766(unittest.TestCase):
         self.account = ra.WARP_ACCOUNT
         self.sha = SHA
         self.hash = self.direct.CONSOLE_WORKER
-        self.old = [{"name": name, "account": "c235hc"} for name in ("b2ka0z", "b12345")]
+        self.old = [{"name": name, "account": TEAM_BOX} for name in (REHEARSAL_BOX, "b12345")]
         self.manifest = "04e6b84ba82d4ef3517614205af5d5b64b2ca7190675b15f72f920e5e50f2882"
         def listing(rows):
             return dict(account_id=self.account, namespace_id="kv", id="id", key_name="claws",
@@ -2166,7 +2171,7 @@ class Console3045(unittest.TestCase):
     def setUp(self):
         Console2766.setUp(self)
         self.plan.update(checks=[dict(status="pass")])
-        self.old[1]["name"] = "cw42km"
+        self.old[1]["name"] = REEF_BOX
         rows = self.old + [dict(name="bvmb6e"), dict(name="brtnrg")]
         self.plan["variables"]["console_listing_preserve"] = dict(value=rows)
         inventory = json.dumps(rows)

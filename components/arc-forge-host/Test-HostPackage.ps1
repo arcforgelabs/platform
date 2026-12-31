@@ -4,6 +4,7 @@
 param([Parameter(Mandatory)][string]$BuildDirectory)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$rehearsalBox = & "$PSScriptRoot/Get-RehearsalBox.ps1"
 $PSNativeCommandUseErrorActionPreference = $false
 $package = & "$PSScriptRoot/New-HostPackage.ps1" -OutputDirectory $BuildDirectory
 $root = Join-Path (Split-Path -Parent $package.Path) 'test'
@@ -40,7 +41,7 @@ Write-Order $order
 $order.operation_id = [guid]::NewGuid().ToString()
 $order.box_id = 'b7k2mr'
 foreach ($change in @(@{generation=1}, @{account_id='c7k2mr'}, @{computer_id=[guid]::NewGuid().ToString()},
-    @{box_id='b2ka0z'}, @{offer_id='arbitrary'}, @{command='unexpected'})) {
+    @{box_id=$rehearsalBox}, @{offer_id='arbitrary'}, @{command='unexpected'})) {
     $bad = $order.Clone()
     foreach ($key in $change.Keys) { $bad[$key] = $change[$key] }
     Write-Order $bad

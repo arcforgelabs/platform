@@ -30,6 +30,7 @@
 #                                             provision the idle Sydney peer
 #   platform-tofu apply tofu/keycloak <main commit> --sure-only|--sure-personal-only
 #   platform-tofu apply tofu/staff-keycloak <installed commit> --runner-approval-only
+#   platform-tofu apply tofu/staff-keycloak <installed commit> --support-request-only
 #   platform-tofu apply tofu/staff-keycloak <installed commit> --clawrouter-console-only
 #   platform-tofu apply tofu/keycloak <installed commit> --clawrouter-provider-only
 #   platform-tofu apply tofu/grafana <installed commit> --fleet-dashboard-only
@@ -3225,7 +3226,124 @@ print("readback" if readback else "normal")
 }
 
 # The Staff stack includes other independently scheduled clients. Targeting
-# selects the runner resources but can still pull in changes to dependencies.
+# can still pull in dependency changes. Check the complete saved plan.
+check_support_request_plan() {
+  python3 -I /dev/fd/3 "$@" 3<<'PY'
+import json
+import sys
+
+
+def require(ok):
+    if not ok:
+        sys.exit("expected only the complete Staff request client and its bindings")
+
+
+def verify(plan):
+    targets = {arg.removeprefix("-target=") for arg in sys.argv[1:]}
+    require(len(targets) == 8 and not plan.get("errored") and not plan.get("deferred_changes"))
+    require(all(o["actions"] == ["no-op"] for o in plan.get("output_changes", {}).values()))
+    suffix = '.support_deep["request"]'
+    seen, actions, values, unknown = set(), set(), {}, {}
+    for row in plan["resource_changes"]:
+        address, change = row["address"], row["change"]
+        require(address not in seen and not {"previous_address", "deposed"}.intersection(row))
+        seen.add(address)
+        require(not {"importing", "generated_config", "replace_paths"}.intersection(change))
+        if address not in targets:
+            require(change["actions"] == ["no-op"] or
+                    (row["mode"] == "data" and change["actions"] == ["read"]))
+            if change["actions"] == ["no-op"]:
+                values[address] = change["after"]
+            continue
+        require(row["mode"] == "managed" and address.endswith(suffix))
+        require(change["actions"] in (["create"], ["no-op"]))
+        creating = change["actions"] == ["create"]
+        require(change["before"] is None if creating else change["before"] == change["after"])
+        require(change["after"]["realm_id"] == "staff")
+        actions.add(change["actions"][0])
+        kind = address.removesuffix(suffix)
+        values[kind] = change["after"]
+        unknown[kind] = change.get("after_unknown", {})
+        require(creating or not unknown[kind])
+    require(targets <= seen and len(actions) == 1)
+    action = actions.pop()
+    client = values["keycloak_openid_client"]
+    name = "staff-support-deep-request"
+    require(client["client_id"] == name and client["access_type"] == "PUBLIC")
+    require(all(client[k] is True for k in ("enabled", "consent_required", "oauth2_device_authorization_grant_enabled")))
+    require(all(client[k] is False for k in ("standard_flow_enabled", "implicit_flow_enabled",
+                "direct_access_grants_enabled", "service_accounts_enabled", "full_scope_allowed", "use_refresh_tokens")))
+    require(str(client["access_token_lifespan"]) == str(client["oauth2_device_code_lifespan"]) == "300")
+    flow = values["keycloak_authentication_flow.openbao_browser"]
+    require(flow["id"] and flow["realm_id"] == "staff" and
+            client["authentication_flow_binding_overrides"][0]["browser_id"] == flow["id"])
+    step = values["keycloak_authentication_execution.openbao_passkey"]
+    require(step["parent_flow_alias"] == flow["alias"] == "openbao-browser" and step["realm_id"] == "staff")
+    require(step["authenticator"] == "webauthn-authenticator-passwordless" and step["requirement"] == "REQUIRED")
+    holder = values['keycloak_user.staff["samuel"]']
+    require(holder["username"] == "samuel")
+    grant = values["keycloak_user_roles"]
+    role = values["keycloak_role"]
+    require(role["name"] == "support-deep" and holder["realm_id"] == "staff" and holder["enabled"] is True)
+    require(holder["id"] and grant["user_id"] == holder["id"] and grant["exhaustive"] is False)
+    audience = values["keycloak_openid_audience_protocol_mapper"]
+    claims = values["keycloak_openid_user_client_role_protocol_mapper"]
+    require(audience["included_custom_audience"] == name and claims["client_id_for_role_mappings"] == name)
+    require(claims["multivalued"] is True and claims["claim_value_type"] == "String")
+    require(claims["claim_name"] == "support_roles" and claims["add_to_userinfo"] is False)
+    require(all(m["add_to_access_token"] is True and m["add_to_id_token"] is False for m in (claims, audience)))
+    defaults = values["keycloak_openid_client_default_scopes"]
+    optional = values["keycloak_openid_client_optional_scopes"]
+    require(defaults["default_scopes"] == ["basic"] and optional["optional_scopes"] in (None, []))
+    scopes = [r["expressions"]["optional_scopes"] for r in plan["configuration"]["root_module"]["resources"]
+              if r["address"] == "keycloak_openid_client_optional_scopes.support_deep"]
+    require(scopes == [{"constant_value": []}])
+    require(unknown["keycloak_openid_client_optional_scopes"].get("optional_scopes", False) in (False, []))
+    mapper = values["keycloak_generic_role_mapper"]
+    if action == "create":
+        # IDs do not exist yet. Follow the reviewed for_each expressions and
+        # reject a known ID or extra role substituted for a generated link.
+        config = {r["address"]: r for r in plan["configuration"]["root_module"]["resources"]}
+        for kind in unknown:
+            if kind == "keycloak_openid_client":
+                continue
+            assignment = kind == "keycloak_user_roles"
+            parent = "keycloak_role.support_deep" if assignment else "keycloak_openid_client.support_deep"
+            field = "role_ids" if assignment else "client_id"
+            entry = config[kind + ".support_deep"]
+            require(entry["for_each_expression"] == {"references": [parent]})
+            require(entry["expressions"][field] == {"references": ["each.value.id", "each.value"]})
+            if assignment:
+                require(unknown[kind][field] in (True, [True]) and grant.get(field) in (None, [None]))
+            else:
+                require(unknown[kind][field] is True and values[kind].get(field) is None)
+        expr = config["keycloak_generic_role_mapper.support_deep"]["expressions"]["role_id"]
+        require(expr == {"references": ["keycloak_role.support_deep", "each.key"]})
+        require(unknown["keycloak_generic_role_mapper"]["role_id"] is True and mapper.get("role_id") is None)
+    if action == "no-op":
+        require(client["id"] and all(v["client_id"] == client["id"] for v in
+                                    (role, defaults, optional, mapper, claims, audience)))
+        require(role["id"] and mapper["role_id"] == role["id"] and grant["role_ids"] == [role["id"]])
+    # Keycloak may normalize a literal empty optional scope set from null to [].
+    drift = plan.get("resource_drift", [])
+    if drift:
+        item, = drift
+        change = item["change"]
+        require(action == "no-op" and item["address"] == "keycloak_openid_client_optional_scopes" + suffix)
+        require(item["mode"] == "managed" and not {"previous_address", "deposed"}.intersection(item))
+        require(change["actions"] == ["update"] and not change.get("after_unknown"))
+        require(change["before"] == dict(optional, optional_scopes=None) and change["after"] == optional
+                and optional["optional_scopes"] == [])
+    return action
+
+
+try:
+    print(verify(json.load(sys.stdin)))
+except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+    sys.exit("incomplete Staff request plan")
+PY
+}
+
 check_runner_approval_plan() {
   python3 -I /dev/fd/3 "$@" 3<<'PY'
 import json
@@ -3896,6 +4014,17 @@ apply() {
                 '-target=keycloak_saml_client_default_scopes.clawrouter_console[0]'
                 '-target=keycloak_saml_user_property_protocol_mapper.clawrouter_staff[0]')
         check=check_clawrouter_console_plan ;;
+      tofu/staff-keycloak:--support-request-only)
+        [ -z "$workspace" ] || usage
+        target=('-target=keycloak_openid_client.support_deep["request"]'
+                '-target=keycloak_role.support_deep["request"]'
+                '-target=keycloak_user_roles.support_deep["request"]'
+                '-target=keycloak_openid_client_default_scopes.support_deep["request"]'
+                '-target=keycloak_openid_client_optional_scopes.support_deep["request"]'
+                '-target=keycloak_generic_role_mapper.support_deep["request"]'
+                '-target=keycloak_openid_user_client_role_protocol_mapper.support_deep["request"]'
+                '-target=keycloak_openid_audience_protocol_mapper.support_deep["request"]')
+        check=check_support_request_plan ;;
       tofu/staff-keycloak:--runner-approval-only)
         [ -z "$workspace" ] || usage
         target=('-target=keycloak_openid_client.runner_canary_approval[0]'
@@ -4252,6 +4381,13 @@ runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin), sys.argv[2])
         return 0 ;;
       create) echo "Verified only the ClawRouter Staff client, scopes and mapper." ;;
       *) die "unknown ClawRouter Staff plan" ;;
+    esac
+  elif [ "$check" = check_support_request_plan ]; then
+    verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "Staff request plan refused"
+    case "$verified" in
+      no-op) echo "Staff request client and seven bindings verified. No apply required."; return ;;
+      create) echo "Verified only the eight Staff request additions." ;;
+      *) die "unknown Staff request plan" ;;
     esac
   elif [ "$check" = check_runner_approval_plan ]; then
     verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "runner approval plan refused. Hold runner changes and check both scope assignments."

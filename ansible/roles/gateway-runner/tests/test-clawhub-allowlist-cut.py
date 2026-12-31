@@ -14,6 +14,9 @@ import subprocess
 import tempfile
 import unittest
 
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+REHEARSAL_BOX = operator_hosts["rehearsal_box"]()
+
 SCRIPT = Path(__file__).resolve().parents[1] / "files" / "platform-tofu"
 FUNCTIONS = SCRIPT.read_text().split("# The GitHub stack also owns", 1)[1]
 FUNCTIONS = FUNCTIONS[FUNCTIONS.index("check_clawhub_plan()") :].split("# One resource, by address", 1)[0]
@@ -680,6 +683,121 @@ sha256sum() {
         done[2]["change"]["after"]["client_id"] = "other"
         refuse(dict(data, resource_changes=done))
 
+    def test_staff_request_only(self):
+        args = ("tofu/staff-keycloak", SHA, "--support-request-only")
+        name = "staff-support-deep-request"
+
+        def item(kind, **fields):
+            return dict(mode="managed", address=f'keycloak_{kind}.support_deep["request"]',
+                        change=dict(actions=["create"], before=None, after=dict(realm_id="staff", **fields)))
+
+        def existing(address, **fields):
+            state = dict(realm_id="staff", **fields)
+            return dict(mode="managed", address=address, change=dict(actions=["no-op"], before=state, after=state))
+
+        claims = dict(add_to_access_token=True, add_to_id_token=False)
+        rows = [
+            item("openid_client", client_id=name, access_type="PUBLIC", enabled=True,
+                 consent_required=True, oauth2_device_authorization_grant_enabled=True,
+                 standard_flow_enabled=False, implicit_flow_enabled=False, direct_access_grants_enabled=False,
+                 service_accounts_enabled=False, full_scope_allowed=False, use_refresh_tokens=False,
+                 access_token_lifespan="300", oauth2_device_code_lifespan="300",
+                 authentication_flow_binding_overrides=[dict(browser_id="browser")]),
+            item("role", name="support-deep"),
+            item("user_roles", user_id="operator", exhaustive=False),
+            item("openid_client_default_scopes", default_scopes=["basic"]),
+            item("openid_client_optional_scopes", optional_scopes=None),
+            item("generic_role_mapper"),
+            item("openid_user_client_role_protocol_mapper", client_id_for_role_mappings=name,
+                 claim_name="support_roles", add_to_userinfo=False, multivalued=True, claim_value_type="String", **claims),
+            item("openid_audience_protocol_mapper", included_custom_audience=name, **claims),
+            existing('keycloak_user.staff["samuel"]', id="operator", enabled=True, username="samuel"),
+            existing("keycloak_authentication_flow.openbao_browser", id="browser", alias="openbao-browser"),
+            existing("keycloak_authentication_execution.openbao_passkey",
+                     authenticator="webauthn-authenticator-passwordless", requirement="REQUIRED",
+                     parent_flow_alias="openbao-browser"),
+        ]
+        resource = dict(address="keycloak_openid_client_optional_scopes.support_deep",
+                        expressions=dict(optional_scopes=dict(constant_value=[])))
+        resources = []
+        for index, row in enumerate(rows[1:8], 1):
+            field = "role_ids" if index == 2 else "client_id"
+            parent = "role" if index == 2 else "openid_client"
+            expr = {field: dict(references=["each.value.id", "each.value"])}
+            unknown = {field: [True] if index == 2 else True}
+            if index == 4:
+                expr.update(resource["expressions"])
+            if index == 5:
+                unknown["role_id"] = True
+                expr["role_id"] = dict(references=["keycloak_role.support_deep", "each.key"])
+            row["change"]["after_unknown"] = unknown
+            resources.append(dict(address=row["address"].split("[")[0], expressions=expr,
+                                  for_each_expression=dict(references=[f"keycloak_{parent}.support_deep"])))
+        plan = dict(resource_changes=rows, configuration=dict(root_module=dict(resources=resources)))
+        result = self.run_apply(plan, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("-target="), 8)
+        for row in rows[:8]:
+            self.assertIn("-target=" + row["address"], result.stdout)
+        self.assertEqual(result.stdout.count("tofu apply -input=false"), 1)
+        self.assertNotIn("tofu apply", self.run_apply(plan, *args, answer="no\n").stdout)
+
+        def refused(data):
+            result = self.run_apply(data, *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu apply", result.stdout)
+            self.assertNotIn("floor ", result.stdout)
+
+        refused(dict(plan, resource_changes=rows[1:]))
+        refused(dict(plan, resource_changes=rows + [rows[0]]))
+        refused(dict(plan, resource_changes=rows + [item("unrelated")]))
+        refused(dict(plan, output_changes=dict(other=dict(actions=["create"]))))
+        refused(dict(plan, deferred_changes=[{}]))
+        refused(dict(plan, resource_drift=[{}]))
+        bad = copy.deepcopy(plan)
+        bad["resource_changes"][4]["change"]["after_unknown"]["optional_scopes"] = True
+        refused(bad)
+        bad = copy.deepcopy(plan)
+        bad["configuration"]["root_module"]["resources"][0]["expressions"]["client_id"] = dict(constant_value="other")
+        refused(bad)
+        for index, changes in [(0, dict(full_scope_allowed=True)), (1, dict(name="other")),
+                               (1, dict(client_id="existing")), (2, dict(role_ids=[None, "existing"])),
+                               (5, dict(role_id="existing")), (8, dict(username="someone")),
+                               (10, dict(requirement="DISABLED")), (6, dict(multivalued=False)),
+                               (2, dict(user_id="other")), (2, dict(exhaustive=True)),
+                               (3, dict(default_scopes=["email"])), (4, dict(optional_scopes=["email"])),
+                               (6, dict(claim_name="other")), (7, dict(included_custom_audience="other"))]:
+            altered = copy.deepcopy(plan)
+            altered["resource_changes"][index]["change"]["after"].update(changes)
+            refused(altered)
+        for change in (dict(actions=["delete", "create"]), dict(actions=["update"]), dict(importing={})):
+            altered = copy.deepcopy(plan)
+            altered["resource_changes"][0]["change"].update(change)
+            refused(altered)
+        saved = copy.deepcopy(plan)
+        for i, row in enumerate(saved["resource_changes"][:8]):
+            state = row["change"]["after"]
+            state["id"] = "client" if i == 0 else "role" if i == 1 else "binding"
+            if i not in (0, 2):
+                state["client_id"] = "client"
+            if i == 2:
+                state["role_ids"] = ["role"]
+            if i == 5:
+                state["role_id"] = "role"
+            row["change"] = dict(actions=["no-op"], before=state, after=state)
+        verified = self.run_apply(saved, *args, answer="")
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertNotIn("tofu apply", verified.stdout)
+        self.assertNotIn("floor ", verified.stdout)
+        optional = saved["resource_changes"][4]
+        after = optional["change"]["after"]
+        after["optional_scopes"] = []
+        saved["resource_drift"] = [dict(optional, change=dict(actions=["update"],
+                                         before=dict(after, optional_scopes=None), after=after))]
+        self.assertEqual(self.run_apply(saved, *args, answer="").returncode, 0)
+        saved["resource_changes"][2]["change"]["after"]["role_ids"] = ["another"]
+        refused(saved)
+
     def test_staff_runner_isolated_from_other_client_rollouts(self):
         args = ("tofu/staff-keycloak", SHA, "--runner-approval-only")
         def item(suffix, **fields):
@@ -811,7 +929,7 @@ sha256sum() {
 
     def test_rehearsal_token_is_additive_only(self):
         args = ("tofu/grafana", SHA, "--rehearsal-token-only")
-        host = "prod-gw-b2ka0z-01"
+        host = f"prod-gw-{REHEARSAL_BOX}-01"
         address = f'grafana_cloud_access_policy_token.alloy["{host}"]'
         policy = dict(mode="managed", address="grafana_cloud_access_policy.alloy_push",
                       change=dict(actions=["no-op"], before=dict(name="alloy-push", region="au", policy_id="id",

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline fixed-listing guards and saved-plan flow. No provider or credentials."""
+import runpy
 import contextlib
 import copy
 import importlib.machinery
@@ -13,13 +14,17 @@ import types
 import unittest
 from unittest.mock import patch
 
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+TEAM_BOX = operator_hosts["roboforge_box"]()
+REHEARSAL_BOX = operator_hosts["rehearsal_box"]()
+
 FILES = Path(__file__).resolve().parents[1] / "files"
 loader = importlib.machinery.SourceFileLoader("listing_owner", str(FILES / "platform-reviewed-apply"))
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(m)
 OLD = [{"name": "c0test", "label": "private fixture", "groups": ["claw:c0test"]}]
-ENTRY = {"name": "b2ka0z", "label": "Arc restore rehearsal", "hostname": "b2ka0z.arcforge.space",
-         "groups": ["claw:b2ka0z"], "account": "c235hc"}
+ENTRY = {"name": REHEARSAL_BOX, "label": "Arc restore rehearsal", "hostname": f"{REHEARSAL_BOX}.arcforge.space",
+         "groups": [f"claw:{REHEARSAL_BOX}"], "account": TEAM_BOX}
 IDENTITY = {"account_id": m.WARP_ACCOUNT, "namespace_id": "namespace", "key_name": "claws", "id": "resource-id"}
 REQUIRED_CHECKS = (
     {"kind": "resource", "mode": "managed", "type": "cloudflare_workers_kv",
@@ -86,7 +91,7 @@ class Guard(unittest.TestCase):
             m.console_listing_plan(full)
 
     def test_invalid_inventory(self):
-        for raw in ('[]', '{}', '[{"name":"c0test","name":"b2ka0z"}]',
+        for raw in ('[]', '{}', f'[{{"name":"c0test","name":"{REHEARSAL_BOX}"}}]',
                     json.dumps(OLD * 2), json.dumps([{"name": "../bad"}]), '[NaN]'):
             with self.subTest(raw=raw), self.assertRaises(m.Refused):
                 m.console_listing_inventory(raw)
@@ -138,7 +143,7 @@ class SavedFlow(unittest.TestCase):
     def test_fixed_main_arguments_and_exact_hardware_gate_precede_provider(self):
         sha = "a" * 40
         with patch.object(m.importlib.machinery, "SourceFileLoader") as load:
-            for args in (["console-list-b2ka0z", "main"], ["console-list-b2ka0z", sha, "extra"],
+            for args in ([f"console-list-{REHEARSAL_BOX}", "main"], [f"console-list-{REHEARSAL_BOX}", sha, "extra"],
                          ["console-list-other", sha]):
                 with self.assertRaises(SystemExit):
                     m.main(args)
@@ -151,10 +156,10 @@ class SavedFlow(unittest.TestCase):
                              "class Refused(Exception): pass\n"
                              "def require_owner_go(tool, args):\n"
                              "    assert tool == 'platform-reviewed-apply'\n"
-                             "    assert args == ['console-list-b2ka0z', '" + sha + "']\n"
+                             f"    assert args == ['console-list-{REHEARSAL_BOX}', '" + sha + "']\n"
                              "    raise Refused('hardware approval required')\n")
             with patch.dict(m.__dict__), patch.object(m, "ROLE_SELF", str(owner)), patch.object(m.os, "geteuid", return_value=0), patch.object(m, "provider_run") as run, contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(m.main(["console-list-b2ka0z", sha]), 1)
+                self.assertEqual(m.main([f"console-list-{REHEARSAL_BOX}", sha]), 1)
                 run.assert_not_called()
 
     def exercise(self, *, existing=False, bad=None, after_bad=False):
@@ -234,7 +239,7 @@ class SavedFlow(unittest.TestCase):
             self.assertTrue(m.own_state("tofu/console"))
             m.tofu("/source", "tofu/console", "show", "-json", "reviewed.tfplan")
             self.assertEqual(run.call_args.kwargs["pass_fds"], (91,))
-            self.assertEqual(run.call_args.kwargs["env"]["PLATFORM_TOFU_PROFILE"], "console-list-b2ka0z")
+            self.assertEqual(run.call_args.kwargs["env"]["PLATFORM_TOFU_PROFILE"], f"console-list-{REHEARSAL_BOX}")
             self.assertEqual(run.call_args.kwargs["env"]["PLATFORM_TOFU_STATE_LOCK"], "91")
 
 

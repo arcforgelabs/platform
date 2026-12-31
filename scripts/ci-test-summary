@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Tests can read installation names from the checkout. Keep raw assertions
+# local, even on failure. The workflow supplies only a fixed test command.
+set -u
+test_file=${!#}
+if "$@" >/dev/null 2>&1; then
+  printf '%s passed\n' "${test_file##*/}"
+else
+  status=$?
+  printf '::error::%s failed (exit %d)\n' "${test_file##*/}" "$status"
+  exit "$status"
+fi

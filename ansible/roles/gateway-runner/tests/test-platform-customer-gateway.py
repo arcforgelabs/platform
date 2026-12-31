@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests for platform-customer-gateway: python3 ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py"""
+import runpy
 import base64
 import contextlib
 import fcntl
@@ -17,6 +18,11 @@ import tempfile
 import types
 import unittest
 from unittest import mock
+
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+TEAM_BOX = operator_hosts["roboforge_box"]()
+REEF_BOX = operator_hosts["reef_box"]()
+REHEARSAL_BOX = operator_hosts["rehearsal_box"]()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.join(HERE, "..", "files")
@@ -43,10 +49,10 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
     def test_refresh_real_classifier_requires_exact_owner_go_before_work(self):
         claim = load("refresh_real_claim", os.path.join(FILES, "platform-go-claim"))
         claim.FORCED_COMMAND = os.path.join(FILES, "platform-operator-command")
-        args = ["roboforge-client-refresh", "c235hc", SHA]
+        args = ["roboforge-client-refresh", TEAM_BOX, SHA]
         self.assertEqual(claim.owner_wire("platform-customer-gateway", args), "1585 roboforge-client-refresh " + SHA)
         self.assertTrue(claim.operation_requires_go("platform-customer-gateway", args))
-        rs, work, secrets = self.fake(box="c235hc", customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
+        rs, work, secrets = self.fake(box=TEAM_BOX, customer_file=f"id: {TEAM_BOX}\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
         self.addCleanup(shutil.rmtree, work)
         self.addCleanup(shutil.rmtree, secrets)
         rs.operation_requires_go = claim.operation_requires_go
@@ -58,25 +64,25 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         rs.installed_source().checkout.assert_called_once()
         refresh.assert_not_called()
 
-    def test_real_classifier_keeps_team_users_and_c235hc_data_users_automatic(self):
+    def test_real_classifier_keeps_team_users_and_roboforge_data_users_automatic(self):
         claim = load("users_real_claim", os.path.join(FILES, "platform-go-claim"))
         claim.FORCED_COMMAND = os.path.join(FILES, "platform-operator-command")
         self.assertFalse(claim.operation_requires_go("platform-team-gateway", ["users", SHA]))
-        self.assertFalse(claim.operation_requires_go("platform-customer-gateway", ["users", "c235hc", SHA]))
-        self.assertTrue(claim.operation_requires_go("platform-customer-gateway", ["roboforge-install", "c235hc", SHA]))
+        self.assertFalse(claim.operation_requires_go("platform-customer-gateway", ["users", TEAM_BOX, SHA]))
+        self.assertTrue(claim.operation_requires_go("platform-customer-gateway", ["roboforge-install", TEAM_BOX, SHA]))
         for team in (False, True):
-            rs, work, secrets = self.fake(box="c235hc" if not team else "c0test", customer_file="id: c235hc\nlogin: email_code\nsupport_email: support@arcforge.example\nagent_name: Test\nstaff:\n  emails: [test@arcforge.example]\n" if not team else "id: c0test\nlogin: email_code\nsupport_email: support@arcforge.example\nagent_name: Test\nstaff:\n  emails: [test@arcforge.example]\n")
+            rs, work, secrets = self.fake(box=TEAM_BOX if not team else "c0test", customer_file=f"id: {TEAM_BOX}\nlogin: email_code\nsupport_email: support@arcforge.example\nagent_name: Test\nstaff:\n  emails: [test@arcforge.example]\n" if not team else "id: c0test\nlogin: email_code\nsupport_email: support@arcforge.example\nagent_name: Test\nstaff:\n  emails: [test@arcforge.example]\n")
             self.addCleanup(shutil.rmtree, work)
             self.addCleanup(shutil.rmtree, secrets)
             rs.operation_requires_go = claim.operation_requires_go
             unpack = rs.unpack
             def with_host(stream, dest, tops):
                 unpack(stream, dest, tops)
-                host = Path(dest, "hosts", pcg.TEAM_HOST if team else "prod-gw-c235hc-01")
+                host = Path(dest, "hosts", pcg.TEAM_HOST if team else f"prod-gw-{TEAM_BOX}-01")
                 host.mkdir(parents=True, exist_ok=True)
                 (host / "gateway.yml").write_text("openclaw_gateway_profile: team\n")
                 if tops and not team:
-                    roster = Path(dest, "customers/c235hc.yaml")
+                    roster = Path(dest, f"customers/{TEAM_BOX}.yaml")
                     roster.write_text(roster.read_text().replace("test@arcforge.example", "new@arcforge.example"))
             rs.unpack = with_host
             commands, data_seen = [], []
@@ -84,10 +90,10 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             def effect(cmd, **kwargs):
                 commands.append(cmd)
                 if cmd[0] == "ansible-playbook" and not team:
-                    data_seen.append(Path(kwargs["cwd"]).parent.joinpath("customers/c235hc.yaml").read_text())
+                    data_seen.append(Path(kwargs["cwd"]).parent.joinpath(f"customers/{TEAM_BOX}.yaml").read_text())
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS if not team else {"gateway_config": {"value": {"hostname":"team.arcforge.space", "widget_hostname":"widgets.arcforge.space", "box":{"account":pcg.STAFF_ACCOUNT,"id":pcg.TEAM_BOX}, "staff":{"emails":[]}, "support_email":"admin@arcforge.au"}}}).encode())
             with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=effect), mock.patch.object(pcg, "keycloak_box_users", return_value={"users":["admin@arcforge.au"],"administrators":[]}):
-                result = pcg.run_gateway("users", pcg.TEAM_HOST if team else "c235hc", SHA, team=team, data="b" * 40 if not team else "")
+                result = pcg.run_gateway("users", pcg.TEAM_HOST if team else TEAM_BOX, SHA, team=team, data="b" * 40 if not team else "")
             self.assertEqual(result, 0)
             rs.require_owner_go.assert_not_called()
             self.assertTrue(any("ansible-playbook" in cmd for cmd in commands))
@@ -223,11 +229,11 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         rs.installed_source().checkout.assert_called_once()
 
     def test_installed_source_does_not_waive_existing_permission_operation_key(self):
-        rs, work, secrets = self.fake(box="c235hc", customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
+        rs, work, secrets = self.fake(box=TEAM_BOX, customer_file=f"id: {TEAM_BOX}\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
         rs.operation_requires_go.return_value = True
         rs.require_owner_go.side_effect = ValueError("operation hardware denied")
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
-            self.assertEqual(pcg.main(["roboforge-groups-recover-drained", "c235hc", SHA]), 1)
+            self.assertEqual(pcg.main(["roboforge-groups-recover-drained", TEAM_BOX, SHA]), 1)
         self.assertEqual(rs.locks[-1], ("gateway-role", True))
         rs.require_owner_go.assert_called_once()
         run.assert_not_called()
@@ -262,31 +268,31 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 forms.assert_not_called()
                 run.assert_not_called()
 
-    def test_c235hc_root_and_nested_calls_cannot_skip_owner_hardware_gate(self):
+    def test_roboforge_root_and_nested_calls_cannot_skip_owner_hardware_gate(self):
         for mode in ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test",
                      "bubblewrap-only", "bubblewrap-audit", "bubblewrap-profile", "roboforge-install", "roboforge-withdraw",
                      "roboforge-groups-recover-drained", "roboforge-client-refresh"):
-            rs, work, secrets = self.fake(box="c235hc", customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
+            rs, work, secrets = self.fake(box=TEAM_BOX, customer_file=f"id: {TEAM_BOX}\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
             rs.operation_requires_go.return_value = True
             rs.require_owner_go.side_effect = ValueError("required YubiKey denied")
             with self.subTest(mode=mode), self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
-                self.assertEqual(pcg.main([mode, "c235hc", SHA]), 1)
-                rs.require_owner_go.assert_called_once_with("platform-customer-gateway", [mode, "c235hc", SHA])
+                self.assertEqual(pcg.main([mode, TEAM_BOX, SHA]), 1)
+                rs.require_owner_go.assert_called_once_with("platform-customer-gateway", [mode, TEAM_BOX, SHA])
                 self.assertEqual(rs.locks[-1], ("gateway-role", True))
                 rs.installed_source().checkout.assert_called_once()
                 run.assert_not_called()
 
     def test_groups_entry_holds_exclusive_target_and_shared_role_without_issuer_lock(self):
         for mode in pcg.GROUP_MODES:
-            rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n", box="c235hc")
+            rs, work, secrets = self.fake(customer_file=f"id: {TEAM_BOX}\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n", box=TEAM_BOX)
             self.addCleanup(shutil.rmtree, work)
             self.addCleanup(shutil.rmtree, secrets)
             rs.not_older = mock.Mock()
             rs.resolve = mock.Mock(wraps=rs.resolve)
             with self.patched(rs, work, secrets), mock.patch.object(pcg, "run_roboforge_groups", return_value=0) as run:
-                self.assertEqual(pcg.main([mode, "c235hc", SHA]), 0)
+                self.assertEqual(pcg.main([mode, TEAM_BOX, SHA]), 0)
                 self.assertEqual(run.call_args.args[2:4], (mode, SHA))
-            self.assertEqual(rs.locks, [("customer-c235hc", False), ("gateway-role", True)])
+            self.assertEqual(rs.locks, [(f"customer-{TEAM_BOX}", False), ("gateway-role", True)])
             self.assertEqual(rs.not_older.call_count, int(mode.endswith("recover-drained")))
             self.assertEqual(rs.resolve.call_args.kwargs, {"trains": False})
 
@@ -353,12 +359,12 @@ load_env() { echo "credentials $*" >&2; }
 box_state() { export TF_WORKSPACE="$workspace"; }
 tofu() {
     echo "tofu $* workspace=${TF_WORKSPACE:-unset}" >&2
-    if [ "$1" = init ]; then echo "OpenTofu initialized"; else echo '{"c235hc":{}}'; fi
+    if [ "$1" = init ]; then echo "OpenTofu initialized"; else echo '__GATEWAYS__'; fi
 }
 """
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "tofu/customers").mkdir(parents=True)
-            script = stubs + function + '\nroboforge_binding_input "$@"'
+            script = stubs.replace("__GATEWAYS__", json.dumps({TEAM_BOX: {}}, separators=(",", ":"))) + function + '\nroboforge_binding_input "$@"'
             for args in ([], ["another-workspace"]):
                 result = subprocess.run(["bash", "-c", script, "test", *args], cwd=folder,
                                         env={"PATH": "/usr/bin:/bin"}, stdout=subprocess.PIPE,
@@ -367,12 +373,12 @@ tofu() {
                     self.assertEqual((result.returncode, result.stdout, result.stderr), (64, "", ""))
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(json.loads(result.stdout), {"c235hc": {}})
+                    self.assertEqual(json.loads(result.stdout), {TEAM_BOX: {}})
                     self.assertEqual(result.stderr.splitlines(), [
-                        "root-tree", "lock customers box-c235hc", "credentials plan customers",
+                        "root-tree", f"lock customers box-{TEAM_BOX}", "credentials plan customers",
                         "tofu init -input=false -lockfile=readonly -no-color workspace=unset",
                         "OpenTofu initialized",
-                        "tofu output -json gateways workspace=box-c235hc",
+                        f"tofu output -json gateways workspace=box-{TEAM_BOX}",
                     ])
 
     def test_provider_binding_requires_one_exact_match_and_complete_inventory(self):
@@ -416,7 +422,7 @@ tofu() {
 
     def test_provider_compare_fails_on_host_refusal_and_never_runs_enrollment(self):
         server = "12345678-1234-1234-1234-123456789abc"
-        for exit_code, observed in ((0, b"prod-gw-c235hc-01\n" + server.encode() + b"\n"),
+        for exit_code, observed in ((0, f"prod-gw-{TEAM_BOX}-01\n".encode() + server.encode() + b"\n"),
                                     (2, b""), (0, b"wrong host\n"), (0, b"x" * 256)):
             with self.subTest(exit_code=exit_code, observed=observed), tempfile.TemporaryDirectory() as dest:
                 controller = Path(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
@@ -424,17 +430,17 @@ tofu() {
                 controller.write_bytes(pcg.INSTALLED_SOURCE)
                 def ssh(argv, env):
                     if exit_code:
-                        raise ValueError("c235hc pinned host comparison failed")
+                        raise ValueError(f"{TEAM_BOX} pinned host comparison failed")
                     return observed
-                with mock.patch.object(pcg, "roboforge_provider_id", return_value=server),                         mock.patch.object(pcg, "pinned_c235hc_env", return_value={}),                         mock.patch.object(pcg, "bounded_observation", side_effect=ssh) as run:
-                    if exit_code or observed != b"prod-gw-c235hc-01\n" + server.encode() + b"\n":
+                with mock.patch.object(pcg, "roboforge_provider_id", return_value=server),                         mock.patch.object(pcg, "pinned_roboforge_env", return_value={}),                         mock.patch.object(pcg, "bounded_observation", side_effect=ssh) as run:
+                    if exit_code or observed != f"prod-gw-{TEAM_BOX}-01\n".encode() + server.encode() + b"\n":
                         with self.assertRaisesRegex(ValueError, "pinned host comparison failed"):
                             pcg.compare_roboforge_provider(dest, {})
                     else:
                         self.assertEqual(pcg.compare_roboforge_provider(dest, {}), server)
                 argv = run.call_args.args[0]
                 self.assertEqual(argv[0], "/usr/bin/ssh")
-                self.assertEqual(argv[-2:], ["arcforge@c235hc-ssh.arcforge.space",
+                self.assertEqual(argv[-2:], [f"arcforge@{TEAM_BOX}-ssh.arcforge.space",
                     "/usr/bin/hostnamectl --static && /usr/bin/cloud-init query instance_id"])
                 self.assertIn("StrictHostKeyChecking=yes", argv)
 
@@ -471,24 +477,24 @@ tofu() {
 
     def test_provider_observations_identify_only_their_own_private_receipts(self):
         server = "12345678-1234-1234-1234-123456789abc"
-        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
+        rs, work, secrets = self.fake(customer_file=f"id: {TEAM_BOX}\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
         self.addCleanup(shutil.rmtree, work)
         self.addCleanup(shutil.rmtree, secrets)
         unpack = rs.unpack
 
         def prepare(stream, dest, tops):
             unpack(stream, dest, tops)
-            (Path(dest) / "customers/c0test.yaml").rename(Path(dest) / "customers/c235hc.yaml")
+            (Path(dest) / "customers/c0test.yaml").rename(Path(dest) / f"customers/{TEAM_BOX}.yaml")
 
         rs.unpack = prepare
-        receipts = Path(work) / "c235hc"
+        receipts = Path(work) / TEAM_BOX
         seen = set()
         with self.patched(rs, work, secrets), mock.patch.object(
                 pcg, "compare_roboforge_provider", side_effect=[server, server, ValueError("mismatch")]):
             for expected_exit in (0, 0, 1):
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
-                    self.assertEqual(pcg.main(["roboforge-provider-compare", "c235hc", SHA]), expected_exit)
+                    self.assertEqual(pcg.main(["roboforge-provider-compare", TEAM_BOX, SHA]), expected_exit)
                 if expected_exit:
                     self.assertEqual(output.getvalue(), "")
                     continue
@@ -497,46 +503,46 @@ tofu() {
                 self.assertRegex(ref, r"^[0-9a-f]{32}$")
                 self.assertNotIn(ref, seen)
                 seen.add(ref)
-                self.assertEqual(public, dict(observation=ref, box="c235hc", source=SHA, provider_host_match=True))
+                self.assertEqual(public, dict(observation=ref, box=TEAM_BOX, source=SHA, provider_host_match=True))
                 private = receipts / f"binding-receipt-{ref}"
                 self.assertEqual(private.stat().st_mode & 0o777, 0o600)
-                self.assertEqual(json.loads(private.read_text()), dict(observation=ref, box="c235hc", source=SHA, server_id=server))
+                self.assertEqual(json.loads(private.read_text()), dict(observation=ref, box=TEAM_BOX, source=SHA, server_id=server))
         self.assertEqual({p.name for p in receipts.iterdir()}, {f"binding-receipt-{ref}" for ref in seen})
 
     def test_roboforge_binding_reads_only_own_state_and_filters_receipt(self):
         server = "12345678-1234-1234-1234-123456789abc"
-        box = dict(account="c235hc", host="prod-gw-c235hc-01", server_id=server,
-                   linode_id=None, ssh_hostname="c235hc-ssh.arcforge.space")
+        box = dict(account=TEAM_BOX, host=f"prod-gw-{TEAM_BOX}-01", server_id=server,
+                   linode_id=None, ssh_hostname=f"{TEAM_BOX}-ssh.arcforge.space")
         reasons = {
             "account": "account", "host": "host", "server_id": "server id",
             "ssh_hostname": "ssh hostname", "linode_id": "linode id",
         }
-        for change in ({}, {"account": "other"}, {"host": "prod-gw-c235hc-02"},
+        for change in ({}, {"account": "other"}, {"host": f"prod-gw-{TEAM_BOX}-02"},
                        {"server_id": "not-an-instance"}, {"server_id": None},
                        {"ssh_hostname": "other.example"}, {"linode_id": 100}):
             with self.subTest(change=change):
-                rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
+                rs, work, secrets = self.fake(customer_file=f"id: {TEAM_BOX}\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
                 self.addCleanup(shutil.rmtree, work)
                 self.addCleanup(shutil.rmtree, secrets)
                 unpack = rs.unpack
 
                 def prepare(stream, dest, tops):
                     unpack(stream, dest, tops)
-                    os.rename(os.path.join(dest, "customers/c0test.yaml"), os.path.join(dest, "customers/c235hc.yaml"))
+                    os.rename(os.path.join(dest, "customers/c0test.yaml"), os.path.join(dest, f"customers/{TEAM_BOX}.yaml"))
 
                 rs.unpack = prepare
-                outputs = {"c235hc": {**box, **change, "access_aud": "SYNTHETIC-NOT-FOR-RECEIPT"}}
+                outputs = {TEAM_BOX: {**box, **change, "access_aud": "SYNTHETIC-NOT-FOR-RECEIPT"}}
                 result = types.SimpleNamespace(stdout=json.dumps(outputs), returncode=0)
                 output = __import__("io").StringIO()
                 error = __import__("io").StringIO()
                 with self.patched(rs, work, secrets), contextlib.redirect_stdout(output), \
                         contextlib.redirect_stderr(error), \
                         mock.patch.object(pcg.subprocess, "run", return_value=result) as run:
-                    self.assertEqual(pcg.main(["roboforge-binding", "c235hc", SHA]), int(bool(change)))
+                    self.assertEqual(pcg.main(["roboforge-binding", TEAM_BOX, SHA]), int(bool(change)))
                 self.assertEqual(run.call_args.args[0], [pcg.PLATFORM_TOFU, "roboforge-binding-input"])
                 self.assertEqual(run.call_count, 1)
-                self.assertEqual(rs.locks, [("customer-c235hc", True), ("gateway-role", True)])
-                self.assertEqual(os.listdir(os.path.join(work, "c235hc")), [])
+                self.assertEqual(rs.locks, [(f"customer-{TEAM_BOX}", True), ("gateway-role", True)])
+                self.assertEqual(os.listdir(os.path.join(work, TEAM_BOX)), [])
                 if change:
                     self.assertFalse(output.getvalue())
                     field = next(iter(change))
@@ -544,18 +550,18 @@ tofu() {
                     self.assertNotIn("SYNTHETIC-NOT-FOR-RECEIPT", error.getvalue())
                     self.assertNotIn(str(change[field]), error.getvalue())
                 else:
-                    self.assertEqual(json.loads(output.getvalue()), dict(box="c235hc", account="c235hc",
-                                     host="prod-gw-c235hc-01", server_id=server, source=SHA))
-        for argv in (["roboforge-binding", "c0test", SHA], ["roboforge-binding", "c235hc", "main"],
-                     ["roboforge-binding", "c235hc", SHA, "--other"]):
+                    self.assertEqual(json.loads(output.getvalue()), dict(box=TEAM_BOX, account=TEAM_BOX,
+                                     host=f"prod-gw-{TEAM_BOX}-01", server_id=server, source=SHA))
+        for argv in (["roboforge-binding", "c0test", SHA], ["roboforge-binding", TEAM_BOX, "main"],
+                     ["roboforge-binding", TEAM_BOX, SHA, "--other"]):
             with self.assertRaises(SystemExit):
                 pcg.main(argv)
 
     def test_roboforge_agent_refuses_missing_mismatched_or_withdrawn_source_before_transport(self):
         with tempfile.TemporaryDirectory() as work:
-            folder = os.path.join(work, "hosts", "prod-gw-c235hc-01")
+            folder = os.path.join(work, "hosts", f"prod-gw-{TEAM_BOX}-01")
             os.makedirs(folder)
-            binding = {"host": "prod-gw-c235hc-01", "server_id": "12345678-1234-1234-1234-123456789abc"}
+            binding = {"host": f"prod-gw-{TEAM_BOX}-01", "server_id": "12345678-1234-1234-1234-123456789abc"}
             approval = os.path.join(folder, "operator-enrollment.json")
             with mock.patch.object(pcg.subprocess, "run") as run:
                 with self.assertRaisesRegex(ValueError, "no reviewed"):
@@ -591,7 +597,7 @@ tofu() {
                 self.assertEqual(set(hosts), {binding["host"]})
                 vars = hosts[binding["host"]]
                 self.assertEqual(vars["roboforge_withdraw"], withdraw)
-                self.assertEqual(vars["ansible_host"], "c235hc-ssh.arcforge.space")
+                self.assertEqual(vars["ansible_host"], f"{TEAM_BOX}-ssh.arcforge.space")
                 self.assertEqual(vars["roboforge_server_id"], binding["server_id"])
                 return types.SimpleNamespace(returncode=0)
 
@@ -603,36 +609,36 @@ tofu() {
                     self.assertEqual(run.call_count, 2)
 
     def test_client_refresh_dispatch_is_main_only_and_locked(self):
-        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n", box="c235hc")
+        rs, work, secrets = self.fake(customer_file=f"id: {TEAM_BOX}\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n", box=TEAM_BOX)
         self.addCleanup(shutil.rmtree, work)
         self.addCleanup(shutil.rmtree, secrets)
         rs.roboforge_withdrawn = mock.Mock(return_value=False)
         rs.not_older = mock.Mock()
         rs.resolve = mock.Mock(wraps=rs.resolve)
         mode = pcg.CLIENT_REFRESH
-        for target, source in (("cw42km", SHA), ("c235hc", "main")):
+        for target, source in ((REEF_BOX, SHA), (TEAM_BOX, "main")):
             with self.assertRaises(SystemExit):
                 pcg.parse([mode, target, source])
         with self.patched(rs, work, secrets), \
                 mock.patch.object(pcg, "roboforge_binding", return_value={}), \
                 mock.patch.object(pcg, "run_roboforge_client_refresh", return_value=0) as refresh:
-            self.assertEqual(pcg.main([mode, "c235hc", SHA]), 0)
+            self.assertEqual(pcg.main([mode, TEAM_BOX, SHA]), 0)
             refresh.assert_called_once()
             rs.roboforge_withdrawn.return_value = True
-            self.assertEqual(pcg.main([mode, "c235hc", SHA]), 1)
+            self.assertEqual(pcg.main([mode, TEAM_BOX, SHA]), 1)
             self.assertEqual(refresh.call_count, 1)
         self.assertEqual(rs.resolve.call_args.kwargs, {"trains": False})
         rs.not_older.assert_called_once()
-        self.assertEqual(rs.locks, [("customer-c235hc", False), ("openbao", False), ("gateway-role", True)] * 2)
+        self.assertEqual(rs.locks, [(f"customer-{TEAM_BOX}", False), ("openbao", False), ("gateway-role", True)] * 2)
 
     def test_client_refresh_binds_owner_payload_and_receipt(self):
         with tempfile.TemporaryDirectory() as work:
-            binding = {"host": "prod-gw-c235hc-01", "server_id": "bound-instance"}
-            manifest = Path(work) / "hosts/prod-gw-c235hc-01/operator-enrollment.json"
+            binding = {"host": f"prod-gw-{TEAM_BOX}-01", "server_id": "bound-instance"}
+            manifest = Path(work) / f"hosts/prod-gw-{TEAM_BOX}-01/operator-enrollment.json"
             manifest.parent.mkdir(parents=True)
             manifest.write_text(json.dumps({"server_id": binding["server_id"], "gateway_host_key": "operator-key-fixture"}))
             target_pin = Path(work) / "target-known-hosts"
-            target_pin.write_text("c235hc-ssh.arcforge.space target-key-fixture\n")
+            target_pin.write_text(f"{TEAM_BOX}-ssh.arcforge.space target-key-fixture\n")
             ssh_args = pcg.ROBOFORGE_SSH_ARGS.replace(pcg.ROBOFORGE_INSTALLED_PIN, f"UserKnownHostsFile={target_pin}")
             observed_target_key = "target-key-fixture"
             owner = Path(work) / "ansible/roles/gateway-runner/files/platform-customer-gateway"
@@ -647,12 +653,12 @@ tofu() {
             github = mock.Mock(return_value=response)
 
             def invoke(cmd, **kwargs):
-                self.assertEqual(cmd[-2:], ["arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
+                self.assertEqual(cmd[-2:], [f"arcforge@{TEAM_BOX}-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
                 self.assertIn("StrictHostKeyChecking=yes", cmd)
                 pins = [arg.split("=", 1)[1] for arg in cmd if arg.startswith("UserKnownHostsFile=")]
                 self.assertEqual(len(pins), 1)
                 self.assertEqual(pins, [str(target_pin)])
-                self.assertEqual(Path(pins[0]).read_text(), "c235hc-ssh.arcforge.space target-key-fixture\n")
+                self.assertEqual(Path(pins[0]).read_text(), f"{TEAM_BOX}-ssh.arcforge.space target-key-fixture\n")
                 if observed_target_key != "target-key-fixture":
                     # Model SSH refusal before it sends the worker program.
                     return types.SimpleNamespace(returncode=255)
@@ -670,18 +676,18 @@ tofu() {
                     mock.patch.object(pcg, "ROBOFORGE_SSH_ARGS", ssh_args), \
                     mock.patch.object(pcg, "roboforge_provider_id", return_value=binding["server_id"]), \
                     mock.patch.object(pcg, "valid_roboforge_host_key", return_value=True), \
-                    mock.patch.object(pcg, "pinned_c235hc_env", return_value={}), \
+                    mock.patch.object(pcg, "pinned_roboforge_env", return_value={}), \
                     mock.patch.object(pcg.subprocess, "run", side_effect=invoke) as ssh, \
                     contextlib.redirect_stdout(io.StringIO()) as stdout:
                 self.assertEqual(run(), 0)
                 self.assertEqual(json.loads(stdout.getvalue()),
-                                 {"box": "c235hc", "source": SHA, "client_source": pcg.CLIENT_FIX_SHA,
+                                 {"box": TEAM_BOX, "source": SHA, "client_source": pcg.CLIENT_FIX_SHA,
                                   "sha256": digest, "status": "updated"})
                 self.assertTrue(github.call_args.args[1].endswith("?ref=" + pcg.CLIENT_FIX_SHA))
                 observed_target_key = "operator-key-fixture"
                 with self.assertRaisesRegex(ValueError, "refused or unverified"):
                     run()
-                self.assertEqual(Path(target_pin).read_text(), "c235hc-ssh.arcforge.space target-key-fixture\n")
+                self.assertEqual(Path(target_pin).read_text(), f"{TEAM_BOX}-ssh.arcforge.space target-key-fixture\n")
                 response["content"] = base64.b64encode(b"unexpected bytes").decode()
                 with self.assertRaisesRegex(ValueError, "pinned #1950"):
                     run()
@@ -721,7 +727,7 @@ tofu() {
                 trusted = worker.trusted_dir
                 with mock.patch.object(worker, "trusted_dir", side_effect=lambda p: trusted(p) if Path(work) in p.parents else None):
                     def run(instance="bound", payload=new, actual="bound"):
-                        host.side_effect = [b"prod-gw-c235hc-01\n", actual.encode()]
+                        host.side_effect = [f"prod-gw-{TEAM_BOX}-01\n".encode(), actual.encode()]
                         return worker.refresh(instance, payload)
 
                     for kwargs in ({"actual": "other"}, {"payload": b"untrusted"}):
@@ -761,7 +767,7 @@ tofu() {
         rs.roboforge_withdrawn = lambda: True
         rs.resolve = mock.Mock(side_effect=AssertionError("must not resolve stale source"))
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
-            self.assertEqual(pcg.main(["roboforge-install", "c235hc", SHA]), 1)
+            self.assertEqual(pcg.main(["roboforge-install", TEAM_BOX, SHA]), 1)
         rs.resolve.assert_not_called()
         run.assert_not_called()
 
@@ -911,7 +917,7 @@ tofu() {
                     self.assertEqual(argv, ["/usr/bin/journalctl", "-q", "-k", "-b", "--since=-2min",
                                             "-n", "128", "--no-pager", "-o", "cat"])
                     return subprocess.CompletedProcess(argv, 0, stdout=b'apparmor="DENIED" comm="bwrap" operation="userns_create" SYNTHETIC-SECRET\n')
-                with mock.patch.object(ns["socket"], "gethostname", return_value="prod-gw-c235hc-01"), \
+                with mock.patch.object(ns["socket"], "gethostname", return_value=f"prod-gw-{TEAM_BOX}-01"), \
                         mock.patch.object(ns["subprocess"], "Popen", side_effect=launch), \
                         mock.patch.object(ns["subprocess"], "run", side_effect=journal), \
                         mock.patch.object(ns["sys"], "argv", ["audit"]), contextlib.redirect_stdout(output):
@@ -977,7 +983,7 @@ tofu() {
     def test_profile_controller_binds_installed_worker_and_pinned_transport(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            library = root / "libexec/platform-runner/c235hc-bwrap-profile-worker.py"
+            library = root / f"libexec/platform-runner/{TEAM_BOX}-bwrap-profile-worker.py"
             library.parent.mkdir(parents=True)
             worker = b"def main(expected_server_id): return 0\n"
             library.write_bytes(worker)
@@ -997,7 +1003,7 @@ tofu() {
                 self.assertIn("StrictHostKeyChecking=yes", argv)
                 self.assertIn("IdentityAgent=none", argv)
                 self.assertIn("ControlMaster=no", argv)
-                self.assertEqual(argv[-2:], ["arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
+                self.assertEqual(argv[-2:], [f"arcforge@{TEAM_BOX}-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
                 self.assertNotIn("SYNTHETIC-SECRET", " ".join(argv))
                 self.assertEqual(kwargs["pass_fds"], (41, 42))
                 self.assertEqual(env, {"PRIVATE": "SYNTHETIC-SECRET"})
@@ -1010,7 +1016,7 @@ tofu() {
             with mock.patch.object(pcg, "TOOLS", str(root)), mock.patch.object(pcg.os, "lstat", side_effect=root_metadata), \
                     mock.patch.object(pcg, "roboforge_binding", return_value={"server_id": "fixed-instance"}), \
                     mock.patch.object(pcg, "compare_roboforge_provider", return_value="fixed-instance"), \
-                    mock.patch.object(pcg, "pinned_c235hc_env", return_value={"PRIVATE": "SYNTHETIC-SECRET"}), \
+                    mock.patch.object(pcg, "pinned_roboforge_env", return_value={"PRIVATE": "SYNTHETIC-SECRET"}), \
                     mock.patch.object(pcg, "bounded_exchange", side_effect=run) as remote, \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(pcg.run_bwrap_profile(str(root), {}, SHA, (41, 42)), 0)
@@ -1107,7 +1113,7 @@ tofu() {
 
     def check_pinned_worker(self, mode, marker, payload):
         for matches in (False, True):
-            rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
+            rs, work, secrets = self.fake(customer_file=f"id: {TEAM_BOX}\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n")
             unpack = rs.unpack
             reviewed_source = os.path.join(work, "reviewed-owner")
             with open(pcg.__file__) as source, open(reviewed_source, "w") as reviewed:
@@ -1119,14 +1125,14 @@ tofu() {
 
             def prepare(stream, dest, tops):
                 unpack(stream, dest, tops)
-                os.rename(os.path.join(dest, "customers/c0test.yaml"), os.path.join(dest, "customers/c235hc.yaml"))
+                os.rename(os.path.join(dest, "customers/c0test.yaml"), os.path.join(dest, f"customers/{TEAM_BOX}.yaml"))
                 path = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
                 os.makedirs(os.path.dirname(path))
                 shutil.copy(reviewed_source, path)
 
             def run(cmd, **kw):
-                self.assertEqual(rs.locks, [("customer-c235hc", False), ("gateway-role", True)])
-                self.assertEqual(cmd[-2:], ["arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
+                self.assertEqual(rs.locks, [(f"customer-{TEAM_BOX}", False), ("gateway-role", True)])
+                self.assertEqual(cmd[-2:], [f"arcforge@{TEAM_BOX}-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
                 self.assertIn("StrictHostKeyChecking=yes", cmd)
                 self.assertNotIn("svc-secret-1", " ".join(cmd))
                 self.assertEqual(kw["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
@@ -1134,11 +1140,11 @@ tofu() {
                 return types.SimpleNamespace(returncode=13)
 
             rs.unpack = prepare
-            outputs = {**OUTPUTS, "gateways": {"value": {"c235hc": {"account": "c235hc"}}}}
+            outputs = {**OUTPUTS, "gateways": {"value": {TEAM_BOX: {"account": TEAM_BOX}}}}
             with self.patched(rs, work, secrets), mock.patch.object(pcg, "__file__", current), \
                     mock.patch.object(pcg, "customer_outputs", return_value=outputs), \
                     mock.patch.object(pcg.subprocess, "run", side_effect=run) as ssh:
-                self.assertEqual(pcg.main([mode, "c235hc", SHA]), 13 if matches else 1)
+                self.assertEqual(pcg.main([mode, TEAM_BOX, SHA]), 13 if matches else 1)
                 self.assertEqual(ssh.call_count, int(matches))
 
     def test_package_worker_commits_only_a_clean_single_install_under_lock(self):
@@ -1175,7 +1181,7 @@ tofu() {
                         cache.commit.assert_not_called()
 
     def octopool_source(self, marker=b"octopool-only\n"):
-        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n", box="c235hc")
+        rs, work, secrets = self.fake(customer_file=f"id: {TEAM_BOX}\nlogin: arcforge\nsupport_email: support@arcforge.example\nagent_name: Test\n", box=TEAM_BOX)
         self.addCleanup(shutil.rmtree, work)
         self.addCleanup(shutil.rmtree, secrets)
         unpack = rs.unpack
@@ -1183,7 +1189,7 @@ tofu() {
         def prepare(stream, dest, tops):
             unpack(stream, dest, tops)
             if marker is not None:
-                path = Path(dest) / "hosts/prod-gw-c235hc-01/octopool-only"
+                path = Path(dest) / f"hosts/prod-gw-{TEAM_BOX}-01/octopool-only"
                 path.parent.mkdir(parents=True)
                 path.write_bytes(marker)
 
@@ -1191,14 +1197,14 @@ tofu() {
         return rs, work, secrets
 
     def test_octopool_selection_runs_only_the_fixed_play_and_propagates_its_status(self):
-        box = dict(account="c235hc", host="prod-gw-c235hc-01", ssh_hostname="c235hc-ssh.arcforge.space",
+        box = dict(account=TEAM_BOX, host=f"prod-gw-{TEAM_BOX}-01", ssh_hostname=f"{TEAM_BOX}-ssh.arcforge.space",
                    server_id="12345678-1234-1234-1234-123456789abc", linode_id=None)
         for mode, flags, status in [("check", ["--check", "--diff"], 2), ("apply", [], 4)]:
             rs, work, secrets = self.octopool_source()
 
             def run(cmd, **kw):
                 if cmd == [pcg.PLATFORM_TOFU, "roboforge-binding-input"]:
-                    return subprocess.CompletedProcess(cmd, 0, json.dumps({"c235hc": box}))
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({TEAM_BOX: box}))
                 if cmd == [pcg.PLATFORM_TOFU, "roboforge-build-transport"]:
                     return subprocess.CompletedProcess(cmd, 0, json.dumps(OUTPUTS["build_service_token"]["value"]))
                 self.assertEqual(cmd[:2], ["ansible-playbook", "-i"])
@@ -1212,8 +1218,8 @@ tofu() {
                 return subprocess.CompletedProcess(cmd, status)
 
             with self.subTest(mode=mode), self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
-                self.assertEqual(pcg.main([mode, "c235hc", SHA]), status)
-                self.assertEqual(rs.locks, [("customer-c235hc", mode == "check"), ("gateway-role", True)])
+                self.assertEqual(pcg.main([mode, TEAM_BOX, SHA]), status)
+                self.assertEqual(rs.locks, [(f"customer-{TEAM_BOX}", mode == "check"), ("gateway-role", True)])
                 self.assertFalse(getattr(self, "custody_calls", []))
 
     def test_octopool_worker_keeps_only_its_job_locks_after_wrapper_exit(self):
@@ -1236,9 +1242,9 @@ tofu() {
                 rs.host_lock = hold
                 os.set_inheritable(hold("unrelated"), True)
                 with self.patched(rs, work, secrets), mock.patch.object(pcg, "roboforge_binding", return_value={"server_id": "test"}), \
-                        mock.patch.object(pcg, "pinned_c235hc_env", return_value={}), \
+                        mock.patch.object(pcg, "pinned_roboforge_env", return_value={}), \
                         mock.patch.object(pcg.subprocess, "run", side_effect=start_then_exit):
-                    pcg.main([mode, "c235hc", SHA])
+                    pcg.main([mode, TEAM_BOX, SHA])
                 raise AssertionError("worker did not start")
 
             with self.subTest(mode=mode), gate.open("w") as latch:
@@ -1249,38 +1255,38 @@ tofu() {
                 self.assertEqual(owner.exitcode, 0)
                 with (Path(work) / "unrelated").open() as unrelated:
                     fcntl.flock(unrelated, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                for name in ("customer-c235hc", rs.ROLE_LOCK):
+                for name in (f"customer-{TEAM_BOX}", rs.ROLE_LOCK):
                     with (Path(work) / name).open() as probe:
                         with self.assertRaises(BlockingIOError):
                             fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        if mode == "apply" and name == "customer-c235hc":
+                        if mode == "apply" and name == f"customer-{TEAM_BOX}":
                             with self.assertRaises(BlockingIOError):
                                 fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
                         else:
                             fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
             # Dropping the gate lets the worker exit and releases both locks.
-            for name in ("customer-c235hc", rs.ROLE_LOCK):
+            for name in (f"customer-{TEAM_BOX}", rs.ROLE_LOCK):
                 subprocess.run(["/usr/bin/flock", "-w", "5", Path(work) / name, "/bin/true"], check=True)
 
     def test_invalid_octopool_selection_never_falls_through_to_the_full_route(self):
         for ref, mode, marker in [("main", "apply", b"octopool-only\n"), (SHA, "check", b"octopool-only\nx")]:
             rs, work, secrets = self.octopool_source(marker)
             with self.subTest(ref=ref, mode=mode, marker=marker), self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
-                self.assertEqual(pcg.main([mode, "c235hc", ref]), 1)
+                self.assertEqual(pcg.main([mode, TEAM_BOX, ref]), 1)
                 run.assert_not_called()
 
-    def test_unselected_c235hc_keeps_the_full_check_and_apply(self):
+    def test_unselected_roboforge_keeps_the_full_check_and_apply(self):
         for mode in ("check", "apply"):
             rs, work, secrets = self.octopool_source(None)
-            outputs = {**OUTPUTS, "host_secrets": {"value": {"c235hc": {"tunnel_token": "tun-1"}}}}
+            outputs = {**OUTPUTS, "host_secrets": {"value": {TEAM_BOX: {"tunnel_token": "tun-1"}}}}
             with self.subTest(mode=mode), self.patched(rs, work, secrets), mock.patch.object(pcg, "customer_outputs", return_value=outputs), \
                     mock.patch.object(pcg, "keycloak_box_users", return_value={}), mock.patch.object(pcg, "keycloak_support_expiry", return_value=""), \
                     mock.patch.object(pcg.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as run:
-                self.assertEqual(pcg.main([mode, "c235hc", SHA]), 0)
+                self.assertEqual(pcg.main([mode, TEAM_BOX, SHA]), 0)
                 cmd = run.call_args.args[0]
                 self.assertEqual(cmd[:3], ["ansible-playbook", "playbooks/openclaw-gateway.yml", "--extra-vars"])
                 self.assertEqual(cmd[6:], ["--check", "--diff"] if mode == "check" else [])
-                self.assertEqual(self.custody_calls[-1], ("c235hc", mode == "apply"))
+                self.assertEqual(self.custody_calls[-1], (TEAM_BOX, mode == "apply"))
 
     def test_root_only(self):
         with mock.patch.object(pcg.os, "geteuid", return_value=1000), \
@@ -1991,12 +1997,12 @@ tofu() {
     def test_internal_box_takes_its_staff_list_from_keycloak(self):
         # Console-driven access: with a box, the stack gives no staff list and
         # the box's Keycloak groups are the whole list. Fail closed.
-        team_box = {'account': 'c235hc', 'id': pcg.TEAM_BOX}
+        team_box = {'account': TEAM_BOX, 'id': pcg.TEAM_BOX}
         lists = {'users': ['member@arcforge.au'], 'administrators': ['admin@arcforge.au']}
         cases = [
             (True, team_box, [], lists, None),
-            (False, {'account': 'c235hc', 'id': pcg.MAINTENANCE_BOX}, [], lists, None),
-            (True, {'account': 'c235hc', 'id': pcg.MAINTENANCE_BOX}, [], lists, 'another host box'),
+            (False, {'account': TEAM_BOX, 'id': pcg.MAINTENANCE_BOX}, [], lists, None),
+            (True, {'account': TEAM_BOX, 'id': pcg.MAINTENANCE_BOX}, [], lists, 'another host box'),
             (True, {'account': 'cqrs00', 'id': pcg.TEAM_BOX}, [], lists, 'another account'),
             (True, team_box, ['admin@arcforge.au'], lists, 'a stack list as well'),
             (True, team_box, [], {'users': ['guest@example.com'], 'administrators': ['admin@arcforge.au']}, 'a guest'),
@@ -2018,7 +2024,7 @@ tofu() {
                         pcg.maintenance_inputs('/nonexistent', {}, team=team)
                     continue
                 _, identity = pcg.maintenance_inputs('/nonexistent', {}, team=team)
-            kc.assert_called_once_with('c235hc', box['id'])
+            kc.assert_called_once_with(TEAM_BOX, box['id'])
             self.assertEqual(identity['staff'], {'emails': ['admin@arcforge.au', 'member@arcforge.au']})
             self.assertEqual(identity['administrators'], ['admin@arcforge.au'])
             self.assertNotIn('box', identity)
@@ -2248,7 +2254,7 @@ tofu() {
         ]:
             job.owner_args = [action, "b4x9tz", SHA, *suffix]
             with self.assertRaises(ValueError):
-                context.Job._policy(job, ["output", "tofu/grafana"], {}, monitoring_host="prod-gw-b2ka0z-01")
+                context.Job._policy(job, ["output", "tofu/grafana"], {}, monitoring_host=f"prod-gw-{REHEARSAL_BOX}-01")
             if allowed:
                 context.Job._policy(job, ["output", "tofu/grafana"], {}, monitoring_host="prod-gw-b4x9tz-01")
             job.owner_args[2] = "b" * 40 if allowed else SHA
@@ -2294,22 +2300,22 @@ tofu() {
     def test_monitoring_bound_to_installed_rehearsal(self):
         push = ("GRAFANA_PROM_URL=https://example.invalid/write\nGRAFANA_PROM_USER=1\n"
                 "GRAFANA_LOKI_URL=https://example.invalid/logs\nGRAFANA_LOKI_USER=2\nGRAFANA_TOKEN=fake\n")
-        host = "prod-gw-b2ka0z-01"
-        built = dict(account="c235hc", host=host, ssh_hostname="b2ka0z-ssh.arcforge.space")
+        host = f"prod-gw-{REHEARSAL_BOX}-01"
+        built = dict(account=TEAM_BOX, host=host, ssh_hostname=f"{REHEARSAL_BOX}-ssh.arcforge.space")
         outputs = dict(build_service_token=OUTPUTS["build_service_token"],
-                       gateways=dict(value={"b2ka0z": built}),
+                       gateways=dict(value={REHEARSAL_BOX: built}),
                        alloy_env=dict(value={host: push, "other": "never copy"}))
         for mode in pcg.MONITORING:
-            for argv in ([mode, "c235hc", SHA], [mode, "b2ka0z", "main"], [mode, "b2ka0z", SHA, "extra"]):
+            for argv in ([mode, TEAM_BOX, SHA], [mode, REHEARSAL_BOX, "main"], [mode, REHEARSAL_BOX, SHA, "extra"]):
                 with self.assertRaises(SystemExit):
                     pcg.parse(argv)
             with self.assertRaises(SystemExit):
-                pcg.split_data([mode, "b2ka0z", SHA, "--data", SHA])
+                pcg.split_data([mode, REHEARSAL_BOX, SHA, "--data", SHA])
             with tempfile.TemporaryDirectory() as tmp:
                 make = tempfile.NamedTemporaryFile
                 with mock.patch.object(pcg.tempfile, "NamedTemporaryFile",
                                        side_effect=lambda **kw: make(dir=tmp, suffix=kw["suffix"])):
-                    code, seen, kc, rs = self.run_v2(mode, outputs, box="b2ka0z", account="c235hc")
+                    code, seen, kc, rs = self.run_v2(mode, outputs, box=REHEARSAL_BOX, account=TEAM_BOX)
             self.assertEqual(code, 0)
             self.assertEqual(seen["cmd"][:5], ["ansible-playbook", "playbooks/rehearsal-monitoring.yml",
                              "--limit", "localhost," + host, "--extra-vars"])
@@ -2322,11 +2328,11 @@ tofu() {
         for bad in ("", push + "EXTRA=yes\n", None):
             outputs["alloy_env"]["value"][host] = bad
             with contextlib.redirect_stderr(io.StringIO()) as error:
-                self.assertEqual(self.run_v2(mode, outputs, box="b2ka0z", account="c235hc")[0], 1)
+                self.assertEqual(self.run_v2(mode, outputs, box=REHEARSAL_BOX, account=TEAM_BOX)[0], 1)
             self.assertIn('push credential', error.getvalue())
         built["host"] = "other"
         with contextlib.redirect_stderr(io.StringIO()) as error:
-            self.assertEqual(self.run_v2(mode, outputs, box="b2ka0z", account="c235hc")[0], 1)
+            self.assertEqual(self.run_v2(mode, outputs, box=REHEARSAL_BOX, account=TEAM_BOX)[0], 1)
         self.assertIn('built host', error.getvalue())
 
     def test_rehearsal_push_diagnostics_do_not_reveal_values(self):
@@ -2346,9 +2352,9 @@ tofu() {
         job = object.__new__(ctx.Job)
         job.owner, job.sha, job.authority = "platform-customer-gateway", SHA, {"kind": "installed"}
         for mode in pcg.MONITORING:
-            job.owner_args = [mode, "b2ka0z", SHA]
+            job.owner_args = [mode, REHEARSAL_BOX, SHA]
             job._policy(["output", "tofu/grafana"], {})
-            for argv in ([mode, "c235hc", SHA], [mode, "b2ka0z", "b"*40], ["apply", "b2ka0z", SHA]):
+            for argv in ([mode, TEAM_BOX, SHA], [mode, REHEARSAL_BOX, "b"*40], ["apply", REHEARSAL_BOX, SHA]):
                 job.owner_args = argv
                 with self.assertRaises(ValueError):
                     job._policy(["output", "tofu/grafana"], {})
@@ -2356,7 +2362,7 @@ tofu() {
     def test_rehearsal_support_uses_the_applied_identity_without_passing_it_in_argv(self):
         address = "operator@example.invalid"
         ca = "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAA"
-        for box, account in [("b2ka0z", "c235hc"), ("b4x9tz", "cqrs00")]:
+        for box, account in [(REHEARSAL_BOX, TEAM_BOX), ("b4x9tz", "cqrs00")]:
             with self.subTest(box=box):
                 outputs = {
                     "host_secrets": {"value": {box: {"ssh_support_email": address}}},
@@ -2367,7 +2373,7 @@ tofu() {
                 self.assertEqual(code, 0)
                 self.assertEqual(seen["controller_mode"], 0o600)
                 self.assertNotIn(address, " ".join(seen["cmd"]))
-                expected = {"ssh_support_email": address} if box == "b2ka0z" else {}
+                expected = {"ssh_support_email": address} if box == REHEARSAL_BOX else {}
                 self.assertEqual(seen["controller"], expected)
 
     def test_users_never_collects_unrelated_customer_secrets_or_support_config(self):
@@ -2823,7 +2829,7 @@ class ReefBuild(unittest.TestCase):
                 ("fenced", "active", False, True), ("fenced", "conflict", False, False),
                 ("unknown", "verified", True, False), ("fenced", "empty", True, False),
                 ("fenced", "active", True, False), ("fenced", "verified", True, True)):
-            evidence = [f"prod-gw-cw42km-01\none\n{old}\n".encode(), f"prod-gw-cw42km-02\ntwo\n{new}\n".encode()]
+            evidence = [f"prod-gw-{REEF_BOX}-01\none\n{old}\n".encode(), f"prod-gw-{REEF_BOX}-02\ntwo\n{new}\n".encode()]
             with patch.object(pcg, "bounded_observation", side_effect=evidence):
                 if valid:
                     pcg.reef_forward_state(pair, {}, "ns", "point", "sha", after=after)
@@ -2902,11 +2908,11 @@ class ReefBuild(unittest.TestCase):
         pair = {"old": {"server_id": "11111111-1111-1111-1111-111111111111"},
                 "new": {"server_id": "22222222-2222-2222-2222-222222222222", "public_ips": ["192.0.2.1"]}}
         pair["old"]["public_ips"] = ["192.0.2.2"]
-        stale = dict(pair["old"], account="cw42km", host="prod-gw-cw42km-01", ssh_hostname="cw42km-ssh.arcforge.space")
-        target = dict(pair["new"], account="cw42km", host="prod-gw-cw42km-02", ssh_hostname="cw42km-02-build.arcforge.space")
+        stale = dict(pair["old"], account=REEF_BOX, host=f"prod-gw-{REEF_BOX}-01", ssh_hostname=f"{REEF_BOX}-ssh.arcforge.space")
+        target = dict(pair["new"], account=REEF_BOX, host=f"prod-gw-{REEF_BOX}-02", ssh_hostname=f"{REEF_BOX}-02-build.arcforge.space")
         with mock.patch.object(pcg, "bounded_exchange", return_value=(0, b"required\n")) as tx:
-            for wrong in (pair["old"], {"public_ips": []}, {"host": "prod-gw-cw42km-01"},
-                          {"ssh_hostname": "cw42km-ssh.arcforge.space"}):
+            for wrong in (pair["old"], {"public_ips": []}, {"host": f"prod-gw-{REEF_BOX}-01"},
+                          {"ssh_hostname": f"{REEF_BOX}-ssh.arcforge.space"}):
                 with self.assertRaises(ValueError):
                     pcg.reef_home_02({**target, **wrong}, pair, {})
             for field in (*pair["new"], "host", "ssh_hostname", "account"):
@@ -2918,7 +2924,7 @@ class ReefBuild(unittest.TestCase):
             self.assertEqual(pcg.reef_home_02(target, pair, {}), 0)
             args = tx.call_args.args[0]
             self.assertEqual(stale_args, args)
-            self.assertEqual(args[-4:-1], ["-l", "arcforge", "cw42km-02-build.arcforge.space"])
+            self.assertEqual(args[-4:-1], ["-l", "arcforge", f"{REEF_BOX}-02-build.arcforge.space"])
             self.assertIn(pair["new"]["server_id"], args[-1])
             self.assertNotIn(pair["old"]["server_id"], args[-1])
             self.assertEqual(tx.call_args.kwargs["input_data"], pcg.REEF_HOME_PROBE.encode())
@@ -2945,24 +2951,24 @@ class ReefBuild(unittest.TestCase):
                 ns["service_binding"](fields, home, endpoint)
 
     def test_reef_ordinary_target_requires_promoted_build_ssh_and_id(self):
-        built = dict(account="cw42km", host="prod-gw-cw42km-02", server_id="12345678-1234-1234-1234-123456789012",
-                     ssh_hostname="cw42km-02-build.arcforge.space")
+        built = dict(account=REEF_BOX, host=f"prod-gw-{REEF_BOX}-02", server_id="12345678-1234-1234-1234-123456789012",
+                     ssh_hostname=f"{REEF_BOX}-02-build.arcforge.space")
         self.assertEqual(pcg.reef_active_target(built), built["server_id"])
-        for delta in (dict(host="prod-gw-cw42km-01"), dict(ssh_hostname="cw42km-ssh.arcforge.space"),
+        for delta in (dict(host=f"prod-gw-{REEF_BOX}-01"), dict(ssh_hostname=f"{REEF_BOX}-ssh.arcforge.space"),
                       dict(server_id=None), dict(account="other")):
             with self.assertRaises(ValueError):
                 pcg.reef_active_target(dict(built, **delta))
 
     def test_reef_engine_fixed_destination_and_result(self):
-        built = dict(server_id="one", host="prod-gw-cw42km-01")
+        built = dict(server_id="one", host=f"prod-gw-{REEF_BOX}-01")
         server = "12345678-1234-1234-1234-123456789abc"
         pair = dict(old=dict(server_id="one"), new=dict(server_id=server))
         with mock.patch.object(pcg, "bounded_exchange", return_value=(0, b"missing-corrected\n")) as call:
             self.assertEqual(pcg.reef_engine_02(built, pair, {}), 0)
             command = call.call_args.args[0]
-            self.assertEqual(command[-2], "arcforge@cw42km-02-build.arcforge.space")
+            self.assertEqual(command[-2], f"arcforge@{REEF_BOX}-02-build.arcforge.space")
             self.assertTrue(command[-1].endswith(" - " + server))
-            self.assertNotIn("cw42km-01", str(command))
+            self.assertNotIn(f"{REEF_BOX}-01", str(command))
             call.return_value = (0, b"unexpected\n")
             with self.assertRaises(ValueError):
                 pcg.reef_engine_02(built, pair, {})
@@ -3124,8 +3130,8 @@ class ReefBuild(unittest.TestCase):
 
     def test_reef_inspection_has_only_bounded_fixed_results(self):
         pair = dict(old=dict(server_id="first"), new=dict(server_id="second"))
-        first = b"prod-gw-cw42km-01\nfirst\n1\n1\n1\n1\n1\n"
-        second = b"prod-gw-cw42km-02\nsecond\n1\n1\n1\n1\n1\n"
+        first = f"prod-gw-{REEF_BOX}-01\nfirst\n1\n1\n1\n1\n1\n".encode()
+        second = f"prod-gw-{REEF_BOX}-02\nsecond\n1\n1\n1\n1\n1\n".encode()
         first += b"running\nenabled\npopulated\n" + b"absent\n" * 6
         second += b"inactive\ndisabled\nempty\n" + b"absent\n" * 6
         compile(pcg.REEF_OBSERVE, "reef-check", "exec")
@@ -3154,7 +3160,7 @@ class ReefBuild(unittest.TestCase):
     def test_prepare_checks_both_hosts_before_mint_and_uses_only_new_ip(self):
         old = dict(server_id="00000000-0000-4000-8000-000000000001", public_ips=["1.1.1.1"])
         new = dict(server_id="00000000-0000-4000-8000-000000000002", public_ips=["8.8.8.8"])
-        built = dict(old, account="cw42km", host="prod-gw-cw42km-01", backup_bucket="cw42km-gw-backups",
+        built = dict(old, account=REEF_BOX, host=f"prod-gw-{REEF_BOX}-01", backup_bucket=f"{REEF_BOX}-gw-backups",
                      support_open=False)
         binding = dict(old=old, new=new)
         rs = mock.Mock()
@@ -3166,8 +3172,8 @@ class ReefBuild(unittest.TestCase):
                 mock.patch.object(os.path, "isfile", return_value=True)), mock.patch.object(
                     os.path, "lexists", return_value=False), mock.patch.object(
                     subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mint:
-            first = ("prod-gw-cw42km-01\n" + old["server_id"] + "\n").encode()
-            second = ("prod-gw-cw42km-02\n" + new["server_id"] + "\n").encode()
+            first = (f"prod-gw-{REEF_BOX}-01\n" + old["server_id"] + "\n").encode()
+            second = (f"prod-gw-{REEF_BOX}-02\n" + new["server_id"] + "\n").encode()
             with mock.patch.dict(built, support_open=True), self.assertRaises(ValueError):
                 pcg.reef_prepare_inputs(built, binding, {}, rs)
             read.assert_not_called()
@@ -3177,24 +3183,24 @@ class ReefBuild(unittest.TestCase):
             mint.assert_not_called()
             read.side_effect = [first, second]
             pcg.reef_prepare_inputs(built, binding, {}, rs)
-            mint.assert_called_once_with([setup.MINT, "backup-key", "cw42km", "--server-id", new["server_id"],
+            mint.assert_called_once_with([setup.MINT, "backup-key", REEF_BOX, "--server-id", new["server_id"],
                                           "--allow-ip", "8.8.8.8/32"], stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                          env={"PATH": rs.PATH, "LANG": "C.UTF-8"})
-            keys.assert_called_with("cw42km", server=new["server_id"], required_generation=True)
+            keys.assert_called_with(REEF_BOX, server=new["server_id"], required_generation=True)
 
 
 class ProviderParentWiring(unittest.TestCase):
     def test_own_state_binding_uses_registered_provider_child(self):
         server = "12345678-1234-1234-1234-123456789abc"
-        box = dict(account="c235hc", host="prod-gw-c235hc-01", server_id=server,
-                   linode_id=None, ssh_hostname="c235hc-ssh.arcforge.space")
+        box = dict(account=TEAM_BOX, host=f"prod-gw-{TEAM_BOX}-01", server_id=server,
+                   linode_id=None, ssh_hostname=f"{TEAM_BOX}-ssh.arcforge.space")
         job = mock.Mock()
-        job.run.return_value = types.SimpleNamespace(returncode=0, stdout=json.dumps({"c235hc": box}))
+        job.run.return_value = types.SimpleNamespace(returncode=0, stdout=json.dumps({TEAM_BOX: box}))
         with mock.patch.dict(pcg._PROVIDER_JOBS, {"/private/tree": job}), mock.patch.object(
                 pcg.subprocess, "run", side_effect=AssertionError("unregistered child")) as raw:
             result = pcg.roboforge_binding("/private/tree", {"PATH": "fixed"})
-        self.assertEqual(result, dict(box="c235hc", account="c235hc", host=box["host"], server_id=server))
+        self.assertEqual(result, dict(box=TEAM_BOX, account=TEAM_BOX, host=box["host"], server_id=server))
         job.run.assert_called_once_with([pcg.PLATFORM_TOFU, "roboforge-binding-input"],
                                        cwd="/private/tree", env={"PATH": "fixed"},
                                        stdout=pcg.subprocess.PIPE, stderr=pcg.subprocess.DEVNULL, timeout=120)

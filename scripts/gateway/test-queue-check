@@ -5,9 +5,14 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import runpy
+from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+operator_host = runpy.run_path(str(Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/tests/fixtures/operator-host.py"))
+TEAM_BOX = operator_host["roboforge_box"]()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 loader = importlib.machinery.SourceFileLoader("queue_check", os.path.join(HERE, "queue-check"))
@@ -93,7 +98,7 @@ class QueueCheckTests(unittest.TestCase):
         # #1676, 24 Nov 2026: the device approval covered the wire at its pin, but the
         # check used a newer main as --head, so the approved run stopped.
         rec = record()
-        rec["job"][1]["wire"] = "1585 roboforge-repair-output-c235hc " + MAIN
+        rec["job"][1]["wire"] = f"1585 roboforge-repair-output-{TEAM_BOX} " + MAIN
         approval = bind(rec)
         other = lambda base, head, paths: []
         self.assertEqual(job(rec, "unseal-playbook", approval, MAIN, None, NOW, other)[0], qc.RUN)

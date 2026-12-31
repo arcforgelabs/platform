@@ -48,7 +48,7 @@ run "protect_existing_arc" {
       account_id   = "c7k2mq"
       computer_id  = "6c708600-eaca-4ab7-a5c8-c9154a657b57"
       generation   = 3
-      box_id       = "b2ka0z"
+      box_id       = yamldecode(file("../../../ansible/playbooks/rehearsal-monitoring.yml"))[0].vars.customer
       operation_id = "48c79a1d-a9f8-4982-80c1-58a25f17fc32"
       offer_id     = "team-max"
     }

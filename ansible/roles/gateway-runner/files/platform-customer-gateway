@@ -761,7 +761,7 @@ def roboforge_provider_id(dest: str, env: dict) -> str:
     return server_id
 
 
-def pinned_c235hc_env(dest: str, env: dict) -> dict:
+def pinned_roboforge_env(dest: str, env: dict) -> dict:
     try:
         transport = json.loads(roboforge_private_input(dest, env, "roboforge-build-transport"))
         run_env = ssh_env({"build_service_token": {"value": transport}}, env)
@@ -772,7 +772,7 @@ def pinned_c235hc_env(dest: str, env: dict) -> dict:
 
 
 @contextlib.contextmanager
-def pinned_c235hc_inventory(dest: str, server_id: str):
+def pinned_roboforge_inventory(dest: str, server_id: str):
     inventory = {"all": {"hosts": {"prod-gw-c235hc-01": {
         "ansible_host": "c235hc-ssh.arcforge.space", "ansible_user": "arcforge",
         "ansible_ssh_private_key_file": DEPLOY_KEY, "roboforge_server_id": server_id,
@@ -845,7 +845,7 @@ def compare_roboforge_provider(dest: str, env: dict) -> str:
         if stream.read() != INSTALLED_SOURCE:
             raise ValueError("installed comparison owner differs from selected source")
     server_id = roboforge_provider_id(dest, env)
-    run_env = pinned_c235hc_env(dest, env)
+    run_env = pinned_roboforge_env(dest, env)
     import shlex
     # Transport values are kept in the private process environment. The
     # destination, key, host pin and two remote reads are installed literals.
@@ -950,7 +950,7 @@ def run_bwrap_profile(dest: str, env: dict, sha: str, lock_fds: tuple[int, ...])
            "-T", "-i", DEPLOY_KEY, "arcforge@c235hc-ssh.arcforge.space",
            "sudo -n /usr/bin/python3 -I -"]
     try:
-        code, raw = bounded_exchange(ssh, pinned_c235hc_env(dest, env), timeout=240,
+        code, raw = bounded_exchange(ssh, pinned_roboforge_env(dest, env), timeout=240,
                                      limit=4096, input_data=payload, pass_fds=lock_fds)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         raise ValueError("profile repair transport uncertain; reconcile original job before retry") from None
@@ -1019,7 +1019,7 @@ def run_fixed_git(dest, env, mode, sha, point, rs, lock_fds):
             or not valid_roboforge_host_key(enrollment["gateway_host_key"])
             or roboforge_provider_id(dest, env) != binding["server_id"]):
         raise ValueError("Git target enrollment/state/provider mismatch")
-    transport = pinned_c235hc_env(dest, env)
+    transport = pinned_roboforge_env(dest, env)
     import shlex
     ssh = ["/usr/bin/ssh", *shlex.split(ROBOFORGE_SSH_ARGS), "-o", "UpdateHostKeys=no",
            "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
@@ -1191,7 +1191,7 @@ def run_roboforge_groups(dest: str, env: dict, mode: str, sha: str, lock_fds: tu
             or not valid_roboforge_host_key(approved["gateway_host_key"])
             or roboforge_provider_id(dest, env) != binding["server_id"]):
         raise ValueError("c235hc enrollment/state/provider identity mismatch")
-    transport = pinned_c235hc_env(dest, env)
+    transport = pinned_roboforge_env(dest, env)
     operation = mode.removeprefix("roboforge-groups-")
     payload = ROBOFORGE_GROUPS + "\nraise SystemExit(main(" + repr(operation) + ", " + repr(binding["server_id"]) + "))\n"
     # Independent build SSH session, root SYSTEM service. --pipe keeps stdin custody;
@@ -1259,8 +1259,8 @@ def valid_group_receipt(state):
 
 def run_octopool(dest: str, env: dict, mode: str, lock_fds: tuple[int, int]) -> int:
     binding = roboforge_binding(dest, env)
-    run_env = pinned_c235hc_env(dest, env)
-    with pinned_c235hc_inventory(dest, binding["server_id"]) as inventory:
+    run_env = pinned_roboforge_env(dest, env)
+    with pinned_roboforge_inventory(dest, binding["server_id"]) as inventory:
         cmd = ["ansible-playbook", "-i", inventory, "playbooks/pinned-octopool.yml"]
         if mode == "check":
             cmd += ["--check", "--diff"]
@@ -1273,7 +1273,7 @@ def stage_support_host(dest: str, env: dict) -> int:
     binding = roboforge_binding(dest, env)
     if binding["server_id"] != roboforge_provider_id(dest, env):
         raise ValueError("c235hc own-state binding and provider instance differ")
-    run_env = pinned_c235hc_env(dest, env)
+    run_env = pinned_roboforge_env(dest, env)
     inventory = {
         # The ordinary plays remain empty even with strict pattern checking.
         "customer_gateways": {"hosts": {}},
@@ -1325,7 +1325,7 @@ def run_roboforge_client_refresh(dest, env, binding, sha, repo, token, github, l
     with open(os.path.join(dest, "ansible/files/roboforge-client-refresh.py"), encoding="utf-8") as stream:
         program = stream.read()
     payload = f"{program}\nreport({binding['server_id']!r}, {client!r})\n".encode()
-    transport = pinned_c235hc_env(dest, env)
+    transport = pinned_roboforge_env(dest, env)
     # The enrollment key belongs to the operator listener, not the target.
     # Keep the target pin from the build transport owner.
     with tempfile.TemporaryFile() as output:

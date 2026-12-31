@@ -131,11 +131,13 @@ Offline, with fake providers (no credential, no network):
 cd tofu/customers
 tofu init -backend=false -input=false
 tofu test
-for d in tests/state/*; do TF_WORKSPACE="$(basename "$d")" tofu test -test-directory="$d"; done
+python3 -I tests/run-workspaces.py
 ```
 
-`tofu test` plans the shared state. Each folder of `tests/state` is run in
-the workspace of its name: the own state of a standard box and of a team
+`tofu test` plans the shared state. The workspace runner prepares the move
+fixture in a temporary folder and removes it on exit. It uses the reviewed
+workspace from `reef-move.tf` for that test. Other folders in `tests/state`
+use their own names as workspaces. These tests cover the own state of a standard box and of a team
 server (only that box, no shared resource, the shared IDs by name), and a
 workspace name that is not a box state (refused).
 

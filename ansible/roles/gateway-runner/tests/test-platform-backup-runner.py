@@ -3,6 +3,7 @@
 
 python3 -I ansible/roles/gateway-runner/tests/test-platform-backup-runner.py
 """
+import runpy
 import importlib.machinery
 import importlib.util
 import json
@@ -12,6 +13,9 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
+
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+TEAM_BOX = operator_hosts["roboforge_box"]()
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 loader = importlib.machinery.SourceFileLoader("backup_runner", str(FILES / "platform-backup-runner"))
@@ -104,7 +108,7 @@ class BackupRunnerTests(unittest.TestCase):
 
     def test_support_receipt_sends_only_the_fixed_get_and_allowlists_output(self):
         row = {
-            "request_id": ASK, "box_id": "c235hc", "kind": "support", "state": "done",
+            "request_id": ASK, "box_id": TEAM_BOX, "kind": "support", "state": "done",
             "requested_at": 1795089547000, "updated_at": 1795089548000,
         }
         endpoint = br.CONSOLE + "/api/runner/support-receipt-1534"

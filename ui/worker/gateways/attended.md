@@ -17,6 +17,22 @@ Create `persistentAttendedGateway` inside the authenticated backend. Bind it to 
 3. The private transport calls `customerSessionManager` on the enrolled host. Keep host authentication and the terminal channel outside the journal. Return a connection handle only to the authenticated operator. Never serialize the handle into a browser response.
 4. On manual close or disconnect, call `close(job)`. After an interrupted request or on a deadline alarm, call `reconcile(job)` for the original operator and account. Reconciliation never starts a session. A missing or partial shutdown report leaves the reservation in place.
 
+## Staff request eligibility
+
+The persistent gateway checks the signed Staff request before asking the
+job owner for approval. Supply the issuer, its current public signing keys
+and the enrolled operator subject through the trusted service configuration.
+The private device exchange owns the pending job, records its actual start
+in Unix milliseconds and returns the access token only to this verifier.
+Do not accept a token or key set from the caller. Keep the exchange private
+and single-use. A valid request still requires the separate job decision
+and an independently enrolled host. Closing and reconciliation must continue
+to work after the request expires.
+
+The local tests use synthetic identities. A live deployment still needs the
+private device exchange, a verified job decision, host enrollment and
+independent shutdown evidence.
+
 ## Supervisor requirements
 
 Use a machine-local exclusive section for admission and shutdown. Track the actual computer, instance and current boot independently of gateway input. Use a trusted clock. Bound every transport operation so an unresponsive connection cannot hold the machine lock indefinitely.
