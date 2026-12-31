@@ -70,6 +70,7 @@ import {
   type AccountsDirectory,
   type KeycloakEnv,
 } from './keycloak'
+import { accepted, agreement, recordAgreement } from './legal'
 import { BACKUP_CRON, nightly } from './pg/backup'
 import type { GrantPolicy } from './pg/member-grants'
 import { handleAccountName } from './routes/account-name'
@@ -197,6 +198,7 @@ export interface Env
     SignInEnv,
     SupportDeskEnv,
     SupportFilesEnv {
+  LEGAL_RELEASE?: string
   ARC_FORGE_HOST?: HostOrders
   ARC_FORGE_INVENTORY?: InventoryBinding
   ARC_FORGE_ACTIVITY?: ActivityBinding
@@ -563,6 +565,38 @@ async function routeApi(
         : undefined,
   }
   try {
+    if (
+      env.LEGAL_RELEASE &&
+      !url.pathname.startsWith('/api/staff/') &&
+      !SIGN_OUT_TRIP.has(url.pathname)
+    ) {
+      const issuer = env.KEYCLOAK_ISSUER?.replace(/\/+$/, '')
+      const uid = identity.uid
+      if (
+        !data ||
+        !uid ||
+        !issuer ||
+        !signInOn(env) ||
+        env.LEGAL_RELEASE !== agreement.terms + '.' + agreement.use
+      )
+        return json({ error: 'Terms are unavailable.' }, 503)
+      const db = data.system()
+      if (url.pathname === '/api/me/legal')
+        return await recordAgreement(request, db, issuer, uid)
+      if (!(await accepted(db, issuer, uid))) {
+        if (url.pathname === '/api/me' && request.method === 'GET')
+          return json({
+            uid,
+            email: identity.email,
+            name: identity.name,
+            accounts: [],
+            legal: { ...agreement, issuer, uid },
+          })
+        const pending = json({ error: 'Review the current terms first.' }, 428)
+        pending.headers.set('x-arc-forge-terms', 'required')
+        return pending
+      }
+    }
     const account = /^\/api\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})\//.exec(
       url.pathname
     )?.[1]

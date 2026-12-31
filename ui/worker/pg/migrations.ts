@@ -748,4 +748,24 @@ CREATE POLICY system_all ON support_files TO console_system USING (app_system())
 GRANT SELECT, INSERT, UPDATE, DELETE ON support_files TO console_system;
 `,
   },
+  {
+    version: 32,
+    d1: ['0056'],
+    sql: `
+CREATE TABLE legal_acceptances (
+  issuer TEXT NOT NULL,
+  user_uid TEXT NOT NULL,
+  terms_hash TEXT NOT NULL,
+  use_hash TEXT NOT NULL,
+  privacy_hash TEXT NOT NULL,
+  statement TEXT NOT NULL,
+  accepted_at BIGINT NOT NULL,
+  PRIMARY KEY (issuer, user_uid, terms_hash, use_hash)
+);
+ALTER TABLE legal_acceptances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE legal_acceptances FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON legal_acceptances TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT ON legal_acceptances TO console_system;
+`,
+  },
 ]
