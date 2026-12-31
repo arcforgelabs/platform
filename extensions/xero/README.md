@@ -11,6 +11,13 @@ Give your AI agent access to your Xero organisation and choose how much it can d
 
 Choose between **Basic**, **Full read** and **Full access**. Review proposed changes before they are posted to Xero.
 
+## Desktop setup in 2026.12.10
+
+Select the coins icon in the sidebar. If you see **Browser required**, choose
+**Open in browser** and sign in to the Gateway. The link uses the Gateway's
+HTTPS `gateway.publicOrigin` and Control UI base path. If the link is missing,
+open the Gateway's HTTPS address yourself and choose **Pages → Xero**.
+
 ## Upgrading to 2026.12.4
 
 Bank reconciliation is now guidance only. The Xero skill explains how to
