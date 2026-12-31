@@ -20,6 +20,37 @@ def release(tag, *, draft=False, prerelease=False):
 
 
 class ReleaseCutTests(unittest.TestCase):
+    def test_legal_release_checks_published_bodies_against_workflow_policy(self):
+        verify = tool["verify_legal_pages"]
+        routes = ("terms", "privacy", "legal/use", "legal/dpa", "legal/subprocessors", "legal/choices")
+        docs = {name: hashlib.sha256(name.encode() + b"\n").hexdigest() for name in routes}
+        pages = {name: f'<main id="main">\n{name}\n    </main>200'.encode() for name in routes}
+        pages["legal/choices"] = b'<main id="main">\nlegal/choices\n<script>switch()</script></main>200'
+
+        def command(*args):
+            self.assertEqual(args[0], "curl")
+            self.assertTrue(args[-1].startswith("https://arcforge.au/"))
+            return pages[args[-1].removeprefix("https://arcforge.au/")]
+
+        def manifest(path):
+            self.assertEqual(path, Path(__file__).resolve().parents[2] / "ui/legal-release.json")
+            return json.dumps({"schema": 1, "documents": docs}).encode()
+
+        with patch.dict(verify.__globals__, {"run": command}), patch.object(Path, "read_bytes", manifest):
+            verify()
+            for route in routes:
+                with self.subTest(route=route), patch.dict(pages, {route: pages[route].replace(b"\n", b"\nnew ", 1)}):
+                    with self.assertRaisesRegex(ValueError, "differs"):
+                        verify()
+            changed = pages["legal/choices"].replace(b"</main>", b"<p>New disclosure</p><script></script></main>")
+            with patch.dict(pages, {"legal/choices": changed}), self.assertRaisesRegex(ValueError, "differs"):
+                verify()
+            with patch.dict(pages, {"terms": b"redirect301"}), self.assertRaisesRegex(ValueError, "cannot read"):
+                verify()
+            del docs["terms"]
+            with self.assertRaisesRegex(ValueError, "invalid Console legal release"):
+                verify()
+
     def test_read_exact_hosted_confirmation(self):
         reader = runpy.run_path(str(Path(__file__).with_name("read-confirmation.py")))
         read = reader["confirmation"]

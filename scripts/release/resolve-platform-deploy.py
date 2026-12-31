@@ -301,6 +301,31 @@ def write_summary(record):
                 summary.write(f"- {key}: `{value}`\n")
 
 
+def verify_legal_pages():
+    """All console versions link to the same website, including older release candidates.
+    Use the reviewed policy from the workflow checkout for both steps of this run.
+    """
+    release = json.loads((Path(__file__).resolve().parents[2] / "ui/legal-release.json").read_bytes())
+    routes = ("terms", "privacy", "legal/use", "legal/dpa", "legal/subprocessors", "legal/choices")
+    documents = release.get("documents")
+    require(release.get("schema") == 1 and isinstance(documents, dict) and set(documents) == set(routes),
+            "invalid Console legal release")
+    for route in routes:
+        response = run("curl", "--fail", "--silent", "--max-time", "15", "--write-out", "%{http_code}",
+                       f"https://arcforge.au/{route}")
+        require(response.endswith(b"200"), f"cannot read /{route}")
+        bodies = re.findall(rb'<main id="main">\n(.*?)</main>', response[:-3], flags=re.S)
+        require(len(bodies) == 1, f"unexpected page layout at /{route}")
+        body = bodies[0]
+        if route == "legal/choices":
+            # The website owns the privacy switch script after the exported text.
+            text, start, script = body.rpartition(b"<script>")
+            if start and script.count(b"</script>") == 1 and script.rstrip().endswith(b"</script>"):
+                body = text
+        digest = hashlib.sha256(body.rstrip() + b"\n").hexdigest()
+        require(digest == documents[route], f"published /{route} differs from the Console legal release")
+
+
 def main():
     require(os.environ.get("GITHUB_REPOSITORY") == REPO and os.environ.get("GITHUB_REF") == "refs/heads/main",
             "run from arcforgelabs/platform main only")
@@ -314,6 +339,7 @@ def main():
             print(published_beta(train))
         case ["prepare", target, choice, dev_commit]:
             record = resolve(target, choice, dev_commit)
+            verify_legal_pages()
             output = Path(os.environ["RUNNER_TEMP"]) / "platform-release-cut.json"
             output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
             write_summary(record)
@@ -334,6 +360,7 @@ def main():
                     "production environment changed during approval")
             receipt = dict(record, reviewer=reviewer_for_run(os.environ["GITHUB_RUN_ID"], environment_id),
                            run_id=int(os.environ["GITHUB_RUN_ID"]), workflow_sha=os.environ["GITHUB_SHA"])
+            verify_legal_pages()
             output = Path(os.environ["RUNNER_TEMP"]) / "platform-release-confirmation.json"
             output.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
             write_summary(receipt)

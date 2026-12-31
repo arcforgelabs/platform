@@ -259,3 +259,11 @@ carries the same Stripe CSP across reloads and SPA transitions. Migration 0008,
 a matching-account publishable key and sandbox acceptance are required before
 activation; defaults stay closed. Recovery and proof boundaries:
 [authenticated checkout](docs/checkout-test-mode.md#authenticated-embedded-claw-purchase-1280).
+
+## Public legal documents
+
+The console links to arcforge.au. The [legal export](https://github.com/arcforgelabs/business/tree/master/legal/public)
+writes ui/legal-release.json. Platform Deploy reads this file from the reviewed workflow checkout on main.
+It checks all six live pages when preparing the release and again before recording approval.
+Publish the matching website first. Missing files, unavailable pages and changed wording stop the release.
+The console build needs no website access. This check does not record customer acceptance.
