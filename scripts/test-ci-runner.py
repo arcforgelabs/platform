@@ -476,5 +476,73 @@ class Recovery(unittest.TestCase):
             self.assertIn("Outside the retry route", self.report())
 
 
+
+@unittest.skipUnless(sys.platform == "linux", "CI uses Bash on Linux")
+class PublicOutput(unittest.TestCase):
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+
+    def run_step(self, script, cwd, **env):
+        import os
+        result = subprocess.run(["bash", "-eo", "pipefail", "-c", textwrap.dedent(script)],
+                                cwd=cwd, env={**os.environ, **env}, text=True, capture_output=True)
+        self.assertNotIn("c0test", result.stdout + result.stderr)
+        return result
+
+    def test_preflight_loads_ancestors_without_listing_other_branches(self):
+        job = self.workflow.split("  preflight:\n", 1)[1].split("    - name: Reject a second", 1)[0]
+        self.assertIn("fetch-depth: 1\n", job)
+        step = job.split("      run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c",
+                    "user.email=test@example.invalid", *args], cwd=root, text=True).strip()
+            git("init", "-q", "-b", "main", "source")
+            git("-C", "source", "commit", "--allow-empty", "-qm", "base")
+            base = git("-C", "source", "rev-parse", "HEAD")
+            git("-C", "source", "branch", "c0test")
+            git("-C", "source", "commit", "--allow-empty", "-qm", "head")
+            sha = git("-C", "source", "rev-parse", "HEAD")
+            git("-c", "protocol.file.allow=always", "clone", "-q", "--depth=1",
+                (root / "source").as_uri(), "copy")
+            self.assertEqual(self.run_step(step, root / "copy", GITHUB_SHA=sha,
+                                           GIT_ALLOW_PROTOCOL="file").returncode, 0)
+            self.assertEqual(git("-C", "copy", "rev-parse", "HEAD^"), base)
+            self.assertNotIn("c0test", git("-C", "copy", "branch", "-r"))
+            self.assertNotEqual(self.run_step(step, root / "copy", GITHUB_SHA=base).returncode, 0)
+
+    def test_workspace_failures_are_aggregated_and_still_block(self):
+        job = self.workflow.split("      name: One state for each box", 1)[1]
+        step = job.split("      run: |\n", 1)[1].split("\n    - ", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stub = 'tofu() { echo "$TF_WORKSPACE"; echo "$*" >&2; echo ran >>calls; return "$FAIL"; }\n'
+            script = stub + textwrap.dedent(step)
+            self.assertNotEqual(self.run_step(script, root, FAIL="0").returncode, 0)
+            for name in ("c0test", "other"):
+                (root / "tofu/customers/tests/state" / name).mkdir(parents=True)
+            self.assertNotEqual(self.run_step(script, root, FAIL="1").returncode, 0)
+            self.assertEqual((root / "calls").read_text().splitlines(), ["ran", "ran"])
+            self.assertEqual(self.run_step(script, root, FAIL="0").returncode, 0)
+
+    def test_profile_command_requires_one_suite_and_propagates_failure(self):
+        step = "        profiles=(" + self.workflow.split("        profiles=(", 1)[1].split("\n        python3 -I ", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = root / "agent-venv/bin/python3"
+            runner.parent.mkdir(parents=True)
+            runner.symlink_to(sys.executable)
+            suite = root / "ansible/roles/gateway-runner/tests/test-c0test-bwrap-profile.py"
+            suite.parent.mkdir(parents=True)
+            def check():
+                return self.run_step(step, root, RUNNER_TEMP=tmp).returncode
+            self.assertNotEqual(check(), 0)
+            suite.write_text("import sys; print(__file__); sys.exit('c0test')")
+            self.assertNotEqual(check(), 0)
+            suite.write_text("print(__file__)")
+            self.assertEqual(check(), 0)
+            suite.with_name("test-second-bwrap-profile.py").touch()
+            self.assertNotEqual(check(), 0)
+
 if __name__ == "__main__":
     unittest.main()

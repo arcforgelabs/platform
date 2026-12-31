@@ -235,7 +235,17 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-        fetch-depth: 0
+        fetch-depth: 1
+    - name: Load only the event commit history
+      run: |
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          git fetch --quiet --no-tags --no-recurse-submodules --unshallow origin "$GITHUB_SHA" 2>/dev/null || {
+            echo "::error::Could not load the event commit history"
+            exit 1
+          }
+        fi
+        test "$(git rev-parse --is-shallow-repository)" = false
     - name: Reject a second plugin source or publisher
       run: python3 -BI ansible/roles/gateway-runner/tests/test-platform-public-guard.py ReleaseSource
     - name: Pick the runner of the heavy lanes
@@ -321,7 +331,7 @@ jobs:
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"checks-c0test-native": ["scripts/c0test-package/**", "scripts/c0test-native/**", ".github/scripts/c0test-native-ci.py", ".github/scripts/test-c0test-native-ci.py", ".github/scripts/c0test-parallel.py", ".github/scripts/c0test-route.py", ".github/workflows/native-boat.yml"], "check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": ["scripts/billing/daily_fx.py", "scripts/billing/target2_pair.py", "scripts/billing/target2_day.py", "ansible/files/c235hc-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/architecture/maps/**", "docs/secrets/register.toml", "scripts/secrets/expiry-watch", "docs/package.json", "docs/architecture/package.json", "package.json", "docs/.gitattributes", "docs/architecture/.gitattributes", "docs/secrets/.gitattributes", ".gitattributes"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "tofu/prod-forge-gateway/replacement/*.py", "tofu/prod-forge-gateway/replacement/main.tf", "tofu/prod-forge-gateway/replacement/state-backend.tf.example", "tofu/prod-forge-gateway/versions.tf", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml", "tofu/customers/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "package.json", "pnpm-lock.yaml", "packages/normalization-core/**", "src/shared/deferred.ts", "test/scripts/pr-*", "test/fixtures/watch-pr-ci-queued-placeholder.mts", "docs/github-alignment/pr-tooling-source.json", "docs/github-alignment/pr-tooling-platform.patch"], "roles-tool-shelf": ["scripts/billing/daily_fx.py", "scripts/billing/target2_pair.py", "scripts/billing/target2_day.py", "ansible/files/*-git-repair.py", "ansible/playbooks/gateway-runner.yml", "ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/architecture/maps/**", "docs/secrets/register.toml", "scripts/secrets/expiry-watch", "docs/package.json", "docs/architecture/package.json", "package.json", "docs/.gitattributes", "docs/architecture/.gitattributes", "docs/secrets/.gitattributes", ".gitattributes"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["extensions/connector/src/signed-inventory.ts", "scripts/billing/bedrock-meter.mjs", "scripts/clawrouter/bedrock-au.mjs", "scripts/clawrouter/token-rates.mjs", "platform-core.lock", "scripts/platform-core.py", "ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": [".github/scripts/*core-proof.py", ".github/scripts/*_match.py", "scripts/platform-core.py", "extensions/**", "scripts/public-guard/**", "scripts/support-lab/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
@@ -344,7 +354,6 @@ jobs:
         EVENT: ${{ github.event_name }}
         BASE: ${{ github.event.pull_request.base.sha }}
         HEAD: ${{ github.event.pull_request.head.sha }}
-        HEAD_REF: ${{ github.head_ref }}
       run: |
         if [ "${{ needs.pr-local.result }}" != success ]; then python3 -I .github/scripts/test-order-runner-scope.py; fi
         python3 -I .github/scripts/order-runner-scope.py
@@ -996,16 +1005,26 @@ jobs:
           tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
           tofu -chdir="$stack" validate
           if ! tofu -chdir="$stack" test -json -verbose > "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"; then
-            cat "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"
+            echo "::error::OpenTofu mock plan failed for $stack"
             exit 1
           fi
         done
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       name: One state for each box (tofu/customers in the workspace of each tests/state folder)
       run: |
-        for dir in tofu/customers/tests/state/*/; do
-          TF_WORKSPACE="$(basename "$dir")" tofu -chdir=tofu/customers test -test-directory="tests/state/$(basename "$dir")"
+        shopt -s nullglob
+        suites=(tofu/customers/tests/state/*/)
+        if (( ${#suites[@]} == 0 )); then
+          echo "::error::No workspace suites found"
+          exit 1
+        fi
+        failed=0
+        for dir in "${suites[@]}"; do
+          workspace=$(basename "$dir")
+          TF_WORKSPACE="$workspace" tofu -chdir=tofu/customers test -test-directory="tests/state/$workspace" >/dev/null 2>&1 || failed=$((failed + 1))
         done
+        echo "Workspace suites: ${#suites[@]}, failed: $failed"
+        test "$failed" = 0
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       name: Internal edge assembly and retained customer state moves
       run: |
@@ -1760,7 +1779,15 @@ jobs:
       run: |
         # Reuse the pinned Jinja/PyYAML environment for operator admission rendering.
         "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
-        "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-c235hc-bwrap-profile.py
+        profiles=(ansible/roles/gateway-runner/tests/test-??????-bwrap-profile.py)
+        if [[ "${#profiles[@]}" != 1 || ! -f "${profiles[0]}" ]]; then
+          echo "::error::Expected exactly one deployment profile suite"
+          exit 1
+        fi
+        "$RUNNER_TEMP/agent-venv/bin/python3" -I "${profiles[0]}" >/dev/null 2>&1 || {
+          echo "::error::Deployment profile suite failed"
+          exit 1
+        }
         python3 -I ansible/roles/gateway-runner/tests/test-internal-backup-custody.py
         python3 -I scripts/cloudflare/test-team-tunnel-proof.py
     - name: platform-testbox runs one test-box sweep from a commit on main

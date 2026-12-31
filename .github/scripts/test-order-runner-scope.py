@@ -25,6 +25,12 @@ class OrderRunnerScope(unittest.TestCase):
     def test_other_branches_are_not_checked(self):
         self.assertEqual(s.problems("claude/x", [("M", "anything"), ("D", "more")]), [])
 
+    def test_diagnostics_do_not_print_branch_or_changed_path(self):
+        for branch in (BRANCH, "order-runner/private-example"):
+            errors = s.problems(branch, [("M", "private-example.yaml")])
+            self.assertTrue(errors)
+            self.assertNotIn("private-example", " ".join(errors))
+
     def test_one_customer_file(self):
         self.assertEqual(s.problems(BRANCH, [("A", "customers/c7k2mq.yaml")]), [])
         self.assertEqual(s.problems(BRANCH, [("M", "customers/c7k2mq.yaml")]), [])

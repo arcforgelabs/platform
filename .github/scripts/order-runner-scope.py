@@ -25,7 +25,7 @@ def problems(head_ref: str, changes: list) -> list:
     if not head_ref.startswith(PREFIX):
         return []
     if not BRANCH.fullmatch(head_ref):
-        return [f"an order runner branch must be order-runner/<order id>, not {head_ref!r}"]
+        return ["invalid order runner branch format"]
     if len(changes) != 1:
         return [f"an order runner pull request changes exactly one file, not {len(changes)}"]
     status, path = changes[0]
@@ -33,14 +33,14 @@ def problems(head_ref: str, changes: list) -> list:
     if status not in ("A", "M"):
         out.append(f"an order runner pull request only adds or changes a file, not status {status!r}")
     if not CUSTOMER_FILE.fullmatch(path):
-        out.append(f"an order runner pull request changes only customers/c*.yaml, not {path!r}")
+        out.append("an order runner pull request changes only a single customer YAML file")
     return out
 
 
 def main() -> int:
     if os.environ.get("EVENT") != "pull_request":
         return 0
-    head_ref = os.environ.get("HEAD_REF", "")
+    head_ref = os.environ["GITHUB_HEAD_REF"]
     if not head_ref.startswith(PREFIX):
         return 0
     diff = subprocess.run(
