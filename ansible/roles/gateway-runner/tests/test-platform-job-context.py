@@ -10,6 +10,7 @@ SO_PEERCRED, pidfds, guardian, processes and state flocks are exercised. No
 network, sudo, live credentials or providers. Root installation remains live
 acceptance proof, not a claim made by this fixture.
 """
+import runpy
 import importlib.machinery
 import importlib.util
 import ast
@@ -27,6 +28,10 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+TEAM_BOX = operator_hosts["roboforge_box"]()
+REHEARSAL_BOX = operator_hosts["rehearsal_box"]()
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "a" * 40
@@ -300,7 +305,7 @@ SHA = {SHA!r}
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(module)
         job = module.Job.__new__(module.Job)
-        mode = "console-list-b2ka0z"
+        mode = f"console-list-{REHEARSAL_BOX}"
         job.owner, job.owner_args, job.sha = str(self.owner), [mode, SHA], SHA
         job.authority, job.source, job._approved = {"kind": "installed"}, str(self.tree), None
         job._artifacts, job._plans = set(), {}
@@ -485,12 +490,12 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
     assert result.returncode == 0, result.stderr
     assert result.stdout.decode().strip() == "12345678-1234-1234-1234-123456789abc"
 '''
-        run = self.run_owner(body, args=["roboforge-provider-compare", "c235hc", SHA])
+        run = self.run_owner(body, args=["roboforge-provider-compare", TEAM_BOX, SHA])
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.rows(), [])
         # Missing installed reader refuses, rather than falling back to the tree.
         (self.lib / "platform-roboforge-provider-reader").unlink()
-        run = self.run_owner(body, args=["roboforge-provider-compare", "c235hc", SHA])
+        run = self.run_owner(body, args=["roboforge-provider-compare", TEAM_BOX, SHA])
         self.assertNotEqual(run.returncode, 0)
         self.assertNotIn("fixture-provider-key", run.stderr)
 
@@ -1971,7 +1976,7 @@ def load_role_self():
         self.assertEqual(json.loads(run.stdout), [])
         self.assertNotIn("fixture-secret", run.stdout + run.stderr)
 
-    def test_actual_c235hc_permission_owner_direct_and_nested_need_native_key(self):
+    def test_actual_roboforge_permission_owner_direct_and_nested_need_native_key(self):
         role = self.owner_role_fixture()
         original = (FILES / "platform-role-self").read_text()
         function = next(n for n in ast.parse(original).body if isinstance(n, ast.FunctionDef) and n.name == "require_owner_go")
@@ -1984,9 +1989,9 @@ def load_role_self():
         # A direct actual helper invocation cannot synthesize a turn from root,
         # nesting, SUDO_USER or an installed code snapshot.
         owner = self.shelf / "sbin/platform-customer-gateway"
-        put(owner, self.prelude + 'loader=importlib.machinery.SourceFileLoader("infra_role", '+repr(str(role))+')\nrs=importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,loader))\nloader.exec_module(rs)\nrs.require_owner_go("platform-customer-gateway", ["roboforge-install", "c235hc", SHA])\n')
+        put(owner, self.prelude + 'loader=importlib.machinery.SourceFileLoader("infra_role", '+repr(str(role))+f')\nrs=importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,loader))\nloader.exec_module(rs)\nrs.require_owner_go("platform-customer-gateway", ["roboforge-install", "{TEAM_BOX}", SHA])\n')
         for nested in (False, True):
-            cmd = [sys.executable, "-I", str(owner), "roboforge-install", "c235hc", SHA]
+            cmd = [sys.executable, "-I", str(owner), "roboforge-install", TEAM_BOX, SHA]
             if nested: cmd = [sys.executable, "-I", "-c", "import subprocess,sys;sys.exit(subprocess.run(sys.argv[1:]).returncode)", *cmd]
             result = subprocess.run(cmd, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
@@ -2013,7 +2018,7 @@ def load_role_self():
 
     def test_roboforge_agent_inventory_stays_outside_bound_source_before_output(self):
         import base64
-        host = "prod-gw-c235hc-01"
+        host = f"prod-gw-{TEAM_BOX}-01"
         binding = dict(host=host, server_id="12345678-1234-1234-1234-123456789abc")
         key = "ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"\xa9" * 32).decode()
         put(self.tree / f"hosts/{host}/operator-enrollment.json", json.dumps(dict(server_id=binding["server_id"], gateway_host_key=key)))
@@ -2043,7 +2048,7 @@ assert not os.path.exists(open({str(receipt)!r}).read())
 sys.exit(0)
 '''
         self.refresh_installed_fixture_source()
-        run = self.actual_owner_main("platform-customer-gateway", ["roboforge-install", "c235hc", SHA], extra=extra)
+        run = self.actual_owner_main("platform-customer-gateway", ["roboforge-install", TEAM_BOX, SHA], extra=extra)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual([r["argv"][0] for r in self.rows()], ["init", "output", "init", "output"])
         self.assertNotIn("fixture-secret", run.stdout + run.stderr)
@@ -2258,7 +2263,7 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
         self.assertTrue((self.locks / "gateway-role.lock").exists())
 
     def test_box_workspace_and_parent_state_lock_fd_preserved(self):
-        lock = self.locks / "customers@box-c235hc.lock"
+        lock = self.locks / f"customers@box-{TEAM_BOX}.lock"
         wrong = self.locks / "customers@box-b12345.lock"
         run = self.run_owner(f'''
 import fcntl
@@ -2268,32 +2273,32 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
         env = {{"PLATFORM_TOFU_JOB": "reviewed-apply", "PLATFORM_TOFU_STATE_LOCK": str(state.fileno())}}
         for args in (["init", "-input=false", "-lockfile=readonly", "-no-color"],
                      ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"]):
-            r = context.run([TOFU, "tofu", "tofu/customers@box-c235hc", *args], cwd=TREE,
+            r = context.run([TOFU, "tofu", "tofu/customers@box-{TEAM_BOX}", *args], cwd=TREE,
                             env=env, pass_fds=(state.fileno(),), capture_output=True)
             assert r.returncode == 0, r.stderr
     with open({str(wrong)!r}, "w") as state:
         fcntl.flock(state, fcntl.LOCK_EX)
         env = {{"PLATFORM_TOFU_JOB": "reviewed-apply", "PLATFORM_TOFU_STATE_LOCK": str(state.fileno())}}
-        r = context.run([TOFU, "tofu", "tofu/customers@box-c235hc", "init", "-input=false", "-lockfile=readonly", "-no-color"],
+        r = context.run([TOFU, "tofu", "tofu/customers@box-{TEAM_BOX}", "init", "-input=false", "-lockfile=readonly", "-no-color"],
                         cwd=TREE, env=env, pass_fds=(state.fileno(),), capture_output=True)
         assert r.returncode != 0
-''', args=["tofu/customers@box-c235hc", SHA, "0", "1"])
+''', args=[f"tofu/customers@box-{TEAM_BOX}", SHA, "0", "1"])
         self.assertEqual(run.returncode, 0, run.stderr)
         rows = self.rows()
         self.assertEqual([r["argv"][0] for r in rows], ["init", "plan"])
         self.assertEqual(rows[0]["workspace"], None)
-        self.assertEqual(rows[1]["workspace"], "box-c235hc")
+        self.assertEqual(rows[1]["workspace"], f"box-{TEAM_BOX}")
 
     def test_order_and_customer_installed_parents(self):
         for name, directory in (("platform-order-runner", self.lib), ("platform-customer-gateway", self.shelf / "sbin")):
             self.owner = directory / name
-            run = self.run_owner('''
+            run = self.run_owner(f'''
 with job.start(__file__, SHA, TREE, authority="installed") as context:
-    r = context.run([TOFU, "output", "tofu/customers@box-c235hc"], cwd=TREE, capture_output=True)
+    r = context.run([TOFU, "output", "tofu/customers@box-{TEAM_BOX}"], cwd=TREE, capture_output=True)
     assert r.returncode == 0, r.stderr
-''', args=["apply", "c235hc", SHA] if name == "platform-customer-gateway" else ["run"])
+''', args=["apply", TEAM_BOX, SHA] if name == "platform-customer-gateway" else ["run"])
             self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual([r["workspace"] for r in self.rows()], [None, "box-c235hc", None, "box-c235hc"])
+        self.assertEqual([r["workspace"] for r in self.rows()], [None, f"box-{TEAM_BOX}", None, f"box-{TEAM_BOX}"])
 
     def test_order_saved_plan_flow_and_grafana_target_guard(self):
         self.owner = self.lib / "platform-order-runner"
@@ -2305,7 +2310,7 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
                  ["plan", "-input=false", "-out=" + {plan!r}],
                  ["show", "-json", {plan!r}],
                  ["apply", "-input=false", {plan!r}]):
-        r = context.run([TOFU, "tofu", "tofu/customers@box-c235hc", *args], cwd=TREE, env=env, capture_output=True)
+        r = context.run([TOFU, "tofu", "tofu/customers@box-{TEAM_BOX}", *args], cwd=TREE, env=env, capture_output=True)
         assert r.returncode == 0, r.stderr
     r = context.run([TOFU, "tofu", "tofu/grafana", "plan", "-input=false", "-out=" + {plan!r}],
                     cwd=TREE, env=env, capture_output=True)
@@ -2313,7 +2318,7 @@ with job.start(__file__, SHA, TREE, authority="installed") as context:
 ''', args=["run"])
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual([row["argv"][0] for row in self.rows()], ["init", "plan", "show", "show", "apply"])
-        self.assertEqual([row["workspace"] for row in self.rows()], [None, "box-c235hc", "box-c235hc", "box-c235hc", "box-c235hc"])
+        self.assertEqual([row["workspace"] for row in self.rows()], [None, f"box-{TEAM_BOX}", f"box-{TEAM_BOX}", f"box-{TEAM_BOX}", f"box-{TEAM_BOX}"])
 
     def test_console_composition_real_job_and_child_boundaries(self):
         # Same installed fixture and real /proc/socket/shell boundary as the

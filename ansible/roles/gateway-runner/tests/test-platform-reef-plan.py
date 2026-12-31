@@ -14,6 +14,10 @@ import tempfile
 import time
 import unittest
 
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+REEF_BOX = operator_hosts["reef_box"]()
+REHEARSAL_BOX = operator_hosts["rehearsal_box"]()
+
 
 FILES = Path(__file__).resolve().parents[1] / "files"
 ROOT = FILES.parents[3]
@@ -35,7 +39,7 @@ def fixture_guard(directory):
 
 def plan():
     resources = {
-        'random_bytes.support_ssh_lookup["cw42km"]': {"length": 32},
+        f'random_bytes.support_ssh_lookup["{REEF_BOX}"]': {"length": 32},
         "cloudflare_zero_trust_access_group.ssh_support[0]": {
             "account_id": ACCOUNT, "name": "Arc Forge staff SSH support",
         },
@@ -58,8 +62,8 @@ def plan():
         ],
         "output_changes": {"support_ssh_lookup": {
             "actions": ["create"], "before": None, "after_sensitive": True,
-            "after": {"cw42km": {"hostname": HOST}},
-            "after_unknown": {"cw42km": {"token": True}},
+            "after": {REEF_BOX: {"hostname": HOST}},
+            "after_unknown": {REEF_BOX: {"token": True}},
         }},
     }
 
@@ -146,7 +150,7 @@ class ReefPlan(unittest.TestCase):
                 if case == "delete":
                     value["resource_changes"][0]["change"]["actions"] = ["delete"]
                 elif case == "wrong_box":
-                    value["output_changes"]["support_ssh_lookup"]["after"]["b2ka0z"] = {}
+                    value["output_changes"]["support_ssh_lookup"]["after"][REHEARSAL_BOX] = {}
                 elif case == "unrelated_output":
                     value["output_changes"]["gateways"] = {"actions": ["update"]}
                 elif case == "partial":
@@ -446,7 +450,7 @@ tofu() {
                 state = root / "state"
                 state.write_text(json.dumps(current_state()))
                 digest = module["state_fingerprint"](state)[1]
-                output_box = "b2ka0z" if scenario == "wrong-output" else "cw42km"
+                output_box = REHEARSAL_BOX if scenario == "wrong-output" else REEF_BOX
                 after = current_state({"support_ssh_lookup": {
                     "sensitive": True, "value": {output_box: {"hostname": HOST, "token": "a" * 64}},
                 }})
@@ -458,7 +462,7 @@ tofu() {
                 ident = hashlib.sha256(ciphertext).hexdigest()
                 saved = root / "saved" / ident
                 saved.mkdir(parents=True)
-                receipt = dict(box="cw42km", source=module["REEF_SOURCE"], tools="b" * 40,
+                receipt = dict(box=REEF_BOX, source=module["REEF_SOURCE"], tools="b" * 40,
                                state_sha256=digest, plan_sha256=ident, create=sorted(module["RESOURCES"]),
                                approved=False, applied=False, update=0, delete=0)
                 (saved / "plan").write_bytes(ciphertext)
@@ -466,7 +470,7 @@ tofu() {
                 for path in saved.iterdir():
                     path.chmod(0o600)
                 sha, journal = "c" * 40, "reef-001"
-                proof = dict(operation="reef-support-apply", box="cw42km", source=sha,
+                proof = dict(operation="reef-support-apply", box=REEF_BOX, source=sha,
                              journal="reef-other" if scenario == "wrong-journal" else journal,
                              plan_sha256=ident, state_sha256=digest, plan_source=receipt["source"],
                              tools=receipt["tools"], request_sha256="d" * 64,
@@ -517,14 +521,14 @@ tofu() {
         self.assertNotIn("tofu apply", block)
         targets = [line.strip().split("'")[1] for line in block.splitlines() if "'-target=" in line]
         self.assertCountEqual(targets, [
-            '-target=module.team_cloud["cw42km"].module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway',
-            '-target=cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["cw42km"]',
-            '-target=module.team_cloud["cw42km"].module.edge.cloudflare_dns_record.gateway',
+            f'-target=module.team_cloud["{REEF_BOX}"].module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway',
+            f'-target=cloudflare_zero_trust_tunnel_cloudflared_config.reef_move["{REEF_BOX}"]',
+            f'-target=module.team_cloud["{REEF_BOX}"].module.edge.cloudflare_dns_record.gateway',
         ])
         code = block.split("python3 -I -c '", 1)[1].split("\n'\n", 1)[0]
-        edge = 'module.team_cloud["cw42km"].module.edge.'
+        edge = f'module.team_cloud["{REEF_BOX}"].module.edge.'
         tunnel = "cloudflare_zero_trust_tunnel_cloudflared"
-        other = '.reef_move["cw42km"]'
+        other = f'.reef_move["{REEF_BOX}"]'
         rows = []
 
         def add(addr, **before):
@@ -542,7 +546,7 @@ tofu() {
         add(edge+tunnel+"_config.gateway", tunnel_id="private-old")
         add(tunnel+"_config"+other, tunnel_id="private-new")
         for suffix in ("", "-widgets", "-hooks"):
-            host = "cw42km"+suffix+".arcforge.space"
+            host = REEF_BOX+suffix+".arcforge.space"
             add(edge+"cloudflare_dns_record.gateway["+json.dumps(host)+"]", name=host, type="CNAME",
                 proxied=True, ttl=1, content="private-new.cfargotunnel.com")
         self.assertIn("widgets 02 unchanged", run(True))
@@ -553,7 +557,7 @@ tofu() {
         self.assertIn("hooks 01", run(False))
         rows.pop()
         self.assertEqual(run(False), "")
-        for args in (["tofu/customers", "box-brtnrg"], ["tofu/customers"], ["tofu/estate", "box-cw42km"]):
+        for args in (["tofu/customers", "box-brtnrg"], ["tofu/customers"], ["tofu/estate", f"box-{REEF_BOX}"]):
             result = subprocess.run(["bash", FILES / "platform-tofu-sandbox", "reef-routing-plan", *args],
                                     capture_output=True)
             self.assertEqual(result.returncode, 2)

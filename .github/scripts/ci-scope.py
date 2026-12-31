@@ -910,7 +910,7 @@ def merged_lanes(scopes, text):
 INDEPENDENT = {
     "check-additional": "21acac22185006feb2d9d12b9fd283b6b275425eb19a7fb4b8a95cd4f39eed2c",
     "checks-services": "4de7b794c634b2aa9382c235188aff9774fba9af32f4b1fee551f9aed39a57c7",
-    "checks-edge": "5496c54b8fd47f464a5db48fb92054c903d58da02df384c5c8adf758ce3ff0c5",
+    "checks-edge": "ec7e1b0ed5cc60e6032370cd413f22859c64420da3dd0228d633ecbc77dff91c",
 }
 
 

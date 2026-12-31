@@ -6,6 +6,7 @@ hash had its turn now (or, with --check, that it lists it); every other answer,
 no window or an unsafe window folder is exit 5. A fake window stands in for
 mint-token --job-approval window on a real unix socket.
 """
+import runpy
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -21,6 +22,9 @@ import unittest
 
 import yaml
 from unittest.mock import patch
+
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+TEAM_BOX = operator_hosts["roboforge_box"]()
 
 FILES = Path(__file__).resolve().parents[1] / "files"
 loader = importlib.machinery.SourceFileLoader("go_claim", str(FILES / "platform-go-claim"))
@@ -69,18 +73,18 @@ class GoClaim(unittest.TestCase):
 
     def test_profile_owner_wire_requires_exact_box_and_sha(self):
         sha = "a" * 40
-        self.assertEqual(m.owner_wire("platform-customer-gateway", ["bubblewrap-profile", "c235hc", sha]),
-                         "customer-bubblewrap-profile c235hc " + sha)
-        for args in (["bubblewrap-profile", "c0test", sha], ["bubblewrap-profile", "c235hc", "main"],
-                     ["bubblewrap-profile", "c235hc", sha, "--force"]):
+        self.assertEqual(m.owner_wire("platform-customer-gateway", ["bubblewrap-profile", TEAM_BOX, sha]),
+                         f"customer-bubblewrap-profile {TEAM_BOX} " + sha)
+        for args in (["bubblewrap-profile", "c0test", sha], ["bubblewrap-profile", TEAM_BOX, "main"],
+                     ["bubblewrap-profile", TEAM_BOX, sha, "--force"]):
             self.assertIsNone(m.owner_wire("platform-customer-gateway", args))
 
     def test_source_reuse_keeps_runtime_permission_and_credential_keys(self):
         sha = "a" * 40
-        self.assertFalse(m.operation_requires_go("platform-customer-gateway", ["users", "c235hc", sha]))
-        self.assertTrue(m.operation_requires_go("platform-customer-gateway", ["restore-test", "c235hc", sha]))
-        self.assertTrue(m.operation_requires_go("platform-customer-gateway", ["roboforge-groups-recover-drained", "c235hc", sha]))
-        self.assertTrue(m.operation_requires_go("platform-customer-gateway", ["roboforge-install", "c235hc", sha]))
+        self.assertFalse(m.operation_requires_go("platform-customer-gateway", ["users", TEAM_BOX, sha]))
+        self.assertTrue(m.operation_requires_go("platform-customer-gateway", ["restore-test", TEAM_BOX, sha]))
+        self.assertTrue(m.operation_requires_go("platform-customer-gateway", ["roboforge-groups-recover-drained", TEAM_BOX, sha]))
+        self.assertTrue(m.operation_requires_go("platform-customer-gateway", ["roboforge-install", TEAM_BOX, sha]))
         self.assertTrue(m.operation_requires_go("platform-role-self", [sha]))
 
     def test_existing_special_reviewed_wires_preserve_exact_source_plan_and_runtime_gate(self):
@@ -141,11 +145,11 @@ class GoClaim(unittest.TestCase):
         sha = "a" * 40
         self.assertEqual(m.owner_wire("platform-role-self", [sha]), "role-run " + sha)
         self.assertEqual(m.owner_wire("platform-role-self", ["tools", sha]), "tools-run " + sha)
-        self.assertEqual(m.owner_wire("platform-customer-gateway", ["apply", "c235hc", sha]), "customer-apply c235hc " + sha)
+        self.assertEqual(m.owner_wire("platform-customer-gateway", ["apply", TEAM_BOX, sha]), f"customer-apply {TEAM_BOX} " + sha)
         for tool, args in (("platform-role-self", ["main"]), ("platform-role-self", ["tools", "stable"]),
                            ("platform-role-self", [sha, "extra"]), ("platform-batch", ["run", "journal", sha]),
-                           ("platform-customer-gateway", ["update", "c235hc", sha]),
-                           ("platform-customer-gateway", ["apply", "c235hc", sha, "--data", sha])):
+                           ("platform-customer-gateway", ["update", TEAM_BOX, sha]),
+                           ("platform-customer-gateway", ["apply", TEAM_BOX, sha, "--data", sha])):
             self.assertIsNone(m.owner_wire(tool, args), (tool, args))
             with patch.object(m.subprocess, "run") as run, self.assertRaises(ValueError):
                 m.require_owner(tool, args)
@@ -172,12 +176,12 @@ class GoClaim(unittest.TestCase):
         sha = "a" * 40
         wires = [kind + " " + sha for kind in ("role-run", "tools-run", "role-check",
                  "1585 roboforge-install", "1585 roboforge-withdraw", "1585 roboforge-groups-recover-drained",
-                 "1585 roboforge-repair-output-c235hc", "1534 support-ssh-apply-c235hc",
-                 "1722 hooks-apply c235hc", "1842 warp-apply c235hc", "1118 warp-profile-apply",
+                 f"1585 roboforge-repair-output-{TEAM_BOX}", f"1534 support-ssh-apply-{TEAM_BOX}",
+                 f"1722 hooks-apply {TEAM_BOX}", f"1842 warp-apply {TEAM_BOX}", "1118 warp-profile-apply",
                  "keycloak-connector-install", "keycloak-connector-failover", "keycloak-connector-token-check",
                  "keycloak-connector-token-sync", "keycloak-tunnel-rotate")]
         wires += ["1646 leak-guard-environment-apply " + sha + " " + "b" * 64]
-        wires += ["customer-" + mode + " c235hc " + sha for mode in (
+        wires += ["customer-" + mode + f" {TEAM_BOX} " + sha for mode in (
             "check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "bubblewrap-only", "bubblewrap-audit")]
         wires += ["customer-check c0test " + sha, "customer-users b4x9tz " + sha,
                   "wazuh-agent-gateway " + sha, "wazuh-agent-gateway-check " + sha,
@@ -189,7 +193,7 @@ class GoClaim(unittest.TestCase):
             tool, *args = rows[0]
             with self.subTest(wire=wire):
                 self.assertEqual(m.owner_wire(os.path.basename(tool), args), wire)
-                self.assertEqual(forced.needs_go(rows), (forced.lane_key(rows) != "customer-gateway.users" and ("c235hc" in wire or "roboforge" in wire or (rows[0][0] not in forced.NO_GO and forced.lane_key(rows) not in forced.UNGATED))))
+                self.assertEqual(forced.needs_go(rows), (forced.lane_key(rows) != "customer-gateway.users" and (TEAM_BOX in wire or "roboforge" in wire or (rows[0][0] not in forced.NO_GO and forced.lane_key(rows) not in forced.UNGATED))))
                 self.assertTrue(forced.owner_go(rows))
                 self.assertIsNone(forced.gate(wire, rows))
                 if (args[0] in forced.KEYCLOAK_TUNNEL_STEPS

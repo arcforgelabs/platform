@@ -1,4 +1,5 @@
 """Exercise both sides of the inactive Reef job without a network or real key."""
+import runpy
 import importlib.util
 import json
 import os
@@ -9,6 +10,9 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+
+operator_hosts = runpy.run_path(str(Path(__file__).with_name("fixtures") / "operator-host.py"))
+REEF_BOX = operator_hosts["reef_box"]()
 
 ROLES = Path(__file__).resolve().parents[2]
 
@@ -23,7 +27,7 @@ def load(name, path):
 
 gate = load("reef_diagnostics", "gateway-runner/files/reef_diagnostics.py")
 box = load("reef_box", "openclaw-gateway/files/support-diagnostics.py")
-JOB = gate.Job("1" * 8 + "-1111-4111-8111-111111111111", "c11111", "cw42km",
+JOB = gate.Job("1" * 8 + "-1111-4111-8111-111111111111", "c11111", REEF_BOX,
                "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333",
                gate.ACTION, 1000, 6000)
 ACCESS = gate.Access(JOB.account, JOB.box, JOB.account, JOB.box, JOB.grant_id, JOB.action,
@@ -173,7 +177,7 @@ class TimerTests(unittest.TestCase):
         unit = (files / "platform-reef-diagnostics.service").read_text()
         owner, *args = shlex.split(unit.split("ExecStart=")[1].splitlines()[0])
         self.assertEqual(owner, "/usr/local/sbin/platform-customer-gateway")
-        self.assertEqual(args, ["reef-rpc", "cw42km", "main"])
+        self.assertEqual(args, ["reef-rpc", REEF_BOX, "main"])
         gateway = runpy.run_path(str(files / Path(owner).name))
         poll = Mock(return_value=0)
         with patch("os.geteuid", return_value=0), patch("runpy.run_path", return_value={"poll":poll}):
@@ -220,7 +224,7 @@ class TimerTests(unittest.TestCase):
             self.assertEqual(timer["diagnostic"](job,remote,ROLES.parents[1],{}, "key","proxy"),0)
             cmd = launch.call_args.args[0]
             self.assertIn("StrictHostKeyChecking=yes", cmd)
-            self.assertEqual(cmd[-4:-1], ["-l", "arcforge", "cw42km-02-build.arcforge.space"])
+            self.assertEqual(cmd[-4:-1], ["-l", "arcforge", f"{REEF_BOX}-02-build.arcforge.space"])
             argv = shlex.split(cmd[-1])
             self.assertEqual(json.loads(argv[6].split("=",1)[1]), ["bash","-lc",'exec openclaw "$@"',"openclaw"])
 

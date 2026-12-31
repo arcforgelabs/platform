@@ -10,11 +10,15 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
 import threading
 import time
+
+operator_host = runpy.run_path(str(Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/tests/fixtures/operator-host.py"))
+TEAM_BOX = operator_host["roboforge_box"]()
 
 WORK = Path(sys.argv[1])
 ISSUER = json.loads((WORK / "staff-jwt.json").read_text())["bound_issuer"]
@@ -435,11 +439,11 @@ def fixed_git_auth():
     loader = importlib.machinery.SourceFileLoader("fixed_git_auth_staff", str(path))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
-    claims = dict(aud="openbao-git-repair", git_repair_holder=holder, git_repair_action="c235hc/git-repair")
+    claims = dict(aud="openbao-git-repair", git_repair_holder=holder, git_repair_action=f"{TEAM_BOX}/git-repair")
     for subject in (holder, other):
         signed = jwt(subject, "openbao-git-repair", **claims)
         result = bao(["write", "-format=json", "auth/jwt-git-repair/login", "-"],
-                     payload={"role": "c235hc-git-repair", "jwt": signed})
+                     payload={"role": f"{TEAM_BOX}-git-repair", "jwt": signed})
         check(result.returncode == 0, "fixed Git: valid dedicated signed claims authenticate")
         if result.returncode:
             continue
@@ -461,7 +465,7 @@ def fixed_git_auth():
         values = dict(claims, **overrides)
         azp = values.pop("azp", "openbao-git-repair")
         result = bao(["write", "-format=json", "auth/jwt-git-repair/login", "-"],
-                     payload={"role": "c235hc-git-repair", "jwt": jwt(holder, azp, **values)})
+                     payload={"role": f"{TEAM_BOX}-git-repair", "jwt": jwt(holder, azp, **values)})
         check(result.returncode != 0, "fixed Git: wrong issuer/audience/client/action is refused")
 
 fixed_git_auth()

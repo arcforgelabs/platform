@@ -11,8 +11,11 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import io
+import ipaddress
 import json
 import os
+import runpy
+from pathlib import Path
 import stat
 import subprocess
 import sys
@@ -33,6 +36,9 @@ def write_json(path, value):
     with open(path, "w") as f:
         json.dump(value, f)
 
+
+operator_host = runpy.run_path(str(Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/tests/fixtures/operator-host.py"))
+TEAM_BOX = operator_host["roboforge_box"]()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 loader = importlib.machinery.SourceFileLoader("mint_token", os.path.join(HERE, "mint-token"))
@@ -1714,7 +1720,6 @@ class KeyWindowTest(unittest.TestCase):
         self.assertFalse(check(["/usr/bin/python3", "x.py", claim, name], trusted=False))
 
     def test_owner_go_claim_validates_installed_immediate_parent_and_exact_source(self):
-        from pathlib import Path
         claim = str(Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/files/platform-go-claim")
         sha = "a" * 40
         def check(owner, args, wire, root=True, trusted=True, prefix=None):
@@ -1732,8 +1737,8 @@ class KeyWindowTest(unittest.TestCase):
                     user=lambda pid: "roboforge-operator")
         for tool, args, wire in (("platform-role-self", [sha], "role-run " + sha),
                                  ("platform-role-self", ["tools", sha], "tools-run " + sha),
-                                 ("platform-customer-gateway", ["apply", "c235hc", sha], "customer-apply c235hc " + sha),
-                                 ("platform-reviewed-apply", ["roboforge-repair-output", sha], "1585 roboforge-repair-output-c235hc " + sha)):
+                                 ("platform-customer-gateway", ["apply", TEAM_BOX, sha], f"customer-apply {TEAM_BOX} " + sha),
+                                 ("platform-reviewed-apply", ["roboforge-repair-output", sha], f"1585 roboforge-repair-output-{TEAM_BOX} " + sha)):
             owner = "/usr/local/sbin/" + tool
             self.assertTrue(check(owner, args, wire))
             self.assertFalse(check(owner, args, wire, root=False))
@@ -1746,7 +1751,6 @@ class KeyWindowTest(unittest.TestCase):
         self.assertFalse(check("/usr/local/sbin/platform-role-self", ["main"], "role-run " + sha))
 
     def test_shelf_window_trusts_fixed_claim_and_owner_without_weakening_custody(self):
-        from pathlib import Path
         source = Path(__file__).resolve().parents[2] / "ansible/roles/gateway-runner/files"
         shelf = "/opt/platform-tools/releases/" + "a" * 40
         claim = "/usr/local/sbin/platform-go-claim"
@@ -1834,7 +1838,7 @@ class KeyWindowTest(unittest.TestCase):
 
 class KeyWindowStateTest(unittest.TestCase):
     """#1676: the window records its phase, window-status reads it, window-close stops it."""
-    WIRE = "1585 roboforge-repair-output-c235hc " + "c" * 40
+    WIRE = f"1585 roboforge-repair-output-{TEAM_BOX} " + "c" * 40
     CHILD = r"""
 import importlib.machinery, importlib.util, sys, time
 from datetime import datetime, timezone
@@ -2002,33 +2006,35 @@ class BackupMinterTest(MintTokenTest):
         return out.getvalue()
 
     def test_backup_key_is_the_one_fixed_mint_with_the_minter_and_no_approval(self):
-        out = self.cli(["backup-key", "c235hc", "--allow-ip", "45.76.10.7/32", "--allow-ip", "2001:19f0:5801::7/128"])
+        # Public resolvers, including the NAT64 form of 8.8.8.8. The fake client never connects.
+        out = self.cli(["backup-key", "c2t2pv", "--allow-ip", "1.1.1.1/32", "--allow-ip", "64:ff9b::808:808/128"])
         self.assertEqual(self.reads, {"minter": 1, "master": 0})
         self.assertNotIn("N" * 40, out + self.argv_log())
         self.assert_no_secret_leak(out)
-        env = os.path.join(self.secrets, "c235hc-backup.env")
+        env = os.path.join(self.secrets, "c2t2pv-backup.env")
         self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
         self.assertEqual(read(env).splitlines(), [
             "r2_access_key_id=tok-new", f"r2_secret_access_key={hashlib.sha256(MINTED.encode()).hexdigest()}"])
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertEqual(body, {
-            "name": "c235hc-gw-backups",
+            "name": "c2t2pv-gw-backups",
             "policies": [{"effect": "allow",
-                          "resources": {"com.cloudflare.edge.r2.bucket.fdc03af65091401927c0557d895df743_default_c235hc-gw-backups": "*"},
+                          "resources": {"com.cloudflare.edge.r2.bucket.fdc03af65091401927c0557d895df743_default_c2t2pv-gw-backups": "*"},
                           "permission_groups": [{"id": "g-item-write"}]}],
-            "condition": {"request_ip": {"in": ["45.76.10.7/32", "2001:19f0:5801::7/128"]}}})
+            "condition": {"request_ip": {"in": ["1.1.1.1/32", "64:ff9b::808:808/128"]}}})
 
     def test_backup_key_refuses_bad_input_before_the_minter_read(self):
         open(os.path.join(self.secrets, "c0test-backup.env"), "w").close()
-        for argv in (["backup-key", "../etc", "--allow-ip", "45.76.10.7/32"],
-                     ["backup-key", "c235hc"],
-                     ["backup-key", "c235hc", "--allow-ip", "45.76.10.0/24"],
-                     ["backup-key", "c235hc", "--allow-ip", "10.0.0.1/32"],
-                     ["backup-key", "c235hc", "--allow-ip", "45.76.10.7/32", "--allow-ip", "45.76.10.8/32",
-                      "--allow-ip", "45.76.10.9/32"],
-                     ["backup-key", "c0test", "--allow-ip", "45.76.10.7/32"],  # the file is there
-                     ["--job-approval", "backup-key", "c235hc", "--allow-ip", "45.76.10.7/32"],
-                     ["--master", "stdin", "backup-key", "c235hc", "--allow-ip", "45.76.10.7/32"]):
+        subnet = str(ipaddress.ip_network("1.1.1.1/32").supernet(new_prefix=24))
+        for argv in (["backup-key", "../etc", "--allow-ip", "1.1.1.1/32"],
+                     ["backup-key", "c2t2pv"],
+                     ["backup-key", "c2t2pv", "--allow-ip", subnet],
+                     ["backup-key", "c2t2pv", "--allow-ip", "10.0.0.1/32"],
+                     ["backup-key", "c2t2pv", "--allow-ip", "1.1.1.1/32", "--allow-ip", "8.8.8.8/32",
+                      "--allow-ip", "9.9.9.9/32"],
+                     ["backup-key", "c0test", "--allow-ip", "1.1.1.1/32"],  # the file is there
+                     ["--job-approval", "backup-key", "c2t2pv", "--allow-ip", "1.1.1.1/32"],
+                     ["--master", "stdin", "backup-key", "c2t2pv", "--allow-ip", "1.1.1.1/32"]):
             with self.subTest(argv=argv), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 self.cli(argv)
         self.assertEqual(self.reads, {"minter": 0, "master": 0})
@@ -2039,7 +2045,7 @@ class BackupMinterTest(MintTokenTest):
         os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write,g-dns-write,g-tokens-write"
         out = io.StringIO()
         with redirect_stderr(io.StringIO()), redirect_stdout(out):
-            mt.main(["minter-check", "--allow-ip", "194.195.127.214/32"], curl=self.curl,
+            mt.main(["minter-check", "--allow-ip", "1.1.1.1/32"], curl=self.curl,
                     now=datetime(2026, 11, 17, 5, 0, tzinfo=timezone.utc))  # exit 0: no SystemExit
         out = out.getvalue()
         self.assertEqual(self.reads, {"minter": 1, "master": 0})
@@ -2068,7 +2074,7 @@ class BackupMinterTest(MintTokenTest):
                 os.environ["FAKE_REFUSE_GROUPS"] = refused
                 out = io.StringIO()
                 with self.assertRaises(SystemExit) as stop, redirect_stderr(io.StringIO()), redirect_stdout(out):
-                    mt.main(["minter-check", "--allow-ip", "194.195.127.214/32"], curl=self.curl,
+                    mt.main(["minter-check", "--allow-ip", "1.1.1.1/32"], curl=self.curl,
                             now=datetime(2026, 11, 17, 5, 0, tzinfo=timezone.utc))
                 self.assertEqual(stop.exception.code, 4)
                 result = json.loads(out.getvalue())
@@ -2079,7 +2085,7 @@ class BackupMinterTest(MintTokenTest):
         os.environ["FAKE_REFUSE_TEXT"] = "arcforge-platform-deploy-log"
         self.addCleanup(os.environ.pop, "FAKE_REFUSE_TEXT", None)
         with redirect_stderr(io.StringIO()):
-            result = json.loads(self.cli(["minter-check", "--allow-ip", "194.195.127.214/32"]))
+            result = json.loads(self.cli(["minter-check", "--allow-ip", "1.1.1.1/32"]))
         self.assertEqual(result["minter_check"], "pass")
         self.assertEqual([p["result"] for p in result["probes"]],
                          ["made, deleted", "refused", "refused", "refused", "refused"])
@@ -2090,7 +2096,7 @@ class BackupMinterTest(MintTokenTest):
         refuse_bucket = [g for g in GROUPS if g["id"] != "g-tokens-write"]
         write_json(os.path.join(self.state, "groups.json"), refuse_bucket)
         with self.assertRaises(SystemExit) as stop, redirect_stderr(io.StringIO()):
-            self.cli(["minter-check", "--allow-ip", "194.195.127.214/32", "--bucket", "c235hc-gw-backups"])
+            self.cli(["minter-check", "--allow-ip", "1.1.1.1/32", "--bucket", "c2t2pv-gw-backups"])
         self.assertEqual(stop.exception.code, 4)
         # Not listed for the minter counts as "cannot": check 3 passes.
         posts = read(os.path.join(self.state, "post.log")).splitlines()
@@ -2098,7 +2104,7 @@ class BackupMinterTest(MintTokenTest):
 
     def test_minter_check_refuses_bad_input_before_the_read(self):
         for argv in (["minter-check"], ["minter-check", "--allow-ip", "194.195.127.0/24"],
-                     ["minter-check", "--allow-ip", "194.195.127.214/32", "--bucket", "arcforge-docs"]):
+                     ["minter-check", "--allow-ip", "1.1.1.1/32", "--bucket", "arcforge-docs"]):
             with self.subTest(argv=argv), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 self.cli(argv)
         self.assertEqual(self.reads, {"minter": 0, "master": 0})

@@ -131,10 +131,10 @@ jobs:
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/team-cloud/**",
           "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
           "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml", "ansible/playbooks/openclaw-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
-          "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/chatwoot-host/**", "tofu/sure-host/**", "tofu/box-images/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/writer-restore/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
+          "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["scripts/ci-test-summary", "ansible/roles/gateway-runner/tests/fixtures/operator-host.py", "ansible/playbooks/roboforge-agent.yml", "customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/chatwoot-host/**", "tofu/sure-host/**", "tofu/box-images/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/writer-restore/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
           "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/twilio/**", "scripts/cloudflare/**", "scripts/aws/**", "scripts/gateway/**", "scripts/release/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
           "scripts/test-yubikey-pin-window"], "checks-keycloak": ["tofu/keycloak/**", "tofu/keycloak-host/**", "tofu/keycloak-rehearsal/**", "scripts/keycloak/**", "ansible/roles/gateway-runner/files/platform-keycloak*", "ansible/roles/gateway-runner/tests/test-platform-keycloak.py"],
-          "checks-octopool": ["tofu/octopool/**", "scripts/octopool/**", "scripts/gateway/place-key", "ansible/roles/gateway-runner/files/platform-octopool"], "checks-security-monitoring": ["versions.yaml",
+          "checks-octopool": ["scripts/gateway/test-place-key", "scripts/ci-test-summary", "ansible/roles/gateway-runner/tests/fixtures/operator-host.py", "ansible/playbooks/roboforge-agent.yml", "tofu/octopool/**", "scripts/octopool/**", "scripts/gateway/place-key", "ansible/roles/gateway-runner/files/platform-octopool"], "checks-security-monitoring": ["versions.yaml",
           "scripts/install-ansible", "ansible/roles/security-agent/**", "ansible/roles/wazuh-manager/**", "ansible/playbooks/security-monitoring.yml", "ansible/inventory/hosts.yml", "tofu/wazuh-host/**",
           "tofu/grafana/**"], "checks-workstation": ["versions.yaml", "scripts/install-ansible", "tofu/tailscale/devices.*", "tofu/tailscale/policy.hujson", "tofu/tailscale/test-devices.py", "ansible/inventory/hosts.yml",
           "ansible/playbooks/workstation.yml", "ansible/roles/workstation/**", "ansible/playbooks/workstation-audit.yml", "scripts/workstation/**", "workstations/**"], "checks-zone-security": ["tofu/zone-security/**"], "checks-website": ["tofu/website/**"]}'
@@ -557,7 +557,7 @@ jobs:
         tofu -chdir=tofu/octopool validate
         tofu -chdir=tofu/octopool test
         python3 -I scripts/octopool/test-migrations.py
-        python3 -I scripts/gateway/test-place-key
+        bash scripts/ci-test-summary python3 -I scripts/gateway/test-place-key
         python3 -I ansible/roles/gateway-runner/tests/test-platform-octopool.py
   checks-identity:
     needs: preflight
@@ -648,21 +648,9 @@ jobs:
           fi
         done
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
-      name: One state for each box (tofu/customers in the workspace of each tests/state folder)
+      name: One state for each box (OpenTofu workspace suites)
       run: |
-        shopt -s nullglob
-        suites=(tofu/customers/tests/state/*/)
-        if (( ${#suites[@]} == 0 )); then
-          echo "::error::No workspace suites found"
-          exit 1
-        fi
-        failed=0
-        for dir in "${suites[@]}"; do
-          workspace=$(basename "$dir")
-          TF_WORKSPACE="$workspace" tofu -chdir=tofu/customers test -test-directory="tests/state/$workspace" >/dev/null 2>&1 || failed=$((failed + 1))
-        done
-        echo "Workspace suites: ${#suites[@]}, failed: $failed"
-        test "$failed" = 0
+        python3 -I tofu/customers/tests/run-workspaces.py
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       name: Internal edge assembly and retained customer state moves
       run: |
@@ -789,7 +777,7 @@ jobs:
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Test the token mint scripts
       run: |
-        python3 scripts/cloudflare/test-mint-token
+        bash scripts/ci-test-summary python3 scripts/cloudflare/test-mint-token
         python3 scripts/cloudflare/test-c0test-backup-purge.py
         python3 scripts/linode/test-mint-token
         python3 scripts/twilio/test-twilio-box
@@ -811,13 +799,13 @@ jobs:
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Test the gateway key placement, queue check and release tag scripts
       run: |
-        python3 scripts/gateway/test-place-key
+        bash scripts/ci-test-summary python3 scripts/gateway/test-place-key
         python3 scripts/gateway/test-queue-check >/dev/null 2>&1 || {
           echo "::error::test-queue-check failed"
           exit 1
         }
         python3 scripts/release/test-next-tag
-        python3 -I scripts/release/test-resolve-platform-deploy.py
+        bash scripts/ci-test-summary python3 -I scripts/release/test-resolve-platform-deploy.py
         bash scripts/gateway/test-place-copied
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Test the YubiKey PIN window
@@ -1114,12 +1102,12 @@ jobs:
     - name: platform-role-self takes one commit on main and runs a fixed command
       if: matrix.part == 'gateway'
       run: |
-        python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
         python3 -I ansible/roles/gateway-runner/tests/test-stage-restore.py
         python3 -I ansible/roles/gateway-runner/tests/test-tool-preview.py
         sudo install -d -m 0755 /run/sshd
         python3 -I ansible/roles/openclaw-gateway/tests/test-support-withdrawal.py
-        python3 -I ansible/roles/gateway-runner/tests/test-native-operator-policy.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-native-operator-policy.py
         python3 -I ansible/roles/openbao/tests/test-recovery2059-status.py
         python3 -I ansible/roles/openbao/tests/test-needrestart.py
         python3 -I ansible/roles/gateway-runner/tests/test-approved-source.py
@@ -1127,7 +1115,7 @@ jobs:
         python3 -I scripts/gateway/test-replacement-build.py
         python3 -I scripts/gateway/test-replacement-setup.py
         python3 -I scripts/gateway/test-replacement-build-owner.py
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-job-context.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-platform-job-context.py
         python3 -I ansible/roles/gateway-runner/tests/test-privileged-candidate-holds.py
     - name: Check real tool sources and callers on implementation-only edits
       if: matrix.part == 'tool-shelf-list'
@@ -1143,12 +1131,13 @@ jobs:
       run: python3 -BI ansible/roles/gateway-runner/tests/test-gateway-state-receipt.py
     - name: ClawHub allowlist apply rejects changes outside the workflow pin
       if: matrix.part == 'guards'
-      run: python3 -I ansible/roles/gateway-runner/tests/test-clawhub-allowlist-cut.py
+      run: |
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-clawhub-allowlist-cut.py
     - name: Leak-guard saved-plan and HTTP preflight boundaries
       if: matrix.part == 'guards'
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-cut.py
-        python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-environment-route.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-leak-guard-environment-route.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-public-guard.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-fergus-release-token.py
         python3 -I scripts/plugin-release/test-release.py
@@ -1161,7 +1150,7 @@ jobs:
     - name: Offline C0test reset boundaries
       if: matrix.part == 'reset'
       run: |
-        python3 -I ansible/roles/gateway-runner/tests/test-c0test-reset.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-c0test-reset.py
     - name: Install pinned OpenTofu for the reset proof
       if: matrix.part == 'plans'
       run: |
@@ -1176,18 +1165,18 @@ jobs:
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
         python3 -I ansible/roles/gateway-runner/tests/test-retire-state.py
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-reef-plan.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-platform-reef-plan.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py >/dev/null 2>&1 || {
           echo "::error::test-platform-reviewed-apply.py failed"
           exit 1
         }
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-console-listing.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-platform-console-listing.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-check-proof.py
         python3 -I ansible/roles/gateway-runner/tests/test-c0test-purge-caller.py
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-warp-profile.py
-        python3 -I scripts/gateway/test-operator-client.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-platform-warp-profile.py
+        bash scripts/ci-test-summary python3 -I scripts/gateway/test-operator-client.py
         python3 -I scripts/gateway/test-workstation-independent.py
-        python3 -I scripts/gateway/test-operator-jobs.py
+        bash scripts/ci-test-summary python3 -I scripts/gateway/test-operator-jobs.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-batch.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-stripe-cleanup.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-retire-worker.py
@@ -1195,7 +1184,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-setup.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-stack-setup.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-key-window.py
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-go-claim.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-platform-go-claim.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
         PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-platform-stack-keys.py
         PLATFORM_TEST_NO_SKIP=1 python3 -I scripts/gateway/test-arc-operator-config.py
@@ -1207,8 +1196,8 @@ jobs:
           echo "::error::test-platform-billing-watch.py failed"
           exit 1
         }
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-backup-runner.py
-        python3 -I ansible/roles/gateway-runner/tests/test-reef-diagnostics.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-platform-backup-runner.py
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-reef-diagnostics.py
     - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
       if: matrix.part == 'snapshots'
       run: |
@@ -1216,7 +1205,8 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-secret-register.py
     - name: platform-openbao takes one known step and one commit on main
       if: matrix.part == 'snapshots'
-      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
+      run: |
+        bash scripts/ci-test-summary python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
     - name: OpenBao public recovery preparation rejects unsafe scope and signatures
       if: matrix.part == 'snapshots'
       run: python3 -I scripts/openbao/test-recovery-request2059.py
@@ -1265,7 +1255,7 @@ jobs:
       if: matrix.part == 'openbao-server'
       run: |
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/age:$PATH" python3 -I scripts/openbao/test-drill-token.py
-        PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
+        PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" bash scripts/ci-test-summary scripts/openbao/test-local.sh
         # Stack keys (#756): the pinned bao CLI makes one CAS write, with no
         # retry and no redirect replay, against a throwaway TLS server.
         PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/cloudflare/test-bao-cas-cli
@@ -1275,7 +1265,7 @@ jobs:
       run: |
         # The Agent role admits only its enrolled machines, each with its own
         # policy set: Haven, Aegis and the gateway's stack-key reader (#756).
-        PATH="$RUNNER_TEMP:$RUNNER_TEMP/venv/bin:$PATH" python3 scripts/openbao/test-agent-admission.py
+        PATH="$RUNNER_TEMP:$RUNNER_TEMP/venv/bin:$PATH" bash scripts/ci-test-summary python3 scripts/openbao/test-agent-admission.py
         # Verify snapshot journal parsing and transit unseal, restart and migration.
         PATH="$RUNNER_TEMP:$PATH" scripts/openbao/test-unseal-local.sh
         # #1216: peers.json outage repair of a leaderless cluster, then the stray root token revoke.
@@ -1404,6 +1394,8 @@ jobs:
         docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \
           -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
           -v "$PWD/ansible/roles/gateway-runner:/workspace/ansible/roles/gateway-runner:ro" \
+          --mount type=bind,src="$PWD/ansible/playbooks/roboforge-agent.yml",dst=/workspace/ansible/playbooks/roboforge-agent.yml,readonly \
+          --mount type=bind,src="$PWD/ansible/playbooks/rehearsal-monitoring.yml",dst=/workspace/ansible/playbooks/rehearsal-monitoring.yml,readonly \
           -v "$PWD/scripts:/workspace/scripts:ro" \
           --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
