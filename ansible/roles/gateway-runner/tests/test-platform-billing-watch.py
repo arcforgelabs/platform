@@ -188,9 +188,9 @@ class RunnerBoxes(unittest.TestCase):
             self.assertRaises(ValueError, w.private_boxes, [(A, edited + "unknown: true\n")], runner)
 
     def test_only_runner_written_files_are_billed(self):
-        text = runner.emit("c235hc", {"c235hc": {"agent_name": "Arc", "order": ORDER_A}})
-        files = [("c235hc", text), (B, "login: arcforge\nstaff: [a@b.c]\n")]
-        self.assertEqual(w.runner_boxes(files, runner.parse), [("c235hc", "c235hc", ORDER_A)])
+        text = runner.emit("c2t2pv", {"c2t2pv": {"agent_name": "Arc", "order": ORDER_A}})
+        files = [("c2t2pv", text), (B, "login: arcforge\nstaff: [a@b.c]\n")]
+        self.assertEqual(w.runner_boxes(files, runner.parse), [("c2t2pv", "c2t2pv", ORDER_A)])
 
 
 class Role(unittest.TestCase):

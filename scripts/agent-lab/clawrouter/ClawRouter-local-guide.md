@@ -32,7 +32,7 @@ Windows launches Ubuntu through WSL. The one shared Console preview is at [local
 | Guest | Local gateway port | Account | Private router |
 |---|---:|---|---|
 | Scout, bbc123 | 18951 | North Shore, c7k2mq | platform-lab-router on 32919 |
-| Pip, bst234 | 18953 | Studio, c235hc | platform-lab-router-studio on 32920 |
+| Pip, bst234 | 18953 | Studio (see lab handoff) | platform-lab-router-studio on 32920 |
 | Luna and Nova, bef456 | 18952 | Separate guest | Outside this two-payer billing check |
 
 The guest and account mapping comes from the lab handoff. The ports, router processes, health replies, billing socket and installed file hashes were checked directly. No guest sent a model request during verification.

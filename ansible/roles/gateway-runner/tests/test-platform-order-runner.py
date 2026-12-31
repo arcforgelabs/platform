@@ -2252,7 +2252,7 @@ class StopErrorLines(unittest.TestCase):
         "\u2577\n"
         "\u2502 Error: error creating bare metal server: {\"error\":\"Insufficient account limit\",\"status\":400}\n"
         "\u2502 \n"
-        "\u2502   with module.team_server[\"c235hc\"].vultr_bare_metal_server.gateway,\n"
+        "\u2502   with module.team_server[\"c2t2pv\"].vultr_bare_metal_server.gateway,\n"
         "\u2502   on ../modules/gateway/main.tf line 12:\n"
         "\u2502   token = \"abc\"\n"
         "\u2502   password_hash = \"" + "A" * 40 + "\"\n"
@@ -2279,8 +2279,8 @@ class StopErrorLines(unittest.TestCase):
         with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()) as err, \
                 mock.patch.object(r.sys, "stdout", io.StringIO()):
             with self.assertRaises(r.Refused) as caught:
-                r.tofu_runner("/bin/false")("/unused", "tofu/customers@box-c235hc", "apply", "x.tfplan")
-        self.assertEqual(str(caught.exception), "tofu apply in tofu/customers@box-c235hc exited 1")
+                r.tofu_runner("/bin/false")("/unused", "tofu/customers@box-c2t2pv", "apply", "x.tfplan")
+        self.assertEqual(str(caught.exception), "tofu apply in tofu/customers@box-c2t2pv exited 1")
         self.assertIn("Insufficient account limit", caught.exception.detail)
         self.assertIn("Insufficient account limit", err.getvalue(), "the journal still gets the full output")
 
@@ -2290,27 +2290,27 @@ class StopErrorLines(unittest.TestCase):
         with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()), \
                 mock.patch.object(r.sys, "stdout", io.StringIO()) as out:
             with self.assertRaises(r.Refused) as caught:
-                r.tofu_runner("/bin/false")("/unused", "tofu/customers@box-c235hc", "apply", "x.tfplan")
+                r.tofu_runner("/bin/false")("/unused", "tofu/customers@box-c2t2pv", "apply", "x.tfplan")
         self.assertIn("may not run", caught.exception.detail)
         self.assertIn("may not run", out.getvalue())
 
     ANSIBLE_OUT = (
         "TASK [openclaw-gateway : Show the team worktree plan] ****\n"
-        'ok: [c235hc] => {"msg": {"action": "refuse"}}\n'
+        'ok: [c2t2pv] => {"msg": {"action": "refuse"}}\n'
         "TASK [openclaw-gateway : Refuse a disk layout with no reviewed step] ****\n"
-        'fatal: [c235hc]: FAILED! => {"assertion": "x", "changed": false, "evaluated_to": false, '
+        'fatal: [c2t2pv]: FAILED! => {"assertion": "x", "changed": false, "evaluated_to": false, '
         '"msg": "No team worktree filesystem was made: root is not on a raid1 array."}\n'
         "TASK [openclaw-gateway : Write the key] ****\n"
-        'fatal: [c235hc]: FAILED! => {"censored": "the output has been hidden", "changed": false}\n'
+        'fatal: [c2t2pv]: FAILED! => {"censored": "the output has been hidden", "changed": false}\n'
         "TASK [openclaw-gateway : Read the token] ****\n"
-        'fatal: [c235hc]: FAILED! => {"changed": false, "msg": "bad token AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}\n'
+        'fatal: [c2t2pv]: FAILED! => {"changed": false, "msg": "bad token AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}\n'
         "PLAY RECAP ****\nc235hc : ok=40 changed=0 unreachable=0 failed=1\n")
 
     def test_a_failed_gateway_run_carries_the_failed_task_and_its_message(self):
         got = r.ansible_error_lines(self.ANSIBLE_OUT).splitlines()
         self.assertEqual(got[:2], ["TASK [openclaw-gateway : Refuse a disk layout with no reviewed step]",
-                                   "fatal: [c235hc]: FAILED! No team worktree filesystem was made: root is not on a raid1 array."])
-        self.assertEqual(got[2:4], ["TASK [openclaw-gateway : Write the key]", "fatal: [c235hc]: FAILED!"])
+                                   "fatal: [c2t2pv]: FAILED! No team worktree filesystem was made: root is not on a raid1 array."])
+        self.assertEqual(got[2:4], ["TASK [openclaw-gateway : Write the key]", "fatal: [c2t2pv]: FAILED!"])
         self.assertNotIn("A" * 32, "\n".join(got), "a secret-like message is left out")
         self.assertNotIn("Show the team worktree plan", "\n".join(got), "only failed tasks")
         self.assertEqual(r.ansible_error_lines("platform-customer-gateway: refused: ValueError: x\n"),
@@ -2320,20 +2320,20 @@ class StopErrorLines(unittest.TestCase):
     COMMAND_OUT = (
         "TASK [openclaw-gateway : Onboard with the managed service, first time only] ****\n"
         "[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.\n"
-        'fatal: [prod-gw-c235hc-01]: FAILED! => {"changed": true, "cmd": ["openclaw", "onboard"], '
+        'fatal: [prod-gw-c2t2pv-01]: FAILED! => {"changed": true, "cmd": ["openclaw", "onboard"], '
         '"msg": "The command exited with a non-zero return code.", "rc": 1, '
         '"stderr": "x", "stderr_lines": ["one", "two", "", "three", "four", "five", "six", '
         '"Error: gateway service install failed: systemctl --user unavailable", '
         '"auth token AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"], "stdout": "x", "stdout_lines": ["ignored"]}\n'
         "TASK [openclaw-gateway : Read the version] ****\n"
-        'fatal: [prod-gw-c235hc-01]: FAILED! => {"msg": "The command exited with a non-zero return code.", '
+        'fatal: [prod-gw-c2t2pv-01]: FAILED! => {"msg": "The command exited with a non-zero return code.", '
         '"rc": 1, "stderr": "", "stderr_lines": [], "stdout_lines": ["only stdout"]}\n'
         "PLAY RECAP ****\n")
 
     def test_a_failed_command_carries_the_tail_of_its_output(self):
         got = r.ansible_error_lines(self.COMMAND_OUT).splitlines()
         self.assertEqual(got[:2], ["TASK [openclaw-gateway : Onboard with the managed service, first time only]",
-                                   "fatal: [prod-gw-c235hc-01]: FAILED! The command exited with a non-zero return code."])
+                                   "fatal: [prod-gw-c2t2pv-01]: FAILED! The command exited with a non-zero return code."])
         self.assertEqual(got[2:7], ["  three", "  four", "  five", "  six",
                                     "  Error: gateway service install failed: systemctl --user unavailable"],
                          "the last six non-empty stderr lines, less the secret-like one")
@@ -2343,13 +2343,13 @@ class StopErrorLines(unittest.TestCase):
 
     def test_a_failed_handler_is_named_not_the_last_task(self):
         out = ("TASK [openclaw-gateway : The restore gate passed] ****\n"
-               "ok: [prod-gw-c235hc-01] => {\"msg\": \"Restore gate: ok\"}\n"
+               "ok: [prod-gw-c2t2pv-01] => {\"msg\": \"Restore gate: ok\"}\n"
                "RUNNING HANDLER [openclaw-gateway : Restart ssh.socket] ****\n"
-               'fatal: [prod-gw-c235hc-01]: FAILED! => {"changed": false, '
+               'fatal: [prod-gw-c2t2pv-01]: FAILED! => {"changed": false, '
                '"msg": "Unable to start service ssh.socket: Job failed."}\n')
         self.assertEqual(r.ansible_error_lines(out).splitlines(),
                          ["RUNNING HANDLER [openclaw-gateway : Restart ssh.socket]",
-                          "fatal: [prod-gw-c235hc-01]: FAILED! Unable to start service ssh.socket: Job failed."])
+                          "fatal: [prod-gw-c2t2pv-01]: FAILED! Unable to start service ssh.socket: Job failed."])
 
     def test_trial_pipe_excludes_lease_from_environment_and_arguments(self):
         handoff = dict(pin=dict(candidate=MAIN), access=dict(client_secret="only-in-pipe"))
@@ -4186,7 +4186,7 @@ class SandboxWallet(unittest.TestCase):
         self.w.expire()
         self.assertEqual(self.restart().expiry_owner(row), BUYER)
         for change in (dict(box_id="b11111"), dict(removal_id=REMOVAL), dict(requested_at=1199999),
-                       dict(order_id=ORDER_B), dict(account_id="c235hc")):
+                       dict(order_id=ORDER_B), dict(account_id="c2t2pv")):
             self.assertRaises(Refused, self.w.expiry_owner, {**row, **change})
         self.assertEqual(r.RunnerAPI.trial_expiry(api, self.auth.pin, self.box, ORDER_B), "recorded")
         api.call.assert_called_once_with("POST", api.base + "/api/runner/orders/" + ORDER_A + "/trial-expiry",
@@ -4823,7 +4823,7 @@ class SandboxWallet(unittest.TestCase):
         r.verify_trial_box("cmanat", "b12345", False)
         self.assertRaises(Refused, r.verify_trial_box, "cmanat", "b12345", True)
         self.assertRaises(Refused, r.verify_trial_box, "cmanat", "cmanat", False)
-        self.assertRaises(Refused, r.verify_trial_box, "c235hc", "cmanat", True)
+        self.assertRaises(Refused, r.verify_trial_box, "c2t2pv", "cmanat", True)
 
     def test_same_hold_after_restart_and_no_rebinding(self):
         self.assertEqual(self.admit(self.w)[2], ORDER_B)
@@ -4866,7 +4866,7 @@ class SandboxWallet(unittest.TestCase):
         winner = dict(removal_id=REMOVAL, account_id="cmanat", order_id=ORDER_A, requested_by=BUYER,
                       box_id=self.box, sku="personal", sandbox=True, funding="prepaid", state="requested")
         for bad in ([], [winner, winner], [{**winner, "requested_by": "target2-expiry"}],
-                    [{**winner, "account_id": "c235hc"}], [{**winner, "order_id": ORDER_B}]):
+                    [{**winner, "account_id": "c2t2pv"}], [{**winner, "order_id": ORDER_B}]):
             self.auth.api.removals.return_value = bad
             self.assertRaises(Refused, self.w.verify_stop, self.w.binding, ORDER_B, self.box, REMOVAL)
             self.assertEqual(self.w._row()[2], ORDER_B)

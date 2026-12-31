@@ -103,7 +103,7 @@ class ProfileValidation(unittest.TestCase):
             if change == "aud": bad["change"]["after"]["config"]["ingress"][0]["origin_request"]["access"]["aud_tag"] = []
             if change == "service": bad["change"]["after"]["config"]["ingress"][0]["service"] = "http://elsewhere"
             if change == "unknown": bad["change"]["after_unknown"]["config"] = True
-            if change == "other box": bad["address"] = bad["address"].replace("c0test", "cw42km")
+            if change == "other box": bad["address"] = bad["address"].replace("c0test", "c9v6zy")
             if change == "known metadata": bad["change"]["after_unknown"]["version"] = False
             with self.subTest(change=change), self.assertRaises(ra.Refused):
                 ra.checked_profile_plan(plan(profile(), bad), full=True)

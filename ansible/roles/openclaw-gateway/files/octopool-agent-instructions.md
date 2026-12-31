@@ -1,4 +1,4 @@
-## GitHub reads on the c235hc host
+## GitHub reads on the team server
 
 For supported, non-sensitive GitHub reads of a repository already known to be public, prefer Octopool in normal host work. Before first use in a host session, run `env -u OCTOPOOL_URL -u OCTOPOOL_TOKEN -u OCTOPOOL_POOL /opt/arcforge/octopool/octopool whoami`. Proceed only if it reports `https://octopool.arcforge.au` and pool `maintainers`. Use the same environment cleanup for reads; for example:
 

@@ -110,7 +110,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
   const studioBilling = await sandboxCredits?.hasStudio?.()
   if (studioBilling) await pg.exec(`
     INSERT INTO console.credit_accounts(account_id,metronome_customer_id,metronome_contract_id)
-      VALUES ('c235hc','studio-customer','studio-contract') ON CONFLICT(account_id) DO NOTHING;
+      VALUES ('c2t2pv','studio-customer','studio-contract') ON CONFLICT(account_id) DO NOTHING;
   `)
   const preferences={
     get:async key=>(await one('select agent from fixture.home_agent where key=$1',key))?.agent??null,
@@ -120,7 +120,7 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
   if (!vmAgents) {
   if (agents) await pg.exec(`
     INSERT INTO fixture.agent(account,id,label,palette)
-    VALUES ('c235hc','bst234','Pip','watermelon') ON CONFLICT DO NOTHING;
+    VALUES ('c2t2pv','bst234','Pip','watermelon') ON CONFLICT DO NOTHING;
     INSERT INTO fixture.customize(agent,plugins,skills)
     VALUES ('bst234','{}','{}') ON CONFLICT DO NOTHING;
   `)
@@ -215,8 +215,8 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
       if(primary) primary.shadow='test:c7k2mq:cus_local'
     }
     if (studioBilling) {
-      const studio = accounts.find(a=>a.id==='c235hc')
-      if (studio) studio.shadow='test:c235hc:cus_studio'
+      const studio = accounts.find(a=>a.id==='c2t2pv')
+      if (studio) studio.shadow='test:c2t2pv:cus_studio'
     }
     const team = async (id) =>
       rows(
@@ -376,8 +376,8 @@ export async function openConsole(dataDir,hub,supportLabEnabled=false,real=false
     if (match && !account) return missing()
     const resource = match?.[2],
       id = account?.id
-    const sandboxAccount = sandboxCredits && (id === 'c7k2mq' || (studioBilling && id === 'c235hc'))
-    if (studioBilling && id==='c235hc' && resource==='billing/statement') {
+    const sandboxAccount = sandboxCredits && (id === 'c7k2mq' || (studioBilling && id === 'c2t2pv'))
+    if (studioBilling && id==='c2t2pv' && resource==='billing/statement') {
       if (account.role!=='owner' || (init?.method ?? 'GET')!=='GET') return missing()
       return json(await sandboxCredits.statement(id))
     }

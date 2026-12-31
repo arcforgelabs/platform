@@ -156,7 +156,7 @@ class InventoryCase(unittest.TestCase):
         self.lock.touch(mode=0o600)
         self.enterContextCompat(mock.patch.object(c, "GRANT_OWNER", os.getuid()))
         self.inventory = Path(tmp.name) / "openai-grants.json"
-        self.accounts = {a: {"mode": "legacy"} for a in ("c235hc", "c7k2mq", "c9q4wd")}
+        self.accounts = {a: {"mode": "legacy"} for a in ("c2t2pv", "c7k2mq", "c9q4wd")}
         self.save_inventory()
 
     def enterContextCompat(self, patch):
@@ -172,20 +172,20 @@ class GrantBoundary(InventoryCase):
     def test_dedicated_policies_and_grant_only_accounts_never_receive_shared_writes(self):
         for state in ("pending", "active", "blocked", "revoked"):
             with self.subTest(state=state):
-                for account in ("c235hc", "c9q4wd"):
+                for account in ("c2t2pv", "c9q4wd"):
                     self.accounts[account] = {"mode": "dedicated", "version": 2, "state": state}
                 self.save_inventory()
                 keys = place_keys(c.STATE, OPENAI)
                 policies = [{"policyId": "box_" + a, "tenantId": a, "enabled": a == "c7k2mq",
-                             "monthlyBudgetMicros": 123} for a in ("c235hc", "c7k2mq")]
+                             "monthlyBudgetMicros": 123} for a in ("c2t2pv", "c7k2mq")]
                 grants = [{"key": "oauth/tenants/c9q4wd/openai", "label": c.GRANT_LABEL},
-                          {"key": "oauth/tenants/c235hc/openai", "provider": "openai", "usable": True}]
+                          {"key": "oauth/tenants/c2t2pv/openai", "provider": "openai", "usable": True}]
                 fake = FakeRouter(policies, grants=grants)
                 router = c.Router(CREDS, fake)
                 with self.assertRaises(c.Refused):
-                    c.ensure_box(router, "c235hc", "c235hc", "team-server", CATALOGUE, keys=keys)
+                    c.ensure_box(router, "c2t2pv", "c2t2pv", "team-server", CATALOGUE, keys=keys)
                 with self.assertRaises(c.Refused):
-                    c.set_box_enabled(router, "c235hc", True)
+                    c.set_box_enabled(router, "c2t2pv", True)
                 c.reset_grants(router, "openai", keys["openai"])
                 c.refresh_boxes(router, CATALOGUE, keys)
                 writes = [p for m, p, _ in fake.calls if m != "GET"]
@@ -193,23 +193,23 @@ class GrantBoundary(InventoryCase):
                 self.assertTrue(all("c7k2mq" in p for p in writes))
 
     def test_invalid_or_missing_inventory_blocks_writes_but_allows_shutdown(self):
-        fake = FakeRouter([{"policyId": "box_c235hc", "tenantId": "c235hc", "enabled": True}])
+        fake = FakeRouter([{"policyId": "box_c2t2pv", "tenantId": "c2t2pv", "enabled": True}])
         router = c.Router(CREDS, fake)
         for raw in ('{}', '{"schema":true,"accounts":{}}', '{"schema":1,"accounts":{}}',
-                    '{"schema":1,"accounts":{"c235hc":{"mode":"legacy","mode":"legacy"}}}',
-                    '{"schema":1,"accounts":{"c235hc":{"mode":"dedicated","state":"active","version":true}}}'):
+                    '{"schema":1,"accounts":{"c2t2pv":{"mode":"legacy","mode":"legacy"}}}',
+                    '{"schema":1,"accounts":{"c2t2pv":{"mode":"dedicated","state":"active","version":true}}}'):
             self.inventory.write_text(raw)
             with self.assertRaises(c.Refused):
-                c.set_box_enabled(router, "c235hc", True)
+                c.set_box_enabled(router, "c2t2pv", True)
         self.save_inventory()
         self.inventory.chmod(0o644)
         with self.assertRaises(c.Refused):
             c.refresh_boxes(router, CATALOGUE)
         self.inventory.unlink()
         with self.assertRaises(c.Refused):
-            c.set_box_enabled(router, "c235hc", True)
+            c.set_box_enabled(router, "c2t2pv", True)
         self.assertFalse([x for x in fake.calls if x[0] != "GET"])
-        c.set_box_enabled(router, "c235hc", False)
+        c.set_box_enabled(router, "c2t2pv", False)
         self.assertEqual(len([x for x in fake.calls if x[0] == "PUT"]), 1)
 
     def test_mixed_release_and_missing_lock_are_refused(self):
@@ -236,9 +236,9 @@ class GrantBoundary(InventoryCase):
         with mock.patch.object(c.fcntl, "flock", swap):
             with self.assertRaisesRegex(c.Refused, "lock changed"), c.grant_inventory():
                 self.fail("changed lock")
-        fake = FakeRouter([{"policyId": "box_c235hc"}])
+        fake = FakeRouter([{"policyId": "box_c2t2pv"}])
         with self.assertRaisesRegex(c.Refused, "no verified owner"):
-            c.ensure_box(c.Router(CREDS, fake), "c235hc", "c235hc", "team-server", CATALOGUE)
+            c.ensure_box(c.Router(CREDS, fake), "c2t2pv", "c2t2pv", "team-server", CATALOGUE)
         self.assertFalse([x for x in fake.calls if x[0] != "GET"])
 
     def test_exclusive_lock_held_through_entire_write(self):
@@ -247,9 +247,9 @@ class GrantBoundary(InventoryCase):
                 with c.grant_inventory():
                     self.fail("concurrent installer admitted")
             return fake(*args)
-        fake = FakeRouter([{"policyId": "box_c235hc", "tenantId": "c235hc", "enabled": False}])
+        fake = FakeRouter([{"policyId": "box_c2t2pv", "tenantId": "c2t2pv", "enabled": False}])
         router = c.Router(CREDS, call)
-        c.set_box_enabled(router, "c235hc", True)
+        c.set_box_enabled(router, "c2t2pv", True)
         with c.grant_inventory():
             with self.assertRaisesRegex(c.Refused, "busy"):
                 c.refresh_boxes(router, CATALOGUE)
@@ -261,10 +261,10 @@ class EnsureBox(InventoryCase):
         with tempfile.TemporaryDirectory() as d:
             env = os.path.join(d, "{box}-router.env")
             if keyfile is not None:
-                Path(env.format(box="c235hc")).write_text(keyfile)
+                Path(env.format(box="c2t2pv")).write_text(keyfile)
             keys = place_keys(d, openai, baseten, meta)
-            note = c.ensure_box(c.Router(CREDS, fake), "c235hc", "c235hc", sku, catalogue, env, lambda: SECRET, keys)
-            path = Path(env.format(box="c235hc"))
+            note = c.ensure_box(c.Router(CREDS, fake), "c2t2pv", "c2t2pv", sku, catalogue, env, lambda: SECRET, keys)
+            path = Path(env.format(box="c2t2pv"))
             return note, (path.read_text() if path.exists() else None), (path.stat().st_mode & 0o777 if path.exists() else None)
 
     def test_policy_budget_and_key(self):
@@ -272,11 +272,11 @@ class EnsureBox(InventoryCase):
         note, key, mode = self.run_ensure(fake)
         grant, put = [x for x in fake.calls if x[0] == "PUT"]
         # The account's own OpenAI grant comes first: the policy never runs without it.
-        self.assertEqual(grant[1], "/v1/admin/upstream-grants/tenants/c235hc/openai?mode=replace")
+        self.assertEqual(grant[1], "/v1/admin/upstream-grants/tenants/c2t2pv/openai?mode=replace")
         self.assertEqual((grant[2]["provider"], grant[2]["kind"], grant[2]["credential"]), ("openai", "api_key", OPENAI))
-        self.assertEqual(put[1], "/v1/admin/policies/box_c235hc")
+        self.assertEqual(put[1], "/v1/admin/policies/box_c2t2pv")
         body = put[2]
-        self.assertEqual((body["tenantId"], body["monthlyBudgetMicros"], body["budgetMode"]), ("c235hc", 100_000_000, "soft"))
+        self.assertEqual((body["tenantId"], body["monthlyBudgetMicros"], body["budgetMode"]), ("c2t2pv", 100_000_000, "soft"))
         self.assertEqual((body["providers"], body["models"]), (BOX_TEMPLATE["providers"], BOX_TEMPLATE["models"]))
         self.assertFalse(body["retainRequestContent"])
         post = [x for x in fake.calls if x[0] == "POST"][0]
@@ -284,17 +284,17 @@ class EnsureBox(InventoryCase):
         # clawrouter-live-<credential id>-<secret>.
         self.assertEqual(post[2]["secretSha256"], hashlib.sha256(SECRET.encode()).hexdigest())
         self.assertNotIn(SECRET, json.dumps(fake.calls))
-        self.assertEqual((key, mode), (f"CLAWROUTER_API_KEY=clawrouter-live-box_c235hc_key-{SECRET}\n", 0o600))
+        self.assertEqual((key, mode), (f"CLAWROUTER_API_KEY=clawrouter-live-box_c2t2pv_key-{SECRET}\n", 0o600))
         self.assertIn("key made", note)
         self.assertIn("OpenAI grant set", note)
 
     def test_the_default_secret_is_64_hex(self):
         self.assertRegex(c.secrets.token_hex(32), c.SECRET)
         with self.assertRaises(c.Refused):
-            c.wire_key("box_c235hc_key", "not-hex")
+            c.wire_key("box_c2t2pv_key", "not-hex")
 
     def test_an_existing_policy_keeps_the_fields_platform_does_not_own(self):
-        old = {"policyId": "box_c235hc", "tenantId": "c235hc", "enabled": True, "dailyBudgetMicros": 7,
+        old = {"policyId": "box_c2t2pv", "tenantId": "c2t2pv", "enabled": True, "dailyBudgetMicros": 7,
                "weeklyBudgetMicros": 30, "requestCostMicros": 5000, "tokenRole": "service", "monthlyBudgetMicros": 1}
         fake = FakeRouter([TEMPLATE, old])
         self.run_ensure(fake, keyfile="CLAWROUTER_API_KEY=old\n")
@@ -317,7 +317,7 @@ class EnsureBox(InventoryCase):
     def test_a_lost_key_file_rotates(self):
         fake = FakeRouter([TEMPLATE], exists=True)
         self.run_ensure(fake)
-        self.assertEqual([x[1] for x in fake.calls if x[0] == "POST"][-1], "/v1/admin/credentials/box_c235hc_key/rotate")
+        self.assertEqual([x[1] for x in fake.calls if x[0] == "POST"][-1], "/v1/admin/credentials/box_c2t2pv_key/rotate")
 
     def test_no_allowance_no_policy(self):
         fake = FakeRouter([TEMPLATE])
@@ -326,15 +326,15 @@ class EnsureBox(InventoryCase):
         self.assertIsNone(key)
 
     def test_a_usable_grant_of_the_account_is_kept(self):
-        row = {"key": "oauth/tenants/c235hc/openai", "provider": "openai", "usable": True}
+        row = {"key": "oauth/tenants/c2t2pv/openai", "provider": "openai", "usable": True}
         fake = FakeRouter([TEMPLATE], grants=[row])
         note, _, _ = self.run_ensure(fake, openai=None)  # the key file is not even read
-        self.assertEqual([x[1] for x in fake.calls if x[0] == "PUT"], ["/v1/admin/policies/box_c235hc"])
+        self.assertEqual([x[1] for x in fake.calls if x[0] == "PUT"], ["/v1/admin/policies/box_c2t2pv"])
         self.assertIn("OpenAI grant kept", note)
         for broken in ({**row, "usable": False}, {**row, "key": "oauth/tenants/c7k2mq/openai"}):
             fake = FakeRouter([TEMPLATE], grants=[broken])
             self.run_ensure(fake)
-            self.assertEqual([x[1] for x in fake.calls if x[0] == "PUT"][0], "/v1/admin/upstream-grants/tenants/c235hc/openai?mode=replace")
+            self.assertEqual([x[1] for x in fake.calls if x[0] == "PUT"][0], "/v1/admin/upstream-grants/tenants/c2t2pv/openai?mode=replace")
 
     def test_no_openai_in_the_template_no_grant(self):
         catalogue = {**CATALOGUE, "_router": {**CATALOGUE["_router"], "box_template": {"providers": ["bedrock-au"], "models": None}}}
@@ -352,10 +352,10 @@ class EnsureBox(InventoryCase):
         fake = FakeRouter([TEMPLATE])
         note, _, _ = self.run_ensure(fake, catalogue=catalogue, baseten=BASETEN, meta=META)
         puts = [x for x in fake.calls if x[0] == "PUT"]
-        self.assertEqual([x[1] for x in puts], ["/v1/admin/upstream-grants/tenants/c235hc/openai?mode=replace",
-                                                "/v1/admin/upstream-grants/tenants/c235hc/baseten?mode=replace",
-                                                "/v1/admin/upstream-grants/tenants/c235hc/meta?mode=replace",
-                                                "/v1/admin/policies/box_c235hc"])
+        self.assertEqual([x[1] for x in puts], ["/v1/admin/upstream-grants/tenants/c2t2pv/openai?mode=replace",
+                                                "/v1/admin/upstream-grants/tenants/c2t2pv/baseten?mode=replace",
+                                                "/v1/admin/upstream-grants/tenants/c2t2pv/meta?mode=replace",
+                                                "/v1/admin/policies/box_c2t2pv"])
         self.assertEqual((puts[1][2]["provider"], puts[1][2]["credential"], puts[1][2]["label"]),
                          ("baseten", BASETEN, "Arc Forge boxes (Baseten)"))
         self.assertEqual((puts[2][2]["provider"], puts[2][2]["credential"], puts[2][2]["label"]),
@@ -365,7 +365,7 @@ class EnsureBox(InventoryCase):
         fake = FakeRouter([TEMPLATE])
         with self.assertRaisesRegex(c.Refused, "no Baseten boxes key"):
             self.run_ensure(fake, catalogue=catalogue, meta=META)
-        self.assertNotIn("/v1/admin/policies/box_c235hc", [x[1] for x in fake.calls])
+        self.assertNotIn("/v1/admin/policies/box_c2t2pv", [x[1] for x in fake.calls])
 
     def test_a_missing_or_bad_openai_key_stops_before_the_policy(self):
         for openai in (None, "sk-short", "sk-admin-" + "x" * 48, OPENAI + "\n" + OPENAI):
@@ -378,7 +378,7 @@ class EnsureBox(InventoryCase):
     def test_refusals(self):
         with self.assertRaises(c.Refused):  # no reviewed template
             self.run_ensure(FakeRouter([TEMPLATE]), catalogue={**CATALOGUE, "_router": {"router_aud_per_usd": 1.53}})
-        other = {"policyId": "box_c235hc", "tenantId": "c7k2mq"}
+        other = {"policyId": "box_c2t2pv", "tenantId": "c7k2mq"}
         with self.assertRaises(c.Refused):
             self.run_ensure(FakeRouter([TEMPLATE, other]))
         with self.assertRaises(c.Refused):
@@ -403,7 +403,7 @@ class BasetenMigration(unittest.TestCase):
                           'stickiness': 'none',
                           'strategy': 'most_remaining',
                           'switchAtUsedPercent': 90},
-         'limitHint': "Box c235hc: the plan's monthly model allowance is used. It resets on the 1st "
+         'limitHint': "Box c2t2pv: the plan's monthly model allowance is used. It resets on the 1st "
                       '(UTC).',
          'models': ['baseten/deepseek-ai/DeepSeek-V4.1-Flash-1017',
                     'baseten/moonshotai/Kimi-K3.1-Pro',
@@ -412,14 +412,14 @@ class BasetenMigration(unittest.TestCase):
                     'openai/gpt-6.2-sol',
                     'openai/text-embedding-3-large'],
          'monthlyBudgetMicros': 1000000,
-         'policyId': 'box_c235hc',
+         'policyId': 'box_c2t2pv',
          'poolStatus': 'hidden',
          'providers': ['baseten', 'openai'],
          'requestCostMicros': None,
          'requestCostsMicros': None,
          'retainRequestContent': False,
          'serviceTiers': None,
-         'tenantId': 'c235hc',
+         'tenantId': 'c2t2pv',
          'tokenRole': 'service',
          'weeklyBudgetMicros': None}
         grant = {'account': None,
@@ -437,7 +437,7 @@ class BasetenMigration(unittest.TestCase):
          'hasAccessToken': False,
          'hasCredential': True,
          'hasRefreshToken': False,
-         'key': 'oauth/tenants/c235hc/baseten',
+         'key': 'oauth/tenants/c2t2pv/baseten',
          'kind': 'api_key',
          'label': 'Arc Forge boxes (Baseten)',
          'lastManualAuthorizationAt': None,
@@ -460,7 +460,7 @@ class BasetenMigration(unittest.TestCase):
          'refreshTokenUrl': None,
          'revokedAt': None,
          'scope': 'tenants',
-         'scopeId': 'c235hc',
+         'scopeId': 'c2t2pv',
          'scopes': [],
          'selectedCount': 0,
          'subscription': None,
@@ -472,7 +472,7 @@ class BasetenMigration(unittest.TestCase):
          'vertexAnthropicBinding': None,
          'weight': 1}
         self.policies = [policy, dict(policy, policyId="box_c7k2mq", tenantId="c7k2mq",
-                                     limitHint=policy["limitHint"].replace("c235hc", "c7k2mq"))]
+                                     limitHint=policy["limitHint"].replace("c2t2pv", "c7k2mq"))]
         self.grants = [grant, dict(grant, key="oauth/tenants/c7k2mq/baseten", scopeId="c7k2mq")]
         self.fake = FakeRouter(self.policies, grants=self.grants)
         self.router = c.Router(CREDS, self.fake)
@@ -497,7 +497,7 @@ class BasetenMigration(unittest.TestCase):
 
     def test_shared_account_once(self):
         self.policies.append(dict(self.policies[0], policyId="box_bx4k9t",
-                                  limitHint=self.policies[0]["limitHint"].replace("c235hc", "bx4k9t")))
+                                  limitHint=self.policies[0]["limitHint"].replace("c2t2pv", "bx4k9t")))
         self.approved = c.baseten_inventory(self.router, self.template)
         self.grants[0]["selectedCount"] += 1
         self.assertIn("2 Baseten receipts matched", self.run_job())
@@ -537,7 +537,7 @@ class BasetenMigration(unittest.TestCase):
                      tokenRef="custom", provider="openai", label="Other")
         self.fake.grants = self.grants + [other]
         c.baseten_inventory(self.router, self.template)
-        for bad in ({"key": other["key"]}, dict(other, scopeId="c235hc"), dict(other, scope="policies"),
+        for bad in ({"key": other["key"]}, dict(other, scopeId="c2t2pv"), dict(other, scope="policies"),
                     dict(other, tokenRef="other"), dict(other, provider=None), dict(other, provider="Baseten"),
                     dict(other, provider="baseten"), dict(other, provider=" ")):
             with self.subTest(row=bad), self.assertRaises(c.Refused):
@@ -562,8 +562,8 @@ class BasetenMigration(unittest.TestCase):
         for field in ("createdAt", "updatedAt", "lastSelectedAt"):
             for bad in ("2026-02-29T00:00:00.000Z", "2026-12-20T00:00:60.000Z"):
                 with self.subTest(field=field, bad=bad), self.assertRaises(c.Refused):
-                    c._baseten_receipt(dict(self.grants[0], **{field: bad}), "c235hc")
-        c._baseten_receipt(dict(self.grants[0], createdAt="2024-02-29T00:00:00.000Z"), "c235hc")
+                    c._baseten_receipt(dict(self.grants[0], **{field: bad}), "c2t2pv")
+        c._baseten_receipt(dict(self.grants[0], createdAt="2024-02-29T00:00:00.000Z"), "c2t2pv")
 
     def test_same_accounts_different_snapshot(self):
         self.policies[0]["monthlyBudgetMicros"] += 1
@@ -604,18 +604,18 @@ class ResetGrants(InventoryCase):
     def test_baseten_grants_are_set_again_from_the_baseten_key(self):
         grants = [{"key": "oauth/tenants/c9q4wd/baseten", "label": "Arc Forge boxes (Baseten)"},
                   {"key": "oauth/tenants/c5x8pz/openai", "label": c.GRANT_LABEL}]
-        fake = FakeRouter([{"policyId": "box_c235hc", "tenantId": "c235hc"}], grants=grants)
+        fake = FakeRouter([{"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}], grants=grants)
         note = self.run_reset(fake, provider="baseten", baseten=BASETEN)
         puts = [x for x in fake.calls if x[0] == "PUT"]
         self.assertEqual([x[1] for x in puts], [f"/v1/admin/upstream-grants/tenants/{a}/baseten?mode=replace"
-                                                for a in ("c235hc", "c9q4wd")])
+                                                for a in ("c2t2pv", "c9q4wd")])
         self.assertTrue(all(x[2]["credential"] == BASETEN for x in puts))
         self.assertEqual(note, "Baseten grant set again for 2 accounts")
 
 
     def test_every_box_account_and_every_grant_of_ours_is_set_again(self):
         policies = [TEMPLATE, {"policyId": "box_bx4k9t", "tenantId": "c7k2mq"},
-                    {"policyId": "box_c235hc", "tenantId": "c235hc"}, {"policyId": "box_bx9k2m", "tenantId": "c7k2mq"}]
+                    {"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}, {"policyId": "box_bx9k2m", "tenantId": "c7k2mq"}]
         grants = [{"key": "oauth/tenants/c9q4wd/openai", "label": c.GRANT_LABEL},  # a box since removed
                   {"key": "oauth/clawsweeper/openai", "label": "arcforge OpenAI API (clawsweeper project)"},
                   {"key": "oauth/tenants/c5x8pz/openai", "label": "someone else's"}]
@@ -623,13 +623,13 @@ class ResetGrants(InventoryCase):
         note = self.run_reset(fake)
         puts = [x for x in fake.calls if x[0] == "PUT"]
         self.assertEqual([x[1] for x in puts], [f"/v1/admin/upstream-grants/tenants/{a}/openai?mode=replace"
-                                                for a in ("c235hc", "c7k2mq", "c9q4wd")])
+                                                for a in ("c2t2pv", "c7k2mq", "c9q4wd")])
         self.assertTrue(all(x[2]["credential"] == OPENAI for x in puts))
         self.assertEqual(note, "OpenAI grant set again for 3 accounts")
 
     def test_a_bad_key_stops_before_any_write_and_a_stop_says_how_far(self):
         for openai in (None, "sk-short", "sk-admin-" + "x" * 48):
-            fake = FakeRouter([{"policyId": "box_c235hc", "tenantId": "c235hc"}])
+            fake = FakeRouter([{"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}])
             with self.assertRaises(c.Refused) as refused:
                 self.run_reset(fake, openai)
             self.assertEqual(fake.calls, [])
@@ -639,7 +639,7 @@ class ResetGrants(InventoryCase):
                 if method == "PUT" and "c7k2mq" in url:
                     raise c.HTTPError(503)
                 return super().__call__(method, url, headers, body)
-        fake = Failing([{"policyId": "box_c235hc", "tenantId": "c235hc"}, {"policyId": "box_bx4k9t", "tenantId": "c7k2mq"}])
+        fake = Failing([{"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}, {"policyId": "box_bx4k9t", "tenantId": "c7k2mq"}])
         with self.assertRaisesRegex(c.Refused, "HTTP 503 at account c7k2mq; 1 of 2 set") as refused:
             self.run_reset(fake)
         self.assertNotIn("QQQQ", str(refused.exception))
@@ -668,9 +668,9 @@ class RefreshBoxes(InventoryCase):
 
     def test_a_stop_says_how_far(self):
         boxes = [{"policyId": "box_bx4k9t", "tenantId": "c7k2mq", "monthlyBudgetMicros": 1},
-                 {"policyId": "box_c235hc", "tenantId": "c235hc"}]  # no budget: not ours
+                 {"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}]  # no budget: not ours
         fake = FakeRouter(boxes, grants=[{"key": "oauth/tenants/c7k2mq/openai", "provider": "openai", "usable": True}])
-        with self.assertRaisesRegex(c.Refused, "box_c235hc is not a box policy of this job; 1 of 2 set"):
+        with self.assertRaisesRegex(c.Refused, "box_c2t2pv is not a box policy of this job; 1 of 2 set"):
             c.refresh_boxes(c.Router(CREDS, fake), {**CATALOGUE, "_router": {**CATALOGUE["_router"],
                             "box_template": {"providers": ["openai"], "models": None}}})
 
@@ -732,7 +732,7 @@ class Probe(unittest.TestCase):
 
     def test_only_the_test_box_and_only_a_key_of_the_form(self):
         with self.assertRaises(c.Refused):
-            c.probe("c235hc", self.catalogue, key_env=self.env, post=self.post([]))
+            c.probe("c2t2pv", self.catalogue, key_env=self.env, post=self.post([]))
         with open(self.env.format(box="c0test"), "w") as f:
             f.write("CLAWROUTER_API_KEY=sk-other\n")
         with self.assertRaises(c.Refused):
@@ -758,7 +758,7 @@ class Probe(unittest.TestCase):
 
     def test_a_key_of_another_box_and_odd_reply_fields_are_not_printed(self):
         with open(self.env.format(box="c0test"), "w") as f:
-            f.write("CLAWROUTER_API_KEY=clawrouter-live-box_c235hc_key-" + "cd" * 32 + "\n")
+            f.write("CLAWROUTER_API_KEY=clawrouter-live-box_c2t2pv_key-" + "cd" * 32 + "\n")
         with self.assertRaises(c.Refused):
             c.probe("c0test", self.catalogue, key_env=self.env, post=self.post([]))
         ok, line = c.probe_line("m", "chat", 200, {"choices": [{"finish_reason": "stop<x>" + "y" * 90}],
@@ -772,14 +772,14 @@ class Probe(unittest.TestCase):
         self.assertEqual(len(wav), 44 + 32000)
 
     def test_main_takes_probe_c0test_only(self):
-        for argv in (["x", "probe"], ["x", "probe", "c235hc"], ["x", "probe", "c0test", "more"]):
+        for argv in (["x", "probe"], ["x", "probe", "c2t2pv"], ["x", "probe", "c0test", "more"]):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(c.main(argv), 2)
 
 class MeterBoundary(InventoryCase):
     def test_only_legacy_usage_sent_under_lock(self):
         policies = [dict(policyId="box_b4x9tz", tenantId="c7k2mq"),
-                    dict(policyId="box_c235hc", tenantId="c235hc")]
+                    dict(policyId="box_c2t2pv", tenantId="c2t2pv")]
         fake = FakeRouter(policies, Meter().usage())
         sent = []
 
@@ -798,11 +798,11 @@ class MeterBoundary(InventoryCase):
                 router = c.Router(CREDS, fake)
                 self.assertEqual(c.meter(router, ingest, d, Meter.NOW), 2)
                 self.assertEqual(c.meter(router, ingest, d, Meter.NOW), 0)
-                self.assertEqual([e["customer_id"] for e in sent], ["c235hc"] * 2)
+                self.assertEqual([e["customer_id"] for e in sent], ["c2t2pv"] * 2)
                 self.assertEqual(c.load_sent(d)["box_b4x9tz"], previous)
 
     def test_unclassified_or_duplicate_stops_before_any_usage(self):
-        policy = dict(policyId="box_c235hc", tenantId="c235hc")
+        policy = dict(policyId="box_c2t2pv", tenantId="c2t2pv")
         for other in [dict(policyId="box_b4x9tz", tenantId="c00001"),
                       dict(policy, tenantId="c7k2mq"), dict(policyId="box_b4x9tz")]:
             with self.subTest(other=other), tempfile.TemporaryDirectory() as d:
@@ -814,9 +814,9 @@ class MeterBoundary(InventoryCase):
                 self.assertIsNone(c.load_sent(d))
 
     def test_baseline_does_not_claim_dedicated_usage(self):
-        self.accounts["c235hc"] = dict(mode="dedicated", state="active", version=1)
+        self.accounts["c2t2pv"] = dict(mode="dedicated", state="active", version=1)
         self.save_inventory()
-        fake = FakeRouter([dict(policyId="box_c235hc", tenantId="c235hc")])
+        fake = FakeRouter([dict(policyId="box_c2t2pv", tenantId="c2t2pv")])
         with tempfile.TemporaryDirectory() as d:
             start(d, "baseline")
             self.assertEqual(c.meter(c.Router(CREDS, fake), self.fail, d, Meter.NOW), 0)
@@ -828,8 +828,8 @@ class Meter(unittest.TestCase):
     NOW = 1_794_600_000  # 2026-11-13 UTC
 
     def test_sends_only_the_part_not_sent(self):
-        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
-        usage = {"box_c235hc": {"since": (self.NOW - 3 * 86400) * 1000, "daily": [
+        policy = {"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}
+        usage = {"box_c2t2pv": {"since": (self.NOW - 3 * 86400) * 1000, "daily": [
             {"day": "2026-11-12", "costMicros": 500, "model": "a"},
             {"day": "2026-11-12", "costMicros": 250, "model": "b"},
             {"day": "2026-11-13", "costMicros": 100, "model": "a"}]}}
@@ -841,14 +841,14 @@ class Meter(unittest.TestCase):
             self.assertFalse(Path(d, "start").exists())
             self.assertEqual([(e["properties"]["day"], e["properties"]["cost_micro_usd"]) for e in sent],
                              [("2026-11-12", "750"), ("2026-11-13", "100")])
-            self.assertEqual(sent[0]["transaction_id"], "router:box_c235hc:2026-11-12:750")
-            self.assertEqual((sent[0]["customer_id"], sent[0]["event_type"]), ("c235hc", "router_usage"))
+            self.assertEqual(sent[0]["transaction_id"], "router:box_c2t2pv:2026-11-12:750")
+            self.assertEqual((sent[0]["customer_id"], sent[0]["event_type"]), ("c2t2pv", "router_usage"))
             # A repeat sends nothing; new use sends only the difference.
             self.assertEqual(c.meter(c.Router(CREDS, fake), sent.extend, d, self.NOW), 0)
-            usage["box_c235hc"]["daily"].append({"day": "2026-11-13", "costMicros": 40, "model": "b"})
+            usage["box_c2t2pv"]["daily"].append({"day": "2026-11-13", "costMicros": 40, "model": "b"})
             c.meter(c.Router(CREDS, fake), sent.extend, d, self.NOW)
             self.assertEqual(sent[-1]["properties"]["cost_micro_usd"], "40")
-            self.assertEqual(sent[-1]["transaction_id"], "router:box_c235hc:2026-11-13:140")
+            self.assertEqual(sent[-1]["transaction_id"], "router:box_c2t2pv:2026-11-13:140")
 
     def test_the_cut_first_day_of_the_window_is_skipped(self):
         since = (self.NOW - 3 * 86400) * 1000  # 2026-11-10, part of the day
@@ -862,13 +862,13 @@ class Meter(unittest.TestCase):
             c.daily_cost({"daily": []})
 
     def test_a_total_that_goes_down_stops(self):
-        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+        policy = {"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}
         with self.assertRaises(c.Refused):
             c.usage_events(policy, {"2026-11-13": 5}, {"2026-11-13": 9}, self.NOW)
 
     def test_target2_skips_only_reserved_policy_even_on_a_new_gateway(self):
         policies = [{"policyId": "box_cmanat", "tenantId": "cmanat"},
-                    {"policyId": "box_c235hc", "tenantId": "cmanat"}]
+                    {"policyId": "box_c2t2pv", "tenantId": "cmanat"}]
         for mode in ("fresh", "baseline"):
             with tempfile.TemporaryDirectory() as d:
                 sent = []
@@ -878,13 +878,13 @@ class Meter(unittest.TestCase):
                     c.meter(c.Router(CREDS, fake), sent.extend, d, self.NOW)
                     self.assertNotIn("box_cmanat", json.loads(Path(d, "sent.json").read_text()))
                 self.assertEqual({event["properties"]["box"] for event in sent},
-                                 {"c235hc"} if mode == "fresh" else set())
-                wrong = [{"policyId": "box_cmanat", "tenantId": "c235hc"}]
+                                 {"c2t2pv"} if mode == "fresh" else set())
+                wrong = [{"policyId": "box_cmanat", "tenantId": "c2t2pv"}]
                 with self.assertRaisesRegex(c.Refused, "owner changed"):
                     c.meter(c.Router(CREDS, FakeRouter(wrong)), sent.extend, d, self.NOW)
 
     def test_only_box_policies_are_metered(self):
-        fake = FakeRouter([TEMPLATE, {"policyId": "staff", "tenantId": "c235hc"}])
+        fake = FakeRouter([TEMPLATE, {"policyId": "staff", "tenantId": "c2t2pv"}])
         with tempfile.TemporaryDirectory() as d:
             start(d, "fresh")
             self.assertEqual(c.meter(c.Router(CREDS, fake), lambda e: None, d, self.NOW), 0)
@@ -893,13 +893,13 @@ class Meter(unittest.TestCase):
             self.assertEqual(c.meter(c.Router(CREDS, fake), lambda e: None, d, self.NOW), 0)
 
     def usage(self):
-        return {"box_c235hc": {"since": (self.NOW - 3 * 86400) * 1000, "daily": [
+        return {"box_c2t2pv": {"since": (self.NOW - 3 * 86400) * 1000, "daily": [
             {"day": "2026-11-12", "costMicros": 750, "model": "a"},
             {"day": "2026-11-13", "costMicros": 100, "model": "a"}]}}
 
     def test_no_record_and_no_start_sends_nothing(self):
         # A rebuilt gateway has no sent.json: sending from zero would bill usage twice.
-        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+        policy = {"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}
         sent = []
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaisesRegex(c.Refused, "platform_clawrouter_meter_start"):
@@ -912,22 +912,22 @@ class Meter(unittest.TestCase):
         self.assertEqual(sent, [])
 
     def test_baseline_after_a_rebuild_sends_only_new_use(self):
-        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+        policy = {"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}
         usage, sent = self.usage(), []
         with tempfile.TemporaryDirectory() as d:
             start(d, "baseline")
             self.assertEqual(c.meter(c.Router(CREDS, FakeRouter([policy], usage)), sent.extend, d, self.NOW), 0)
             self.assertEqual(sent, [])
             self.assertFalse(Path(d, "start").exists())
-            usage["box_c235hc"]["daily"].append({"day": "2026-11-13", "costMicros": 40, "model": "b"})
+            usage["box_c2t2pv"]["daily"].append({"day": "2026-11-13", "costMicros": 40, "model": "b"})
             self.assertEqual(c.meter(c.Router(CREDS, FakeRouter([policy], usage)), sent.extend, d, self.NOW), 1)
             self.assertEqual([(e["properties"]["day"], e["properties"]["cost_micro_usd"]) for e in sent], [("2026-11-13", "40")])
 
     def test_a_start_beside_a_record_is_removed_unused(self):
-        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+        policy = {"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}
         sent = []
         with tempfile.TemporaryDirectory() as d:
-            Path(d, "sent.json").write_text(json.dumps({"box_c235hc": {"2026-11-12": 750}}))
+            Path(d, "sent.json").write_text(json.dumps({"box_c2t2pv": {"2026-11-12": 750}}))
             start(d, "baseline")
             self.assertEqual(c.meter(c.Router(CREDS, FakeRouter([policy], self.usage())), sent.extend, d, self.NOW), 1)
             self.assertFalse(Path(d, "start").exists())
@@ -937,10 +937,10 @@ class Meter(unittest.TestCase):
         # Each failure happens after an external effect may have succeeded.
         for fault in ("lost-reply", "partial-batch", "save-failure"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as d:
-                policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+                policy = {"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}
                 usage, accepted = self.usage(), []
                 router = c.Router(CREDS, FakeRouter([policy], usage))
-                c.save_sent(d, {"box_c235hc": {"2026-11-12": 700}})
+                c.save_sent(d, {"box_c2t2pv": {"2026-11-12": 700}})
 
                 def ingest(events):
                     accepted.extend(events[:1] if fault == "partial-batch" else events)
@@ -952,7 +952,7 @@ class Meter(unittest.TestCase):
                 with context, self.assertRaises(OSError):
                     c.meter(router, ingest, d, self.NOW)
                 before = list(accepted)
-                usage["box_c235hc"]["daily"].append({"day": "2026-11-13", "costMicros": 40})
+                usage["box_c2t2pv"]["daily"].append({"day": "2026-11-13", "costMicros": 40})
                 with self.assertRaisesRegex(c.Refused, "pending usage"):
                     c.meter(router, accepted.extend, d, self.NOW)
                 self.assertEqual(accepted, before)
@@ -978,7 +978,7 @@ class Meter(unittest.TestCase):
 
     def test_concurrent_meter_cannot_submit(self):
         with tempfile.TemporaryDirectory() as d:
-            policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+            policy = {"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}
             router = c.Router(CREDS, FakeRouter([policy], self.usage()))
             c.save_sent(d, {})
             sent = []
@@ -995,7 +995,7 @@ class Meter(unittest.TestCase):
 
     def test_pending_durability_failure_submits_nothing(self):
         with tempfile.TemporaryDirectory() as d:
-            policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+            policy = {"policyId": "box_c2t2pv", "tenantId": "c2t2pv"}
             router = c.Router(CREDS, FakeRouter([policy], self.usage()))
             c.save_sent(d, {})
             sent = []
@@ -1188,28 +1188,28 @@ class Install(unittest.TestCase):
 
 
 class SetBoxEnabled(InventoryCase):
-    POLICY = {"policyId": "box_c235hc", "enabled": True, "tenantId": "c235hc", "monthlyBudgetMicros": 5, "providers": ["openai"]}
+    POLICY = {"policyId": "box_c2t2pv", "enabled": True, "tenantId": "c2t2pv", "monthlyBudgetMicros": 5, "providers": ["openai"]}
 
     def test_off_keeps_every_other_field_and_on_again(self):
         fake = FakeRouter([TEMPLATE, dict(self.POLICY)])
-        self.assertIn("off", c.set_box_enabled(c.Router(CREDS, fake), "c235hc", False))
+        self.assertIn("off", c.set_box_enabled(c.Router(CREDS, fake), "c2t2pv", False))
         self.assertNotIn("allProviders", [x for x in fake.calls if x[0] == "PUT"][0][2])
         put = [x for x in fake.calls if x[0] == "PUT"]
-        self.assertEqual(put, [("PUT", "/v1/admin/policies/box_c235hc",
-                                {"enabled": False, "tenantId": "c235hc", "monthlyBudgetMicros": 5, "providers": ["openai"]})])
+        self.assertEqual(put, [("PUT", "/v1/admin/policies/box_c2t2pv",
+                                {"enabled": False, "tenantId": "c2t2pv", "monthlyBudgetMicros": 5, "providers": ["openai"]})])
         fake = FakeRouter([TEMPLATE, {**self.POLICY, "enabled": False}])
-        self.assertIn("on", c.set_box_enabled(c.Router(CREDS, fake), "c235hc", True))
+        self.assertIn("on", c.set_box_enabled(c.Router(CREDS, fake), "c2t2pv", True))
 
     def test_an_all_provider_policy_says_so_on_the_write(self):
         fake = FakeRouter([TEMPLATE, {**self.POLICY, "providers": []}])
-        c.set_box_enabled(c.Router(CREDS, fake), "c235hc", False)
+        c.set_box_enabled(c.Router(CREDS, fake), "c2t2pv", False)
         body = [x for x in fake.calls if x[0] == "PUT"][0][2]
         self.assertEqual((body["providers"], body["allProviders"]), ([], True))
 
     def test_no_write_when_already_so_or_no_policy(self):
         for policies in ([TEMPLATE, dict(self.POLICY)], [TEMPLATE]):
             fake = FakeRouter(policies)
-            c.set_box_enabled(c.Router(CREDS, fake), "c235hc", True)
+            c.set_box_enabled(c.Router(CREDS, fake), "c2t2pv", True)
             self.assertFalse([x for x in fake.calls if x[0] == "PUT"])
         with self.assertRaises(c.Refused):
             c.set_box_enabled(c.Router(CREDS, FakeRouter([])), "../x", False)

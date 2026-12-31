@@ -10,7 +10,7 @@ import { signedLab } from './agent-lab-signed.mjs'
 
 const vmAgents = process.argv.includes('--vm-agents')
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-const ownerOf = id => id === 'bst234' ? 'c235hc' : 'c7k2mq'
+const ownerOf = id => id === 'bst234' ? 'c2t2pv' : 'c7k2mq'
 const hosts = new Map([
   ['bst234', 'bst234'],
   ['bbc123', 'bbc123'],

@@ -268,7 +268,7 @@ class FirstSetupChecks(unittest.TestCase):
                 self.assertIn("one enabled 'Proactive check (test)'", out)
 
     def test_an_existing_box_gets_notes_and_carries_on(self):
-        # Reef on cw42km, 26 Nov 2026: active but disabled, Proactive check off after ten failures.
+        # Reef, 26 Nov 2026: active but disabled, Proactive check off after ten failures.
         jobs = [{'name': 'Proactive check (test)', 'enabled': False, 'status': 'disabled',
                  'state': {'lastError': 'cron: automation has no recorded inference account'}}]
         rc, out = self.run_checks(first=False, enabled='disabled', jobs=jobs)

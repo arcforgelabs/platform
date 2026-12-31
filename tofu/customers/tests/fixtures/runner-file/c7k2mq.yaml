@@ -1,7 +1,7 @@
 # Written by platform-order-runner (account model 3.6). Change it only by a new order or a reviewed pull request.
 id: c7k2mq
 login: arcforge
-support_email: "support@arcforge.au"
+support_email: "support@example.invalid"
 boxes:
   c7k2mq:
     agent_name: "Acme's Bot"

@@ -40,7 +40,7 @@ Customer accounts (`accounts.tf`) add, all or none:
 | `KEYCLOAK_CLIENT_SECRET` | secret | `TF_VAR_keycloak_client_secret` from OpenBao `secret/keycloak-customer/console-accounts-client`. |
 | `KEYCLOAK_ACCESS_CLIENT_ID`, `KEYCLOAK_ACCESS_CLIENT_SECRET` | secrets | `TF_VAR_keycloak_access_client_id` and `_secret` from OpenBao `secret/keycloak-customer/admin-api-token`. |
 
-| `STAFF_ACCOUNT_ID` | plain var | `staff_account_id` (default `c235hc`, the same as `tofu/keycloak` output `internal_account_id`): the Arc Forge account. Only with the account values. Its live members get `staff: true` on `/api/me`, and that account comes first. Invites and removals on it answer 409: the staff roster owns its members. |
+| `STAFF_ACCOUNT_ID` | plain var | `staff_account_id` (default matches `tofu/keycloak` output `internal_account_id`): the Arc Forge account. Only with the account values. Its live members get `staff: true` on `/api/me`, and that account comes first. Invites and removals on it answer 409: the staff roster owns its members. |
 
 Staff step-up (`step-up.tf`, var `staff_step_up`, default true):
 
@@ -95,7 +95,8 @@ policy and audience as the Console. The Worker accepts only the exact Archive
 URLs with fresh Keycloak proof for the box. The staff step-up app keeps its
 existing paths.
 For the initial production pilot, the gateway's `place-key` accepts
-`TF_VAR_box_archive_ids` in `apply/console.env` as `["c235hc"]` to open the
+the private team server ID as the only entry in `TF_VAR_box_archive_ids` in
+`apply/console.env` (write `["TEAM_ID"]` with the real ID) to open the
 pilot or `[]` to close it. Apply migration 0027 before the first deployment
 of the Archive-capable Worker, including with the pilot closed. Install the
 gateway's archive plan guard before opening the pilot.
@@ -103,7 +104,7 @@ gateway's archive plan guard before opening the pilot.
 Archive and Unarchive use the gateway's active, verified source with the
 current customer file. They do not require a new order cut. Once Platform has
 verified the backup and prepared the compute plan, use
-`platform-tofu apply tofu/customers@box-c235hc <installed gateway SHA> --approve-archive`.
+`platform-tofu apply tofu/customers@box-TEAM_ID <installed gateway SHA> --approve-archive`.
 The gateway shows the original server, the recovery point, and the source and
 hash of the saved plan. The Archive worker gives you ten minutes to approve.
 A waiting gateway update ends that review window early. Review the next plan
@@ -659,7 +660,8 @@ two tokens, then
 
 ### Fixed listing only
 
-`console-list-b2ka0z <main SHA>` uses the installed Haven operator route.
+Use the installed Haven operator route `console-list-HAVEN_ID <main SHA>`.
+Replace `HAVEN_ID` with the exact Haven box ID from private inventory.
 It requires Samuel's YubiKey approval for the exact command.
 The job adds the source record to the refreshed list and preserves the other entries.
 It applies only the inspected saved plan for the existing `claws` KV value.

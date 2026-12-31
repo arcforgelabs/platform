@@ -9,7 +9,7 @@ The order runner (`platform-order-runner`) reads these two files from main. Noth
 | `promotions.json` | The deals: each is one Stripe coupon (tofu/stripe) with `percent_off`, `duration`, the `products` it covers and `max_redemptions`. Nobody types a code. Staff give an account a grant in the console database (`account_grants`); the checkout applies the coupon; the order runner accepts a free live order only when Stripe shows one of these coupons (Samuel, 13 November 2026). |
 | `router.json` | `router_aud_per_usd`: the draft A$ per US$ that turns `router_budget_aud_month` into the router's microUSD budget (platform-clawrouter). `box_template`: the providers and models every box policy may call (`platform-clawrouter ensure-box`). |
 | `plan-copy.json` | The plan card's sub line (`summary`) for each product name. tofu/stripe makes it the Stripe product description; tofu/console gives it to the console plan list. It is not in `boxes.json`, because the order runner admits no other field there. |
-| `test-accounts.json` | The accounts for which a test-mode (sandbox) order may build a box. A test-mode payment is free, so no other account gets one. `c0test` is the golden test box; `c235hc` is Arc Forge itself. Live orders do not use this list. |
+| `test-accounts.json` | The accounts for which a test-mode (sandbox) order may build a box. A test-mode payment is free, so no other account gets one. `c0test` is the golden test box. The team server belongs to Arc Forge. Live orders do not use this list. |
 
 ## Draft prices
 

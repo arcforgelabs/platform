@@ -6,9 +6,10 @@ Human support grants (#1534) remain separate.
 
 ## Source identity and custody
 
-customers/c235hc.yaml names c235hc with build team-server.
+Use the private inventory to identify the team server (build `team-server`).
+Here `TEAM_ID` means its exact ID and `PILOT_ID` means the approved Reef box ID.
 tofu/customers/main.tf defaults its absent instance to 01;
-tofu/modules/team-server/main.tf derives prod-gw-c235hc-01.
+tofu/modules/team-server/main.tf derives prod-gw-TEAM_ID-01.
 That is the machine CN and owner-installed client machine_identity, not the
 retained old prod-arc-haven-02/work-gateway profile, Haven or Aegis. Compare the
 live own-state host/server ID and OS hostname before enrolling. A replacement
@@ -31,7 +32,7 @@ Enable/revoke/public-CA settings control the locked roboforge-operator account.
 **Samuel, 26 Nov 2026: RoboForge is the deploy operator, with Arc as the
 backup.** The account is on in inventory, with the same `ssh-operators/` CA
 as Arc. Samuel's 2 December 2026 direction replaces the blanket own-server
-ban: RoboForge can troubleshoot c235hc, change its configuration/code and widen
+ban: RoboForge can troubleshoot the team server, change its configuration/code and widen
 its permissions, but every privileged source-code installation requires an exact-SHA YubiKey
 sitting, not source review alone. Re-running already-installed approved code does
 not require a fresh touch for each operation. Its own identity signs its operator certificate; no Arc
@@ -43,7 +44,7 @@ The installed privileged owners, not candidate lane metadata, enforce the gate:
   full-commit wire once. Ansible check mode executes selected code as root and
   cannot declare itself safe. Resolve a release/channel to its reviewed commit
   before opening the sitting; moving names and tags are not owner claim wires.
-- The existing c235hc role/config modes, enrollment/withdrawal, group recovery,
+- The existing team server role/config modes, enrollment/withdrawal, group recovery,
   Bubblewrap jobs, own-state SSH activation, output repair, hooks and WARP apply
   claim the exact existing source-bound wire when installing candidate source at
   their installed owner. Already-installed approved source retains bounded normal
@@ -66,7 +67,7 @@ artifact and updater owners remain separate.
 Source review, required CI, reviewed-source checks, code locks, credential custody
 and withdrawal/issuance latches still apply. The unrelated 846 team-* host
 (prod-arc-haven-02), public-guard/leak-guard environment operations and shared WARP
-profile remain Arc-only. The separate c235hc backup-key custody route remains
+profile remain Arc-only. The separate team server backup-key custody route remains
 outside RoboForge's repair menu; no generic shell or approval token is added.
 
 This is source policy only. Installing it requires the normal reviewed gateway
@@ -126,13 +127,13 @@ its journal. Dependencies below are not permission to bypass a refusal.
    role-run SHA installs account/selector/sudo/owner shelf on prod-forge-gateway;
    tools-run alone is insufficient. Keep Aegis disabled. Verify complete effective
    sshd/sudo restrictions, fingerprints, public CA and ordinary operator access.
-6. Use the installed client and root-owned config on c235hc. A new OpenClaw-user
+6. Use the installed client and root-owned config on the team server. A new OpenClaw-user
    process must inherit the authorized supplementary token group. If its user
    manager is stale, a Gateway-only restart inherits the same stale groups.
    Use only the fixed, separately reviewed drained-window recovery below; it
    interrupts all UID1002 services, including browser scopes.
-7. From the actual team server request admit customer-check cw42km SHA, then
-   one job-start-as roboforge customer-check cw42km SHA (read-only; c0test is
+7. From the actual team server request admit customer-check PILOT_ID SHA, then
+   one job-start-as roboforge customer-check PILOT_ID SHA (read-only; c0test is
    out of scope from 27 Nov 2026 and goes away). Retain/read the job
    ID to done. Prove shell/plain-key/wrong-principal/forwarding/Arc-job denials.
    Unknown/lost means reconcile, never blind retry. Record real transport/account,
@@ -143,11 +144,11 @@ its journal. Dependencies below are not permission to bypass a refusal.
 All wires take a full reviewed main SHA and have no caller-supplied target,
 inventory or arbitrary command. They admit Arc and RoboForge; installed owners retain the hardware gate for writes.
 
-### Fixed stale user-manager group recovery (c235hc only)
+### Fixed stale user-manager group recovery (team server only)
 
 Source preparation is not live authority or proof. Review and required CI precede
 the ordinary gateway role installation at the selected full main SHA. This adds
-no generic lifecycle API and does not install anything on c235hc persistently.
+no generic lifecycle API and does not install anything on the team server persistently.
 The client, forced selector and sudo admit Arc and RoboForge, not Aegis.
 Each uses its own independent machine identity; no Arc credential is copied.
 
@@ -164,19 +165,19 @@ Each uses its own independent machine identity; no Arc credential is copied.
   worker cannot discover agent queues or prove a drain; do not treat a touch as
   permission to interrupt an undrained host.
 
-Both require the full reviewed main SHA, c235hc manifest, its #1585 own-state
+Both require the full reviewed main SHA, team server manifest, its #1585 own-state
 binding, matching live provider UUID and reviewed operator-enrollment.json.
 The installed owner bytes captured at import must equal that SHA's complete
 owner file; a shelf switch cannot substitute newer payload bytes. Transport is
 the existing root-custodied customers-deploy/build Access route with the already
-enrolled c235hc SSH host pin, strict verification, no passwords, agent,
+enrolled team server SSH host pin, strict verification, no passwords, agent,
 forwarding or multiplexed session. The enrollment's gateway_host_key is the
-operator destination pin, **not** a c235hc host-key discovery mechanism. The
+operator destination pin, **not** a team server host-key discovery mechanism. The
 remote worker independently checks static hostname and cloud-init instance ID.
 No machine token/certificate bytes are read, issued, copied or rotated;
 transport credentials stay with their existing root owner and no permission is widened.
 
-The exclusive customer-c235hc lock and shared gateway-role lock cover the
+The exclusive customer-TEAM_ID lock and shared gateway-role lock cover the
 controller/SSH lifetime (inherited descriptors). A fixed root system transient
 unit, roboforge-groups.service in system.slice, owns the remote Python payload
 and a root-only exclusive /run/lock/roboforge-groups.lock. It is outside the
@@ -232,18 +233,18 @@ gateway_exec_acceptance=not-tested. runuser/systemctl and a fresh DAC subprocess
 cannot prove the actual Gateway's exec path. After host recovery, separately
 verify RPC health and a newly Gateway-launched exec's UID/groups and os.access
 without token bytes. Then use the installed RoboForge client for
-`admit customer-check cw42km SHA` only. Record the sanitized account and
+`admit customer-check PILOT_ID SHA` only. Record the sanitized account and
 allow/refuse result. Do not start a workload or clear stored retirement state.
 Admission proves route access, not workload acceptance. Local synthetic tests
 prove neither live systemd behavior nor RPC/signing/admission.
 
-- `1585 roboforge-binding SHA` reads only `tofu/customers@box-c235hc` and
+- `1585 roboforge-binding SHA` reads only `tofu/customers@box-TEAM_ID` and
   reads the named gateways output using plan credentials, and returns only the
   box, account, provider server ID, hostname and source. It never
   opens SSH or echoes the state. An older state that does not have the
   `server_id` output refuses; this read does not refresh or apply state.
 - `1585 roboforge-install SHA` is in the YubiKey lane. It requires a reviewed
-  `hosts/prod-gw-c235hc-01/operator-enrollment.json` with the exact Vultr
+  `hosts/prod-gw-TEAM_ID-01/operator-enrollment.json` with the exact Vultr
   `server_id` and the trusted Ed25519 `gateway_host_key`. The record comes
   from binding job `20261127T062152Z-b2cee897` at `8f18a639` and the
   prod-forge-gateway pin in Haven's `/etc/arcforge/arc-operator-known-hosts`
@@ -261,7 +262,7 @@ prove neither live systemd behavior nor RPC/signing/admission.
 
 ### File-only client refresh for #1950
 
-This cut is for the already-enrolled c235hc instance, not initial
+This cut is for the already-enrolled team server instance, not initial
 enrollment. Select an independently reviewed full main commit that includes
 the refresh route. Use the existing role check and role run to install the
 matching selector, sudo rule and controller on prod-forge-gateway. Use the
@@ -284,7 +285,7 @@ this job, new certificate issuance, or change to configuration or trust.
 Read the detached receipt and verify the installed hash and file metadata.
 If the result is uncertain, reconcile the installed file before retrying.
 Then use the installed RoboForge client for admission-only checks: Reef
-(`customer-check cw42km SHA`) is allowed; `customer-check c235hc SHA` is
+(`customer-check PILOT_ID SHA`) is allowed; `customer-check TEAM_ID SHA` is
 refused locally. The local refusal does not test the server; verify the
 deployed selector and sudo scope separately. Do not start either workload,
 run the Codex audit, or apply WARP changes in this cut.
@@ -331,7 +332,7 @@ connector does not carry new connections originating on the Team server.
 Publishing OpenBao or operator SSH as an Access TCP hostname would be a
 new public entry point, even with an Access policy.
 
-c235hc is Arc Forge’s internal team server, not a third-party customer.
+The team server belongs to Arc Forge.
 Its network baseline still comes from the [Team module](../tofu/modules/team-server/README.md):
 the customer order runner selects the bare-metal build, which has customer
 Access ingress and no tailnet. [#986](https://github.com/arcforgelabs/platform/issues/986)
@@ -348,7 +349,7 @@ trust the whole box as a deploy runner or to change every Team order.
   registration, and effective allow, deny and withdrawal behavior.
   [Deploy #1597](https://github.com/arcforgelabs/platform/issues/1597) proves
   the health helper through Arc, not this route or the RoboForge identity.
-- **Authority:** [Samuel’s decision for #1585](https://github.com/arcforgelabs/platform/issues/1585#issuecomment-7036483291) approves the standing grant for the verified c235hc instance only. The customer baseline is unchanged. Approval is not evidence of activation.
+- **Authority:** [Samuel’s decision for #1585](https://github.com/arcforgelabs/platform/issues/1585#issuecomment-7036483291) approves the standing grant for the verified team server instance only. The customer baseline is unchanged. Approval is not evidence of activation.
 
 **Candidate:** an outbound [Cloudflare One Client on headless Linux](https://developers.cloudflare.com/cloudflare-one/tutorials/deploy-client-headless-linux/),
 with [private routing](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/)
@@ -382,14 +383,14 @@ the provider authorizes. Confirm routes and DNS with the origin owners.
   replicated node or a subnet connector on this customer box.
 
 For the Vultr UUID, obtain the ID of
-`vultr_bare_metal_server.gateway` for c235hc from its own customer stack
-(`tofu/customers@box-c235hc`); reconcile against the Vultr bare-metal inventory
+`vultr_bare_metal_server.gateway` for the team server from its own customer stack
+(`tofu/customers@box-TEAM_ID`); reconcile against the Vultr bare-metal inventory
 and the pinned host's cloud-init instance ID. If the output is not yet in
 state, use the Vultr inventory through its owner; do not apply to obtain a
 read-only observation. For the SSH public host pin, use the actual Ed25519
 host key configured on prod-forge-gateway's operator listener (normally
 `/etc/ssh/ssh_host_ed25519_key.pub`), verified by the gateway owner against an
-existing owner-managed pin. It is not the SSH certificate CA, the c235hc
+existing owner-managed pin. It is not the SSH certificate CA, the team server
 build-transport pin, or the result of an untrusted network key scan.
 
 **Recommendation: one standing workload grant.** Persist the registration,
@@ -419,7 +420,7 @@ later enrollment is a separate forward change, not rollback.
 on TCP 8200 only; `prod-forge-gateway` on TCP 2222 only. Compromise while
 enrolled exposes the listeners and any usable RoboForge credential on the
 box. Since 26 Nov 2026 that credential carries Arc's deploy menu (no shell,
-no job on c235hc). YubiKey jobs still need Samuel's touch in a sitting. Leave the allow
+no job on the team server). YubiKey jobs still need Samuel's touch in a sitting. Leave the allow
 off until registration exclusivity and independent cutoff are demonstrated.
 
 ## Withdrawal

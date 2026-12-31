@@ -155,7 +155,7 @@ Paths below are relative to ansible/roles/gateway-runner/ unless stated otherwis
   test_real_sibling_wrappers_use_registered_provider_children;
   test_widgets_plan_requires_read_profile_and_rejects_apply_before_provider;
   test_sibling_mains_start_the_real_context;
-  test_actual_c235hc_permission_owner_direct_and_nested_need_native_key;
+  direct and nested team server permission checks with the native key;
   test_actual_classifier_preserves_noncertificate_native_operations;
   test_copied_environment_does_not_enroll_a_sibling;
   test_candidate_authority_and_snapshot_copy_drift; and

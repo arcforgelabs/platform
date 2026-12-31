@@ -111,7 +111,9 @@ both steps. No other customer work or tool publication may overlap. Verify a
 real 02 reply, service routes, files and the accepted recovery point before
 the deletion. Keep Grafana, backup keys and stored archives outside this cut.
 
-Each invocation of `sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA`
+In these historical commands, `PILOT_ID` stands for the Reef box ID in the private deployment record.
+
+Each invocation of `sudo -n platform-tofu apply tofu/customers@box-PILOT_ID FULL_SHA`
 shows **one** saved plan for independent review. Check its phase, private
 identity digest, commit and plan digest before the existing terminal prompt.
 The `samuel-direct-reef-retire` account records `reef-2779-retire` separately.
@@ -123,7 +125,7 @@ A fresh full plan must agree before each write.
    Verify the empty full follow-up and both disks at Vultr. The old server
    stays fenced. Stop if its disk is still attached or its identity differs.
 2. **Retire** requires the successful detach receipt on this source. It permits
-   0 additions, 0 updates and exactly 2 deletions. Only `prod-gw-cw42km-01`
+   0 additions, 0 updates and exactly 2 deletions. Only `prod-gw-PILOT_ID-01`
    and its single-use empty firewall qualify. Verify both absences, the
    complete instance list, retained disk, working 02 and empty plan. Check
    Access, protected services and a real reply again. Keep service records,
@@ -151,7 +153,7 @@ Review the live plan independently before answering the existing prompt.
 The fixed order is [Reef staging](https://github.com/arcforgelabs/platform/pull/2779).
 
 ```
-sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA
+sudo -n platform-tofu apply tofu/customers@box-PILOT_ID FULL_SHA
 ```
 
 The rental ran once at #2807. Keep the failed postcheck and require the
@@ -246,7 +248,7 @@ Keep the build and customer SSH names unchanged during this cut.
    the only possible writer. Keep the old service off. Do not retry the
    copy, thaw the old disk or revert traffic to the stale state.
 3. Read `sudo -n /usr/local/sbin/platform-role-direct status reef-2779-snapshot`.
-   Only after success, run `sudo -n platform-tofu apply tofu/customers@box-cw42km FULL_SHA`.
+   Only after success, run `sudo -n platform-tofu apply tofu/customers@box-PILOT_ID FULL_SHA`.
    Compare the saved plan with the reviewed three proxied service names and
    matching ingress. Check the plan digest and fresh convergence receipt.
 4. Verify the public Access challenge, signed hooks, original conversations,
@@ -257,7 +259,7 @@ Keep the build and customer SSH names unchanged during this cut.
    with all subsequent writes and job offsets reconciled.
 
 If the switch reports incomplete, leave 01 stopped. From the clean reviewed
-checkout, run `sudo -n platform-tofu plan tofu/customers@box-cw42km --reef-routing`.
+checkout, run `sudo -n platform-tofu plan tofu/customers@box-PILOT_ID --reef-routing`.
 This refreshes only the DNS and tunnel targets and their dependencies with
 read-only credentials. It skips disk and firewall targets. Compare the three
 service destinations and both tunnel settings. A difference or missing evidence
@@ -912,7 +914,7 @@ The cleanup check uses only `plan/stripe.env` and a GET-only client. It never
 loads `apply/stripe.env`. Widgets plan uses read-only DNS, tunnel and R2 state
 credentials. Bootstrap-plan still mints powerful temporary keys and stays gated.
 RoboForge comparison uses the installed fixed GET adapter and two literal SSH
-reads on the pinned c235hc host. It never runs candidate Ansible. The build SSH
+reads on the pinned team host. It never runs candidate Ansible. The build SSH
 key and Access token stay in installed transport code, not a candidate playbook.
 Apply, mint, access changes and enrollment keep their native gates.
 
@@ -1854,7 +1856,7 @@ Steps:
 
 1. Write the order's **record**: a TOML file in your own scratch, not in git.
    `queue = "<journal name>"` (lowercase words and dashes, such as
-   `2026-11-26-hubspot-cw42km`). Each `[[job]]` lists its commands, own files,
+   `2026-11-26-hubspot-example`). Each `[[job]]` lists its commands, own files,
    expected plan counts, deletes (one word each), resources, key scopes,
    sign-ins and hand steps.
 2. Open the journal on the gateway: `job-journal-open <journal name> <link>`,
@@ -2464,15 +2466,17 @@ No original63 status or replacement-host mask is weakened. The effect/check
 owner changes invalidate R3's old owner_sha256 closure: exact-delta review is
 required, never silent hash repinning or reuse of unused-source acceptance.
 
-## Fixed c235hc Git action
+## Fixed team server Git action
 
-The installed customer owner supports `support-git-check c235hc SHA` and
-`support-git-repair c235hc SHA PLANID` through the existing operator selector.
+Use only the team server ID from the approved private inventory in place of `TEAM_ID`.
+
+The installed customer owner supports `support-git-check TEAM_ID SHA` and
+`support-git-repair TEAM_ID SHA PLANID` through the existing operator selector.
 The repair requires a detached journal job and a dedicated, single-action
 YubiKey sitting under Samuel's existing private staff identity.
 It admits only the reviewed official `git`/`git-man` repair on the pinned instance.
 It grants no remote shell or generic support-root membership.
-See [the fixed action runbook](support-access.md#one-fixed-c235hc-git-repair-source-only)
+See [the fixed action runbook](support-access.md#one-fixed-team-server-git-repair-source-only)
 for installation, exact wires, honest notice failures and no-replay handling.
 
 ## One workstation file for the offline Staff stage in #2835

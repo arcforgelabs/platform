@@ -47,8 +47,8 @@ export function sandboxCredits(send = call) {
   return {
     async hasStudio() { return (await send('/bindings')).studio === true },
     async sharedUsage({ account, customer, contract, start, end }) {
-      if (!['c7k2mq','c235hc'].includes(account)) throw Error('Unknown payer')
-      const path = account === 'c235hc' ? '/studio/receipts' : '/receipts'
+      if (!['c7k2mq','c2t2pv'].includes(account)) throw Error('Unknown payer')
+      const path = account === 'c2t2pv' ? '/studio/receipts' : '/receipts'
       const paged = (await send('/bindings')).receiptPages === true
       const rows = paged ? [] : await send(path)
       let before = ''
@@ -99,13 +99,13 @@ export function sandboxCredits(send = call) {
       return { topup_id, url }
     },
     async funding(account) {
-      if (!['c7k2mq','c235hc'].includes(account)) throw Error('Unknown payer')
-      const { balanceE8,heldE8=0,settledNotPostedE8=0 } = await send(account==='c235hc'?'/studio/balance':'/balance')
+      if (!['c7k2mq','c2t2pv'].includes(account)) throw Error('Unknown payer')
+      const { balanceE8,heldE8=0,settledNotPostedE8=0 } = await send(account==='c2t2pv'?'/studio/balance':'/balance')
       const availableE8 = Math.max(0,checkedBalance(balanceE8)-checkedBalance(heldE8)-checkedBalance(settledNotPostedE8))
       return { prepaidE8:balanceE8,heldE8,settledNotPostedE8,availableE8 }
     },
     async statement(accountId) {
-      const { balanceE8, invoices } = accountId==='c235hc'
+      const { balanceE8, invoices } = accountId==='c2t2pv'
         ? {...await send('/studio/balance'),invoices:[]}
         : await send('/statement')
       const paid = invoices

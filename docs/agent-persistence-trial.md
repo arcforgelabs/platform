@@ -143,7 +143,7 @@ Changes on Haven (Samuel ran each guarded command, 23 Nov; no Gateway restart):
 
 The remaining Goal failure matches open upstream issue [openclaw#202519](https://github.com/openclaw/openclaw/issues/202519): a queued Goal turn fails OpenAI route selection right after a successful Codex turn. Remove change 3 when an OpenClaw release fixes that issue, then rerun the Goal test.
 
-### RoboForge 7-day sample (c235hc Team Gateway)
+### RoboForge 7-day sample (Team Gateway)
 
 RoboForge wrote `~/.openclaw/workspace/persistence-trial/measure.mjs` in its own workspace. Rerun: `node ~/.openclaw/workspace/persistence-trial/measure.mjs <startZ> <endZ> <out.json>`.
 

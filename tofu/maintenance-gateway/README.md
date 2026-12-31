@@ -208,14 +208,14 @@ Model sign-in and these live checks remain open until deployment.
 Not in use. Samuel, 12 November 2026: the maintenance host is not a box to
 set up in the console until it has a specification. So the console does not
 list it and the box user sync does not run it. The switch below exists in
-code, stays off, and reserves box ID `bhkbde` in account `c235hc`.
+code, stays off, and reserves box ID `bhkbde` in the Arc Forge account.
 
 `account_access` (default `false`) moves this box from the explicit staff
 list to that list:
 
 | | `account_access = false` | `account_access = true` |
 |---|---|---|
-| Cloudflare Access admits | each address in `staff.emails` | members of account `c235hc`, by the `organization` claim |
+| Cloudflare Access admits | each address in `staff.emails` | Arc Forge account members, by the `organization` claim |
 | OpenClaw `allowUsers` | `staff.emails` | the box's Keycloak groups, read by `platform-customer-gateway` at each run |
 | Administrator role | `support_email` | `support_email` and the `administer` group |
 | `gateway_config` | `staff = { emails }` | `staff = { emails = [] }` and `box = { account, id }` |

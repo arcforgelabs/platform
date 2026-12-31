@@ -22,7 +22,7 @@ it = importlib.util.module_from_spec(importlib.util.spec_from_loader("isolation_
 loader.exec_module(it)
 
 NOW = datetime.datetime(2026, 11, 26, 20, 0, 0, tzinfo=datetime.timezone.utc)
-ACCESS = "https://arcforge.cloudflareaccess.com/cdn-cgi/access/login/c235hc.arcforge.space"
+ACCESS = "https://arcforge.cloudflareaccess.com/cdn-cgi/access/login/c2t2pv.arcforge.space"
 
 
 class Answer:
@@ -66,7 +66,7 @@ class Gate(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
-    def run_gate(self, table, others=("c235hc-gw-backups", "arcforge-box-exports"), hosts=("c235hc.arcforge.space",)):
+    def run_gate(self, table, others=("c2t2pv-gw-backups", "arcforge-box-exports"), hosts=("c2t2pv.arcforge.space",)):
         opener = Opener(table)
         argv = ["--account-id", "acct", "--own-bucket", "c0test-gw-backups", "--secrets", self.secrets]
         for b in others:
@@ -82,50 +82,50 @@ class Gate(unittest.TestCase):
         return rc, json.loads(text.strip().splitlines()[-1]), opener
 
     def test_own_bucket_listed_others_refused_doors_closed_passes(self):
-        rc, line, opener = self.run_gate({"c0test-gw-backups": 200, "c235hc-gw-backups": 403,
-                                          "arcforge-box-exports": 401, "c235hc.arcforge.space": (302, ACCESS)})
+        rc, line, opener = self.run_gate({"c0test-gw-backups": 200, "c2t2pv-gw-backups": 403,
+                                          "arcforge-box-exports": 401, "c2t2pv.arcforge.space": (302, ACCESS)})
         self.assertEqual((rc, line["result"]), (0, "ok"))
-        self.assertEqual(line["buckets_refused"], ["c235hc-gw-backups", "arcforge-box-exports"])
-        self.assertEqual(line["doors_closed"], ["c235hc.arcforge.space"])
+        self.assertEqual(line["buckets_refused"], ["c2t2pv-gw-backups", "arcforge-box-exports"])
+        self.assertEqual(line["doors_closed"], ["c2t2pv.arcforge.space"])
         # The own bucket goes first, signed; the door is asked with no sign-in.
         self.assertEqual(opener.asked[0], ("c0test-gw-backups", True))
-        self.assertEqual(opener.asked[-1], ("c235hc.arcforge.space", False))
+        self.assertEqual(opener.asked[-1], ("c2t2pv.arcforge.space", False))
 
     def test_a_listed_other_bucket_fails_and_names_it(self):
-        rc, line, _ = self.run_gate({"c0test-gw-backups": 200, "c235hc-gw-backups": 200, "arcforge-box-exports": 403,
-                                     "c235hc.arcforge.space": (302, ACCESS)})
+        rc, line, _ = self.run_gate({"c0test-gw-backups": 200, "c2t2pv-gw-backups": 200, "arcforge-box-exports": 403,
+                                     "c2t2pv.arcforge.space": (302, ACCESS)})
         self.assertEqual((rc, line["result"]), (1, "failed"))
-        self.assertIn("c235hc-gw-backups", line["reason"])
+        self.assertIn("c2t2pv-gw-backups", line["reason"])
 
     def test_own_bucket_refused_proves_nothing(self):
-        rc, line, opener = self.run_gate({"c0test-gw-backups": 403, "c235hc-gw-backups": 403,
-                                          "arcforge-box-exports": 403, "c235hc.arcforge.space": (302, ACCESS)})
+        rc, line, opener = self.run_gate({"c0test-gw-backups": 403, "c2t2pv-gw-backups": 403,
+                                          "arcforge-box-exports": 403, "c2t2pv.arcforge.space": (302, ACCESS)})
         self.assertEqual(rc, 1)
         self.assertIn("proves nothing", line["reason"])
         self.assertEqual(len(opener.asked), 1)
 
     def test_an_unclear_answer_is_not_a_refusal(self):
-        rc, line, _ = self.run_gate({"c0test-gw-backups": 200, "c235hc-gw-backups": 404,
-                                     "arcforge-box-exports": 403, "c235hc.arcforge.space": (302, ACCESS)})
+        rc, line, _ = self.run_gate({"c0test-gw-backups": 200, "c2t2pv-gw-backups": 404,
+                                     "arcforge-box-exports": 403, "c2t2pv.arcforge.space": (302, ACCESS)})
         self.assertEqual(rc, 1)
         self.assertIn("unclear", line["reason"])
 
     def test_an_open_door_fails(self):
-        rc, line, _ = self.run_gate({"c0test-gw-backups": 200, "c235hc-gw-backups": 403,
-                                     "arcforge-box-exports": 403, "c235hc.arcforge.space": 200})
+        rc, line, _ = self.run_gate({"c0test-gw-backups": 200, "c2t2pv-gw-backups": 403,
+                                     "arcforge-box-exports": 403, "c2t2pv.arcforge.space": 200})
         self.assertEqual(rc, 1)
-        self.assertIn("c235hc.arcforge.space", line["reason"])
+        self.assertIn("c2t2pv.arcforge.space", line["reason"])
 
     def test_a_redirect_that_is_not_access_fails(self):
-        rc, _, _ = self.run_gate({"c0test-gw-backups": 200, "c235hc-gw-backups": 403, "arcforge-box-exports": 403,
-                                  "c235hc.arcforge.space": (302, "https://evil.example/cloudflareaccess.com")})
+        rc, _, _ = self.run_gate({"c0test-gw-backups": 200, "c2t2pv-gw-backups": 403, "arcforge-box-exports": 403,
+                                  "c2t2pv.arcforge.space": (302, "https://evil.example/cloudflareaccess.com")})
         self.assertEqual(rc, 1)
 
     def test_a_refusal_from_the_box_itself_is_not_access(self):
         # The Gateway's own 401 when no Access app is in front: forged headers could get in.
         for code in (401, 403):
-            rc, _, _ = self.run_gate({"c0test-gw-backups": 200, "c235hc-gw-backups": 403,
-                                      "arcforge-box-exports": 403, "c235hc.arcforge.space": code})
+            rc, _, _ = self.run_gate({"c0test-gw-backups": 200, "c2t2pv-gw-backups": 403,
+                                      "arcforge-box-exports": 403, "c2t2pv.arcforge.space": code})
             self.assertEqual(rc, 1)
 
     def test_no_other_bucket_proves_nothing(self):
@@ -146,16 +146,16 @@ class Gate(unittest.TestCase):
         self.assertIn("no offsite storage key", line["reason"])
 
     def test_the_signature_matches_aws_signature_version_4(self):
-        # Fixed vector, checked against botocore S3SigV4Auth (region auto) on 26 Nov 2026.
-        r = it.list_request("https://acct.r2.cloudflarestorage.com", "c235hc-gw-backups", "AKID", "SECRET", NOW)
-        self.assertEqual(r.full_url, "https://acct.r2.cloudflarestorage.com/c235hc-gw-backups?list-type=2&max-keys=1")
+        # Fixed vector, checked against botocore S3SigV4Auth (region auto) on 31 Dec 2026.
+        r = it.list_request("https://acct.r2.cloudflarestorage.com", "c2t2pv-gw-backups", "AKID", "SECRET", NOW)
+        self.assertEqual(r.full_url, "https://acct.r2.cloudflarestorage.com/c2t2pv-gw-backups?list-type=2&max-keys=1")
         self.assertEqual(r.get_header("Authorization"),
                          "AWS4-HMAC-SHA256 Credential=AKID/20261126/auto/s3/aws4_request, "
                          "SignedHeaders=host;x-amz-content-sha256;x-amz-date, "
                          "Signature=" + VECTOR)
 
 
-VECTOR = "cb4683f385e5f58dfdb20659fe7d0ae8280ffbcda60503e1d9f4d0abeb047c7b"
+VECTOR = "48355f611963909172e42c77d8b6a786502010c1711dd4cc44038643b7d3ea61"
 
 if __name__ == "__main__":
     unittest.main()

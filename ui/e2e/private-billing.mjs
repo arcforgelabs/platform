@@ -282,7 +282,7 @@ export async function openBilling(config) {
   function second() {
     const row = studioRow()
     requireMatch(row?.commit_id && row.alias !== alias)
-    return (studio ??= meterFor('c235hc', row.alias, () => [row.commit_id]))
+    return (studio ??= meterFor('c2t2pv', row.alias, () => [row.commit_id]))
   }
   async function provisionStudio() {
     if (!studioRow()) {
@@ -292,7 +292,7 @@ export async function openBilling(config) {
           randomBytes(5),
           (b) => '0123456789abcdefghjkmnpqrstvwxyz'[b % 32]
         ).join('')
-      requireMatch(![alias, 'c7k2mq', 'c235hc', 'c8g5zq'].includes(name))
+      requireMatch(![alias, 'c7k2mq', 'c2t2pv', 'c8g5zq'].includes(name))
       const found = await metronome('GET', '/v1/customers?ingest_alias=' + name)
       requireMatch(
         found.status === 200 &&
@@ -409,7 +409,7 @@ export async function openBilling(config) {
     hasStudio: () => !!studioRow()?.commit_id,
     studioBalance: () => readFunds(studioRow().alias, [studioRow().commit_id]),
     receiptPage(studio, start, end, before) {
-      const account = studio ? 'c235hc' : 'c7k2mq'
+      const account = studio ? 'c2t2pv' : 'c7k2mq'
       return db.prepare(`
         SELECT * FROM (
           SELECT id,tokens,at,state='reflected' AS sent,amount_e8

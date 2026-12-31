@@ -161,7 +161,7 @@ print("Verified two staff senders, correction, private note exclusion and privat
 print("Platform http://127.0.0.1:32886/support?account=c7k2mq&ticket=" + ticket, flush=True)
 print(f"Chatwoot http://127.0.0.1:32900/app/accounts/{account}/conversations/{conversation}", flush=True)
 seen = {conversation}
-for mode, route in [("team", tickets), ("member", tickets), ("team", "/api/accounts/c235hc/tickets")]:
+for mode, route in [("team", tickets), ("member", tickets), ("team", "/api/accounts/c2t2pv/tickets")]:
     other = note(create(follow, route, mode))
     assert other["conversation"] not in seen and not any(c in other["content"] for c in codes)
     seen.add(other["conversation"])

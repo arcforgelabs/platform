@@ -163,7 +163,7 @@ export async function billingLab() {
       'reflected',
     ])
     assert.equal((await funding('c7k2mq', 'member')).status, 404)
-    assert.equal((await funding('c235hc')).status, 404)
+    assert.equal((await funding('c2t2pv')).status, 404)
     console.log(
       'PASS. One synthetic dispatch, one daily event, one reflected deduction.'
     )

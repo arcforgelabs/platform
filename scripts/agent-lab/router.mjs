@@ -56,7 +56,7 @@ const host = process.env.LAB_ROUTER_HOST ?? "bbc123";
 assert.ok(["bbc123", "bst234"].includes(host));
 const studio = host === "bst234";
 if (studio && probe && !fixture) throw Error("Studio does not support billed probes");
-const tenant = studio ? "c235hc" : "c7k2mq";
+const tenant = studio ? "c2t2pv" : "c7k2mq";
 const policy = "box_" + host;
 const label = studio ? "Pip" : "Scout";
 const localModel = persistent ? "claude-haiku-5-5" : studio ? "pip-local" : "scout-local";

@@ -14,7 +14,7 @@ test('Local console follows Postgres records, account policies and Worker reads'
     return res.json()
   }
   const north = '/api/accounts/c7k2mq/',
-    studio = '/api/accounts/c235hc/'
+    studio = '/api/accounts/c2t2pv/'
   const inventory = await read(north+'agents?view=customize')
   assert.equal(inventory.machines.length,2)
   assert.deepEqual(inventory.agents.filter(a=>a.gatewayId==='bef456').map(a=>a.label),['Luna','Nova'])
@@ -312,7 +312,7 @@ test('template creation pins the catalog release and scopes inventory to the own
  assert.deepEqual(view.appliedTemplate.dependencies,template.dependencies)
  for(const kind of ['plugin','skill'])assert.deepEqual(view[kind+'s'].data.map(d=>d.id),template.dependencies.filter(d=>d.kind===kind).map(d=>d.ref))
  assert.equal((await app.read(target,'member')).status,404)
- target.pathname=target.pathname.replace('c7k2mq','c235hc')
+ target.pathname=target.pathname.replace('c7k2mq','c2t2pv')
  assert.equal((await app.read(target)).status,404)
 })
 
@@ -342,17 +342,17 @@ test('Sandbox checkout uses the Owner route and never mixes in demo funds', asyn
   const route = (mode, body, account='c7k2mq', path='topups') =>
     app.read(new URL('/api/accounts/' + account + '/' + path, 'http://localhost'), mode,
       body ? { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(body) } : undefined)
-  assert.equal((await route('team', {sku}, 'c235hc')).status, 404)
+  assert.equal((await route('team', {sku}, 'c2t2pv')).status, 404)
   assert.equal((await route('member', {sku})).status, 403)
   assert.equal((await route('team', {sku, uid:'other'})).status, 400)
   const statement = (mode='team') => route(mode, null, 'c7k2mq', 'billing/statement')
   assert.equal((await statement('member')).status, 403)
   assert.equal((await route('team', {}, 'c7k2mq', 'billing/portal')).status, 404)
   assert.deepEqual(calls.map(x=>x.path), ['/bindings'])
-  const studioUsage = await (await route('team',null,'c235hc','billing/usage')).json()
+  const studioUsage = await (await route('team',null,'c2t2pv','billing/usage')).json()
   assert.equal(studioUsage.days[0].tokenUnits,3220)
-  assert.equal((await (await route('team',null,'c235hc','billing/funding')).json()).availableE8,99937014)
-  assert.equal((await route('member',null,'c235hc','billing/usage')).status,404)
+  assert.equal((await (await route('team',null,'c2t2pv','billing/funding')).json()).availableE8,99937014)
+  assert.equal((await route('member',null,'c2t2pv','billing/usage')).status,404)
   const before = await (await statement()).json()
   assert.equal(before.sandbox, true)
   assert.equal(before.profile, null)

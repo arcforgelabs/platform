@@ -315,7 +315,7 @@ test('pre-migration Scout charges count once for AI and day admission, never for
   db.exec("UPDATE router_usage SET id='legacy'")
   db.exec('UPDATE router_usage SET sent=0')
   await assert.rejects(open().reserve(turn()))
-  assert.equal((await account('c235hc').open().reserve(turn())).funded,true)
+  assert.equal((await account('c2t2pv').open().reserve(turn())).funded,true)
 })
 
 test('an expired balance never funds a call while Metronome is unavailable', async t => {

@@ -149,7 +149,7 @@ acceptance remain activation gates owned by the delivery coordinator.
 See [RoboForge machine identity](roboforge-machine-identity.md) for the independent
 CN/signer/account, activation order and the missing private route. Since
 26 Nov 2026 RoboForge is the deploy operator (Arc is the backup): the account
-has the source-bound c235hc repair menu with required YubiKey approval at the
+has the source-bound team server repair menu with required YubiKey approval at the
 installed privileged owners (2 December 2026), not a blanket own-server ban.
 The unrelated 846 team-* host and Arc-only custody targets remain excluded.
 It works only after
@@ -389,9 +389,11 @@ It changes nothing. Read its diff, then run `role-run SHA`. Each of the
 three takes a release tag (`vYYYY.M.N` or `vYYYY.M.N-beta.K`) in place of
 the commit.
 
-### c235hc stock Bubblewrap profile repair
+### Team server stock Bubblewrap profile repair
 
-The fixed Arc/Haven operation is `customer-bubblewrap-profile c235hc SHA`.
+Replace `TEAM_ID` in the following examples with the pinned team server ID from the private inventory. No other target is allowed.
+
+The fixed Arc/Haven operation is `customer-bubblewrap-profile TEAM_ID SHA`.
 It does not extend the package-only operation. Each repair consumes one exact
 reviewed-source YubiKey approval through the installed customer owner.
 RoboForge, Aegis, other targets, caller-selected profiles and extra flags are
@@ -497,9 +499,9 @@ unload pre-existing or unidentified policy. The ordinary-user probe must pass,
 then the actual ClawSweeper flow must pass. Profile activation alone does not
 complete restoration.
 
-### c235hc read-only Bubblewrap diagnostic
+### Team server read-only Bubblewrap diagnostic
 
-The proposed Haven/Arc job `customer-bubblewrap-audit c235hc SHA` requires a
+The proposed Haven/Arc job `customer-bubblewrap-audit TEAM_ID SHA` requires a
 one-time YubiKey admission for the exact reviewed wire. It uses the same
 box lock, pinned SSH host and reviewed-worker comparison as the package job
 below, but never calls APT or changes sandbox settings. The worker itself
@@ -524,11 +526,11 @@ preceding two minutes and emits counts, not messages. Zero matches do not
 rule out a denial; matches are not proof of which process caused this probe
 to fail. No local runner or policy change is authorized by the result.
 
-### c235hc bubblewrap package repair (Deploy #1574)
+### Team server bubblewrap package repair (Deploy #1574)
 
-`customer-bubblewrap-only c235hc SHA` is a YubiKey job on Haven/Arc only.
+`customer-bubblewrap-only TEAM_ID SHA` is a YubiKey job on Haven/Arc only.
 `SHA` is a full reviewed main commit. There are no caller-selected packages,
-flags, shell commands or inputs. The owner takes `customer-c235hc` exclusively,
+flags, shell commands or inputs. The owner takes `customer-TEAM_ID` exclusively,
 then `gateway-role` shared, validates the reviewed manifest and built account,
 and checks that the running worker matches the literal worker in that commit. The existing
 customer deploy identity connects through the box's Access tunnel with strict
@@ -565,7 +567,7 @@ SSH, the live box's APT lists, or sandbox startup.
    and the exact wire. There is no
    separate package dry-run wire: record that the exact transaction is checked
    under lock immediately before commit. The old customer check is not a plan
-   for this job. Run `admit customer-bubblewrap-only c235hc SHA` without writes;
+   for this job. Run `admit customer-bubblewrap-only TEAM_ID SHA` without writes;
    verify it names the expected owner and passes the sudo check. Reuse the
    target order and obtain the exact-wire native device approval before the job.
    Do not ask for another go line.

@@ -37,8 +37,8 @@ Open checks/blockers:
 
 Delivery: review + required CI + normal in-scope merge; migration 0013,
 console bundle, gateway tool shelf, correct per-box customer state SSH policy,
-selected support/security-agent deployment, runtime/Deploy locks and c235hc
-acceptance remain parent/operator-owned. No c235hc live run; no duplicate of
+selected support/security-agent deployment, runtime/Deploy locks and team server
+acceptance remain parent/operator-owned. No team server live run; no duplicate of
 repair owner 43e786fc/#1547. Existing signer/CA works (#984); #487 is separate.
 End now is queued new-connection revocation, not established-session killing.
 See support-grants.md for exact owners, limitations and cut dependencies.

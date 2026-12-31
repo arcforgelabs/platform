@@ -1,16 +1,18 @@
-# Reef (Arc Forge): HubSpot project app for box cw42km
+# Reef HubSpot project app
+
+Use the approved private Reef box ID in place of `PILOT_ID` below.
 
 This portal has no legacy private apps,
 and service keys cannot send webhooks. This is a private, static-auth
 project app (HubSpot developer platform 2026.09) that sends call and note
-events to `https://cw42km-hooks.arcforge.space/hubspot/webhook` (Deploy #1722).
+events to `https://PILOT_ID-hooks.arcforge.space/hubspot/webhook` (Deploy #1722).
 
 Set `HUBSPOT_SUPPORT_EMAIL` to the approved support address for the installer.
 For manual validation or upload, use a temporary copy and fill in
 `config.support.supportEmail` there. Keep the contact out of Git.
 
-Run `hs project validate --debug` first and report its error lines (they hold
-no secret). Then upload from this folder with the HubSpot CLI (`hs project upload`), install
+Run `hs project validate` on the temporary copy first. Keep the output private.
+Then upload from the temporary copy with the HubSpot CLI (`hs project upload`), install
 from the app's Distribution tab, then put the access token and the client
 secret into the box through Reef's masked `secrets` request card
 (`HUBSPOT_TOKEN`, `HUBSPOT_WEBHOOK_SECRET`) with HubSpot's copy control, not
@@ -25,7 +27,7 @@ scope, `permittedUrls` and `support` are in those templates.
 Scopes: the owner asked for the widest app. Static auth takes required scopes
 only, and one scope the portal will not grant fails the whole browser install
 with a generic error (seen on build #1 with 91 scopes, 24 Nov 2026). So install
-with `node ../install-widest.mjs cw42km` from the `project-app` folder: it tries
+with `node ../install-widest.mjs .` from this app folder: it tries
 the tiers wide (60, the file's default), mid (38), core (14) and min (10),
 installs through `hs project install-app` (which prints HubSpot's real error),
 and stops at the first tier that installs.
