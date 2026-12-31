@@ -2331,6 +2331,8 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
         sandbox = (Path(HERE).parent / "files/platform-tofu-sandbox").read_text()
         guard = sandbox.split("# #2377 must observe", 1)[1].split("\n", 1)[1].split("refresh=()", 1)[0]
         for stack, refresh, status in (("tofu/clawrouter-access", "false", 1),
+                                       ("tofu/clawrouter-staging", "false", 1),
+                                       ("tofu/clawrouter-staging", "", 0),
                                        ("tofu/clawrouter-access", "", 0), ("tofu/other", "false", 0)):
             result = subprocess.run(["bash", "-c", guard], env={"stack": stack, "PLAN_REFRESH": refresh},
                                     capture_output=True)
@@ -2545,6 +2547,44 @@ archive_plan_gate reef-build-reject "$tmp/tfplan" "$2" "$3"
             self.assertEqual(diag[-1]["journal"], d.DIAG_ORDER)
             with self.assertRaisesRegex(ValueError, "reconcile"):
                 d.access_plan(a, launcher)
+
+            preview = []
+            j.journal_entries.return_value = preview
+            def preview_record(account, row, *, durable):
+                self.assertEqual(account, d.STAGE_PREVIEW_ACCOUNT)
+                self.assertTrue(durable)
+                preview.append(row)
+            j.journal_append.side_effect = preview_record
+            for verb in d.STAGE_PREVIEW:
+                self.assertEqual(d.parse_request([verb, SHA, d.STAGE_PREVIEW_ORDER]), (SHA, d.STAGE_PREVIEW_ORDER, None))
+                for bad in ([verb, SHA, order], [verb, SHA, "clawrouter-2377-release-01"],
+                            [verb, SHA, d.STAGE_PREVIEW_ORDER, "apply"], [verb, SHA[:8], d.STAGE_PREVIEW_ORDER]):
+                    with self.assertRaises(ValueError):
+                        d.parse_request(bad)
+            output = (b"  # cloudflare_workers_script.stage will be updated in-place\n"
+                      b"private\nPlan: 0 to add, 1 to change, 0 to destroy.\n")
+            for bad in (output * 2, output.replace(b"stage", b"other"), b"Changes to Outputs:" + output,
+                        b"Warning: incomplete\n" + output, b"Objects have changed outside\n" + output,
+                        b"  # other will be created\n" + output):
+                self.assertFalse(d.stage_preview_summary(bad))
+            a.argv = [d.STAGE_PREVIEW[0], SHA, d.STAGE_PREVIEW_ORDER]
+            installed.checkout.side_effect = lambda sha, dest: shutil.copytree(stack, Path(dest, "tofu/clawrouter-staging"))
+            run.reset_mock()
+            with self.assertRaisesRegex(ValueError, "Access source"):
+                d.access_plan(a, launcher)
+            self.assertFalse(preview)
+            run.assert_not_called()
+            d.STAGING_CUTS["release"] = (d.access_digest(stack), "0/1/0")
+            run.return_value = mock.Mock(returncode=0, stdout=output)
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            self.assertEqual(run.call_args.args[0], [str(a.shelf / "sbin/platform-tofu"), "plan", "tofu/clawrouter-staging"])
+            self.assertEqual([row["event"] for row in preview], ["open", "start", "end"])
+            self.assertNotIn("private", str(preview))
+            with self.assertRaisesRegex(ValueError, "reconcile"):
+                d.access_plan(a, launcher)
+            a.argv[0] = d.STAGE_PREVIEW[1]
+            self.assertEqual(d.access_plan(a, launcher), 0)
+            run.assert_called_once()
 
     def test_console_plan_journals_once_with_no_apply_or_replay(self):
         direct = rs.load("console_plan_order", os.path.join(HERE, "..", "files", "platform-role-direct"))
