@@ -368,10 +368,12 @@ def role_api(path):
 
 def draft_gate_only(run, repo, head, get):
     # A draft gets a separate red gate on the same head before ready_for_review.
+    # GitHub can mark that run cancelled even when the gate failed.
     # Never ignore a retry, a partial list, or a run that actually selected work.
     if (run["event"] != "pull_request" or run["path"] != WORKFLOW or run["head_sha"] != head
             or run["repository"]["full_name"] != repo or run["head_repository"]["full_name"] != repo
-            or run["run_attempt"] != 1 or run["status"] != "completed" or run["conclusion"] != "failure"):
+            or run["run_attempt"] != 1 or run["status"] != "completed"
+            or run["conclusion"] not in ("failure", "cancelled")):
         return False
     rid = int(run["id"])
     data = get(f"actions/runs/{rid}/attempts/1/jobs?per_page=100")

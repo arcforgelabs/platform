@@ -865,14 +865,20 @@ class RoleParts(unittest.TestCase):
                 dict(base, name="checks-roles", conclusion="skipped")]
         listing = dict(total_count=len(jobs), jobs=jobs)
         self.api["actions/runs/21/attempts/1/jobs?per_page=100"] = listing
-        self.assertEqual(self.pending(), [])
-        for row in jobs[1:]:
-            row["conclusion"] = "success"
-            self.assertEqual(self.pending(), self.parts)
-            row["conclusion"] = "skipped"
-        listing["total_count"] += 1
-        self.assertEqual(self.pending(), self.parts)
-        listing["total_count"] -= 1
+        for result in ("failure", "cancelled"):
+            with self.subTest(result=result), mock.patch.dict(draft, conclusion=result):
+                self.assertEqual(self.pending(), [])
+                for row in jobs[1:]:
+                    with mock.patch.dict(row, conclusion="success"):
+                        self.assertEqual(self.pending(), self.parts)
+                with mock.patch.dict(jobs[0], conclusion="cancelled"):
+                    self.assertEqual(self.pending(), self.parts)
+                with mock.patch.dict(listing, total_count=len(jobs) + 1):
+                    self.assertEqual(self.pending(), self.parts)
+                with mock.patch.dict(draft, run_attempt=2):
+                    self.assertEqual(self.pending(), self.parts)
+                with mock.patch.dict(self.run, conclusion="cancelled"):
+                    self.assertEqual(self.pending(), self.parts)
         draft["conclusion"] = "success"
         self.assertEqual(self.pending(), self.parts)
 
