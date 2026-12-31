@@ -55,9 +55,17 @@ credentials() { echo "$@"; }
 sandbox() { echo "$1 $2 $3"; }
 tmp=/private
 plan() {""" + plan + "\n}\nplan tofu/console --console-baseline"
+        settings = self.top / "runner.json"
+        env = dict(CONFIG=str(self.top), LOCK_DIR=str(self.top))
+        settings.write_text(json.dumps({"repo": "o/code", "data_repo": "o/private"}))
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                env=dict(env, SUDO_USER="samuel", workspace=""))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        settings.write_text(json.dumps({"repo": "o/code"}))
         for user, workspace, accepted in (("samuel", "", True), ("other", "", False), ("samuel", "box", False)):
             result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                                    env={"SUDO_USER": user, "workspace": workspace})
+                                    env=dict(env, SUDO_USER=user, workspace=workspace))
             self.assertEqual(result.returncode == 0, accepted, result.stderr)
             self.assertEqual(result.stdout.splitlines(), [
                 "plan console /private/provider.env backend-only", "console-baseline tofu/console console"

@@ -329,7 +329,9 @@ sandbox() {
   printf '%s\\n' "$CURRENT_STATE"
 }
 """ + packer + planner + verifier + '\nplan tofu/customers --reef-support-verify "$1"'
+            (root / "runner.json").write_text(json.dumps({"repo": "o/code"}))
             env = dict(os.environ, LIBEXEC=str(root), REEF_SAVED_DIR=str(root), tmp=str(root),
+                       CONFIG=str(root), LOCK_DIR=str(root),
                        SUDO_USER="samuel")
             outside = subprocess.run(["bash", "-c", script, "verify", plan_id], text=True, cwd=root,
                                      capture_output=True, env=dict(env, CURRENT_STATE=recorded))
