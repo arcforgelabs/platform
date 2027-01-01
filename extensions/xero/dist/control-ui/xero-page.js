@@ -46,8 +46,7 @@ function setupTools(parent, host, add, prompt, closed) {
       feedback.textContent = "Copy the selected prompt and paste it into your agent chat.";
     }
   };
-  const dock = typeof host.dock?.openSession === "function";
-  ask.hidden = typeof host.sessions?.create !== "function" || (!dock && typeof host.sessions?.open !== "function");
+  ask.hidden = typeof host.sessions?.create !== "function" || typeof host.sessions?.open !== "function";
   feedback.textContent = ask.hidden ? "Copy the instructions for your agent or follow the steps below."
     : "Start a new chat with your agent or follow the steps below. You handle sign-in and approval.";
   let conversation;
@@ -56,12 +55,10 @@ function setupTools(parent, host, add, prompt, closed) {
     if (ask.disabled || closed()) return;
     ask.disabled = true;
     try {
-      const label = "Xero setup";
       if (!conversation) {
         const agentId = host.agents?.selectedId || host.agents?.defaultId;
         if (!agentId) throw Error("Missing agent");
-        const sessionKey = await host.sessions.create({ agentId, displayName: label,
-          ...(dock ? { surface: "plugin-dock" } : {}) });
+        const sessionKey = await host.sessions.create({ agentId });
         if (!sessionKey || closed()) throw Error("Missing session");
         conversation = { sessionKey, agentId };
       }
@@ -71,12 +68,11 @@ function setupTools(parent, host, add, prompt, closed) {
         sent = true;
       }
       if (closed()) return;
-      ask.textContent = "Open setup chat";
-      if (dock) await host.dock.openSession({ ...conversation, label, context: { page: "xero" } });
-      else await host.sessions.open(conversation);
-      feedback.textContent = "Continue in the Xero setup chat.";
+      ask.textContent = "Open chat";
+      await host.sessions.open(conversation);
+      feedback.textContent = "Continue in your new chat.";
     } catch {
-      feedback.textContent = sent ? "Open Xero setup in your chats to continue."
+      feedback.textContent = sent ? "Open the new conversation in Sessions to continue."
         : "Could not start setup. Check your chats or copy the prompt for your agent.";
     } finally {
       ask.disabled = false;

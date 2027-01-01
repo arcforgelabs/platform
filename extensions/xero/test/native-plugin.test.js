@@ -624,7 +624,7 @@ test("only the current pending first login can be edited", async () => {
   assert.equal((await call({ action: "edit", editId })).state, "error");
 });
 
-test("registration is visible and agent setup sends the same safe prompt once in a new session", async t => {
+test("registration sends the full prompt once in a regular chat with default model and permissions", async t => {
   const { default: ui } = await import("../dist/control-ui/xero-page.js");
   let page, copied;
   const nodes = [], created = [], sent = [], opened = [];
@@ -632,8 +632,11 @@ test("registration is visible and agent setup sends the same safe prompt once in
   const host = {
     ui: { registerPage(value) { page = value; }, registerNavigation() {} },
     agents: { selectedId: "chosen", defaultId: "other" },
-    sessions: { async create(values) { created.push(values); return "fresh"; } },
-    dock: { openSession(params) { opened.push(params); } },
+    sessions: {
+      async create(values) { created.push(values); return "fresh"; },
+      open(params) { opened.push(params); }
+    },
+    get dock() { throw Error("Setup must leave Home and the dock alone"); },
     async request(method, data) {
       if (method === "chat.send") { sent.push(data); return {}; }
       return data.action === "browser" ? { localCallback: callback } : { state: "empty" };
@@ -665,15 +668,19 @@ test("registration is visible and agent setup sends the same safe prompt once in
   const ask = nodes.find(n => n.textContent === "Ask my agent");
   const copy = nodes.find(n => n.textContent === "Copy setup prompt");
   await copy.onclick();
+  assert.equal(ask.hidden, false);
+  assert.ok(copied.includes("Do not read or change financial records."));
   assert.ok(copied.includes(callback) && copied.includes("Ask User") && copied.includes("browser"));
   assert.ok(!copied.includes(client.value) && !copied.includes(email.value));
   assert.equal(sent.length, 0);
   await Promise.all([ask.onclick(), ask.onclick()]);
   await ask.onclick();
-  assert.deepEqual(created, [{ agentId: "chosen", displayName: "Xero setup", surface: "plugin-dock" }]);
+  assert.deepEqual(created, [{ agentId: "chosen" }]);
   assert.deepEqual(sent, [{ agentId: "chosen", sessionKey: "fresh", message: copied, idempotencyKey: "xero-setup:fresh" }]);
-  assert.equal(opened.length, 2);
-  assert.equal(opened[0].sessionKey, "fresh");
+  assert.deepEqual(opened, [
+    { agentId: "chosen", sessionKey: "fresh" },
+    { agentId: "chosen", sessionKey: "fresh" }
+  ]);
   navigator.clipboard.writeText = async () => { throw Error("denied"); };
   await copy.onclick();
   assert.equal(nodes.find(n => n.tag === "textarea").value, copied);
