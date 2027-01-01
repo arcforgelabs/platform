@@ -439,8 +439,21 @@ export async function handleForm(request, env, spec, nowMs = Date.now()) {
     await ensureSchema(env.DB);
     const clientIp = request.headers.get("CF-Connecting-IP") || "";
     await checkRate(env.DB, spec, clientIp, Math.floor(nowMs / 1000));
+    const contact = spec === ENQUIRY && ["/contact", "/message"].includes(record.source_path.split(/[?#]/)[0].replace(/(?:\.html|\/)$/, ""));
+    if (contact && !validReplyAddress(record.email)) return json(400, { ok: false });
     await filterAttribution(request, env.DB, record);
     await store(env.DB, spec, record, clientIp, request.headers.get("User-Agent") || "");
+    if (contact) {
+      const topic = ["Sales", "Support"].includes(record.topic) ? record.topic : "Other";
+      try {
+        await sendToHello(env, record.email, "Website enquiry | " + topic,
+          "Name: " + record.name + "\nEmail: " + record.email + "\n\n" + record.message);
+      } catch {
+        // D1 holds the enquiry. Do not log the sender, message or provider response.
+        console.error("Website enquiry stored but inbox delivery failed");
+        return json(503, { ok: false });
+      }
+    }
   } catch (error) {
     if (error instanceof FormError) return json(error.status, { detail: error.message });
     console.error(`form ${spec.name}: ${error && error.message}`);
@@ -448,6 +461,19 @@ export async function handleForm(request, env, spec, nowMs = Date.now()) {
     return json(503, { detail: "Please try again in a minute." });
   }
   return json(200, { ok: true });
+}
+
+function validReplyAddress(email) {
+  return email.length <= 200 && /^[a-z0-9.!#$%&'*+/=?^_{}|~-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email) &&
+    !/[\r\n]/.test(email);
+}
+
+function sendToHello(env, replyTo, subject, text) {
+  return env.EARLY_ACCESS.send({
+    from: "website@forms.arcforge.au",
+    to: "hello@arcforge.au",
+    replyTo, subject, text,
+  });
 }
 
 // Invitation requests only go to the team. Never add the sender to a list.
@@ -460,19 +486,14 @@ async function earlyAccess(request, env) {
   let data;
   try { data = JSON.parse(raw); } catch { return json(400, { ok: false }); }
   const email = typeof data?.email === "string" ? data.email.trim() : "";
-  if (!email || email.length > 200 || !/^[^\s@<>,;]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email) ||
-      /[\x00-\x1f\x7f]/.test(email) || !Number(data._timestamp) || isSpam(data, Date.now())) {
+  if (!validReplyAddress(email) || !Number(data._timestamp) || isSpam(data, Date.now())) {
     return json(400, { ok: false });
   }
   try {
     await ensureSchema(env.DB);
     await checkRate(env.DB, { name: "early-access" }, request.headers.get("CF-Connecting-IP") || "", Math.floor(Date.now() / 1000));
-    await env.EARLY_ACCESS.send({
-      from: "website@forms.arcforge.au",
-      to: "hello@arcforge.au",
-      subject: "Arc Forge | Early access request",
-      text: "Please review this request for early access to Arc Forge.\n\nEmail: " + email,
-    });
+    await sendToHello(env, email, "Arc Forge | Early access request",
+      "Please review this request for early access to Arc Forge.\n\nEmail: " + email);
     return json(200, { ok: true });
   } catch (error) {
     return json(error instanceof FormError ? error.status : 503, { ok: false });

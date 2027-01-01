@@ -537,6 +537,7 @@ test("early access sends one internal message and never subscribes or creates an
   assert.equal(r.status, 200);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, "hello@arcforge.au");
+  assert.equal(sent[0].replyTo, "owner@example.org");
   assert.equal(sent[0].from, "website@forms.arcforge.au");
   assert.ok(sent[0].text.includes("owner@example.org"));
   assert.equal(e.DB.raw.prepare("SELECT count(*) n FROM enquiries").get().n, 0);
@@ -557,4 +558,27 @@ test("early access observes the per-IP limit", async () => {
   const e = { ...env(), EARLY_ACCESS: { send: async () => {} } };
   for (let i=0; i<RATE_LIMIT; i++) assert.equal((await requestEarly(e)).status, 200);
   assert.equal((await requestEarly(e)).status, 429);
+});
+
+test("contact routes a minimal plain-text enquiry to Hello, never setup or tracking data", async () => {
+  const sent = [];
+  const e = { ...env(), EARLY_ACCESS: { send: async m => sent.push(m) } };
+  for (const path of ["/contact", "/message", "/setup"]) {
+    const r = await site.fetch(post("/enquiry", { ...enquiry, topic: "Support", source_path: path,
+      to: "other@example.org", utm_source: "private", news: "yes" }), e);
+    assert.equal(r.status, 200);
+  }
+  assert.equal(sent.length, 2);
+  for (const mail of sent) assert.deepEqual(mail, {
+    from: "website@forms.arcforge.au", to: "hello@arcforge.au", replyTo: enquiry.email,
+    subject: "Website enquiry | Support", text: "Name: Ada\nEmail: ada@example.com\n\nHello",
+  });
+  assert.equal(e.DB.raw.prepare("SELECT count(*) n FROM enquiries").get().n, 3);
+});
+test("contact refuses unsafe reply addresses and reports delivery failure", async () => {
+  const e = env();
+  const msg = { ...enquiry, source_path: "/contact" };
+  assert.equal((await site.fetch(post("/enquiry", { ...msg, email: "one@example.org,other@example.org" }), e)).status, 400);
+  assert.equal((await site.fetch(post("/enquiry", msg), e)).status, 503);
+  assert.equal(e.DB.raw.prepare("SELECT count(*) n FROM enquiries").get().n, 1);
 });
