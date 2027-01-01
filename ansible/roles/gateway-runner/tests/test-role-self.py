@@ -999,6 +999,54 @@ class RoleSelfTests(unittest.TestCase):
                 waiter.join(5)
         self.assertFalse(waiter.is_alive())
 
+    def test_console_hold_survives_unlock_and_allows_reports(self):
+        locks = os.path.join(self.dest, "locks")
+        hold = Path(self.dest, "console-2059.hold")
+        with mock.patch.object(rs, "CONSOLE_HOLD", str(hold)):
+            for name in ("console", "order-runner-console"):
+                with mock.patch.object(rs, "wait_flock", wraps=rs.wait_flock) as wait:
+                    hold.touch()
+                    with self.assertRaisesRegex(rs.Refused, "pending verification"):
+                        rs.host_lock(name, lock_dir=locks, wait=0)
+                    self.assertEqual(wait.call_args.args[2], os.path.join(locks, name + ".lock"))
+                hold.unlink()
+                os.close(rs.host_lock(name, lock_dir=locks, wait=0))
+            hold.symlink_to("missing")
+            with self.assertRaisesRegex(rs.Refused, "pending verification"):
+                rs.host_lock("order-runner-console", lock_dir=locks, wait=0, console_report=True)
+            with self.assertRaisesRegex(rs.Refused, "pending verification"):
+                rs.host_lock("console", lock_dir=locks, wait=0)
+            os.close(rs.host_lock("console", lock_dir=locks, wait=0, console_report=True))
+            os.close(rs.host_lock("grafana", lock_dir=locks, wait=0))
+
+    def test_console_hold_covers_both_tofu_lock_paths(self):
+        source = (Path(HERE).parent / "files/platform-tofu").read_text()
+        funcs = source[source.index("wait_lock() {"):source.index("\n}\n", source.index("lock() { # one OpenTofu run")) + 3]
+        script = """set -eu
+die() { echo "$*" >&2; exit 1; }
+root_dir() { :; }
+no_apply_running() { :; }
+workspace=; LOCK_DIR=$PWD; APPLIED_DIR=$PWD; LOCK_WAIT=1
+""" + funcs + """
+if [ "$2" = inherited ]; then
+    exec 5>"$1.lock"; flock -x 5
+    PLATFORM_TOFU_STATE_LOCK=5; PLATFORM_TOFU_JOB=reviewed-apply
+fi
+lock "$1"
+"""
+        def run(name, mode):
+            return subprocess.run(["bash", "-c", script, "test", name, mode],
+                                  cwd=self.dest, capture_output=True, text=True, timeout=5)
+        hold = Path(self.dest, "console-2059.hold")
+        for mode in ("ordinary", "inherited"):
+            hold.touch()
+            result = run("console", mode)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Console release pending verification", result.stderr)
+            self.assertEqual(run("grafana", mode).returncode, 0)
+            hold.unlink()
+            self.assertEqual(run("console", mode).returncode, 0)
+
     def test_jobs_on_other_targets_never_wait(self):
         locks = os.path.join(self.dest, "locks")
         role = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks)

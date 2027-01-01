@@ -1046,7 +1046,10 @@ def main(argv, *, direct=None):
     pin_active_source = direct is not None or argv[0] in ("local-pilot-handoff", "d1-history", "release-status", "staff-preview-token", "metronome-values")
     locks = [rs.host_lock(rs.TOOLS_LOCK)] if pin_active_source else []
     if argv[0] not in ("runner-token", "staff-preview-token", "pg-backup-key", "local-pilot-handoff"):
-        locks.append(rs.host_lock("console"))
+        if argv[0] in ("d1-history", "release-status"):
+            locks.append(rs.host_lock("console", console_report=True))
+        else:
+            locks.append(rs.host_lock("console"))
     locks.append(rs.host_lock(rs.ROLE_LOCK, shared=True))
     with open(rs.CONFIG) as stream:
         repo = json.load(stream)["repo"]
