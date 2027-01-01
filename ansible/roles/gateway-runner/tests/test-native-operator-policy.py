@@ -420,7 +420,7 @@ class NativePolicy(unittest.TestCase):
         return rows, dict(boot=boot,ticks=1)
 
     def admission(self, rows, floor, during=None, probe_failure=None, custody_failure=None, sudo_image="/usr/bin/sudo", fergus=False, org_actions=False,
-                  replacement_context=None, root_check=None, sure_args=None, sure_user="samuel", fleet_user=None, reef_user=None):
+                  replacement_context=None, root_check=None, sure_args=None, sure_user="samuel", fleet_user=None, reef_user=None, staff=None):
         replacement = replacement_context is not None
         account = sure_user if sure_args else 'samuel' if replacement else 'fixture'
         argv = sure_args or (['clawhub', SHA] if org_actions else [SHA] if replacement else ['place', SHA] if fergus
@@ -428,6 +428,8 @@ class NativePolicy(unittest.TestCase):
         if reef_user:
             account = reef_user
             argv = ["apply", f"tofu/customers@box-{REEF_BOX}", SHA]
+        if staff:
+            account, argv = staff
         if fleet_user:
             account = fleet_user
             argv = ["apply", "tofu/grafana", SHA, "--fleet-retire-snapshot"]
@@ -491,6 +493,58 @@ class NativePolicy(unittest.TestCase):
             child.run.assert_not_called()
             self.assertEqual(owner.main(args), 0)
             self.assertEqual(child.run.call_args.kwargs["env"]["SUDO_USER"], "samuel")
+
+    def test_history_account_comes_from_hardware_lineage(self):
+        args = ["apply", "tofu/staff-keycloak", SHA, "--gateway-history-enable"]
+        for account in ("fixture", "samuel"):
+            rows, floor = self.model(split=True)
+            for pid in (10, 11):
+                rows[pid]["argv"] = ["sudo", "-n", "platform-tofu", *args]
+            for pid in (13, 14):
+                rows[pid]["argv"][0] = rows[pid]["argv"][0].replace("fixture", account)
+            policy = self.base / "policy"
+            policy.write_text(policy.read_text().replace('"account": "fixture"', f'"account": "{account}"'))
+            if account == "samuel":
+                (self.base / "ordinary-samuel.authorized_keys").write_bytes(
+                    (self.base / "ordinary-fixture.authorized_keys").read_bytes())
+                with mock.patch.dict(os.environ, SUDO_USER="fixture"):
+                    self.assertEqual(self.admission(rows, floor, staff=(account, args)), account)
+            else:
+                with mock.patch.dict(os.environ, SUDO_USER="samuel"), self.assertRaisesRegex(ValueError, "Staff setup"):
+                    self.admission(rows, floor, staff=(account, args))
+
+    def test_history_forwards_only_rechecked_identity(self):
+        self.check_staff_pair("--gateway-history-enable", "--gateway-history-remove")
+
+    def test_console_forwards_only_rechecked_identity(self):
+        self.check_staff_pair("--console-2059-enable", "--console-2059-remove")
+
+    def check_staff_pair(self, enable, remove):
+        base = ["apply", "tofu/staff-keycloak", SHA]
+        trusted = mock.MagicMock(LIBEXEC="/fixture", PATH="/usr/bin")
+        child = trusted.start.return_value.__enter__.return_value
+        child.run.return_value.returncode = 0
+        with (mock.patch.object(owner, "load", return_value=trusted),
+              mock.patch.object(owner, "WORK", str(self.base)),
+              mock.patch.object(owner.os, "geteuid", return_value=0),
+              mock.patch.dict(os.environ, SUDO_USER="fixture"),
+              mock.patch.object(owner, "native_admission") as check):
+            for flag in (enable, remove):
+                args = base + [flag]
+                self.assertTrue(owner.attended_staff(args))
+                for invalid in (base, args + ["extra"], base + [flag + "-other"],
+                                ["apply", "tofu/keycloak", SHA, flag], base[:2] + ["bad", flag]):
+                    self.assertFalse(owner.attended_staff(invalid))
+                child.run.reset_mock()
+                check.side_effect = ["samuel", "fixture", "samuel", "samuel"]
+                with self.assertRaisesRegex(ValueError, "lost native admission"):
+                    owner.main(args)
+                child.run.assert_not_called()
+                self.assertEqual(owner.main(args), 0)
+                self.assertEqual(child.run.call_args.kwargs["env"]["SUDO_USER"], "samuel")
+            check.side_effect = [None, None]
+            self.assertEqual(owner.main(base), 0)
+            self.assertNotIn("SUDO_USER", child.run.call_args.kwargs["env"])
 
     def test_fleet_account_comes_from_hardware_lineage(self):
         for account in ("fixture", "samuel"):
