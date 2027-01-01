@@ -65,6 +65,11 @@ def reconcile(owner, permit, *, after_reboot=False):
     proof = snapshot(owner, permit)
     if proof.grant or proof.publishing or proof.connected:
         raise RuntimeError("external closure unverified")
+    if not after_reboot:
+        report = host_readback(owner, permit)
+        if (report["localState"] != "stopped" or report["grantActive"]
+                or report["publishing"] or report["connected"]):
+            raise RuntimeError("shutdown changed")
     ownership(owner, permit)
     owner.finish(permit, proof)
 
@@ -114,3 +119,51 @@ def supervise(owner, job, *, sleep, on_connected):
             raise RuntimeError("no verified operator attachment")
     finally:
         reconcile(owner, permit)
+
+
+def host_readback(owner, permit):
+    """Read evidence for the private adapter. Never grant, start or finish.
+
+    The adapter must authenticate the enrolled source, bind the report to
+    its full reservation, and bound freshness from before this call. Never
+    copy identity or observation time from a client request.
+    """
+    job = manager.scope_name(permit.job)
+    ownership(owner, permit)
+    external = snapshot(owner, permit)
+    with manager.exclusive():
+        boot = manager.boot_id(manager.terminal.BOOT.read_bytes().strip())
+        pin = manager.terminal.record(manager.PIN, private=True)
+        if boot != permit.boot or pin != permit.instance + b" " + boot + b"\n":
+            raise RuntimeError("unverified machine")
+        record = manager.STATE / (job + ".claim")
+        claimed = manager.present(record)
+        if claimed:
+            expected = boot + b" " + (
+                f"{permit.decision_sha256} {permit.admit_before_ns} {permit.hard_stop_ns}\n"
+            ).encode("ascii")
+            if manager.terminal.record(record, private=True) != expected:
+                raise RuntimeError("claim changed")
+        local = manager.observe(job)
+        active = manager.same_owner(job)
+        pending = manager.pending_owner() == job
+        if (local.stopped and not manager.present(manager.STATE / "active")
+                and not manager.present(manager.STATE / "pending")):
+            state = "stopped"
+        elif (claimed and active and pending and not local.sealed and local.applied
+              and local.terminal_active and local.guard_active and manager.now() < permit.hard_stop_ns):
+            state = "running"
+        else:
+            raise RuntimeError("local state unverified")
+    if snapshot(owner, permit) != external:
+        raise RuntimeError("observation changed")
+    ownership(owner, permit)
+    if state == "running" and manager.now() >= permit.hard_stop_ns:
+        raise RuntimeError("expired observation")
+    return {
+        "grantActive": external.grant,
+        "publishing": external.publishing,
+        "connected": external.connected,
+        "sealed": local.sealed,
+        "localState": state,
+    }
