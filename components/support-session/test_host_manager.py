@@ -10,13 +10,13 @@ from unittest.mock import patch
 
 import host_manager as manager
 import staff_terminal as terminal
+from test_staff_terminal import PUBLIC
 
 JOB = "maintenance-" + "1" * 32
 OTHER = "maintenance-" + "2" * 32
 INSTANCE = b"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 BOOT = b"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 HOST = b"prod-gw-c00001-01"
-PUBLIC = b"sk-ssh-ed25519@openssh.com Zml4dHVyZQ==\n"
 
 
 class UnitReader(unittest.TestCase):
