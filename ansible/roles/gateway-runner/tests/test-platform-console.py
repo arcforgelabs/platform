@@ -50,6 +50,29 @@ class History(unittest.TestCase):
         with self.assertRaisesRegex(m.Refused, "reviewed 0055"):
             m.history_manifest(ROOT)
 
+    def test_report_0056_keeps_migration_authority_at_0055(self):
+        root = self.release_root()
+        folder = Path("ui/worker/migrations")
+        for file in ("SHA256SUMS", "0056_legal_acceptances.sql"):
+            shutil.copyfile(ROOT / folder / file, root / folder / file)
+        historical_manifest(root / folder / "SHA256SUMS", b"0056_legal_acceptances.sql")
+        _, names = m.history_manifest(root, report=True)
+        outputs = types.SimpleNamespace(stdout='order_database_id = "11111111-2222-4333-8444-555555555555"\n')
+        with (patch.object(m.subprocess, "run", return_value=outputs),
+              patch.object(m, "read_d1_history", return_value=names[:-1]) as read,
+              patch.object(m, "run_migrations") as write,
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            self.assertEqual(m.d1_history(root, {}), 0)
+            self.assertEqual(json.loads(out.getvalue()), dict(
+                verified=54, through="0055", pending=["0056"], complete=False))
+            with self.assertRaisesRegex(m.Refused, "reviewed 0055"):
+                m.checked_history(root, {})
+            (root / folder / "0056_legal_acceptances.sql").write_bytes(b"changed")
+            with self.assertRaisesRegex(m.Refused, "migration files differ"):
+                m.d1_history(root, {})
+            read.assert_called_once()
+            write.assert_not_called()
+
     def test_0055_refuses_partial_history_and_checks_again_after_approval(self):
         root = self.release_root()
         _, names = m.history_manifest(root)
