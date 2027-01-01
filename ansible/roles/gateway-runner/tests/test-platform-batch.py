@@ -404,6 +404,8 @@ class Repo(unittest.TestCase):
     def test_every_repo_file_the_gateway_role_reads_runs_the_role(self):
         defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
         read = [s["src"] for s in defaults["platform_mint_scripts"] + defaults.get("platform_shelf_tools", [])]
+        for task in yaml.safe_load((ROLE / "tasks/clawhub-monitor.yml").read_text()):
+            read.extend(item["src"] for item in task.get("loop", []) if isinstance(item, dict))
         for task in (ROLE / "tasks").glob("*.yml"):
             for path in re.findall(r"platform_repo_root \}\}/([^\"' ]+)", task.read_text()):
                 if not path.startswith("{{"):  # the mint script list, read above

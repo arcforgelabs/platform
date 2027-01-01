@@ -1,0 +1,42 @@
+---
+- name: Create the isolated monitor code directory
+  ansible.builtin.file:
+    path: /usr/local/lib/platform-clawhub-monitor
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  register: platform_monitor_dir
+
+- name: Install the publication checker and GitHub API helpers
+  ansible.builtin.copy:
+    src: "{{ platform_repo_root }}/{{ item.src }}"
+    dest: "/usr/local/lib/platform-clawhub-monitor/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {src: extensions/release/pack.py, name: pack.py}
+    - {src: extensions/release/confirm.py, name: confirm.py}
+    - {src: extensions/release/watch.py, name: watch.py}
+    - {src: extensions/release/hosted.py, name: hosted.py}
+    - {src: ansible/roles/gateway-runner/files/platform-github-token, name: github_token.py}
+  when: not (ansible_check_mode and platform_monitor_dir is changed)
+
+- name: Install the ClawHub monitor units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [platform-clawhub-monitor.service, platform-clawhub-monitor.timer]
+  register: platform_monitor_units
+
+- name: Schedule the ClawHub monitor once its dedicated key is present
+  ansible.builtin.systemd_service:
+    name: platform-clawhub-monitor.timer
+    enabled: "{{ platform_clawhub_monitor_enabled }}"
+    state: "{{ 'started' if platform_clawhub_monitor_enabled else 'stopped' }}"
+    daemon_reload: "{{ platform_monitor_units is changed }}"
+  when: not (ansible_check_mode and platform_monitor_units is changed)

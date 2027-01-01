@@ -27,7 +27,7 @@ class Publication(unittest.TestCase):
         def github(path, *args):
             if args:
                 self.writes.append(args)
-                self.status.update(dict(a.split("=", 1) for a in args if "=" in a))
+                self.status.update(args[0])
             return [self.status]
         self.api.side_effect = github
 
@@ -93,3 +93,44 @@ class Publication(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check("failed")
         self.post.assert_called_once()
+
+
+class Hosted(unittest.TestCase):
+    def test_grant_is_scoped_and_revoked_on_error(self):
+        import hosted
+        from unittest.mock import Mock
+        github = Mock(side_effect=[{"token": "fixture", "permissions": hosted.PERMISSIONS},
+                                   {"total_count": 1, "repositories": [{"full_name": "other/repo"}]}, {}])
+        with patch.dict("os.environ", CREDENTIALS_DIRECTORY="/test"), patch(
+                "runpy.run_path", return_value={"github": github, "app_jwt": Mock(return_value="jwt")}), \
+                patch.object(watch, "main") as run:
+            with self.assertRaisesRegex(ValueError, "Wrong repository"):
+                hosted.main()
+        run.assert_not_called()
+        self.assertEqual(github.call_args_list[0].args[3]["repositories"], ["platform"])
+        github.assert_called_with("DELETE", "/installation/token", "fixture")
+
+    def test_job_log_redirect_carries_no_app_token(self):
+        import hosted
+        import urllib.error
+        from unittest.mock import Mock
+        url = "https://logs.blob.core.windows.net/temporary"
+        opener = Mock()
+        opener.open.side_effect = [urllib.error.HTTPError("api", 302, "", {"Location": url}, io.BytesIO()),
+                                   io.BytesIO(b"log")]
+        client = hosted.Monitor({"_opener": opener}, "fixture")
+        self.assertEqual(client.job_log(123), "log")
+        self.assertEqual(opener.open.call_args.args, (url,))
+
+    def test_gateway_confirms_existing_release_without_pending(self):
+        from unittest.mock import Mock
+        record = dict(state="new", run="53051048568", plugin="xero", version="2026.12.11",
+                      job="existing-job", deployment=123)
+        client = Mock()
+        data = dict(log_url=record["job"], state="success", description="xero 2026.12.11 · Published and verified on ClawHub")
+        client.api.side_effect = [[data], {}, [dict(data, description=data["description"] + " (gateway)")]]
+        with patch.object(watch, "monitor", client), patch.object(watch, "result", return_value="success"), \
+                tempfile.TemporaryDirectory() as tmp:
+            watch.update(record, Path(tmp) / "records.json", {record["run"]: record})
+        self.assertEqual(record["state"], "success")
+        self.assertEqual(client.api.call_args_list[1].args[1]["state"], "success")
