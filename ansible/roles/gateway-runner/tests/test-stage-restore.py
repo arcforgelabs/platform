@@ -227,6 +227,70 @@ class PrivateResumeAdmission(unittest.TestCase):
             with self.subTest(field=name), self.assertRaises(ValueError):
                 check([start,dict(end, **{name:"other"})])
 
+    def test_inactive_package_requires_matching_enrollment_and_distinct_approvals(self):
+        d = self.direct
+        def pair(operation, source, token):
+            row = dict(job=token, staff_subject="holder", proof_sha256=token*64, target=d["TARGET"],
+                       operation=operation, journal=d["PROFILE_JOBS"][operation], source=source)
+            return [dict(row, event="start", command=operation+" "+source),
+                    dict(row, event="end", result="done", exit=0)]
+        rows = pair(d["HOST_PROOF"], d["HOST_PROOF_SOURCE"], "a")
+        rows += pair(d["HOST_ENROLL"], d["HOST_ENROLL_SOURCE"], "b")
+        binding = ("c"*64, "d"*64)
+        rows[-1].update(machine_sha256=binding[0], boot_sha256=binding[1])
+        check = d["completed_host_enrollment"]
+        self.assertEqual(check(rows), ("holder", binding))
+        for bad in [rows[:2], rows[::-1], rows+rows, rows[:-1]]:
+            with self.assertRaises(ValueError):
+                check(bad)
+        for change in (dict(exit=False), dict(job="a"), dict(staff_subject="other"),
+                       dict(target="other"), dict(source="a"*40), dict(boot_sha256=binding[0]),
+                       dict(machine_sha256=None), dict(result="pending"), dict(retry_of="old")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(rows[:-1]+[dict(rows[-1], **change)])
+        for key in ("job", "proof_sha256"):
+            with self.assertRaises(ValueError):
+                check(rows[:2]+[dict(r, **{key: rows[0][key]}) for r in rows[2:]])
+        cmd = [d["HOST_PACKAGE"], "e"*40, "stage-2835-host-package"]
+        owner = d["Approval"](None, None, None, cmd)
+        self.assertEqual(owner.account, d["PROOF_ACCOUNT"])
+        self.assertEqual(d["Approval"](None, None, None, ["status", cmd[-1]]).account, owner.account)
+        with self.assertRaises(ValueError):
+            d["parse_request"](cmd[:2]+["stage-2835-host-enroll"])
+        owner.journal_owner = Mock()
+        owner.journal_owner.return_value.journal_entries.return_value = rows + [
+            dict(event="start", job="p", journal=cmd[-1])]
+        with self.assertRaisesRegex(ValueError, "already used"):
+            owner.qualify(None, None, None)
+
+    def test_inactive_package_has_no_engine_or_login_dispatch(self):
+        run = stage["run_stage_play"]
+        customer = Mock(ROBOFORGE_SSH_ARGS="pinned", DEPLOY_KEY="fixture")
+        expected = ("a"*64, "b"*64)
+        meta = {"server": "a"*8+"-1111-2222-3333-"+"b"*12}
+        def verify(argv, **kwargs):
+            self.assertEqual(argv[3:], ["playbooks/stage-support-package.yml"])
+            self.assertEqual(kwargs["pass_fds"], (10, 11))
+            inventory = json.loads(Path(argv[2]).read_text())
+            self.assertEqual(list(inventory), ["support_package_pilot"])
+            hosts = inventory["support_package_pilot"]["hosts"]
+            self.assertEqual(list(hosts), [stage["HOST"]])
+            data = hosts[stage["HOST"]]
+            self.assertEqual((data["stage_machine_digest"], data["stage_boot_digest"]), expected)
+            return Mock(returncode=0)
+        with tempfile.TemporaryDirectory() as dest, patch.object(subprocess, "run", side_effect=verify) as call:
+            guard = Mock()
+            args = (customer, meta, {}, dest, (10, 11))
+            with self.assertRaises(ValueError):
+                run(*args, guard, package=expected[:1])
+            with self.assertRaises(TimeoutError):
+                run(*args, Mock(side_effect=TimeoutError), package=expected)
+            call.assert_not_called()
+            with redirect_stdout(io.StringIO()):
+                run(*args, guard, package=expected)
+            self.assertEqual(guard.call_count, 2)
+            self.assertEqual(call.call_count, 1)
+
     def test_host_enrollment_private_receipt(self):
         cmd = ["stage-host-enroll","a"*40,"stage-2835-host-enroll"]
         owner = self.direct["Approval"](None,None,None,cmd)
