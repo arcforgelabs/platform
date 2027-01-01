@@ -124,6 +124,10 @@ def _terminal(RS, argv, *, first):
                 operation = "mint the Sure stack keys"
                 if argv[:2] == ["keys", "clawrouter-staging"]:
                     operation = "mint one-day ClawRouter staging setup tokens"
+                elif argv[0] == "stage-pair":
+                    operation = "mint one-hour ClawRouter plan and Worker write tokens"
+                elif argv[0] == "stage-pair-end":
+                    operation = "revoke recorded ClawRouter release tokens"
                 elif argv[0] == "stage-read":
                     operation = "mint one hour of read-only ClawRouter staging access"
                 elif argv[0] == "stage-read-end":

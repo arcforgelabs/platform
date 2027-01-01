@@ -75,7 +75,7 @@ samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^payg-trial-own
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^payg-trial-day [0-9a-f]{40} payg-trial-day-814 [a-f0-9-]{36} [a-f0-9-]{36} [a-f0-9-]{36} [a-f0-9]{64}$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^payg-store-retire [0-9a-f]{40} payg-store-retire-814 [a-f0-9-]{36} [a-f0-9-]{36}$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^arc-recovery [0-9a-f]{40} arc-drill-cb30197b [0-9a-f]{64}$
-Cmnd_Alias SURE_PRIVATE_APPROVAL = /usr/local/sbin/platform-stack-setup ^(keys|revoke-staging|stage-read|stage-read-end) clawrouter-staging [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^sure-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^runner-canary-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^clawrouter-staging-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-stack-setup ^keys sure-host [0-9a-f]{40}$
+Cmnd_Alias SURE_PRIVATE_APPROVAL = /usr/local/sbin/platform-stack-setup ^(keys|revoke-staging|stage-read|stage-read-end|stage-pair|stage-pair-end) clawrouter-staging [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^sure-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^runner-canary-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-order-setup ^clawrouter-staging-state-bucket [0-9a-f]{40}$, /usr/local/sbin/platform-stack-setup ^keys sure-host [0-9a-f]{40}$
 Defaults!SURE_PRIVATE_APPROVAL !use_pty, !log_input, !log_output
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^([0-9a-f]{40}|status) [a-z0-9][a-z0-9-]{2\,63}$
 samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-direct ^stage-restore [0-9a-f]{40} stage-2835-part[12]$
