@@ -13,6 +13,9 @@ resource "keycloak_openid_client" "console_2059" {
   access_type = "PUBLIC"
   enabled     = var.console_2059_approval_enabled
 
+  valid_redirect_uris                       = []
+  valid_post_logout_redirect_uris           = []
+  web_origins                               = []
   standard_flow_enabled                     = false
   implicit_flow_enabled                     = false
   direct_access_grants_enabled              = false

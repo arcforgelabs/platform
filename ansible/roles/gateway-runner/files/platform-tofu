@@ -3479,11 +3479,14 @@ def unknown(value):
 
 def verify(plan):
     enable = sys.argv[1] == "true"
-    require(sys.argv[1] in ("true", "false") and plan["variables"]["console_2059_approval_enabled"]["value"] is enable)
+    supplied = plan["variables"]["console_2059_approval_enabled"]["value"]
+    require(sys.argv[1] in ("true", "false") and (supplied is enable or supplied == sys.argv[1]))
     require(not any(plan.get(k) for k in ("errored", "resource_drift", "deferred_changes")))
     require(all(o["actions"] == ["no-op"] for o in plan.get("output_changes", {}).values()))
     targets = {t.removeprefix("-target=") for t in sys.argv[2:]}
     require(len(targets) == 9)
+    client_addr = "keycloak_openid_client.console_2059[0]"
+    lists = ("valid_redirect_uris", "valid_post_logout_redirect_uris", "web_origins")
     seen, actions, values = set(), set(), {}
     for row in plan["resource_changes"]:
         addr, c = row["address"], row["change"]
@@ -3493,7 +3496,19 @@ def verify(plan):
         flags = c.get("after_unknown", {})
         if c["actions"] == ["create"]:
             require(not any(unknown(flags.get(k, False)) for k in
-                            ("valid_redirect_uris", "web_origins", "included_client_audience", "optional_scopes")))
+                            ("included_client_audience", "optional_scopes", "service_accounts_enabled")))
+            if addr == client_addr:
+                # The provider defers even literal empty sets until the first read.
+                resource, = [r for r in plan["configuration"]["root_module"]["resources"]
+                             if r["address"] == client_addr.split("[")[0]]
+                for k in lists:
+                    require(resource["expressions"][k] == {"constant_value": []})
+                    if unknown(flags.get(k, False)):
+                        require(flags[k] is True and k not in c["after"])
+                    else:
+                        require(c["after"][k] in (None, []))
+            else:
+                require(not any(unknown(flags.get(k, False)) for k in lists))
         else:
             require(not unknown(flags))
         if addr not in targets:
@@ -3515,14 +3530,14 @@ def verify(plan):
         return "absent"
     require(targets <= seen and len(actions) == 1)
     action = actions.pop()
-    client_addr = "keycloak_openid_client.console_2059[0]"
     client = values[client_addr]
     name = "openbao-console-2059"
     require(client["client_id"] == name and client["access_type"] == "PUBLIC" and client["enabled"] is True)
     require(client["oauth2_device_authorization_grant_enabled"] is True and client["consent_required"] is True)
     require(all(client[k] is False for k in ("standard_flow_enabled", "implicit_flow_enabled",
                 "direct_access_grants_enabled", "service_accounts_enabled", "full_scope_allowed", "use_refresh_tokens")))
-    require(not client.get("valid_redirect_uris") and not client.get("web_origins"))
+    if action != "create":
+        require(all(client[k] in (None, []) for k in lists))
     require(str(client["access_token_lifespan"]) == str(client["oauth2_device_code_lifespan"]) == "300")
     require(str(client["oauth2_device_polling_interval"]) == "5")
     require(all(client["extra_config"][k + ".token.signed.response.alg"] == "ES256" for k in ("access", "id")))
@@ -3558,8 +3573,7 @@ def verify(plan):
                 resource, = [r for r in plan["configuration"]["root_module"]["resources"]
                              if r["address"] == addr.split("[")[0]]
                 refs = set(resource["expressions"]["client_id"]["references"])
-                require(refs in ({"keycloak_openid_client.console_2059", client_addr},
-                                 {"keycloak_openid_client.console_2059"}, {client_addr}))
+                require(refs == {"keycloak_openid_client.console_2059", client_addr, client_addr + ".id"})
             else:
                 require(client["id"] and values[addr]["client_id"] == client["id"])
     return action
@@ -4480,7 +4494,7 @@ apply() {
   if [ "$check" = check_console_staff_plan ]; then
     [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
       die "attended Console approval setup required"
-    [ "$(sha256sum <console-2059.tf)" = "87d771833d0504406a3e8f6a0feeb87962becba12024915394a5b10f7ba22803  -" ] ||
+    [ "$(sha256sum <console-2059.tf)" = "3ea75876a471abbd5d385d69455f117c8f26ead3c011feeaa150675c8e551304  -" ] ||
       die "Console Staff definition changed"
   fi
   local console_3045=0
