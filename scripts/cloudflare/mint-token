@@ -2204,13 +2204,23 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
     """Delete every token with one of these names: all checked first, then all deleted."""
     if a.env_file and len(a.name) != 1:
         die("--env-file goes with one name only")
-    tokens = api.tokens()
     expected = getattr(a, "expected_id", None)
+    deadline = getattr(a, "stage_cleanup_until", None)
+    if deadline is not None and (not expected or a.env_file or a.missing_ok or not a.only_ip
+                                 or len(a.name) != 1 or a.name[0] not in {
+                                     "platform-clawrouter-staging-plan", "platform-clawrouter-staging-apply"}):
+        die("expected an exact staging removal")
+    # A partial listing cannot prove absence after an interrupted deletion.
+    def inventory():
+        return api.tokens() if deadline is None else PurgeApi.tokens(api)
+    tokens = inventory()
     if expected is not None and (len(a.name) != 1 or not re.fullmatch("[0-9a-f]{32}", expected)):
         die("expected one token identity")
     found = {}
     for name in a.name:
         hits = [t for t in tokens if t.get("name") == name]
+        if deadline is not None and not hits and not any(t["id"] == expected for t in tokens):
+            continue  # Re-read below, even when the original ack was lost.
         if expected is not None and (len(hits) != 1 or hits[0].get("id") != expected):
             die("token identity changed; nothing deleted")
         if not hits:
@@ -2227,8 +2237,10 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
         return
     for ids in found.values():
         for token_id in ids:
+            if deadline is not None and not 0 < deadline - time.time() <= 3600:
+                die("outside release lifetime; reconcile remaining identity")
             api.request("DELETE", f"accounts/{api.account}/tokens/{token_id}")
-    if expected is not None and any(t.get("id") == expected or t.get("name") in a.name for t in api.tokens()):
+    if expected is not None and any(t.get("id") == expected or t.get("name") in a.name for t in inventory()):
         die("token removal not confirmed")
     removed = False
     if a.env_file and os.path.lexists(a.env_file):
@@ -2800,6 +2812,7 @@ def parser() -> argparse.ArgumentParser:
                    help="check the inputs only: no master read, no approval, no change")
     r = sub.add_parser("revoke")
     r.add_argument("name", nargs="+")
+    r.add_argument("--stage-cleanup-until", type=int, help="after release expiry only verify absence")
     r.add_argument("--expected-id", help="require a single exact token before revocation")
     r.add_argument("--only-ip", action="append", default=[],
                    help="refuse unless every named token allows only these addresses (a dead host's)")

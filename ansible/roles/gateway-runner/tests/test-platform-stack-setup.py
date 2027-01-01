@@ -521,7 +521,7 @@ class Effects(unittest.TestCase):
                     data = b"CLOUDFLARE_API_TOKEN=synthetic-a\n" if fields == "cf,s3" else b""
                     data += f"{names[0]}=synthetic-b\n{names[1]}=synthetic-c\n".encode()
                     if "--ttl" in step and step[step.index("--ttl")+1] == "1h":
-                        data = data.replace(b"synthetic-b", b"b" * 32)
+                        data = data.replace(b"synthetic-b", (b"c" if step[1].endswith("-apply") else b"b") * 32)
                     m.exclusive(Path(step[step.index("--env-file") + 1]),
                                 data)
                 self.out.append(json.dumps({"batch_step": len(self.ran), "of": len(self.steps), "done": step[0]}))
@@ -820,6 +820,86 @@ class Effects(unittest.TestCase):
             m.keys(STACK)
         self.assertEqual(self.children, [])
 
+    def test_stage_pair_bound_release(self):
+        approvals = []
+        def call(mode, source="a"*40):
+            m.run(mode, m.STAGE, "", delivery=lambda child, action: approvals.append(child.steps), source=source)
+        with patch.object(m.subprocess, "Popen", self.batch()), contextlib.redirect_stdout(io.StringIO()):
+            call("stage-pair")
+            with self.assertRaises(m.Refused):
+                call("stage-pair")
+            with self.assertRaises(m.Refused):
+                call("stage-pair-end", "d"*40)
+            for kind in ("apply", "plan"):
+                path = self.root / kind / "clawrouter-staging.env"
+                old = path.read_bytes()
+                path.write_bytes(old + b"changed")
+                with self.assertRaises(m.Refused):
+                    call("stage-pair-end")
+                path.write_bytes(old)
+            call("stage-pair-end")
+            with self.assertRaises(m.Refused):
+                call("stage-pair")
+        mint, revoke = approvals
+        self.assertEqual([step[0] for step in mint], ["mint", "mint"])
+        for step in mint:
+            self.assertEqual(step[step.index("--ttl")+1], "1h")
+            self.assertEqual(step[step.index("--allow-ip")+1], m.GATEWAY_IP)
+        self.assertEqual([arg for arg in mint[0] if arg.endswith(" Write")], [])
+        self.assertEqual([arg for arg in mint[1] if arg.endswith(" Write")],
+                         ["Workers Scripts Write", "Workers R2 Storage Bucket Item Write"])
+        self.assertEqual([row[:-2] for row in revoke], [["revoke", "platform-clawrouter-staging-"+kind,
+                                   "--only-ip", m.GATEWAY_IP, "--expected-id", expected*32]
+                                  for kind, expected in (("apply", "c"), ("plan", "b"))])
+        for kind in ("apply", "plan"):
+            self.assertFalse((self.root / kind / "clawrouter-staging.env").exists())
+
+    def test_stage_pair_interrupted(self):
+        approvals = []
+        def call(mode):
+            m.run(mode, m.STAGE, "", delivery=lambda child, action: approvals.append(child.steps), source="a"*40)
+        with patch.object(m.subprocess, "Popen", self.batch(stop_at=2)), self.assertRaises(m.Stopped):
+            call("stage-pair")
+        with patch.object(m.subprocess, "Popen", self.batch()), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(m.Refused, "incomplete"):
+                call("stage-pair-end")
+        self.assertEqual([row[:-2] for row in approvals[1]], [["revoke", "platform-clawrouter-staging-plan", "--only-ip",
+                                        m.GATEWAY_IP, "--expected-id", "b"*32]])
+
+    def test_staging_pair_resume(self):
+        def run(mode, stop=None):
+            with patch.object(m.subprocess, "Popen", self.batch(stop_at=stop)):
+                m.run(mode, m.STAGE, "", delivery=lambda *args: None, source="a"*40)
+        run("stage-pair")
+        with self.assertRaises(m.Stopped):
+            run("stage-pair-end", 2)
+        self.assertFalse((self.root / "apply" / "clawrouter-staging.env").exists())
+        receipt = m.pair_record("apply").with_suffix(".removed")
+        saved = receipt.read_bytes()
+        receipt.unlink()
+        with self.assertRaises(FileNotFoundError):
+            run("stage-pair-end")
+        m.exclusive(receipt, b"wrong")
+        with self.assertRaises(m.Refused):
+            run("stage-pair-end")
+        receipt.write_bytes(saved)
+        run("stage-pair-end")
+        self.assertEqual(len(self.children[-1].steps), 1)
+        self.assertEqual(self.children[-1].steps[0][1], "platform-clawrouter-staging-plan")
+
+    def test_pair_unrecorded_mint_requires_reconciliation(self):
+        original = m.exclusive
+        def stop(path, data):
+            if path == m.pair_record("apply"):
+                raise OSError("interrupted")
+            original(path, data)
+        with patch.object(m.subprocess, "Popen", self.batch()), patch.object(m, "exclusive", stop):
+            with self.assertRaises(OSError):
+                m.run("stage-pair", m.STAGE, "", delivery=lambda *args: None, source="a"*40)
+            with self.assertRaises(FileNotFoundError):
+                m.run("stage-pair-end", m.STAGE, "", delivery=lambda *args: None, source="a"*40)
+        self.assertEqual(len(self.children), 1)
+
     def test_staging_read_only_then_end(self):
         for mode in ("stage-read", "stage-read-end"):
             with self.assertRaises(SystemExit):
@@ -884,6 +964,27 @@ class Effects(unittest.TestCase):
         tool.cmd_revoke(api, args)
         api.request.assert_called_once()
         self.assertEqual(api.tokens.call_count, 2)
+
+        # An interrupted deletion needs two complete inventories. After expiry
+        # even a matching token cannot be deleted by this order.
+        def page(rows):
+            return dict(result=rows, result_info=dict(count=len(rows), total_count=len(rows), page=1, per_page=50))
+        args.stage_cleanup_until = int(m.time.time()) + 3600
+        api = Mock()
+        api.request.side_effect = [page([token]), {}, OSError("lost readback")]
+        with self.assertRaises(OSError):
+            tool.cmd_revoke(api, args)
+        args.stage_cleanup_until = int(m.time.time()) - 1
+        for inventory in ([token], [dict(token, name="different")], [dict(token, id="e"*32)]):
+            api = Mock()
+            api.request.return_value = page(inventory)
+            with self.assertRaises(SystemExit):
+                tool.cmd_revoke(api, args)
+            self.assertEqual([c.args[0] for c in api.request.call_args_list], ["GET"])
+        api = Mock()
+        api.request.side_effect = [page([]), page([])]
+        tool.cmd_revoke(api, args)
+        self.assertEqual([c.args[0] for c in api.request.call_args_list], ["GET", "GET"])
 
     def test_staging_only_attended_one_day_then_revoke_apply_first(self):
         with self.assertRaises(SystemExit):

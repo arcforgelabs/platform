@@ -516,6 +516,8 @@ class NativePolicy(unittest.TestCase):
                            ("platform-openbao", ["runner-first-approval", SHA, "a"*64]),
                            ("platform-stack-setup", ["stage-read", "clawrouter-staging", SHA]),
                            ("platform-stack-setup", ["stage-read-end", "clawrouter-staging", SHA]),
+                           ("platform-stack-setup", ["stage-pair", "clawrouter-staging", SHA]),
+                           ("platform-stack-setup", ["stage-pair-end", "clawrouter-staging", SHA]),
                            ("platform-stack-setup", ["keys", "clawrouter-staging", SHA]),
                            ("platform-stack-setup", ["revoke-staging", "clawrouter-staging", SHA]),
                            ("platform-stack-setup", ["keys", "sure-host", SHA])):

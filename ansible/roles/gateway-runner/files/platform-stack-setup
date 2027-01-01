@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """First set-up of one named OpenTofu stack: its state key and its two key files. Root only.
 
-    platform-stack-setup stage-read|stage-read-end clawrouter-staging <full main SHA>
+    platform-stack-setup stage-read|stage-read-end|stage-pair|stage-pair-end clawrouter-staging <full main SHA>
     platform-stack-setup revoke-staging clawrouter-staging <full main SHA>
     platform-stack-setup state-key|keys <stack> <full main SHA>
     platform-stack-setup retire-read-key|retire-read-key-resend retire <full main SHA>
@@ -77,7 +77,8 @@ PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
 MINT = f"{TOOLS}/sbin/mint-token"
 RETIRE_MODES = ("retire-read-key", "retire-read-key-resend")
 STAGE = "clawrouter-staging"
-STAGE_ONLY = ("revoke-staging", "stage-read", "stage-read-end")
+PAIR = ("stage-pair", "stage-pair-end")
+STAGE_ONLY = (*PAIR, "revoke-staging", "stage-read", "stage-read-end")
 MODES = ("state-key", "keys", *STAGE_ONLY, *RETIRE_MODES)
 SHA = re.compile(r"[0-9a-f]{40}")
 SECRETS = Path("/etc/arcforge/secrets/platform")
@@ -337,13 +338,20 @@ def names_of(path):
     return {line.split("=", 1)[0] for line in private(path).decode().splitlines() if line}
 
 
-def keys(stack, *, delivery=None, read_only=False):
+def keys(stack, *, delivery=None, read_only=False, pair_source=None):
+    if pair_source is not None and (stack != STAGE or read_only or not SHA.fullmatch(pair_source)):
+        raise Refused("invalid staging release")
     if read_only and stack != STAGE:
         raise Refused("read-only setup is staging only")
     # mint-token never writes over a file and never makes a second token with
     # a name in use, so a run that stopped after the first key goes on here.
     # Every check that needs no approval comes before the batch starts.
     table, done, steps = STACKS[stack], [], []
+    if pair_source is not None:
+        # Only the Worker and this stack's state can change. No route, KV or queue writes.
+        table = dict(table, apply=("Workers Scripts Write", "Workers KV Storage Read", "Queues Read"),
+                     zone=(table["zone"][0], {"plan": ("Workers Routes Read",), "apply": ("Workers Routes Read",)}),
+                     ttl="1h")
     upload = SECRETS / "plan" / f"{stack}-upload.env"
     targets = {kind: SECRETS / kind / f"{stack}.env" for kind in ("plan", "apply")}
     if stack == STAGE and (delivery is None or any(os.path.lexists(t) for t in targets.values())):
@@ -378,7 +386,7 @@ def keys(stack, *, delivery=None, read_only=False):
         # The file is missing, so no one holds a key of a token with this name:
         # end it (only one bound to the gateway's address), then mint it again.
         # A preview never retires an existing token to make room.
-        if not read_only:
+        if not read_only and pair_source is None:
             steps.append(["revoke", f"platform-{stack}-{kind}", "--only-ip", GATEWAY_IP, "--missing-ok"])
         steps.append(["mint", f"platform-{stack}-{kind}", *perms,
                       "--perm", f"Workers R2 Storage Bucket Item {right}",
@@ -396,8 +404,13 @@ def keys(stack, *, delivery=None, read_only=False):
     if steps:
         batch = Batch(steps, delivery=delivery)
         try:
-            for step in steps:
+            for index, step in enumerate(steps):
+                started = int(time.time())
                 batch.step(step)
+                if pair_source is not None:
+                    kind = done[index]
+                    identity, digest = stage_identity(targets[kind])
+                    exclusive(pair_record(kind), json.dumps([pair_source, kind, started, identity, digest]).encode())
         finally:
             batch.close()
         if "upload" in table:
@@ -461,6 +474,78 @@ def stage_identity(target):
     return ids[0].decode("ascii"), hashlib.sha256(data).hexdigest()
 
 
+def pair_record(kind):
+    return JOB / f"clawrouter-release-01-{kind}.attempt"
+
+
+def stage_pair(mode, stack, delivery, source):
+    if stack != STAGE or delivery is None or not SHA.fullmatch(source):
+        raise Refused("attended staging release required")
+    custody()
+    kinds = ("apply", "plan")
+    if mode == "stage-pair":
+        if any(os.path.lexists(pair_record(k).with_suffix(ext)) for k in kinds for ext in (".attempt", ".removed")):
+            raise Refused("release already reserved")
+        keys(stack, delivery=delivery, pair_source=source)
+        return
+
+    # The mint owner confirms deletion by reading back the provider before
+    # acknowledging a step. Persist that acknowledgement before unlinking.
+    # An absent file or an uncertain provider response is never a receipt.
+    def bound(kind):
+        record = json.loads(private(pair_record(kind)))
+        if (not isinstance(record, list) or len(record) != 5 or type(record[2]) is not int
+                or not 0 < record[2] <= time.time() or record[:2] != [source, kind]
+                or not re.fullmatch("[0-9a-f]{32}", record[3]) or not re.fullmatch("[0-9a-f]{64}", record[4])):
+            raise Refused("release provenance differs")
+        return record
+
+    pending, confirmed, identities = [], [], set()
+    for kind in kinds:
+        target = SECRETS / kind / f"{STAGE}.env"
+        removed = pair_record(kind).with_suffix(".removed")
+        if kind == "apply" and not any(os.path.lexists(p) for p in (target, pair_record(kind), removed)):
+            # Plan-only evidence never establishes complete pair cleanup.
+            continue
+        record = bound(kind)
+        identity = record[3]
+        if identity in identities:
+            raise Refused("duplicate release identity")
+        identities.add(identity)
+        if os.path.lexists(removed):
+            if private(removed) != json.dumps(record).encode():
+                raise Refused("removal receipt differs")
+            if os.path.lexists(target):
+                if stage_identity(target) != tuple(record[3:]):
+                    raise Refused("removed release file replaced")
+                target.unlink()
+            confirmed.append(kind)
+            continue
+        if stage_identity(target) != tuple(record[3:]):
+            raise Refused("release file differs")
+        step = ["revoke", f"platform-{STAGE}-{kind}", "--only-ip", GATEWAY_IP, "--expected-id", identity,
+                "--stage-cleanup-until", str(record[2] + 3600)]
+        pending.append((kind, target, record, removed, step))
+    if not pending:
+        raise Refused("no outstanding recorded release token")
+    batch = Batch([item[-1] for item in pending], delivery=delivery)
+    try:
+        for kind, target, record, removed, step in pending:
+            if bound(kind) != record or stage_identity(target) != tuple(record[3:]):
+                raise Refused("release file changed")
+            batch.step(step)
+            if stage_identity(target) != tuple(record[3:]):
+                raise Refused("release file changed during removal")
+            exclusive(removed, json.dumps(record).encode())
+            target.unlink()
+            confirmed.append(kind)
+    finally:
+        batch.close()
+    if confirmed != list(kinds):
+        raise Refused("recorded plan removed; reconcile incomplete release setup")
+    print("Staging release removal verified", len(confirmed), flush=True)
+
+
 def stage_read(mode, stack, delivery, source):
     if stack != STAGE or delivery is None or not SHA.fullmatch(source):
         raise Refused("attended staging plan required")
@@ -497,6 +582,8 @@ def stage_read(mode, stack, delivery, source):
 def run(mode, stack, dest, *, delivery=None, source=""):
     if mode in RETIRE_MODES:
         retire_read_key(resend=mode == "retire-read-key-resend")
+    elif mode in PAIR:
+        stage_pair(mode, stack, delivery, source)
     elif mode in ("stage-read", "stage-read-end"):
         stage_read(mode, stack, delivery, source)
     elif mode == "revoke-staging":
@@ -562,7 +649,7 @@ def main(argv):
                 raise Refused("installed retirement key owner differs from selected source")
             if Path(MINT).read_bytes() != (Path(dest) / "scripts/cloudflare/mint-token").read_bytes():
                 raise Refused("installed mint owner differs from selected source")
-        if mode in ("stage-read", "stage-read-end"):
+        if mode in (*PAIR, "stage-read", "stage-read-end"):
             run(mode, stack, dest, delivery=delivery, source=sha)
         elif delivery is None:
             run(mode, stack, dest)
