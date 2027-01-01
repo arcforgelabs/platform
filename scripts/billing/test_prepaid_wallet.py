@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 
+import credit_coverage
 import credit_signals
 import payer_mapping as m
 import test_router_runtime as router
@@ -143,8 +144,13 @@ class Admission(unittest.TestCase):
         self.assertRaises(Insufficient, self.reserve)
         self.assertEqual(self.events(), ["depleted"])
         self.assertEqual(credit_signals.statuses(self.w), {account: "depleted"})
+        self.r.eligible_accounts.return_value = dict(accounts=(account,), observed=AT, expires=AT+900, complete=True)
+        report = credit_coverage.coverage(self.w.db, self.r, self.r)
+        self.assertEqual((report["eligible"], report["low"], report["depleted"], report["unknown"]), (1, 1, 1, 0))
         self.r.now_ms.return_value = AT + 500
         self.assertEqual(credit_signals.statuses(self.w), {account: "unknown"})
+        report = credit_coverage.coverage(self.w.db, self.r, self.r)
+        self.assertEqual((report["low"], report["depleted"], report["unknown"]), (0, 0, 1))
         self.assertRaises(Held, self.reserve)
         self.assertEqual(self.events(), ["depleted"])
         self.assertEqual(self.low_history(), [(0, 1)])
