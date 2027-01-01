@@ -3225,6 +3225,95 @@ print("readback" if readback else "normal")
 '
 }
 
+check_staging_client_plan() {
+  python3 -I /dev/fd/3 "$@" 3<<'PY'
+import json
+import sys
+
+
+def require(ok):
+    if not ok:
+        sys.exit("expected only the complete staging client and its bindings")
+
+
+def verify(plan):
+    targets = {arg.removeprefix("-target=") for arg in sys.argv[1:]}
+    require(len(targets) == 5 and not plan.get("resource_drift") and not plan.get("errored") and not plan.get("deferred_changes"))
+    require(all(o["actions"] == ["no-op"] for o in plan.get("output_changes", {}).values()))
+    suffix = '.clawrouter_staging[0]'
+    seen, actions, values, unknown = set(), set(), {}, {}
+    for row in plan["resource_changes"]:
+        address, change = row["address"], row["change"]
+        require(address not in seen and not {"previous_address", "deposed"}.intersection(row))
+        seen.add(address)
+        require(not {"importing", "generated_config", "replace_paths"}.intersection(change))
+        if address not in targets:
+            require(change["actions"] == ["no-op"] or
+                    (row["mode"] == "data" and change["actions"] == ["read"]))
+            if change["actions"] == ["no-op"]:
+                values[address] = change["after"]
+            continue
+        require(row["mode"] == "managed" and address.endswith(suffix))
+        require(change["actions"] in (["create"], ["no-op"]))
+        creating = change["actions"] == ["create"]
+        require(change["before"] is None if creating else change["before"] == change["after"])
+        require(change["after"]["realm_id"] == "staff")
+        actions.add(change["actions"][0])
+        kind = address.removesuffix(suffix)
+        values[kind] = change["after"]
+        unknown[kind] = change.get("after_unknown", {})
+        require(creating or not unknown[kind])
+    require(targets <= seen and len(actions) == 1)
+    action = actions.pop()
+    client = values["keycloak_openid_client"]
+    name = "clawrouter-staging"
+    origin = "https://clawrouter-staging.arcforge.au"
+    require(client["client_id"] == name and client["access_type"] == "PUBLIC")
+    require(client["enabled"] is True and client["standard_flow_enabled"] is True)
+    require(all(client[k] is False for k in ("implicit_flow_enabled", "oauth2_device_authorization_grant_enabled",
+                "direct_access_grants_enabled", "service_accounts_enabled", "full_scope_allowed")))
+    require(str(client["access_token_lifespan"]) == "300" and client["pkce_code_challenge_method"] == "S256")
+    require(client["valid_redirect_uris"] == [origin + "/dashboard"] and client["web_origins"] == [origin])
+    require(client["extra_config"]["access.token.signed.response.alg"] == "ES256")
+    require(len(client["authentication_flow_binding_overrides"]) == 1)
+    flow = values["keycloak_authentication_flow.openbao_browser"]
+    require(flow["id"] and flow["realm_id"] == "staff" and
+            client["authentication_flow_binding_overrides"][0]["browser_id"] == flow["id"])
+    step = values["keycloak_authentication_execution.openbao_passkey"]
+    require(step["parent_flow_alias"] == flow["alias"] == "openbao-browser" and step["realm_id"] == "staff")
+    require(step["authenticator"] == "webauthn-authenticator-passwordless" and step["requirement"] == "REQUIRED")
+    holder = values['keycloak_user.staff["samuel"]']
+    require(holder["username"] == "samuel")
+    require(holder["realm_id"] == "staff" and holder["enabled"] is True and holder["id"])
+    audience = values["keycloak_openid_audience_protocol_mapper"]
+    claims = values["keycloak_openid_hardcoded_claim_protocol_mapper"]
+    require(audience["included_custom_audience"] == audience["name"] == name)
+    require(claims["name"] == claims["claim_name"] == "stage_holder")
+    require(claims["claim_value_type"] == "String" and claims["claim_value"] == holder["id"])
+    require(all(m["add_to_access_token"] is True and m["add_to_id_token"] is False for m in (claims, audience)))
+    require(values["keycloak_openid_client_default_scopes"]["default_scopes"] == ["basic"])
+    require(values["keycloak_openid_client_optional_scopes"]["optional_scopes"] in ([], None))
+    config = {r["address"]: r["expressions"] for r in plan["configuration"]["root_module"]["resources"]}
+    scopes = config["keycloak_openid_client_optional_scopes.clawrouter_staging"]
+    require(scopes["optional_scopes"] == {"constant_value": []})
+    for address in targets - {"keycloak_openid_client" + suffix}:
+        kind = address.removesuffix(suffix)
+        if action == "create":
+            refs = config[address.removesuffix("[0]")]["client_id"]["references"]
+            require(set(refs) == {"keycloak_openid_client.clawrouter_staging", "count.index"})
+            require(unknown[kind]["client_id"] is True and values[kind].get("client_id") is None)
+        else:
+            require(client["id"] and values[kind]["client_id"] == client["id"])
+    return action
+
+
+try:
+    print(verify(json.load(sys.stdin)))
+except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+    sys.exit("incomplete staging client plan")
+PY
+}
+
 # The Staff stack includes other independently scheduled clients. Targeting
 # can still pull in dependency changes. Check the complete saved plan.
 check_support_request_plan() {
@@ -4014,6 +4103,14 @@ apply() {
                 '-target=keycloak_saml_client_default_scopes.clawrouter_console[0]'
                 '-target=keycloak_saml_user_property_protocol_mapper.clawrouter_staff[0]')
         check=check_clawrouter_console_plan ;;
+      tofu/staff-keycloak:--staging-client-only)
+        [ -z "$workspace" ] || usage
+        target=('-target=keycloak_openid_client.clawrouter_staging[0]'
+                '-target=keycloak_openid_client_default_scopes.clawrouter_staging[0]'
+                '-target=keycloak_openid_client_optional_scopes.clawrouter_staging[0]'
+                '-target=keycloak_openid_audience_protocol_mapper.clawrouter_staging[0]'
+                '-target=keycloak_openid_hardcoded_claim_protocol_mapper.clawrouter_staging[0]')
+        check=check_staging_client_plan ;;
       tofu/staff-keycloak:--support-request-only)
         [ -z "$workspace" ] || usage
         target=('-target=keycloak_openid_client.support_deep["request"]'
@@ -4381,6 +4478,13 @@ runpy.run_path(sys.argv[1])["link_plan"](json.load(sys.stdin), sys.argv[2])
         return 0 ;;
       create) echo "Verified only the ClawRouter Staff client, scopes and mapper." ;;
       *) die "unknown ClawRouter Staff plan" ;;
+    esac
+  elif [ "$check" = check_staging_client_plan ]; then
+    verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "staging client plan refused"
+    case "$verified" in
+      no-op) echo "Testing client and four bindings verified. No apply required."; return ;;
+      create) echo "Verified only the testing client and four additions." ;;
+      *) die "unknown testing client plan" ;;
     esac
   elif [ "$check" = check_support_request_plan ]; then
     verified="$(tofu show -json "$tmp/tfplan" | "$check" "${target[@]}")" || die "Staff request plan refused"
