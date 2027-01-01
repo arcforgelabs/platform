@@ -623,3 +623,58 @@ test("only the current pending first login can be edited", async () => {
   assert.deepEqual(await call({ action: "status" }), { state: "empty" });
   assert.equal((await call({ action: "edit", editId })).state, "error");
 });
+
+test("registration is visible and agent setup sends the same safe prompt once in a new session", async t => {
+  const { default: ui } = await import("../dist/control-ui/xero-page.js");
+  let page, copied;
+  const nodes = [], created = [], sent = [], opened = [];
+  const callback = "http://localhost:18789/xero/oauth/callback";
+  const host = {
+    ui: { registerPage(value) { page = value; }, registerNavigation() {} },
+    agents: { selectedId: "chosen", defaultId: "other" },
+    sessions: { async create(values) { created.push(values); return "fresh"; } },
+    dock: { openSession(params) { opened.push(params); } },
+    async request(method, data) {
+      if (method === "chat.send") { sent.push(data); return {}; }
+      return data.action === "browser" ? { localCallback: callback } : { state: "empty" };
+    }
+  };
+  for (const [obj, key, value] of [
+    [globalThis, "location", new URL("tauri://localhost")],
+    [globalThis, "document", { createElement(tag) {
+      const node = { tag, append() {}, remove() {}, replaceChildren() {}, setAttribute() {}, select() {} };
+      nodes.push(node);
+      return node;
+    } }],
+    [globalThis, "navigator", { clipboard: { async writeText(text) { copied = text; } } }]
+  ]) {
+    const old = Object.getOwnPropertyDescriptor(obj, key);
+    Object.defineProperty(obj, key, { configurable: true, value });
+    t.after(() => old ? Object.defineProperty(obj, key, old) : delete obj[key]);
+  }
+  ui.activate(host);
+  const view = page.mount({ replaceChildren() {} }, { host });
+  t.after(() => view.dispose());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(nodes.filter(n => n.tag === "details").length, 0);
+  assert.deepEqual(nodes.filter(n => n.tag === "h2").map(n => n.textContent),
+    ["1. Register your Xero app once", "2. Sign in to Xero"]);
+  const [client, email] = nodes.filter(n => n.tag === "input");
+  client.value = "F".repeat(32);
+  email.value = "private@example.test";
+  const ask = nodes.find(n => n.textContent === "Ask my agent");
+  const copy = nodes.find(n => n.textContent === "Copy setup prompt");
+  await copy.onclick();
+  assert.ok(copied.includes(callback) && copied.includes("Ask User") && copied.includes("browser"));
+  assert.ok(!copied.includes(client.value) && !copied.includes(email.value));
+  assert.equal(sent.length, 0);
+  await Promise.all([ask.onclick(), ask.onclick()]);
+  await ask.onclick();
+  assert.deepEqual(created, [{ agentId: "chosen", displayName: "Xero setup", surface: "plugin-dock" }]);
+  assert.deepEqual(sent, [{ agentId: "chosen", sessionKey: "fresh", message: copied, idempotencyKey: "xero-setup:fresh" }]);
+  assert.equal(opened.length, 2);
+  assert.equal(opened[0].sessionKey, "fresh");
+  navigator.clipboard.writeText = async () => { throw Error("denied"); };
+  await copy.onclick();
+  assert.equal(nodes.find(n => n.tag === "textarea").value, copied);
+});
