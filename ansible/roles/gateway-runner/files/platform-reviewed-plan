@@ -240,16 +240,50 @@ def report_failure(phase, error):
     return 1
 
 
+def route_inputs(dest):
+    """Only pass the reviewed, closed input shape into the plan sandbox."""
+    path = os.path.join(dest, "customers", "operator-route.json")
+    with open(path, "rb") as stream:
+        raw = stream.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("oversized route inventory")
+    item = json.loads(raw, object_pairs_hook=unique_keys, parse_constant=reject_constant)
+    box = item["box"]
+    browser, operator = item["stage_browser"], item["stage_operator"]
+    if (set(item) != {"box", "stage_browser", "stage_operator"}
+            or not re.fullmatch(r"b[0-9a-hjkmnp-tv-z]{5}", box)
+            or set(browser) != {"hostname", "oidc_id", "app_id", "audience"}
+            or set(operator) != {"email", "staff_idp", "posture"}
+            or not all(isinstance(v, str) and v and v.isascii() and v.isprintable()
+                       for v in (*browser.values(), *operator.values()))
+            or browser["hostname"] != box + ".arcforge.space"
+            or browser["oidc_id"] == operator["staff_idp"]):
+        raise ValueError("wrong route inventory")
+    # Bind to the single pilot already selected by the reviewed stack.
+    # A private input must never select a different workspace.
+    with open(os.path.join(dest, "tofu/customers/staff-stage.tf"), encoding="utf-8") as stack:
+        selectors = [line.strip() for line in stack if line.strip().startswith("staff_stage ")]
+    if selectors != [f'staff_stage     = terraform.workspace == "box-{box}" ? {{ {box} = "prod-gw-{box}-01" }} : {{}}']:
+        raise ValueError("wrong pilot workspace")
+    del item["box"]
+    with open(os.path.join(dest, "operator-preview.tfvars.json"), "x") as out:
+        json.dump(item, out)
+    return box
+
+
 def main(argv):
-    if len(argv) != 2 or argv[0] not in (*STACKS, "retire-state", "warp-profile") or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+    preview = argv[:1] == ["operator-route-preview"]
+    if (len(argv) != (3 if preview else 2)
+            or argv[0] not in (*STACKS, "retire-state", "warp-profile", "operator-route-preview")
+            or not all(re.fullmatch(r"[0-9a-f]{40}", value) for value in argv[1:])):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    selected, sha = argv
+    selected, sha = argv[:2]
     inspect = selected == "retire-state"
     profile = selected == "warp-profile"
     github_inventory = selected == "tofu/github"
-    stack = "tofu/retire" if inspect else "tofu/customers" if profile else selected
+    stack = "tofu/retire" if inspect else "tofu/customers" if profile or preview else selected
     lock = None
     workspace = None
     phase = "module"
@@ -306,7 +340,7 @@ def main(argv):
                               "shelf": TOOLS, "repository": REPO, "result": "passed",
                               "environment_state": state}, sort_keys=True), flush=True)
         phase = "source-verification"
-        if inspect or profile:
+        if inspect or profile or preview:
             # Do not label an old installed reader as newly reviewed source.
             for name, installed in (("platform-reviewed-plan", os.path.realpath(__file__)),
                                     ("platform-tofu", TOFU),
@@ -332,6 +366,20 @@ def main(argv):
                 raise rs.Refused("invalid saved retirement receipt")
             print(json.dumps({"operation": "retire-state-inspect", "source": sha,
                               "stack": stack, "state": "read", **receipt}, sort_keys=True))
+            return 0
+        if preview:
+            # Only the verified private snapshot supplies the pilot inputs.
+            # Do not issue the normal customer-apply receipt for a scope preview.
+            if not isinstance(pin, tuple) or pin[1] != argv[2]:
+                raise rs.Refused("missing pinned private inventory")
+            box = route_inputs(dest)
+            result = subprocess.run([TOFU, "plan", "tofu/customers@box-" + box,
+                                     "--operator-route-preview"], cwd=dest, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, timeout=1230)
+            if result.returncode or result.stdout != b"operator-route: 3 creates, 1 update, 0 deletes\n":
+                raise rs.Refused("operator route preview incomplete")
+            print("Counts only. 3 creates, 1 update, 0 deletes. No changes applied.")
             return 0
         command = [TOFU, "warp-profile-plan"] if profile else [TOFU, "plan", stack]
         result = subprocess.run(command, cwd=dest, env=env,
