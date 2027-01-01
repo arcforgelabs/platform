@@ -3179,6 +3179,14 @@ def key_dates_dispatch(argv, *, direct=None):
 
 
 
+def operator_target(approved, sha, stack):
+    box = stack.removeprefix("tofu/customers@box-")
+    with open(approved.approved_file(sha, "tofu/customers/staff-stage.tf"), encoding="utf-8") as source:
+        selectors = [line.strip() for line in source if line.strip().startswith("staff_stage ")]
+    if selectors != [f'staff_stage     = terraform.workspace == "box-{box}" ? {{ {box} = "prod-gw-{box}-01" }} : {{}}']:
+        raise Refused("wrong pilot workspace")
+
+
 def operator_inputs(dest, stack, data):
     """Bind both reviewed snapshots before opening the customer workspace."""
     reader = f"{TOOLS}/sbin/platform-reviewed-plan"
@@ -3230,6 +3238,8 @@ def operator_check(plan, box, expected, *, readback):
     DNS = "cloudflare_dns_record" + suffix
     HOST = box + "-01-support.arcforge.space"
     addresses = {POLICY, APP, DNS, CONFIG}
+    for check in plan.get("checks") or []:
+        require(check["status"] == "pass" and all(v["status"] == "pass" for v in check.get("instances", [])))
     require(plan.get('complete') is not False and not plan.get('errored'))
     require(not any(plan.get(k) for k in ('resource_drift','deferred_changes','action_invocations')))
     require(all(v['actions'] == ['no-op'] for v in plan.get('output_changes',{}).values()))
@@ -3242,12 +3252,13 @@ def operator_check(plan, box, expected, *, readback):
         c = r['change']
         require('importing' not in c and 'generated_config' not in c)
         if c['actions'] == ['no-op']:
-            require(c['before'] == c['after'])
+            require(c['before'] == c['after'] and not profile_unknown(c.get('after_unknown', {})))
             if readback and a in addresses:
                 require(r['mode'] == 'managed')
                 changes[a] = c
             continue
         if r['mode'] == 'data' and c['actions'] == ['read']:
+            require(not readback)
             continue
         require(not readback)
         require(r['mode'] == 'managed' and not c.get('replace_paths'))
@@ -3255,7 +3266,18 @@ def operator_check(plan, box, expected, *, readback):
         if a != CONFIG:
             require(c['before'] is None)
         changes[a] = c
-    require(set(changes) == {POLICY, APP, DNS, CONFIG})
+    require(set(changes) == addresses)
+    if not readback:
+        protected = {
+            POLICY: ("account_id", "decision", "include", "require", "exclude", "session_duration"),
+            APP: ("account_id", "domain", "destinations", "allowed_idps", "type", "app_launcher_visible",
+                  "allow_authenticate_via_warp", "session_duration"),
+            DNS: ("zone_id", "type", "name", "content", "proxied", "ttl"),
+            CONFIG: ("account_id", "tunnel_id"),
+        }
+        for address, fields in protected.items():
+            markers = changes[address].get("after_unknown", {})
+            require(isinstance(markers, dict) and all(not profile_unknown(markers.get(k, False)) for k in fields))
     policy, app, dns = [clean(changes[a]['after']) for a in (POLICY,APP,DNS)]
     require(policy['account_id'] == app['account_id'] == expected['account'])
     require(policy['decision'] == 'allow' and policy['include'] == [{'email':{'email':expected['operator']}}])
@@ -3295,7 +3317,17 @@ def operator_check(plan, box, expected, *, readback):
     require(browser['origin_request']['access']['required'] is True)
 
     if not readback:
-        require(not app["policies"][0].get("id") and not any(access.get("aud_tag") or []))
+        require("id" not in app["policies"][0] and access.get("aud_tag") in (None, [None]))
+        policies = changes[APP]["after_unknown"]["policies"]
+        require(policies == [{"id": True}] and policies[0]["id"] is True)
+        unknown = changes[CONFIG]["after_unknown"]["config"]["ingress"]
+        require(len(unknown) == 4 and all(not profile_unknown(unknown[i]) for i in (0, 1, 3)))
+        require(unknown[2] == {"origin_request": {"access": {"aud_tag": [True]}}})
+        require(unknown[2]["origin_request"]["access"]["aud_tag"][0] is True)
+        resources = plan["configuration"]["root_module"]["resources"]
+        for owner, field, source in ((APP, "policies", POLICY), (CONFIG, "config", APP)):
+            expressions = [r["expressions"] for r in resources if r["address"] == owner.removesuffix(key)]
+            require(len(expressions) == 1 and source.removesuffix(key) in expressions[0][field]["references"])
         return
     require(all(isinstance(item.get('id'), str) and item['id'].strip()
                 for item in (app, policy, dns)))
@@ -3470,6 +3502,8 @@ def main(argv: list[str]) -> int:
             if os.path.exists("/var/lib/platform-keycloak/planetscale-source-floor"):
                 raise Refused("the PlanetScale cutover fenced single-host tunnel rotation")
         approved_profile = installed_provider_source(RS, sha, stack)
+        if operator:
+            operator_target(approved_profile, sha, stack)
         if operator or listing or (retirement and argv[0] == "c0test-retire-apply") or RS.operation_requires_go("platform-reviewed-apply", owner_args):
             RS.require_owner_go("platform-reviewed-apply", owner_args)
         if rebuild or reset or retirement:

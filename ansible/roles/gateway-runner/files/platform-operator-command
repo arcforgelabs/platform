@@ -209,7 +209,9 @@ def sitting_rows(original):
             or len(set(wires)) != len(wires)):
         raise ValueError("a sitting takes different key entries and at most 16 different YubiKey wires")
     for wire in wires:
-        if wire.startswith(("operator-route-install ", "sitting", "key-window", "admit", "job-")) or not needs_go(route(wire)):
+        if wire.startswith("operator-route-install ") and (head != "sitting - -" or len(wires) != 1):
+            raise ValueError("operator install requires one separate approval")
+        if wire.startswith(("sitting", "key-window", "admit", "job-")) or not needs_go(route(wire)):
             raise ValueError("a sitting lists only YubiKey wire commands")
     encoded = [base64.urlsafe_b64encode(wire.encode()).decode().rstrip("=") for wire in wires]
     return [("/usr/local/sbin/platform-key-window", keys, digest, *encoded)]
@@ -226,9 +228,9 @@ def route(original):
     pilot = re.fullmatch(r"2059 openbao-runner-enroll ([0-9a-f]{40})", original)
     if pilot:
         return [("/usr/local/sbin/platform-openbao", "runner-enroll", pilot[1])]
-    operator = re.fullmatch(r"operator-route-install (tofu/customers@box-b[0-9a-hjkmnp-tv-z]{5}) ([0-9a-f]{40}) ([0-9a-f]{40})", original)
+    operator = re.fullmatch(r"operator-route-install (b[0-9a-hjkmnp-tv-z]{5}) ([0-9a-f]{40}) ([0-9a-f]{40})", original)
     if operator:
-        return [("/usr/local/sbin/platform-reviewed-apply", "operator-route-install", *operator.groups())]
+        return [("/usr/local/sbin/platform-reviewed-apply", "operator-route-install", "tofu/customers@box-" + operator[1], operator[2], operator[3])]
     listing = re.fullmatch(r"console-list-b2ka0z ([0-9a-f]{40})", original)
     if listing:
         return [("/usr/local/sbin/platform-reviewed-apply", "console-list-b2ka0z", listing[1])]

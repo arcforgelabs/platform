@@ -1005,6 +1005,22 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(forced.main(), 2)
                 run.assert_not_called()
 
+    def test_operator_transport_is_separate_and_haven_only(self):
+        cfg = dict(gateway_host="gateway.example", openbao_addr="https://bao.example",
+                   known_hosts="/unused-fixture", machine_token_file="/unused-token")
+        wire = "operator-route-install b00001 " + "1"*40 + " " + "2"*40
+        class Boundary(Exception):
+            pass
+        with patch.object(client, "trusted_file", side_effect=Boundary):
+            for prefix in ("", "admit ", "job-start ", "sitting - - | "):
+                with self.assertRaises(Boundary):
+                    client.request(prefix + wire, cfg)
+            for bad in (wire[:-1], wire + " extra", "sitting - - | " + wire + " | extra", wire.replace("b00001", "c00001")):
+                with self.assertRaises(client.Refused):
+                    client.request(bad, cfg)
+            with self.assertRaises(client.Refused):
+                client.request(wire, dict(cfg, machine_identity="prod-gw-c235hc-01"))
+
     def test_bounded_apply_is_haven_only_exact_stack_sha_and_counts(self):
         sha = "e" * 40
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",

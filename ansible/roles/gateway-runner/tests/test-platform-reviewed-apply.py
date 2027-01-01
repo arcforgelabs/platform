@@ -2507,6 +2507,13 @@ class OperatorInstall(unittest.TestCase):
         for item in self.after:
             change = item["change"]
             change.update(actions=["no-op"], before=change["after"])
+        self.rows[1]["change"]["after_unknown"] = {"policies": [{"id": True}]}
+        self.rows[0]["change"]["after_unknown"] = {"config": {"ingress": [
+            {}, {}, {"origin_request": {"access": {"aud_tag": [True]}}}, {}]}}
+        names = [r["address"].split("[")[0] for r in self.rows]
+        self.configuration = dict(root_module=dict(resources=[
+            dict(address=names[1], expressions=dict(policies=dict(references=[names[2]]))),
+            dict(address=names[0], expressions=dict(config=dict(references=[names[1]])))]))
         self.calls = []
 
     def install(self):
@@ -2516,7 +2523,7 @@ class OperatorInstall(unittest.TestCase):
             self.assertTrue(quiet)
             self.calls.append(args[0])
             if args[0] == "show":
-                return types.SimpleNamespace(stdout=json.dumps(dict(resource_changes=next(reports))))
+                return types.SimpleNamespace(stdout=json.dumps(dict(resource_changes=next(reports), configuration=self.configuration)))
             self.assertEqual(out, subprocess.DEVNULL)
             if args[0] == "apply":
                 self.assertEqual(args, ("apply", "-input=false", "-no-color", ra.PLAN))
@@ -2559,17 +2566,55 @@ class OperatorInstall(unittest.TestCase):
         self.assertRaises(ra.Applied, self.install)
         self.assertEqual(self.calls.count("apply"), 1)
 
+    def test_wrong_workspace_before_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "staff-stage.tf")
+            source.write_text('  staff_stage     = terraform.workspace == "box-b00001" ? { b00001 = "prod-gw-b00001-01" } : {}')
+            approved = types.SimpleNamespace(approved_file=lambda sha, path: source)
+            ra.operator_target(approved, SHA, self.stack)
+            self.assertRaises(ra.Refused, ra.operator_target, approved, SHA, self.stack[:-1]+"2")
+
+    def test_unknown_requirements(self):
+        self.rows[2]["change"]["after_unknown"] = {"require": True}
+        self.assertRaises(ra.Refused, self.install)
+        self.assertNotIn("apply", self.calls)
+
+    def test_failed_check(self):
+        self.assertRaises(ra.Refused, ra.operator_check, dict(checks=[dict(status="fail")]),
+                          "b00001", self.expected, readback=False)
+
+    def test_no_placeholder_without_reference(self):
+        self.configuration["root_module"]["resources"][0]["expressions"]["policies"]["references"] = []
+        self.assertRaises(ra.Refused, self.install)
+        self.assertNotIn("apply", self.calls)
+
+    def test_empty_audience_marker(self):
+        self.rows[0]["change"]["after_unknown"]["config"]["ingress"][2] = {}
+        self.assertRaises(ra.Refused, self.install)
+        self.assertNotIn("apply", self.calls)
+
+    def test_unknown_readback(self):
+        self.after[1]["change"]["after_unknown"] = {"id": True}
+        self.assertRaises(ra.Applied, self.install)
+
+    def test_deferred_readback(self):
+        self.after.append(dict(address="lookup", mode="data", change=dict(actions=["read"])))
+        self.assertRaises(ra.Applied, self.install)
+
     def test_owner(self):
         forced = load("operator_route", FILES / "platform-operator-command")
         claim = load("operator_claim", FILES / "platform-go-claim")
         args = ["operator-route-install", self.stack, SHA, "a"*40]
-        wire = " ".join(args)
+        wire = " ".join([args[0], "b00001", *args[2:]])
         rows = forced.route(wire)
         self.assertTrue(forced.needs_go(rows))
         self.assertTrue(forced.owner_go(rows))
         self.assertTrue(forced.admitted(rows, "arc-operator"))
         self.assertFalse(forced.admitted(rows, "haven-operator"))
-        self.assertRaises(ValueError, forced.route, "sitting - - | " + wire)
+        sitting = forced.commands("sitting - - | " + wire)
+        self.assertTrue(forced.admitted(sitting, "arc-operator"))
+        self.assertFalse(forced.admitted(sitting, "haven-operator"))
+        self.assertRaises(ValueError, forced.commands, "sitting - - | " + wire + " | " + wire[:-1] + "f")
         with patch.object(claim, "forced_routes", return_value=forced):
             self.assertEqual(claim.owner_wire("platform-reviewed-apply", args), wire)
             self.assertIsNone(claim.owner_wire("platform-reviewed-apply", args[:-1]))
