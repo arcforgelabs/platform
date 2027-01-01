@@ -113,8 +113,9 @@ supply the authenticated Staff exchange, decision and host adapters.
 
 ## Reading the host report
 
-Build `attendedReportReader` from the original durable dispatch receipt.
-Keep the reservation revision (a unique UUID for that dispatch), exact target
+Use `recordedAttendedReader` with the trusted system pool. It builds
+`attendedReportReader` from the original durable reservation receipt.
+Keep the reservation revision (a unique UUID for that reservation), exact target
 and decision SHA-256 unchanged across restarts. Never reconstruct this record
 from the current lock. Use the reader as the supervisor's observe callback.
 
@@ -129,3 +130,16 @@ The reader dates the observation at the start of the read and rejects any
 round trip of 30 seconds or more. Missing evidence leaves the reservation
 in place. Only the existing ledger transaction can confirm closure and
 release the machine. No network service or new permission is installed here.
+
+## Recovering interrupted requests
+
+The private decision owner supplies the SHA-256 of the exact approved
+decision bytes checked by the host manager. The ledger stores that digest,
+a new revision and the selected target in the same transaction as the
+reservation. It never saves a bearer token or an operator credential.
+
+The dispatch timestamp remains a separate event. If the process stops
+before dispatch, a fresh service instance can request cleanup and verify
+the original reservation. It must receive the same fresh, sealed shutdown
+evidence as any other job. Never use an empty dispatch time as proof of
+shutdown. A missing receipt or changed lock requires reconciliation.
