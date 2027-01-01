@@ -218,7 +218,7 @@ test("a notify POST through the Worker stores one consent record", async () => {
   assert.equal(payload.client_ip, "203.0.113.7");
 });
 
-test("a second notify send keeps one row, adds news, never removes it, and signs up again", async () => {
+test("a second notify send cannot override a stop or enrol another product", async () => {
   const e = env();
   await handleNotify(post("/notify", { ...notify, news: "on" }), e, NOW);
   e.DB.raw.prepare("UPDATE notify_requests SET unsubscribed_at = 'x'").run();
@@ -226,9 +226,9 @@ test("a second notify send keeps one row, adds news, never removes it, and signs
   const rows = e.DB.raw.prepare("SELECT news, unsubscribed_at FROM notify_requests").all();
   assert.equal(rows.length, 1);
   assert.equal(rows[0].news, 1);
-  assert.equal(rows[0].unsubscribed_at, null);
+  assert.equal(rows[0].unsubscribed_at, "x");
   await handleNotify(post("/notify", { ...notify, product: "enterprise" }), e, NOW);
-  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests").get().n, 2);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests").get().n, 1);
 });
 
 test("notify needs the tick, a known product and a good email; bots are dropped", async () => {
@@ -294,7 +294,7 @@ test("GET shows one button and changes nothing; POST stops every offer for the a
   assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests WHERE unsubscribed_at IS NOT NULL").get().n, 2);
 });
 
-test("each row gets its own token; a new tick after a stop signs up again with the same token", async () => {
+test("each row gets its own token; a later product request keeps the stop and the token", async () => {
   const e = env();
   const a = await signedUp(e);
   const b = await signedUp(e, { product: "enterprise" });
@@ -304,7 +304,7 @@ test("each row gets its own token; a new tick after a stop signs up again with t
   await handleNotify(post("/notify", notify), e, NOW);
   const row = e.DB.raw.prepare("SELECT unsubscribe_token AS t, unsubscribed_at AS u FROM notify_requests WHERE product = 'personal'").get();
   assert.equal(row.t, a);
-  assert.equal(row.u, null);
+  assert.ok(row.u);
 });
 
 test("an unknown or malformed token gets a 404 page; other methods are refused", async () => {
@@ -451,4 +451,53 @@ test("the no-link form is rate limited per network", async () => {
   const send = () => get("/unsubscribe", { method: "POST", body: "email=a%40example.com", headers: { "Content-Type": "application/x-www-form-urlencoded", "CF-Connecting-IP": "203.0.113.10" } }, e);
   for (let i = 0; i < RATE_LIMIT; i++) assert.equal((await send()).status, 200);
   assert.equal((await send()).status, 429);
+});
+
+test("optional choices require the current revision, same origin and separate permission per purpose", async () => {
+  const e = env();
+  const origin = { Origin: "https://arcforge.au" };
+  const submit = (path, data, headers = {}) => site.fetch(post("/privacy/" + path, { revision: "2027.1.1", ...data }, { ...origin, ...headers }), e);
+  const choice = { analytics: true, marketing: false };
+  assert.equal((await submit("choices", choice, { Origin: "https://example.org" })).status, 403);
+  assert.equal((await submit("choices", { ...choice, revision: "old" })).status, 400);
+  const form = async (headers) => {
+    const res = await site.fetch(post("/enquiry", { ...enquiry, source_path: "/pricing?private=1", utm_source: "launch", ref: "https://example.org/" }, { ...origin, ...headers }), e);
+    assert.equal(res.status, 200);
+    const record = JSON.parse(e.DB.raw.prepare("SELECT payload FROM enquiries ORDER BY rowid DESC LIMIT 1").get().payload);
+    assert.equal(record.source_path, "/pricing");
+    assert.equal(record.ref, undefined);
+    return record.utm_source;
+  };
+  assert.equal(await form({}), undefined);
+  const { id } = await (await submit("choices", choice)).json();
+  assert.ok(id);
+  assert.equal(await form({ "X-Arc-Choice": id }), undefined);
+  assert.equal((await submit("view", { id, path: "/pricing?private=1" })).status, 403);
+  assert.equal((await submit("view", { id, path: "/" })).status, 200);
+  const changed = { id, analytics: false, marketing: true };
+  const next = await (await submit("choices", changed)).json();
+  assert.ok(next.id && next.id !== id);
+  assert.equal((await submit("choices", changed)).status, 409);
+  for (const key of [id, next.id]) await submit("view", { id: key, path: "/" });
+  assert.equal(e.DB.raw.prepare("SELECT sum(views) AS n FROM page_totals").get().n, 1);
+  const headers = { "X-Arc-Choice": next.id };
+  assert.equal(await form(headers), "launch");
+  assert.equal(await form({ ...headers, "Sec-GPC": "1" }), undefined);
+  const withdrawn = await (await submit("choices", { ...changed, id: next.id }, { "Sec-GPC": "1" })).json();
+  assert.equal(withdrawn.marketing, false);
+  assert.equal(e.DB.raw.prepare("SELECT count(*) AS n FROM privacy_choices").get().n, 0);
+  assert.equal(await form(headers), undefined);
+});
+
+test("daily cleanup removes expired choices without another signup or a mail copy", async () => {
+  const e = env();
+  const jobs = [];
+  const run = async () => {
+    await site.scheduled({ cron: "17 2 * * *" }, e, { waitUntil: (job) => jobs.push(job) });
+    await Promise.all(jobs);
+  };
+  await run();
+  e.DB.raw.prepare("INSERT INTO privacy_choices VALUES ('expired',1,1,0,'old'),('active',1,0,?,'current')").run(Date.now()+86400000);
+  await run();
+  assert.deepEqual(e.DB.raw.prepare("SELECT id FROM privacy_choices").all().map(row => row.id), ["active"]);
 });

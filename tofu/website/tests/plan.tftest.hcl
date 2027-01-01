@@ -79,8 +79,8 @@ run "serves_arcforge_au_without_the_preview" {
   }
 
   assert {
-    condition     = length(cloudflare_workers_cron_trigger.sendgrid_sync.schedules) == 0
-    error_message = "With no SendGrid key, no copy job."
+    condition     = [for s in cloudflare_workers_cron_trigger.sendgrid_sync.schedules : s.cron] == ["17 2 * * *"]
+    error_message = "Without a mail key, only daily privacy cleanup should run."
   }
 
   assert {
