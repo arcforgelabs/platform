@@ -21,6 +21,7 @@ resource "keycloak_openid_client" "gateway_history" {
   oauth2_device_code_lifespan               = "300"
   oauth2_device_polling_interval            = "5"
   access_token_lifespan                     = "300"
+  use_refresh_tokens                        = false
   consent_required                          = true
   full_scope_allowed                        = false
 
@@ -44,6 +45,13 @@ resource "keycloak_openid_client_default_scopes" "gateway_history" {
   realm_id       = keycloak_realm.staff.id
   client_id      = keycloak_openid_client.gateway_history[0].id
   default_scopes = ["basic"]
+}
+
+resource "keycloak_openid_client_optional_scopes" "gateway_history" {
+  count           = var.gateway_history_approval_enabled ? 1 : 0
+  realm_id        = keycloak_realm.staff.id
+  client_id       = keycloak_openid_client.gateway_history[0].id
+  optional_scopes = []
 }
 
 resource "keycloak_openid_audience_protocol_mapper" "gateway_history" {

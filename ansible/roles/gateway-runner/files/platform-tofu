@@ -3333,6 +3333,117 @@ PY
 
 # The Staff stack includes other independently scheduled clients. Targeting
 # can still pull in dependency changes. Check the complete saved plan.
+check_history_staff_plan() {
+  python3 -I /dev/fd/3 "$@" 3<<'PY'
+import json
+import sys
+
+
+def require(ok):
+    if not ok:
+        sys.exit("History Staff plan refused")
+
+
+def unknown(value):
+    if isinstance(value, dict):
+        return any(map(unknown, value.values()))
+    if isinstance(value, list):
+        return any(map(unknown, value))
+    return value is not False
+
+
+def verify(plan):
+    enable = sys.argv[1] == "true"
+    require(sys.argv[1] in ("true", "false") and plan["variables"]["gateway_history_approval_enabled"]["value"] is enable)
+    require(not any(plan.get(k) for k in ("errored", "resource_drift", "deferred_changes")))
+    require(all(o["actions"] == ["no-op"] for o in plan.get("output_changes", {}).values()))
+    targets = {t.removeprefix("-target=") for t in sys.argv[2:]}
+    require(len(targets) == 6)
+    seen, actions, values = set(), set(), {}
+    for row in plan["resource_changes"]:
+        addr, c = row["address"], row["change"]
+        require(addr not in seen and not {"previous_address", "deposed"}.intersection(row))
+        seen.add(addr)
+        require(not {"importing", "generated_config", "replace_paths"}.intersection(c))
+        flags = c.get("after_unknown", {})
+        if c["actions"] == ["create"]:
+            require(not any(unknown(flags.get(k, False)) for k in
+                            ("valid_redirect_uris", "web_origins", "included_client_audience", "optional_scopes")))
+        else:
+            require(not unknown(flags))
+        if addr not in targets:
+            require(c["actions"] == ["no-op"] and c["before"] == c["after"] and ".gateway_history" not in addr)
+            values[addr] = c["after"]
+            continue
+        require(row["mode"] == "managed")
+        if enable:
+            require(c["actions"] in (["create"], ["no-op"]))
+            require(c["before"] is None if c["actions"] == ["create"] else c["before"] == c["after"])
+            value = c["after"]
+        else:
+            require(c["actions"] == ["delete"] and c["after"] is None)
+            value = c["before"]
+        require(value["realm_id"] == "staff")
+        actions.add(c["actions"][0])
+        values[addr] = value
+    if not enable and not actions:
+        return "absent"
+    require(targets <= seen and len(actions) == 1)
+    action = actions.pop()
+    client_addr = "keycloak_openid_client.gateway_history[0]"
+    client = values[client_addr]
+    name = "openbao-gateway-history"
+    require(client["client_id"] == name and client["access_type"] == "PUBLIC" and client["enabled"] is True)
+    require(client["oauth2_device_authorization_grant_enabled"] is True and client["consent_required"] is True)
+    require(all(client[k] is False for k in ("standard_flow_enabled", "implicit_flow_enabled",
+                "direct_access_grants_enabled", "service_accounts_enabled", "full_scope_allowed", "use_refresh_tokens")))
+    require(not client.get("valid_redirect_uris") and not client.get("web_origins"))
+    require(str(client["access_token_lifespan"]) == str(client["oauth2_device_code_lifespan"]) == "300")
+    require(str(client["oauth2_device_polling_interval"]) == "5")
+    require(all(client["extra_config"][k + ".token.signed.response.alg"] == "ES256" for k in ("access", "id")))
+    flow = values["keycloak_authentication_flow.openbao_browser"]
+    step = values["keycloak_authentication_execution.openbao_passkey"]
+    holder = values['keycloak_user.staff["samuel"]']
+    require(flow["realm_id"] == step["realm_id"] == holder["realm_id"] == "staff")
+    binding, = client["authentication_flow_binding_overrides"]
+    require(flow["id"] and binding["browser_id"] == flow["id"])
+    require(step["parent_flow_alias"] == flow["alias"] == "openbao-browser")
+    require(step["authenticator"] == "webauthn-authenticator-passwordless" and step["requirement"] == "REQUIRED")
+    require(holder["username"] == "samuel" and holder["enabled"] is True and holder["id"])
+    require(values["keycloak_openid_client_default_scopes.gateway_history[0]"]["default_scopes"] == ["basic"])
+    require(values["keycloak_openid_client_optional_scopes.gateway_history[0]"]["optional_scopes"] in (None, []))
+    audience = values["keycloak_openid_audience_protocol_mapper.gateway_history[0]"]
+    require(audience["name"] == "audience-" + name and audience["included_custom_audience"] == name)
+    require(not audience.get("included_client_audience"))
+    mappers = [audience]
+    for field, expected in dict(holder=holder["id"], action="prod-forge-gateway/history-reset-once").items():
+        key = "gateway_history_" + field
+        mapper = values[f'keycloak_openid_hardcoded_claim_protocol_mapper.gateway_history["{key}"]']
+        require(mapper["claim_name"] == mapper["name"] == key and mapper["claim_value_type"] == "String")
+        require(mapper["claim_value"] == expected)
+        mappers.append(mapper)
+    require(all(m["add_to_access_token"] is True and m["add_to_id_token"] is False for m in mappers))
+    for row in plan["resource_changes"]:
+        addr = row["address"]
+        if addr in targets and addr != client_addr:
+            if action == "create":
+                require(row["change"]["after_unknown"]["client_id"] is True and values[addr].get("client_id") is None)
+                resource, = [r for r in plan["configuration"]["root_module"]["resources"]
+                             if r["address"] == addr.split("[")[0]]
+                refs = set(resource["expressions"]["client_id"]["references"])
+                require(refs in ({"keycloak_openid_client.gateway_history", client_addr},
+                                 {"keycloak_openid_client.gateway_history"}, {client_addr}))
+            else:
+                require(client["id"] and values[addr]["client_id"] == client["id"])
+    return action
+
+
+try:
+    print(verify(json.load(sys.stdin)))
+except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+    sys.exit("incomplete History Staff plan")
+PY
+}
 check_console_staff_plan() {
   python3 -I /dev/fd/3 "$@" 3<<'PY'
 import json
@@ -4242,6 +4353,18 @@ apply() {
                 '-target=keycloak_openid_audience_protocol_mapper.clawrouter_staging[0]'
                 '-target=keycloak_openid_hardcoded_claim_protocol_mapper.clawrouter_staging[0]')
         check=check_staging_client_plan ;;
+      tofu/staff-keycloak:--gateway-history-enable|tofu/staff-keycloak:--gateway-history-remove)
+        [ -z "$workspace" ] || usage
+        local staff_enabled=false field
+        if [ "$3" = --gateway-history-enable ]; then staff_enabled=true; fi
+        target=('-target=keycloak_openid_client.gateway_history[0]'
+                '-target=keycloak_openid_client_default_scopes.gateway_history[0]'
+                '-target=keycloak_openid_client_optional_scopes.gateway_history[0]'
+                '-target=keycloak_openid_audience_protocol_mapper.gateway_history[0]')
+        for field in holder action; do
+          target+=('-target=keycloak_openid_hardcoded_claim_protocol_mapper.gateway_history["gateway_history_'"$field"'"]')
+        done
+        check=check_history_staff_plan ;;
       tofu/staff-keycloak:--console-2059-enable|tofu/staff-keycloak:--console-2059-remove)
         [ -z "$workspace" ] || usage
         local staff_enabled=false field
@@ -4334,6 +4457,12 @@ apply() {
   fi
   load_env apply "$name"
   cd "$stack"
+  if [ "$check" = check_history_staff_plan ]; then
+    [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
+      die "attended History approval setup required"
+    [ "$(sha256sum <gateway-history.tf)" = "6ca9f0bbdf92a8179a716153d7498cae3a1ecb85eccaed3fa3d5d4b14ba1570b  -" ] ||
+      die "History Staff definition changed"
+  fi
   if [ "$check" = check_console_staff_plan ]; then
     [ "${SUDO_USER:-}" = samuel ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] ||
       die "attended Console approval setup required"
@@ -4452,6 +4581,18 @@ runpy.run_path(sys.argv[1])["access_changes"](json.load(sys.stdin),
     access_record review "$sha" "$access_hash" 0 || die "Access order held"
     echo "#2377 clawrouter-2377-groups-apply-01 $sha 3/0/0 SHA256 $access_hash"
     echo "Create Workspace status and admin policies, attach status only to clawrouter-staging.arcforge.au/workspace. Keep Console unchanged."
+  elif [ "$check" = check_history_staff_plan ]; then
+    local staff_var="-var=gateway_history_approval_enabled=$staff_enabled" staff_hash
+    tofu plan -input=false "$staff_var" "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 ||
+      die "History Staff plan failed"
+    verified="$(tofu show -json "$tmp/tfplan" 2>/dev/null | "$check" "$staff_enabled" "${target[@]}")" ||
+      die "History Staff scope refused"
+    case "$verified" in
+      no-op|absent) echo "History Staff $verified. No apply."; return ;;
+      create|delete) staff_hash="$(sha256sum <"$tmp/tfplan")" ;;
+      *) die "unexpected History Staff plan" ;;
+    esac
+    echo "#3232 $verified openbao-gateway-history and five bindings. SHA256 $staff_hash"
   elif [ "$check" = check_console_staff_plan ]; then
     local staff_var="-var=console_2059_approval_enabled=$staff_enabled" staff_hash
     tofu plan -input=false "$staff_var" "${target[@]}" -out="$tmp/tfplan" >/dev/null 2>&1 ||
@@ -4694,21 +4835,21 @@ for row in json.load(sys.stdin)["resource_changes"]:
   fi
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
-  if [ "$check" = check_console_staff_plan ]; then
-    [ "$(sha256sum <"$tmp/tfplan")" = "$staff_hash" ] || die "Console Staff plan changed"
+  if [ "$check" = check_console_staff_plan ] || [ "$check" = check_history_staff_plan ]; then
+    [ "$(sha256sum <"$tmp/tfplan")" = "$staff_hash" ] || die "Dedicated Staff plan changed"
     local staff_exit
     set +e
     ( set -e; apply_saved_plan "$sha" "$state_receipt" ) >/dev/null 2>&1
     staff_exit=$?
     set -e
-    [ "$staff_exit" = 0 ] || die "Console Staff result uncertain. Reconcile before retry."
+    [ "$staff_exit" = 0 ] || die "Dedicated Staff result uncertain. Reconcile before retry."
     tofu plan -input=false "$staff_var" "${target[@]}" -detailed-exitcode -out="$tmp/staff-after" >/dev/null 2>&1 ||
-      die "Console Staff readback changed. Reconcile before retry."
+      die "Dedicated Staff readback changed. Reconcile before retry."
     verified="$(tofu show -json "$tmp/staff-after" 2>/dev/null | "$check" "$staff_enabled" "${target[@]}")" ||
-      die "Console Staff readback refused"
+      die "Dedicated Staff readback refused"
     case "$staff_enabled:$verified" in
-      true:no-op|false:absent) echo "Console Staff verified plan $verified. Check live Staff independently."; return ;;
-      *) die "Console Staff result uncertain" ;;
+      true:no-op|false:absent) echo "Dedicated Staff verified plan $verified. Check live Staff independently."; return ;;
+      *) die "Dedicated Staff result uncertain" ;;
     esac
   fi
   # Check again under the stack lock; confirmation can take time.
