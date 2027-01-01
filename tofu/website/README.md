@@ -46,14 +46,15 @@ The same as the Replit server, so no page or link changes:
   second, optional box) and the tracking fields. One row for each address and
   product. The row keeps the consent record the Spam Act 2003 asks for: the
   wording version (`CONSENT` in the Worker), the time, page and address. A new
-  send can add news consent or sign up again; it never removes consent.
+  send can add news consent only if the address has no recorded stop.
   Same honeypot, timer and five-an-hour limit. Nothing is sent here: a
   later send job reads these rows.
+- `POST /privacy/choices` saves separate analytics and campaign choices for 180 days. A change replaces the random receipt. Withdrawal deletes it. Global Privacy Control blocks both uses. Only approved campaign codes and known page paths can reach forms.
+- `POST /privacy/view` counts a known path by day only with a valid analytics receipt. Neither choice signs up for emails or accepts console terms.
 - `/unsubscribe?t=<token>`: each row has a random token for the link and the
   one-click `List-Unsubscribe` header (RFC 8058). GET shows one button and
   changes nothing (mail scanners open links). POST sets `unsubscribed_at` on
-  every row of that address at once. A new tick on the form later signs up
-  again with the same token.
+  every row of that address at once. Later signup attempts leave stops in place.
 - `/unsubscribe` with no link: GET asks for the address. POST stops every row
   of that address, with the same answer for an address that is not on the
   list (the page shows nobody who signed up). Five sends an hour for each

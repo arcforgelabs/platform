@@ -63,6 +63,7 @@ export default {
       url.protocol = "https:";
       return Response.redirect(url.toString(), 308);
     }
+    if (url.pathname === "/privacy/choices" || url.pathname === "/privacy/view") return privacyRequest(request, env, url.pathname);
     const form = FORMS_BY_PATH[url.pathname];
     if (form && request.method === "POST") return handleForm(request, env, form);
     if (url.pathname === "/notify" && request.method === "POST") return handleNotify(request, env);
@@ -231,7 +232,78 @@ export const FORMS_BY_PATH = { "/trial": TRIAL, "/enquiry": ENQUIRY };
 // The lead tables, made on first use. Same shape as the Replit PostgreSQL
 // tables, in SQLite types. form_hits keeps one row per accepted send for one
 // hour, for the rate limit that every Worker copy shares.
+// These first-party preferences are separate from email and console agreements.
+// The browser holds a random receipt in local storage. Each edit retires the old ID.
+const CHOICE_SCHEMA = [
+  "CREATE TABLE IF NOT EXISTS privacy_choices (id TEXT PRIMARY KEY, analytics INTEGER NOT NULL, marketing INTEGER NOT NULL, expires INTEGER NOT NULL, revision TEXT NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS choice_expiry ON privacy_choices(expires)",
+  "CREATE TABLE IF NOT EXISTS page_totals (day TEXT NOT NULL, path TEXT NOT NULL, views INTEGER NOT NULL, PRIMARY KEY(day,path))",
+];
+const REVISION = "2027.1.1";
+const paths = new Set(["/", "/pricing", "/message", "/setup", "/legal", "/privacy", "/terms", "/legal/choices"]);
+const protectedChoice = (request) => request.headers.get("Sec-GPC") === "1";
+
+async function privacyRequest(request, env, path) {
+  if (request.method !== "POST" || request.headers.get("Origin") !== new URL(request.url).origin ||
+      request.headers.get("Content-Type") !== "application/json") return json(403, { ok: false });
+  if (Number(request.headers.get("Content-Length")) > 1024) return json(413, { ok: false });
+  const raw = await request.text();
+  const data = raw.length <= 1024 ? (() => { try { return JSON.parse(raw); } catch { return null; } })() : null;
+  if (!data || data.revision !== REVISION || (data.id !== undefined && (typeof data.id !== "string" || !TOKEN.test(data.id)))) return json(400, { ok: false });
+  const now = Date.now();
+  const db = env.DB;
+  try {
+    if (path === "/privacy/view") {
+      if (protectedChoice(request) || !paths.has(data.path) || !data.id) return json(403, { ok: false });
+      await db.prepare(`INSERT INTO page_totals(day,path,views)
+        SELECT date('now'), ?, 1 WHERE EXISTS (SELECT 1 FROM privacy_choices WHERE id=? AND analytics=1 AND expires>? AND revision=?)
+        ON CONFLICT(day,path) DO UPDATE SET views=views+1`).bind(data.path, data.id, now, REVISION).run();
+      return json(200, { ok: true });
+    }
+    if (typeof data.analytics !== "boolean" || typeof data.marketing !== "boolean") return json(400, { ok: false });
+    const analytics = !protectedChoice(request) && data.analytics;
+    const marketing = !protectedChoice(request) && data.marketing;
+    await ensureSchema(db);
+    if (!data.id) await checkRate(db, { name: "choices" }, request.headers.get("CF-Connecting-IP") || "", Math.floor(now / 1000));
+    if (!analytics && !marketing) {
+      if (data.id) await db.prepare("DELETE FROM privacy_choices WHERE id=?").bind(data.id).run();
+      return json(200, { analytics, marketing, expires: now + 180 * 86400000, revision: REVISION });
+    }
+    const id = newToken();
+    const expires = now + 180 * 86400000;
+    const sql = data.id
+      ? "UPDATE privacy_choices SET id=?,analytics=?,marketing=?,expires=?,revision=? WHERE id=? RETURNING id"
+      : "INSERT INTO privacy_choices(id,analytics,marketing,expires,revision) VALUES (?,?,?,?,?) RETURNING id";
+    const row = await db.prepare(sql).bind(id, +analytics, +marketing, expires, REVISION, ...(data.id ? [data.id] : [])).first();
+    if (!row) return json(409, { ok: false });
+    await db.prepare("DELETE FROM privacy_choices WHERE expires<=?").bind(now).run();
+    return json(200, { id, analytics, marketing, expires, revision: REVISION });
+  } catch (error) {
+    return json(error instanceof FormError ? error.status : 503, { ok: false });
+  }
+}
+
+async function filterAttribution(request, db, record) {
+  // Never retain a query string, click identifier, arbitrary referrer or URL.
+  if (record.source_path) {
+    const path = record.source_path.split(/[?#]/)[0];
+    record.source_path = paths.has(path) ? path : "";
+  }
+  const id = request.headers.get("X-Arc-Choice");
+  let allowed = false;
+  if (id && TOKEN.test(id) && !protectedChoice(request) && request.headers.get("Origin") === new URL(request.url).origin) {
+    try {
+      allowed = !!await db.prepare("SELECT 1 FROM privacy_choices WHERE id=? AND marketing=1 AND expires>? AND revision=?")
+        .bind(id, Date.now(), REVISION).first();
+    } catch { /* Optional attribution must not prevent a form submission. */ }
+  }
+  for (const key of ["utm_source", "utm_medium", "utm_campaign", "ref"]) {
+    if (!allowed || !/^[A-Za-z0-9_-]{1,64}$/.test(record[key])) delete record[key];
+  }
+}
+
 export const SCHEMA = [
+  ...CHOICE_SCHEMA,
   `CREATE TABLE IF NOT EXISTS trial_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
@@ -361,6 +433,7 @@ export async function handleForm(request, env, spec, nowMs = Date.now()) {
     await ensureSchema(env.DB);
     const clientIp = request.headers.get("CF-Connecting-IP") || "";
     await checkRate(env.DB, spec, clientIp, Math.floor(nowMs / 1000));
+    await filterAttribution(request, env.DB, record);
     await store(env.DB, spec, record, clientIp, request.headers.get("User-Agent") || "");
   } catch (error) {
     if (error instanceof FormError) return json(error.status, { detail: error.message });
@@ -462,18 +535,20 @@ export async function handleNotify(request, env, nowMs = Date.now()) {
     const clientIp = request.headers.get("CF-Connecting-IP") || "";
     await checkRate(env.DB, NOTIFY, clientIp, Math.floor(nowMs / 1000));
     const userAgent = (request.headers.get("User-Agent") || "").slice(0, 300);
+    await filterAttribution(request, env.DB, record);
     const entry = { ...record, consent_text: CONSENT, client_ip: clientIp, user_agent: userAgent };
-    // A second send for the same address and product keeps one row. It can
-    // add news consent and it signs the person up again after an
-    // unsubscribe (a new tick is new consent). It never takes news away:
-    // that is an unsubscribe, not an unticked box.
+    // Never clear a stop from a signup form, even for a different product.
+    // Keep the previous news evidence when only the product box was ticked.
     const result = await env.DB
-      .prepare(`INSERT INTO notify_requests (email, product, news, consent_version, unsubscribe_token, payload) VALUES (?, ?, ?, ?, ?, ?)
+      .prepare(`INSERT INTO notify_requests (email, product, news, consent_version, unsubscribe_token, payload)
+        SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS
+          (SELECT 1 FROM notify_requests WHERE email=? AND unsubscribed_at IS NOT NULL)
         ON CONFLICT (email, product) DO UPDATE SET
           news = MAX(news, excluded.news), consent_version = excluded.consent_version,
-          payload = excluded.payload, unsubscribed_at = NULL, stop_reason = NULL, stop_synced_at = NULL,
-          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`)
-      .bind(record.email, record.product, record.news, CONSENT.version, newToken(), JSON.stringify(entry))
+          payload = CASE WHEN news=1 AND excluded.news=0 THEN payload ELSE excluded.payload END,
+          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE unsubscribed_at IS NULL`)
+      .bind(record.email, record.product, record.news, CONSENT.version, newToken(), JSON.stringify(entry), record.email)
       .run();
     console.log(`NOTIFY_REQUEST ${JSON.stringify({ id: result.meta?.last_row_id ?? null, product: record.product })}`);
   } catch (error) {
