@@ -12,18 +12,23 @@
   <a href="https://github.com/arcforgelabs/platform/issues"><img src="https://img.shields.io/github/issues/arcforgelabs/platform?style=flat-square" alt="Open issues"></a>
 </p>
 
-**What’s one job your team does over and over?**
+**There are many ways to make [OpenClaw](https://github.com/openclaw/openclaw) simpler. This is ours.**
 
-Arc Forge helps you set up and run [OpenClaw](https://github.com/openclaw/openclaw) agents.
-Connect the tools your team already uses. You choose what each agent can do on its own and when it needs to ask you first.
+OpenClaw gives you an AI agent that can work with the tools you already use.
+We handle setup and upkeep so you can get to work faster.
 
-For example, the [Bitwarden plugin](extensions/bitwarden/README.md) can fill in a sign-in form for an agent without showing it the password.
+**Sign in once.** See the agents you have access to in one place. Pick the one you want to work with.
+
+**Need a hand?** Choose **Contact support** in the console. A person on our team can help you get set up or work out what went wrong.
 
 [Open the console](https://platform.arcforge.au) · [Explore the plugins](extensions/README.md) · [See what we’re building](VISION.md) · [Contribute](CONTRIBUTING.md)
 
 ## Get started
 
-**Already have access?** Sign in to the console. You’ll see a card for each OpenClaw gateway you can use. A gateway is where your agents run.
+**Already have access?** In the console, choose a card to open an OpenClaw gateway. That’s where your agents run.
+
+You choose which tools your agent can use and when it needs to ask you first.
+If your agent needs to sign in to a website, the [Bitwarden plugin](extensions/bitwarden/README.md) can fill in the form without showing the agent your password.
 
 **Want to try a change locally?** Start with the [local console guide](ui/README.md#combined-local-console).
 You’ll need Ubuntu on x86-64 with systemd. On Windows, use Ubuntu through WSL. The full preview needs the
