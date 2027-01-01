@@ -11,9 +11,11 @@ Give your AI agent access to your Xero organisation and choose how much it can d
 
 Choose between **Basic**, **Full read** and **Full access**. Review proposed changes before they are posted to Xero.
 
-## Correct a sign-in in 2026.12.12
+## Set up Xero in 2026.12.13
 
-**Ask my agent** opens a new Xero setup chat with the exact redirect URI.
+**Ask my agent** opens a regular new chat with the default model and permissions.
+The first message includes the setup steps and the exact redirect URI.
+OpenClaw handles the chat title. Your Home panel stays unchanged.
 The agent can ask for missing details and use its available browser. You
 handle sign-in and consent. **Copy setup prompt** works without chat access.
 Neither button includes the contents of the Client ID or email fields.
