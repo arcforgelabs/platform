@@ -442,6 +442,7 @@ class Job:
                                         ["stage-runtime-check", self.sha, "stage-2835-runtime-check"],
                                         ["stage-host-proof", self.sha, "stage-2835-host-proof"],
                                         ["stage-host-enroll", self.sha, "stage-2835-host-enroll"],
+                                        ["stage-host-package", self.sha, "stage-2835-host-package"],
                                         ["stage-engine", self.sha, "stage-2835-engine"])
                 and self.authority.get("kind") == "installed"):
             return

@@ -2866,3 +2866,21 @@ operator status. Require a successful end row and recheck both digests
 before use. Treat any mismatch or missing completion as unresolved.
 Do not replay a started registration. Registration changes no guest files,
 routes, operator permissions or support grants. It cannot open a shell.
+
+### Inactive support package after enrollment
+
+The separate Staff job `stage-host-package` uses the fixed
+`stage-2835-host-package` journal and the full installed release commit.
+It requires the same Staff operator, distinct successful proof and enrollment
+receipts, a fresh hardware approval, the existing host and state locks,
+and matching machine and boot observations before and after the copy.
+
+Check the selected source, prior journal and deployment window before use.
+The job checks the six installed files against the reviewed package.
+It refuses a nonempty destination or installed support units. If interrupted,
+inspect the retained journal and reconcile any partial copy before further
+work. Never automatically retry or remove files on a live host.
+
+This job cannot start a service, create a login, authorize a session,
+change routing or resume the customer runtime. A separate reviewed
+operator path is still required.
