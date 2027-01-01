@@ -53,10 +53,10 @@ the gateway cannot decrypt the sealed file. No other argument, option or path
 reaches SSH, SOPS or Ansible.
 
 A rebuilt wazuh-1 has new SSH host keys, and root's known_hosts still holds
-the old ones. status and report never drop those keys or rewrite the recorded
+the old ones. Manager, status and report never drop keys or rewrite the recorded
 tailnet device: they refuse when wazuh-1.node is missing or names another
-device, and SSH requires the key already in known_hosts. Manager enrollment
-(and the other wazuh-1 steps, not agents) still compares the one tailnet
+device, and SSH requires the key already in known_hosts. Separate setup
+steps (finish, seal and shred) still compare the one tailnet
 device named wazuh-1, tagged tag:wazuh, with that record. When it is a new
 device, the old host keys are dropped and the new box's keys are trusted on
 first contact, over the tailnet only. The same device with a changed key
@@ -100,8 +100,12 @@ PAUSE_UNIT = "arcforge-alloy-resume"
 PAUSE_MINUTES = 20
 KNOWN_HOSTS = "/root/.ssh/known_hosts"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "root@wazuh-1"]
-# status and report must not accept a first-contact key.
-SSH_KNOWN = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "root@wazuh-1"]
+# Override the playbook defaults too. A cached connection skips key verification.
+RECORDED_SSH = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                "-o", "UpdateHostKeys=no", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+                "-o", "ControlPersist=no", "-o", "UserKnownHostsFile=" + KNOWN_HOSTS,
+                "-o", "GlobalKnownHostsFile=/dev/null", "-o", "VerifyHostKeyDNS=no"]
+SSH_KNOWN = ["ssh", *RECORDED_SSH, "root@wazuh-1"]
 # One line per known agent from archives.json: name and event time, no payload.
 EVENT_METADATA = ('fromjson? | select((.agent.name // "") | test("^(prod-forge-gateway|prod-keycloak|'
                   'prod-forge-openbao(-2|-3|-unseal)?)$")) | [.agent.name, .timestamp] | @tsv')
@@ -355,7 +359,7 @@ def main(argv: list[str]) -> int:
         print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
         return 1
     try:
-        if step in ("status", "report", "alloy-pause"):
+        if step in ("status", "report", "alloy-pause", "manager"):
             require_recorded_host()
         elif step != "agents":
             trust_rebuilt_host()
@@ -381,6 +385,9 @@ def main(argv: list[str]) -> int:
         if step == "seal":
             return seal(rs, sha)
         dest, sha = fetch(rs, sha)
+        if step == "manager":
+            # Recheck after source preparation, before starting either playbook mode.
+            require_recorded_host()
         if step == "finish":
             with open(os.path.join(dest, FINISH)) as f:
                 script = f.read()
@@ -395,6 +402,8 @@ def main(argv: list[str]) -> int:
     print(f"platform-wazuh: {' '.join(cmd[2:])} from main's code at {sha[:12]}", file=sys.stderr)
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
            "SOPS_AGE_KEY_FILE": SOPS_KEY}
+    if step == "manager":
+        env.update(ANSIBLE_HOST_KEY_CHECKING="True", ANSIBLE_SSH_ARGS=shlex.join(RECORDED_SSH))
     code = subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
     if step == "manager" and code == 0:
         rs.record(sha, path=receipt)
