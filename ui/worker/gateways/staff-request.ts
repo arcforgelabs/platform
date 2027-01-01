@@ -18,7 +18,8 @@ export type StaffRequest = {
 export async function eligibleUntil(
   source: StaffRequest,
   job: string,
-  staff: string
+  staff: string,
+  createdAt = 0
 ) {
   try {
     const { issuer, holder } = source
@@ -31,7 +32,12 @@ export async function eligibleUntil(
       return 0
     const keys = createLocalJWKSet(source.keys)
     const decision = await source.exchange(job)
-    if (!decision || !Number.isSafeInteger(decision.startedAt)) return 0
+    if (
+      !decision ||
+      !Number.isSafeInteger(decision.startedAt) ||
+      decision.startedAt < createdAt
+    )
+      return 0
     const { payload } = await jwtVerify(decision.accessToken, keys, {
       algorithms: ['ES256'],
       issuer,

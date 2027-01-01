@@ -72,3 +72,24 @@ only with the seal present, applied lease absent and both services inactive.
 Return no report for partial or unavailable state. Confirm the grant and
 operator connection separately. Keep the reservation until the same job
 has a fresh shutdown report with publishing off and the local seal intact.
+
+## One request per job
+
+The backend creates a private pending record before the Staff device
+exchange. Select the exact computer, instance, boot, account, box, operator,
+privilege, nonempty reason and absolute expiry first. A support assistant
+may fill in the reason from the request. Keep chat text and links outside
+the ledger. The expiry must be within two hours of request creation.
+
+Read that record through `pending(job)` on the authenticated backend.
+The serializable attempt marker stores the creation time under the account
+and job before exchange. It grants no permission and reserves no machine.
+Even a failed attempt needs a new job. Keep the existing job owner’s
+atomic consumption check. A different request must never reuse an exchange.
+
+The same Staff ceremony may supply both eligibility and a separately
+verified decision for the exact pending request. The decision reader
+must not prompt again, infer approval from the role, or accept a deployment
+receipt as support approval. An absent decision prevents dispatch. Closing
+and reconciliation do not ask for an exchange. The tests simulate the
+private owner and count calls. They do not verify a hardware ceremony.
