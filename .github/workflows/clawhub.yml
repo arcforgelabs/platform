@@ -70,7 +70,7 @@ jobs:
 
   publish:
     name: Approve ${{ inputs.plugin }} ${{ needs.pack.outputs.version }} · ${{ needs.pack.outputs.sha }}
-    if: github.run_attempt == '1' && inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'arcforgelabs/platform'
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'arcforgelabs/platform' && github.run_attempt == '1'
     needs: pack
     environment: clawhub-release
     runs-on: ubuntu-latest
