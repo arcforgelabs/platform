@@ -239,6 +239,7 @@ type Services<T> = {
   // Return only a fresh hardware-approved job with device policy satisfied.
   eligibility(job: string): Promise<number>
   approved(job: string): Promise<Approval | null>
+  recordReservation?(tx: Tx, target: Binding): Promise<void>
   transaction<R>(run: (tx: Tx) => Promise<R>): Promise<R>
   host: ReturnType<typeof customerSessionManager<T>>
   clock?: () => number
@@ -317,6 +318,7 @@ export function attendedGateway<T>(s: Services<T>) {
       const requestedAt = now()
       requireMatch(requestedAt < openUntil)
       validate(request, requestedAt)
+      await s.recordReservation?.(tx, target)
       await tx.put(lock(target), owner(job))
       await tx.put<Entry>(key(job), {
         ...request,
@@ -415,7 +417,13 @@ export function attendedGateway<T>(s: Services<T>) {
 // pool and account namespace as lifecycle.ts. No browser-facing route.
 export function persistentAttendedGateway<T>(
   system: Pool,
-  services: Omit<Services<T>, 'transaction' | 'clock' | 'eligibility'> & {
+  services: Omit<
+    Services<T>,
+    'transaction' | 'clock' | 'eligibility' | 'recordReservation' | 'approved'
+  > & {
+    approved(
+      job: string
+    ): Promise<(Approval & { decisionSha256: string }) | null>
     request: StaffRequest
     pending(job: string): Promise<Intent | null>
   }
@@ -425,6 +433,7 @@ export function persistentAttendedGateway<T>(
   // A fresh closure per attempt. No authorization state survives a request.
   function attempt() {
     let intent: Intent | null = null
+    let receipt: Reservation | null = null
     return attendedGateway<T>({
       account,
       staff,
@@ -495,12 +504,28 @@ export function persistentAttendedGateway<T>(
         const decision = await services.approved(job)
         requireMatch(
           decision !== null &&
+            validDigest(decision.decisionSha256) &&
             same(decision.target, expected.target) &&
             decision.grant.reason === expected.reason &&
             decision.grant.until === expected.until &&
             Date.parse(decision.grant.at) >= expected.createdAt
         )
+        receipt = {
+          target: snapshot(decision).target,
+          revision: crypto.randomUUID(),
+          decisionSha256: decision.decisionSha256,
+        }
         return decision
+      },
+      async recordReservation(tx, target) {
+        const key = reservationKey(target)
+        requireMatch(
+          receipt !== null &&
+            same(receipt.target, target) &&
+            valid(receipt.revision) &&
+            (await tx.get(key)) === undefined
+        )
+        await tx.put(key, receipt)
       },
     })
   }
@@ -643,6 +668,61 @@ export function attendedReportReader(
       return null
     } finally {
       clearTimeout(timer)
+    }
+  }
+}
+
+function validDigest(value: string) {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+}
+function reservationKey(target: Binding) {
+  return JSON.stringify(['attended-reservation', target.account, target.job])
+}
+
+// Private system pool only. A receipt is evidence of a reservation, never
+// authority to start a session. Closure still needs fresh host evidence.
+export function recordedAttendedReader(
+  system: Pool,
+  account: string,
+  staff: string,
+  sources: ReportSources
+): Supervisor<unknown>['observe'] {
+  const transaction = gatewayTransaction(system, account)
+  return async (binding) => {
+    const target = { ...binding }
+    if (
+      target.account !== account ||
+      target.staff !== staff ||
+      !valid(target.job)
+    )
+      return null
+    try {
+      const original = await transaction(async (tx) => {
+        const row = await tx.get<Entry>(
+          JSON.stringify(['attended', account, target.job])
+        )
+        const receipt = await tx.get<Reservation>(reservationKey(target))
+        if (
+          !row ||
+          !receipt ||
+          !same(row.target, target) ||
+          !same(receipt.target, target) ||
+          (row.dispatchedAt === null
+            ? row.closeRequestedAt === null || row.openedAt !== null
+            : !Number.isSafeInteger(row.dispatchedAt)) ||
+          row.closedAt !== null ||
+          (await tx.get(
+            JSON.stringify(['active', account, target.computerId])
+          )) !==
+            'attended:' + target.job
+        )
+          return null
+        return receipt
+      })
+      if (!original) return null
+      return await attendedReportReader(original, sources)(target)
+    } catch {
+      return null
     }
   }
 }

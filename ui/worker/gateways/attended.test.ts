@@ -3,9 +3,11 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
+import { gatewayTransaction } from '../pg/operations'
 import { testPools } from '../pg/test-pool'
 import type { AttendedTarget, Grant } from '../support-grants'
 import {
+  recordedAttendedReader,
   attendedGateway,
   attendedReportReader,
   customerSessionManager,
@@ -564,6 +566,7 @@ it('persists a single approved session across service instances with the system 
     const at = Date.now() - 1000
     const approved = async () => ({
       target,
+      decisionSha256: 'a'.repeat(64),
       grant: {
         ...grant(target),
         at: new Date(at).toISOString(),
@@ -652,6 +655,7 @@ it('persists a single approved session across service instances with the system 
           ? null
           : {
               target: { ...target, job },
+              decisionSha256: 'a'.repeat(64),
               grant: {
                 ...grant({ ...target, job }),
                 at: new Date(at).toISOString(),
@@ -705,10 +709,137 @@ it('persists a single approved session across service instances with the system 
     ])
     expect(exchange).toHaveBeenCalledTimes(1)
     expect(decision).toHaveBeenCalledTimes(1)
+    const tx = gatewayTransaction(pools.system, target.account)
+    const key = JSON.stringify([
+      'attended-reservation',
+      target.account,
+      target.job,
+    ])
+    const readOriginal = () =>
+      tx((db) =>
+        db.get<{
+          target: typeof target
+          revision: string
+          decisionSha256: string
+        }>(key)
+      )
+    const receipt = await readOriginal()
+    if (!receipt) throw new Error('missing dispatch')
+    expect(receipt).toEqual({
+      target,
+      revision: expect.any(String),
+      decisionSha256: 'a'.repeat(64),
+    })
+    const sources = {
+      reservation: vi.fn(async () => receipt),
+      read: vi.fn(async (_job: string, challenge: string) => ({
+        challenge,
+        scope: 'maintenance-00000000000040008000000000000004',
+        reservation: receipt,
+        state: {
+          publishing: false,
+          sealed: true,
+          localState: 'stopped',
+          grantActive: false,
+          connected: false,
+        },
+      })),
+    }
+    const observe = recordedAttendedReader(
+      pools.system,
+      target.account,
+      target.staff,
+      sources
+    )
+    expect(await observe({ ...target, boot: uid(44) })).toBeNull()
+    expect(
+      await recordedAttendedReader(
+        pools.app,
+        target.account,
+        target.staff,
+        sources
+      )(target)
+    ).toBeNull()
+    expect(sources.read).not.toHaveBeenCalled()
+    supervisor.observe = observe
     expect(await unauthorized.close(target.job)).toBe('closed')
+    expect(sources.read).toHaveBeenCalledTimes(1)
+    expect(await observe(target)).toBeNull()
+    expect(await readOriginal()).toEqual(receipt)
+    expect(sources.read).toHaveBeenCalledTimes(1)
     await expect(gateway().open(target.job)).rejects.toThrow('conflict')
     expect(exchange).toHaveBeenCalledTimes(1)
     expect(decision).toHaveBeenCalledTimes(1)
+    // Fail before consume, then reconcile from a fresh service instance.
+    const interrupted = { ...target, job: uid(91) }
+    const abandoned = JSON.stringify([
+      'attended-reservation',
+      target.account,
+      interrupted.job,
+    ])
+    const interruptedHost = setup().supervisor
+    const originalEnrollment = interruptedHost.enrollment
+    interruptedHost.enrollment = async () => {
+      throw new Error('offline')
+    }
+    const interruptedServices = {
+      ...services,
+      host: customerSessionManager(interruptedHost),
+      request: {
+        ...request,
+        exchange: async () => request.exchange(target.job),
+      },
+      pending: async () => ({ ...original, target: interrupted }),
+      approved: async () => ({
+        ...(await approved()),
+        target: interrupted,
+        grant: {
+          ...grant(interrupted),
+          at: new Date(at).toISOString(),
+          until: original.until,
+        },
+      }),
+    }
+    await expect(
+      persistentAttendedGateway(pools.system, interruptedServices).open(
+        interrupted.job
+      )
+    ).rejects.toThrow()
+    const recoveryReceipt = await tx((db) => db.get<typeof receipt>(abandoned))
+    if (!recoveryReceipt) throw new Error('no recovery receipt')
+    const interruptedKey = JSON.stringify([
+      'attended',
+      target.account,
+      interrupted.job,
+    ])
+    expect(await tx((db) => db.get(interruptedKey))).toMatchObject({
+      dispatchedAt: null,
+      closedAt: null,
+    })
+    interruptedHost.enrollment = originalEnrollment
+    const recovery = persistentAttendedGateway(
+      pools.system,
+      interruptedServices
+    )
+    interruptedHost.observe = recordedAttendedReader(
+      pools.system,
+      target.account,
+      target.staff,
+      {
+        reservation: async () => recoveryReceipt,
+        read: async (_, challenge) => ({
+          ...(await sources.read(_, challenge)),
+          reservation: recoveryReceipt,
+          scope: 'maintenance-' + interrupted.job.replaceAll('-', ''),
+        }),
+      }
+    )
+    expect(await recovery.reconcile(interrupted.job)).toBe('closed')
+    expect(interruptedHost.attach).not.toHaveBeenCalled()
+    expect(await tx((db) => db.get(interruptedKey))).toMatchObject({
+      dispatchedAt: null,
+      closedAt: expect.any(Number),
+    })
     expect(supervisor.attach).toHaveBeenCalledTimes(1)
   } finally {
     await pools.pg.close()
