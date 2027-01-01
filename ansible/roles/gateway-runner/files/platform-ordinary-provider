@@ -188,6 +188,13 @@ def console_release(argv, source):
     return digest in (CONSOLE_WORKER, "75b417f154c814eff55eeb95f9a605374d2c49d38629be1505b65b68d16b98dc")
 
 
+def attended_staff(argv):
+    return (len(argv) == 4 and argv[:2] == ["apply", "tofu/staff-keycloak"]
+            and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None
+            and argv[3] in ("--gateway-history-enable", "--gateway-history-remove",
+                            "--console-2059-enable", "--console-2059-remove"))
+
+
 def security_gate(argv):
     return (len(argv) == 4 and argv[:2] == ["apply", "tofu/github"]
             and re.fullmatch(r"[0-9a-f]{40}", argv[2]) is not None and argv[3] == "--security-gate-only")
@@ -432,6 +439,10 @@ def native_admission(argv, *, fergus=False, replacement=False, org_actions=False
     if console_apply(argv) or reef_apply(argv) or link_apply(argv) or access_apply(argv) or stage_apply(argv):
         # main() requires Samuel when the copied source is the reviewed cut.
         return account.pw_name
+    if attended_staff(argv):
+        if account.pw_name != "samuel":
+            raise ValueError("Staff setup requires Samuel's hardware account")
+        return account.pw_name
     if fleet_snapshot(argv) or security_gate(argv):
         if account.pw_name != "samuel":
             operation = "security gate" if security_gate(argv) else "fleet snapshot"
@@ -497,6 +508,10 @@ def main(argv):
             if console_release(argv, dest):
                 if admitted != "samuel":
                     raise ValueError("Console release requires Samuel's hardware account")
+                env["SUDO_USER"] = admitted
+            if attended_staff(argv):
+                if admitted != "samuel":
+                    raise ValueError("Staff setup lost native admission")
                 env["SUDO_USER"] = admitted
             if fleet_snapshot(argv) or security_gate(argv):
                 # The attended shell also checks the invoker. Never inherit caller values.
