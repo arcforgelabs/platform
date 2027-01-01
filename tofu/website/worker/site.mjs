@@ -70,6 +70,7 @@ export default {
       return Response.redirect(url.toString(), 308);
     }
     if (url.pathname === "/privacy/choices" || url.pathname === "/privacy/view") return privacyRequest(request, env, url.pathname);
+    if (url.pathname === "/early-access" && request.method === "POST") return earlyAccess(request, env);
     const form = FORMS_BY_PATH[url.pathname];
     if (form && request.method === "POST") return handleForm(request, env, form);
     if (url.pathname === "/notify" && request.method === "POST") return handleNotify(request, env);
@@ -246,7 +247,7 @@ const CHOICE_SCHEMA = [
   "CREATE TABLE IF NOT EXISTS page_totals (day TEXT NOT NULL, path TEXT NOT NULL, views INTEGER NOT NULL, PRIMARY KEY(day,path))",
 ];
 const REVISION = "2027.1.1";
-const paths = new Set(["/", "/pricing", "/message", "/setup", "/legal", "/privacy", "/terms", "/legal/choices"]);
+const paths = new Set(["/", "/access", "/pricing", "/message", "/setup", "/legal", "/privacy", "/terms", "/legal/choices"]);
 const protectedChoice = (request) => request.headers.get("Sec-GPC") === "1";
 
 async function privacyRequest(request, env, path) {
@@ -449,6 +450,35 @@ export async function handleForm(request, env, spec, nowMs = Date.now()) {
   return json(200, { ok: true });
 }
 
+// Invitation requests only go to the team. Never add the sender to a list.
+async function earlyAccess(request, env) {
+  if (request.headers.get("Origin") !== new URL(request.url).origin ||
+      request.headers.get("Content-Type") !== "application/json") return json(403, { ok: false });
+  if (Number(request.headers.get("Content-Length")) > 1024) return json(413, { ok: false });
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > 1024) return json(413, { ok: false });
+  let data;
+  try { data = JSON.parse(raw); } catch { return json(400, { ok: false }); }
+  const email = typeof data?.email === "string" ? data.email.trim() : "";
+  if (!email || email.length > 200 || !/^[^\s@<>,;]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email) ||
+      /[\x00-\x1f\x7f]/.test(email) || !Number(data._timestamp) || isSpam(data, Date.now())) {
+    return json(400, { ok: false });
+  }
+  try {
+    await ensureSchema(env.DB);
+    await checkRate(env.DB, { name: "early-access" }, request.headers.get("CF-Connecting-IP") || "", Math.floor(Date.now() / 1000));
+    await env.EARLY_ACCESS.send({
+      from: "website@forms.arcforge.au",
+      to: "hello@arcforge.au",
+      subject: "Arc Forge | Early access request",
+      text: "Please review this request for early access to Arc Forge.\n\nEmail: " + email,
+    });
+    return json(200, { ok: true });
+  } catch (error) {
+    return json(error instanceof FormError ? error.status : 503, { ok: false });
+  }
+}
+
 // ---- Notify me: "tell me when it is on sale" -------------------------------
 //
 // A product that is shown but not on sale yet has a "Notify me" button. The
@@ -473,6 +503,11 @@ export const CONSENT = {
   version: "notify-2026-11-16",
   notify: "Email me once when this is on sale. I can unsubscribe at any time.",
   news: "Also email me Arc Forge news and offers, at most once a month.",
+};
+
+const OPENING_NOTICE = {
+  version: "public-signup-v1",
+  notify: "Email me once when public sign-up opens. I can unsubscribe at any time.",
 };
 
 export const NOTIFY = {
@@ -509,10 +544,10 @@ export function cleanNotify(data, nowMs) {
   record.email = record.email.toLowerCase();
   if (!record.email) throw new FormError(400, "Missing: email");
   if (!record.email.includes("@") || !record.email.split("@").pop().includes(".")) throw new FormError(400, "Invalid email.");
-  if (!NOTIFY_PRODUCTS.includes(record.product)) throw new FormError(400, "Unknown product.");
+  if (record.product !== "public-signup" && !NOTIFY_PRODUCTS.includes(record.product)) throw new FormError(400, "Unknown product.");
   // The person must tick the notify box: a send with no tick is not consent.
   if (!yes(data.consent)) throw new FormError(400, "Tick the box to agree to the email.");
-  record.news = yes(data.news) ? 1 : 0;
+  record.news = record.product !== "public-signup" && yes(data.news) ? 1 : 0;
   return record;
 }
 
@@ -541,7 +576,8 @@ export async function handleNotify(request, env, nowMs = Date.now()) {
     await checkRate(env.DB, NOTIFY, clientIp, Math.floor(nowMs / 1000));
     const userAgent = (request.headers.get("User-Agent") || "").slice(0, 300);
     await filterAttribution(request, env.DB, record);
-    const entry = { ...record, consent_text: CONSENT, client_ip: clientIp, user_agent: userAgent };
+    const consent = record.product === "public-signup" ? OPENING_NOTICE : CONSENT;
+    const entry = { ...record, consent_text: consent, client_ip: clientIp, user_agent: userAgent };
     // Never clear a stop from a signup form, even for a different product.
     // Keep the previous news evidence when only the product box was ticked.
     const result = await env.DB
@@ -553,7 +589,7 @@ export async function handleNotify(request, env, nowMs = Date.now()) {
           payload = CASE WHEN news=1 AND excluded.news=0 THEN payload ELSE excluded.payload END,
           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         WHERE unsubscribed_at IS NULL`)
-      .bind(record.email, record.product, record.news, CONSENT.version, newToken(), JSON.stringify(entry), record.email)
+      .bind(record.email, record.product, record.news, consent.version, newToken(), JSON.stringify(entry), record.email)
       .run();
     console.log(`NOTIFY_REQUEST ${JSON.stringify({ id: result.meta?.last_row_id ?? null, product: record.product })}`);
   } catch (error) {

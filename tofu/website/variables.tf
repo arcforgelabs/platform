@@ -86,8 +86,8 @@ variable "sendgrid_lists" {
   description = "SendGrid list id for each notify product and for news. Not secret: set in code after the SendGrid set-up."
 
   validation {
-    condition     = alltrue([for k, v in var.sendgrid_lists : contains(["personal", "team-server", "starter", "standard", "pro", "free", "own-cloud", "enterprise", "news"], k) && can(regex("^[0-9a-f-]{36}$", v))])
-    error_message = "Keys are a notify product (personal, team-server, starter, standard, pro, free, own-cloud, enterprise) or news; values are SendGrid list ids (UUIDs)."
+    condition     = alltrue([for k, v in var.sendgrid_lists : contains(["personal", "team-server", "starter", "standard", "pro", "free", "own-cloud", "enterprise", "public-signup", "news"], k) && can(regex("^[0-9a-f-]{36}$", v))])
+    error_message = "Keys are a notify product (personal, team-server, starter, standard, pro, free, own-cloud, enterprise, public-signup) or news; values are SendGrid list ids (UUIDs)."
   }
 }
 
@@ -97,8 +97,8 @@ variable "sendgrid_sent" {
   description = "Notify products whose one on-sale email has gone out. The consent says \"Email me once\", so the copy job adds no new contacts to those product lists. Add a product in the same pull request that records its send."
 
   validation {
-    condition     = alltrue([for p in var.sendgrid_sent : contains(["personal", "team-server", "starter", "standard", "pro", "free", "own-cloud"], p)])
-    error_message = "Each entry is a notify product that has an on-sale email (personal, team-server, starter, standard, pro, free, own-cloud)."
+    condition     = alltrue([for p in var.sendgrid_sent : contains(["personal", "team-server", "starter", "standard", "pro", "free", "own-cloud", "public-signup"], p)])
+    error_message = "Each entry is a notify product that has an on-sale email (personal, team-server, starter, standard, pro, free, own-cloud, public-signup)."
   }
 }
 

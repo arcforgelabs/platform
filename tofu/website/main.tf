@@ -64,6 +64,11 @@ resource "cloudflare_workers_script" "site" {
         name = "DB"
         id   = cloudflare_d1_database.leads.id
       },
+      {
+        type                = "send_email"
+        name                = "EARLY_ACCESS"
+        destination_address = "hello@arcforge.au"
+      },
     ],
     # Marketing mail (README, Marketing mail). Each binding is added only when
     # its value is set, so the first apply keeps the Worker as it was.
