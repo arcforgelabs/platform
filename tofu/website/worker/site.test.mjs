@@ -254,7 +254,7 @@ test("every notify product and news has a SendGrid list", () => {
   const tfvars = readFileSync(new URL("../sendgrid.auto.tfvars", import.meta.url), "utf8");
   const block = tfvars.match(/sendgrid_lists = \{([^}]*)\}/)[1];
   const keys = [...block.matchAll(/^\s*"?([a-z-]+)"?\s*=/gm)].map((m) => m[1]);
-  assert.deepEqual(keys.sort(), [...NOTIFY_PRODUCTS, "news"].sort());
+  assert.deepEqual(keys.sort(), [...NOTIFY_PRODUCTS, "public-signup", "news"].sort());
 });
 
 test("every catalogue box not on sale can take a notify request", () => {
@@ -500,4 +500,60 @@ test("daily cleanup removes expired choices without another signup or a mail cop
   e.DB.raw.prepare("INSERT INTO privacy_choices VALUES ('expired',1,1,0,'old'),('active',1,0,?,'current')").run(Date.now()+86400000);
   await run();
   assert.deepEqual(e.DB.raw.prepare("SELECT id FROM privacy_choices").all().map(row => row.id), ["active"]);
+});
+
+test("a signup alert is one email and does not add news", async () => {
+  const e = env();
+  const data = {...notify, product: "public-signup", source_path: "/access", news:"yes"};
+  assert.equal((await site.fetch(post("/notify", {...data, consent: ""}), e)).status,400);
+  assert.equal((await site.fetch(post("/notify", data), e)).status,200);
+  const row = e.DB.raw.prepare("SELECT * FROM notify_requests").get();
+  assert.equal(row.news,0);
+  assert.equal(row.product,"public-signup");
+  assert.equal(row.consent_version,"public-signup-v1");
+  assert.equal(JSON.parse(row.payload).consent_text.notify,"Email me once when public sign-up opens. I can unsubscribe at any time.");
+});
+
+test("launch requests sync only to Public Sign-up and only once", async () => {
+  const list = "cc02f65b-bab7-4307-aa38-c0aa2efaa0c5";
+  const tfvars = readFileSync(new URL("../sendgrid.auto.tfvars", import.meta.url), "utf8");
+  assert.ok(tfvars.includes('"public-signup" = "' + list + '"'));
+  const e = { ...env(), SENDGRID_API_KEY: "SG.test", SENDGRID_LISTS: JSON.stringify({ "public-signup": list, news: "news" }) };
+  await signedUp(e, { product: "public-signup", news: "yes" });
+  const sg = fakeSendGrid();
+  await syncSendGrid(e, sg.impl);
+  await syncSendGrid(e, sg.impl);
+  assert.deepEqual(sg.calls.map(c => c.body.list_ids), [[list]]);
+});
+
+const requestEarly = (e, fields = {}) => site.fetch(post("/early-access", {
+  email: "owner@example.org", _timestamp: String(Date.now() - 5000), ...fields
+}, { Origin: "https://arcforge.au" }), e);
+
+test("early access sends one internal message and never subscribes or creates an account", async () => {
+  const sent = [];
+  const e = { ...env(), EARLY_ACCESS: { send: async m => sent.push(m) } };
+  const r = await requestEarly(e, { to: "someone@example.org", news: "yes", consent: "yes" });
+  assert.equal(r.status, 200);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, "hello@arcforge.au");
+  assert.ok(sent[0].text.includes("owner@example.org"));
+  assert.equal(e.DB.raw.prepare("SELECT count(*) n FROM enquiries").get().n, 0);
+  assert.equal(e.DB.raw.prepare("SELECT count(*) n FROM sqlite_master WHERE name='notify_requests'").get().n, 0);
+  await handleNotify(post("/notify", {...notify, product: "public-signup"}), e, NOW);
+  assert.equal(sent.length, 1);
+  assert.equal(e.DB.raw.prepare("SELECT count(*) n FROM notify_requests").get().n, 1);
+});
+test("early access rejects invalid requests and reports mail failure", async () => {
+  const e = env();
+  for (const fields of [{email:"bad"}, {website:"trap"}, {_timestamp:Date.now()}, {email:"a@b.com\\ncc:x@y.net"}])
+    assert.equal((await requestEarly(e, fields)).status, 400);
+  assert.equal((await requestEarly(e)).status, 503);
+  e.EARLY_ACCESS = { send: async () => { throw Error("mail unavailable"); } };
+  assert.equal((await requestEarly(e)).status, 503);
+});
+test("early access observes the per-IP limit", async () => {
+  const e = { ...env(), EARLY_ACCESS: { send: async () => {} } };
+  for (let i=0; i<RATE_LIMIT; i++) assert.equal((await requestEarly(e)).status, 200);
+  assert.equal((await requestEarly(e)).status, 429);
 });

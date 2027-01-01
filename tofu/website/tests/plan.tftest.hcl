@@ -29,6 +29,11 @@ run "serves_arcforge_au_without_the_preview" {
   command = plan
 
   assert {
+    condition     = anytrue([for b in cloudflare_workers_script.site.bindings : b.type == "send_email" && b.name == "EARLY_ACCESS" && b.destination_address == "hello@arcforge.au"])
+    error_message = "Early access mail must go only to the Arc Forge inbox."
+  }
+
+  assert {
     condition = (
       cloudflare_workers_script.status.script_name == "arcforge-status" &&
       cloudflare_workers_script.status.main_module == "status.mjs" &&
@@ -45,8 +50,8 @@ run "serves_arcforge_au_without_the_preview" {
   }
 
   assert {
-    condition     = length(cloudflare_workers_script.site.bindings) == 4 && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "plain_text:SENDGRID_LISTS") && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "plain_text:SENDGRID_WEBHOOK_KEY")
-    error_message = "With no key in the test, the Worker has four bindings: the site bucket, the lead database, and the SendGrid lists and webhook key from sendgrid.auto.tfvars."
+    condition     = length(cloudflare_workers_script.site.bindings) == 5 && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "plain_text:SENDGRID_LISTS") && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "plain_text:SENDGRID_WEBHOOK_KEY")
+    error_message = "With no key in the test, the Worker has five bindings including the early access inbox, the site bucket, the lead database, and the SendGrid lists and webhook key from sendgrid.auto.tfvars."
   }
 
   assert {
@@ -115,7 +120,7 @@ run "sendgrid_set_up" {
   }
 
   assert {
-    condition     = length(cloudflare_workers_script.site.bindings) == 5 && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "secret_text:SENDGRID_API_KEY")
+    condition     = length(cloudflare_workers_script.site.bindings) == 6 && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "secret_text:SENDGRID_API_KEY")
     error_message = "The key is a Worker secret, beside the lists and the webhook key."
   }
 
