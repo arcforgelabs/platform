@@ -43,3 +43,17 @@ Use a machine-local exclusive section for admission and shutdown. Track the actu
 - `observe` reports the grant and connection independently from current host state, with a fresh timestamp. Never synthesize success from an expired deadline or a successful stop request.
 
 Import the implementation alongside the grant, storage and database modules. No schema migration is needed. Keep installation configuration, host pins, identity assignments and live verification evidence in the deployment system.
+
+## One delivery per job
+
+The gateway stores `dispatchedAt` on the original job in the same transaction
+that verifies machine ownership. The internal start callback consumes the
+reservation after enrollment validation and before the host claim. A lost
+reply requires closure and reconciliation. It must never trigger a second
+start. An older job without this field can still close, but cannot dispatch.
+
+Treat this transition as the one gateway dispatch decision. An adapter must
+bind the host's local acceptance to that delivery without consuming the same
+database transition twice. Keep local duplicate suppression durable across
+restarts. A dispatch timestamp proves neither operator attachment nor an
+active grant. Keep the grant, host and operator checks independent.

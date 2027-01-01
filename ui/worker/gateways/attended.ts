@@ -17,6 +17,7 @@ type Binding = AttendedTarget & { computerId: string }
 type Approval = { target: Binding; grant: Grant }
 type Entry = Approval & {
   requestedAt: number
+  dispatchedAt: number | null
   openedAt: number | null
   closeRequestedAt: number | null
   closedAt: number | null
@@ -138,12 +139,14 @@ export function customerSessionManager<T>(
     }
   }
   return {
-    start(request: Approval, openUntil: number) {
+    start(request: Approval, openUntil: number, consume: () => Promise<void>) {
       return host.exclusive(async () => {
         const { target, grant } = request
         requireMatch(clock() < openUntil)
         validate(request, clock())
         await enrolled(target)
+        requireMatch(clock() < openUntil)
+        await consume()
         requireMatch(clock() < openUntil)
         const lease = await host.claim(target.job)
         requireMatch(lease !== null && same(lease.target, target))
@@ -281,13 +284,35 @@ export function attendedGateway<T>(s: Services<T>) {
       await tx.put<Entry>(key(job), {
         ...request,
         requestedAt,
+        dispatchedAt: null,
         openedAt: null,
         closeRequestedAt: null,
         closedAt: null,
       })
     })
     try {
-      const terminal = await s.host.start(request, openUntil)
+      // Consume only inside the original operator request, after the host
+      // checks its enrollment. Never issue a second dispatch on lost replies.
+      const consume = () =>
+        s.transaction(async (tx) => {
+          const row = await read(tx, job)
+          const dispatchedAt = now()
+          requireMatch(
+            row.dispatchedAt === null &&
+              row.openedAt === null &&
+              row.closeRequestedAt === null &&
+              row.closedAt === null &&
+              row.requestedAt <= dispatchedAt &&
+              dispatchedAt < openUntil &&
+              same(row.target, target) &&
+              row.grant.at === grant.at &&
+              row.grant.until === grant.until &&
+              row.grant.reason === grant.reason
+          )
+          validate(row, dispatchedAt)
+          await tx.put(key(job), { ...row, dispatchedAt })
+        })
+      const terminal = await s.host.start(request, openUntil, consume)
       await s.transaction(async (tx) => {
         const row = await read(tx, job)
         const openedAt = now()
@@ -295,6 +320,10 @@ export function attendedGateway<T>(s: Services<T>) {
         validate({ grant, target }, openedAt)
         requireMatch(
           row.closeRequestedAt === null &&
+            row.closedAt === null &&
+            row.dispatchedAt !== null &&
+            Number.isSafeInteger(row.dispatchedAt) &&
+            row.dispatchedAt <= openedAt &&
             row.openedAt === null &&
             same(row.target, target)
         )
