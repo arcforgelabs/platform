@@ -328,7 +328,7 @@ class SecurityGate(unittest.TestCase):
 
 
 class TargetedCuts(unittest.TestCase):
-    def run_apply(self, data, *args, answer="yes\n", replanned=None, hosts=None, public=None, attended=False):
+    def run_apply(self, data, *args, answer="yes\n", replanned=None, hosts=None, public=None, attended=False, floor_fail=False):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / args[0]).mkdir(parents=True)
@@ -377,7 +377,23 @@ source "$tmp/functions.sh"
 apply "$@"
 ''', "test", *args,
             ]
-            if attended:
+            if len(args) == 3 and args[2].startswith("--console-2059-") and attended:
+                import shlex
+                if floor_fail:
+                    command[2] = command[2].replace('applied_commit() { echo "floor $*"; }',
+                        'applied_commit() { false; }')
+                (root / args[0] / "console-2059.tf").write_bytes(
+                    (SCRIPT.parents[4] / args[0] / "console-2059.tf").read_bytes())
+                command[2] = command[2].replace('  if [ "$*" = "output -json alloy_env" ]; then', """
+  if [ "$1" = plan ]; then
+    [[ "$*" == *-var=console_2059_approval_enabled=* ]] || return 1
+    [[ "$*" == *-out="$tmp/tfplan" ]] && touch "$tmp/tfplan"
+    return 0
+  elif [ "$1" = apply ]; then
+    touch "$tmp/reissued"
+  elif [ "$*" = "output -json alloy_env" ]; then""")
+                command = ["script", "-qec", "SUDO_USER=samuel " + shlex.join(command), "/dev/null"]
+            elif attended:
                 import shlex
                 for file in (".github/scripts/stage-security-review.sh", ".github/workflows/security-review.yml"):
                     (root / file).parent.mkdir(parents=True, exist_ok=True)
@@ -682,6 +698,96 @@ sha256sum() {
             refuse(dict(data, resource_changes=altered))
         done[2]["change"]["after"]["client_id"] = "other"
         refuse(dict(data, resource_changes=done))
+
+    def test_console_staff_2059(self):
+        args = ("tofu/staff-keycloak", SHA, "--console-2059-enable")
+        name = "openbao-console-2059"
+
+        def item(kind, **fields):
+            return dict(mode="managed", address=f'keycloak_{kind}.console_2059[0]',
+                        change=dict(actions=["create"], before=None, after=dict(realm_id="staff", **fields)))
+
+        def existing(address, **fields):
+            state = dict(realm_id="staff", **fields)
+            return dict(mode="managed", address=address, change=dict(actions=["no-op"], before=state, after=state))
+
+        claims = dict(add_to_access_token=True, add_to_id_token=False)
+
+        rows = [
+            item("openid_client", client_id=name, access_type="PUBLIC", enabled=True,
+                 standard_flow_enabled=False, implicit_flow_enabled=False, direct_access_grants_enabled=False,
+                 service_accounts_enabled=False, full_scope_allowed=False, oauth2_device_authorization_grant_enabled=True,
+                 consent_required=True, use_refresh_tokens=False, oauth2_device_code_lifespan=300,
+                 oauth2_device_polling_interval=5,
+                 extra_config={"access.token.signed.response.alg": "ES256", "id.token.signed.response.alg": "ES256"}, access_token_lifespan="300",
+                 authentication_flow_binding_overrides=[dict(browser_id="browser")]),
+            item("openid_client_default_scopes", default_scopes=["basic"]),
+            item("openid_client_optional_scopes", optional_scopes=[]),
+            item("openid_audience_protocol_mapper", name="audience-" + name, included_custom_audience=name, **claims),
+            existing('keycloak_user.staff["samuel"]', id="operator", enabled=True, username="samuel"),
+            existing("keycloak_authentication_flow.openbao_browser", id="browser", alias="openbao-browser"),
+            existing("keycloak_authentication_execution.openbao_passkey",
+                     authenticator="webauthn-authenticator-passwordless", requirement="REQUIRED",
+                     parent_flow_alias="openbao-browser"),
+        ]
+        for field, value in dict(holder="operator", run="53078342034", action="console-production/artifacts-2059",
+                release="cb9a7e723877c238e6d3acc125f623a875baffc5",
+                confirmation="366fdc890dd13b07335d4af441449896d7999df1647fbb5df06ccd204be22e7e").items():
+            key = "console_2059_" + field
+            row = item("openid_hardcoded_claim_protocol_mapper", name=key, claim_name=key,
+                       claim_value_type="String", claim_value=value, **claims)
+            row["address"] = row["address"].replace("[0]", f'["{key}"]')
+            rows.insert(4, row)
+        config = {}
+        for row in rows[1:9]:
+            addr = row["address"].split("[")[0]
+            config[addr] = dict(address=addr, expressions=dict(client_id=dict(
+                references=["keycloak_openid_client.console_2059", rows[0]["address"]])))
+            row["change"]["after_unknown"] = dict(client_id=True)
+        plan = dict(resource_changes=rows, variables=dict(console_2059_approval_enabled=dict(value=True)),
+                    configuration=dict(root_module=dict(resources=list(config.values()))))
+        done = copy.deepcopy(plan)
+        for i, row in enumerate(done["resource_changes"][:9]):
+            state = dict(row["change"]["after"], id=f"id{i}")
+            if i:
+                state["client_id"] = "id0"
+            row["change"] = dict(actions=["no-op"], before=state, after=state)
+        remove = copy.deepcopy(done)
+        remove["variables"]["console_2059_approval_enabled"]["value"] = False
+        for row in remove["resource_changes"][:9]:
+            row["change"].update(actions=["delete"], after=None)
+        absent = dict(remove, resource_changes=remove["resource_changes"][9:])
+        off = (*args[:2], "--console-2059-remove")
+        for inputs, before, after in [(args, plan, done), (off, remove, absent)]:
+            result = self.run_apply(before, *inputs, attended=True, replanned=after)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Console Staff verified", result.stdout)
+            self.assertNotIn("operator", result.stdout)
+            self.assertNotEqual(self.run_apply(before, *inputs).returncode, 0)
+            self.assertNotEqual(self.run_apply(before, *inputs, attended=True, answer="no\n").returncode, 0)
+            self.assertNotEqual(self.run_apply(before, *inputs, attended=True, replanned=before).returncode, 0)
+            for other in ("--support-request-only", "--staging-client-only"):
+                self.assertNotEqual(self.run_apply(before, *inputs, other).returncode, 0)
+            failed = self.run_apply(before, *inputs, attended=True, replanned=after, floor_fail=True)
+            self.assertIn("result uncertain", failed.stdout)
+        for source, inputs, index, field in [(plan, args, 0, "valid_redirect_uris"), (plan, args, 0, "web_origins"),
+                (plan, args, 3, "included_client_audience"), (done, args, 2, "optional_scopes"),
+                (remove, off, 1, "client_id")]:
+            changed = copy.deepcopy(source)
+            changed["resource_changes"][index]["change"].setdefault("after_unknown", {})[field] = True
+            result = self.run_apply(changed, *inputs, attended=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Type yes", result.stdout)
+        for before, inputs in [(plan, off), (remove, args), (dict(plan, resource_changes=rows[1:]), args),
+                                (dict(plan, resource_drift=[{}]), args)]:
+            self.assertNotEqual(self.run_apply(before, *inputs, attended=True).returncode, 0)
+        for index, field, value in [(0, "standard_flow_enabled", True), (4, "claim_value", "other"),
+                                    (2, "optional_scopes", ["offline_access"])]:
+            changed = copy.deepcopy(plan)
+            changed["resource_changes"][index]["change"]["after"][field] = value
+            result = self.run_apply(changed, *args, attended=True, replanned=done)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Type yes", result.stdout)
 
     def test_staging_client_only(self):
         args = ("tofu/staff-keycloak", SHA, "--staging-client-only")

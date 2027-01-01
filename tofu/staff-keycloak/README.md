@@ -245,6 +245,30 @@ The only action is `TEAM_ID/git-repair`; no email or customer identity mapping a
 The nonsecret `fixed_git_repair_entitlement` output records this contract.
 See [the support runbook](../../docs/support-access.md#one-fixed-team-server-git-repair-source-only).
 
+### Temporary Console approval for release 53078342034 (#2059)
+
+Use the attended [apply procedure](#apply) with the reviewed installed
+commit. Reserve the Staff stack with Gateway Deploy through cleanup.
+A full Staff apply would remove this disabled-by-default client.
+For setup and its readback use the first command. For removal and its
+readback use the second command in a separate attended window.
+
+```sh
+sudo -n platform-tofu apply tofu/staff-keycloak "$installed_commit" --console-2059-enable
+sudo -n platform-tofu apply tofu/staff-keycloak "$installed_commit" --console-2059-remove
+```
+
+Check the saved plan summary and record its digest. Expect only one
+device client, two scope assignments, one audience and five claims.
+Confirm only the correct direction. The tool checks a fresh plan after
+the write. Reconcile a partial result before another operation. Clear
+the temporary admin session even on failure and record the result.
+
+The configured holder claim alone proves no identity. Independently
+verify the authenticated subject, release, order and fresh approval.
+Remove the OpenBao grant and verify denial before retiring the client.
+Verify the client is absent in Staff. Never record tokens or private IDs.
+
 ### One-box runner approval (#2059)
 
 The production variables select the dedicated confidential client
