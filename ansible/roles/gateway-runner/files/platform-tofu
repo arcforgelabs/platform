@@ -3352,11 +3352,54 @@ def unknown(value):
     return value is not False
 
 
+def describe_drift(rows):
+    # Never print provider names, arbitrary keys, addresses or field values.
+    groups = {
+        "client": "keycloak_openid_client.gateway_history[0]",
+        "defaults": "keycloak_openid_client_default_scopes.gateway_history[0]",
+        "optional": "keycloak_openid_client_optional_scopes.gateway_history[0]",
+        "audience": "keycloak_openid_audience_protocol_mapper.gateway_history[0]",
+        "holder": 'keycloak_openid_hardcoded_claim_protocol_mapper.gateway_history["gateway_history_holder"]',
+        "action": 'keycloak_openid_hardcoded_claim_protocol_mapper.gateway_history["gateway_history_action"]',
+        "flow": "keycloak_authentication_flow.openbao_browser",
+        "passkey": "keycloak_authentication_execution.openbao_passkey",
+    }
+    known = set(("valid_redirect_uris valid_post_logout_redirect_uris web_origins default_scopes optional_scopes "
+                 "extra_config authentication_flow_binding_overrides attributes required_actions email_verified "
+                 "service_accounts_enabled use_refresh_tokens add_to_access_token add_to_id_token "
+                 "add_to_userinfo add_to_token_introspection client_id realm_id enabled access_type "
+                 "claim_value id name access_token_lifespan oauth2_device_code_lifespan "
+                 "oauth2_device_polling_interval").split())
+    labels = set()
+    for row in rows:
+        group = next((k for k, v in groups.items() if row["address"] == v), "other")
+        change = row["change"]
+        before, after = change["before"], change["after"]
+        if change["actions"] != ["update"] or not isinstance(before, dict) or not isinstance(after, dict):
+            labels.add((group, "non-update", "inspect"))
+            continue
+        missing = object()
+        fields = {k for k in before.keys() | after.keys()
+                  if type(before.get(k, missing)) != type(after.get(k, missing))
+                  or before.get(k) != after.get(k)}
+        if not fields:
+            labels.add((group, "metadata", "inspect"))
+        for k in fields:
+            empty = (None, [], {}, "")
+            kind = "empty" if before.get(k) in empty and after.get(k) in empty else "changed"
+            labels.add((group, k if k in known else "other", kind))
+    for group, field, kind in sorted(labels):
+        print("History drift", group, field, kind, file=sys.stderr)
+
+
 def verify(plan):
-    enable = sys.argv[1] == "true"
+    enable = sys.argv[1] in ("true", "check")
     supplied = plan["variables"]["gateway_history_approval_enabled"]["value"]
-    require(sys.argv[1] in ("true", "false") and (supplied is enable or supplied == sys.argv[1]))
-    require(not plan.get("resource_drift"), "drift")
+    require(sys.argv[1] in ("true", "false", "check") and (supplied is enable or supplied == str(enable).lower()))
+    drift = plan.get("resource_drift")
+    if drift:
+        require(sys.argv[1] == "check", "drift")
+        describe_drift(drift)
     require(not any(plan.get(k) for k in ("errored", "deferred_changes")), "plan status")
     require(all(o["actions"] == ["no-op"] for o in plan.get("output_changes", {}).values()), "outputs")
     targets = {t.removeprefix("-target=") for t in sys.argv[2:]}
@@ -3450,6 +3493,23 @@ def verify(plan):
                 require(refs == {"keycloak_openid_client.gateway_history", client_addr, client_addr + ".id"}, "references")
             else:
                 require(client["id"] and values[addr]["client_id"] == client["id"], "client binding")
+    if drift:
+        require(action == "no-op", "target action")
+        # Only the read-only check may recognize this exact empty-set normalization.
+        label = "drift after six no-ops"
+        require(isinstance(drift, list) and len(drift) == 1, label)
+        item = drift[0]
+        addr = "keycloak_openid_client_optional_scopes.gateway_history[0]"
+        optional = values[addr]
+        require(item["address"] == addr and item["mode"] == "managed" and
+                not {"previous_address", "deposed"}.intersection(item), label)
+        change = item["change"]
+        require(change["actions"] == ["update"] and change.get("after_unknown", {}) == {}
+                and not {"importing", "generated_config", "replace_paths"}.intersection(change), label)
+        require(optional["id"] and optional["optional_scopes"] == [] and
+                change["before"] == dict(optional, optional_scopes=None) and
+                change["after"] == optional, label)
+        print("History optional scopes verified null to empty", file=sys.stderr)
     return action
 
 
@@ -4565,7 +4625,7 @@ PYTHON
       2) die "History Staff changes pending" ;;
       *) die "History Staff refresh failed" ;;
     esac
-    verified="$(tofu show -json "$tmp/history-readback" 2>/dev/null | check_history_staff_plan true "${target[@]}")" ||
+    verified="$(tofu show -json "$tmp/history-readback" 2>/dev/null | check_history_staff_plan check "${target[@]}")" ||
       die "History Staff verification failed"
     [ "$verified" = no-op ] || die "History Staff not unchanged"
     echo "History Staff readback verified. No apply."

@@ -789,6 +789,49 @@ sha256sum() {
             self.assertNotIn("operator", result.stdout)
             if data is drift:
                 self.assertIn("redirects and origins", result.stdout)
+        changed = copy.deepcopy(done)
+        changed["resource_drift"] = [
+            dict(address=rows[0]["address"], change=dict(actions=["update"],
+                 before=dict(web_origins=None), after=dict(web_origins=[]))),
+            dict(address="private.invalid", change=dict(actions=["update"],
+                 before={"private.invalid": "secret"}, after={}))]
+        result = self.run_apply(changed, *check, attended=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("History drift client web_origins empty", result.stdout)
+        self.assertIn("History drift other other changed", result.stdout)
+        self.assertIn("drift after six no-ops", result.stdout)
+        for label in ("private.invalid", "secret", "Type yes"):
+            self.assertNotIn(label, result.stdout)
+        refused = self.run_apply(changed, *args, attended=True)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertNotIn("History drift", refused.stdout)
+        self.assertNotIn("Type yes", refused.stdout)
+        changed["resource_changes"][0]["change"]["after"]["web_origins"] = ["private.invalid"]
+        result = self.run_apply(changed, *check, attended=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("redirects and origins", result.stdout)
+        self.assertNotIn("private.invalid", result.stdout)
+        empty = copy.deepcopy(done)
+        optional = empty["resource_changes"][2]
+        state = optional["change"]["after"]
+        empty["resource_drift"] = [dict(address=optional["address"], mode="managed",
+            change=dict(actions=["update"], before=dict(state, optional_scopes=None), after=dict(state)))]
+        result = self.run_apply(empty, *check, attended=True, floor_fail=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("History optional scopes verified null to empty", result.stdout)
+        self.assertNotEqual(self.run_apply(empty, *args, attended=True).returncode, 0)
+        for path, key, value in [(None, "deposed", "old"), (None, "mode", "data"),
+                                 ("change", "after_unknown", {"id": True}), ("change", "importing", {}),
+                                 ("before", "id", "other"), ("after", "client_id", "other"),
+                                 ("before", "optional_scopes", ["private.invalid"])]:
+            bad = copy.deepcopy(empty)
+            entry = bad["resource_drift"][0]
+            if path:
+                entry = entry["change"] if path == "change" else entry["change"][path]
+            entry[key] = value
+            result = self.run_apply(bad, *check, attended=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("private.invalid", result.stdout)
         for inputs, before, after in [(args, plan, done), (off, remove, absent)]:
             result = self.run_apply(before, *inputs, attended=True, replanned=after)
             self.assertEqual(result.returncode, 0, result.stdout)
