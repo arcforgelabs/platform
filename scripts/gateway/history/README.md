@@ -21,3 +21,17 @@ The elapsed counter does not shorten the Staff approval lifetime.
 
 Run the offline suite in this directory with
 `python3 -B -m unittest discover`. Tests use synthetic inputs only.
+
+## Attended setup
+
+The setup library has no command or network transport. An admitted owner
+must hold the OpenBao, Staff state, gateway tools and role locks together.
+It must use a fresh, enabled read-only plan from the verified checkout.
+The verifier checks the exact six targets and their dependencies. The
+original completed installation can corroborate the holder's identity only.
+It does not grant permission to set up or use the history role.
+
+The transport must return the complete response envelope for reads and
+confirm writes explicitly. If an attempt has started, reconcile the mount,
+role and policy with the private receipts before any further action. An
+incomplete receipt or a lost reply does not prove that nothing changed.
