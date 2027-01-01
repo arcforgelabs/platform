@@ -86,7 +86,7 @@ class InventoryProfiles(unittest.TestCase):
 
 
 class SupportCutoff(unittest.TestCase):
-    def test_only_stage_guard_on_selected_customer_builds(self):
+    def test_stage_inactive_package_on_selected_customer_builds(self):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)
             activation = (ROLE / 'tasks/activate.yml').read_text()
@@ -116,9 +116,12 @@ class SupportCutoff(unittest.TestCase):
             self.assertFalse(target.exists())
             install(new=True)
             self.assertEqual(sorted(f.name for f in target.iterdir()),
-                             ['arc-support-lease.py', 'arc-support-lease@.service'])
+                             ['arc-staff-terminal@.service', 'arc-support-lease.py', 'arc-support-lease@.service', 'host_manager.py', 'staff_terminal.py', 'supervisor.py'])
             for path in target.iterdir():
                 self.assertEqual(path.read_bytes(), (source / path.name).read_bytes())
+                self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+            self.assertEqual([next(k for k in task if k.startswith('ansible.builtin.')) for task in block['block']],
+                             ['ansible.builtin.file', 'ansible.builtin.copy'])
             (target / 'arc-support-lease@.service').unlink()
             install(new=True)
             self.assertTrue((target / 'arc-support-lease@.service').exists())
