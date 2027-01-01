@@ -110,3 +110,22 @@ requires a new request. Never retry a dispatch.
 
 This library has no public route. The private application must still
 supply the authenticated Staff exchange, decision and host adapters.
+
+## Reading the host report
+
+Build `attendedReportReader` from the original durable dispatch receipt.
+Keep the reservation revision (a unique UUID for that dispatch), exact target
+and decision SHA-256 unchanged across restarts. Never reconstruct this record
+from the current lock. Use the reader as the supervisor's observe callback.
+
+The private owner authenticates both sources. Read the current reservation
+before and after the host observation. The enrolled host must bind the fresh
+challenge, original reservation and local job name to the five fields from
+`host_readback`. Use the job UUID without hyphens after the maintenance prefix.
+Do not add the challenge to a cached response or trust a caller's clock.
+Cancel pending reads when the signal aborts.
+
+The reader dates the observation at the start of the read and rejects any
+round trip of 30 seconds or more. Missing evidence leaves the reservation
+in place. Only the existing ledger transaction can confirm closure and
+release the machine. No network service or new permission is installed here.

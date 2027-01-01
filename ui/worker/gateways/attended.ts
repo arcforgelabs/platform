@@ -507,3 +507,142 @@ export function persistentAttendedGateway<T>(
   const { close, reconcile } = attempt()
   return { open: (job: string) => attempt().open(job), close, reconcile }
 }
+
+// Private adapters must authenticate both sources before returning values.
+// The receipt binds a fresh challenge and the original grant to one enrolled
+// host. Never construct this envelope by echoing fields from the caller.
+type Reservation = {
+  target: Binding
+  revision: string
+  decisionSha256: string
+}
+type ReportSources = {
+  reservation(job: string, signal: AbortSignal): Promise<Reservation | null>
+  read(
+    job: string,
+    challenge: string,
+    signal: AbortSignal
+  ): Promise<null | {
+    reservation: Reservation
+    challenge: string
+    scope: string
+    state: unknown
+  }>
+}
+
+export function attendedReportReader(
+  original: Reservation,
+  sources: ReportSources
+): Supervisor<unknown>['observe'] {
+  // Snapshot the immutable dispatch receipt, independent of the live lock.
+  const expected = { ...original.target }
+  const { revision, decisionSha256 } = original
+  return async (binding) => {
+    const target = { ...binding }
+    const observedAt = Date.now()
+    const started = performance.now()
+    const controller = new AbortController()
+    const { signal } = controller
+    async function observe(): Promise<HostReport | null> {
+      const { job, staff, computerId, instance, boot, account, box, level } =
+        target
+      if (
+        ![job, staff, computerId, instance, boot].every(valid) ||
+        typeof account !== 'string' ||
+        !/^c[0-9a-hjkmnp-tv-z]{5}$/.test(account) ||
+        typeof box !== 'string' ||
+        !/^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(box) ||
+        (level !== 'box.shell' && level !== 'box.root')
+      )
+        return null
+      if (!same(target, expected)) return null
+      if (
+        !valid(revision) ||
+        typeof decisionSha256 !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(decisionSha256)
+      )
+        return null
+      const matches = (value: Reservation | null) =>
+        !!value &&
+        value.revision === revision &&
+        value.decisionSha256 === decisionSha256 &&
+        same(target, value.target)
+      if (!matches(await sources.reservation(job, signal)) || signal.aborted)
+        return null
+      const challenge = crypto.randomUUID()
+      const receipt = await sources.read(job, challenge, signal)
+      if (
+        signal.aborted ||
+        !receipt ||
+        receipt.challenge !== challenge ||
+        receipt.scope !== 'maintenance-' + job.replaceAll('-', '') ||
+        !matches(receipt.reservation)
+      )
+        return null
+      const data = receipt.state
+      if (
+        !data ||
+        typeof data !== 'object' ||
+        Array.isArray(data) ||
+        Object.keys(data).sort().join(',') !==
+          'connected,grantActive,localState,publishing,sealed'
+      )
+        return null
+      const { connected, grantActive, localState, publishing, sealed } =
+        data as Record<string, unknown>
+      if (
+        typeof connected !== 'boolean' ||
+        typeof grantActive !== 'boolean' ||
+        typeof publishing !== 'boolean' ||
+        typeof sealed !== 'boolean' ||
+        (localState !== 'running' && localState !== 'stopped') ||
+        sealed !== (localState === 'stopped')
+      )
+        return null
+      if (!matches(await sources.reservation(job, signal))) return null
+      const ended = Date.now()
+      const elapsed = performance.now() - started
+      if (
+        signal.aborted ||
+        !Number.isSafeInteger(observedAt) ||
+        !Number.isSafeInteger(ended) ||
+        ended < observedAt ||
+        ended - observedAt >= 30000 ||
+        !Number.isFinite(elapsed) ||
+        elapsed < 0 ||
+        elapsed >= 30000
+      )
+        return null
+      return {
+        account,
+        box,
+        staff,
+        job,
+        level,
+        instance,
+        boot,
+        computerId,
+        observedAt,
+        connected,
+        grantActive,
+        localState,
+        publishing,
+        sealed,
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort()
+          resolve(null)
+        }, 30000)
+      })
+      return await Promise.race([observe(), timeout])
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+}

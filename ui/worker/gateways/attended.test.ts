@@ -7,6 +7,7 @@ import { testPools } from '../pg/test-pool'
 import type { AttendedTarget, Grant } from '../support-grants'
 import {
   attendedGateway,
+  attendedReportReader,
   customerSessionManager,
   persistentAttendedGateway,
   type Supervisor,
@@ -853,4 +854,143 @@ it('withholds the terminal if the shorter grant expires during commit', async ()
   expect(supervisor.attach).toHaveBeenCalledWith(target, until, until)
   expect(state.connected).toBe(false)
   expect(state.grantActive).toBe(false)
+})
+
+it('keeps the reservation until the same host and decision report a fresh stop', async () => {
+  const { gateway, supervisor, tx, lock, key, state } = setup()
+  await gateway.open(target.job)
+  const first = { target, revision: uid(7), decisionSha256: 'a'.repeat(64) }
+  const stopped = {
+    grantActive: false,
+    connected: false,
+    publishing: false,
+    sealed: true,
+    localState: 'stopped',
+  }
+  const reply = {
+    reservation: first,
+    scope: 'maintenance-00000000000040008000000000000004',
+    state: stopped,
+  }
+  const owner = await tx.get(lock)
+  expect(owner).toBe('attended:' + target.job)
+  const now = vi.spyOn(Date, 'now').mockImplementation(() => state.now)
+  try {
+    for (const change of [
+      { reservation: { ...first, target: { ...target, boot: uid(9) } } },
+      { reservation: { ...first, target: { ...target, instance: uid(9) } } },
+      { reservation: { ...first, target: { ...target, staff: uid(9) } } },
+      { reservation: { ...first, decisionSha256: 'b'.repeat(64) } },
+      { scope: 'maintenance-' + '0'.repeat(32) },
+      { challenge: uid(9) },
+      { state: { ...stopped, publishing: true } },
+      { state: { ...stopped, grantActive: true } },
+      { state: { ...stopped, connected: true } },
+      { state: { ...stopped, sealed: false } },
+      { state: { ...stopped, observedAt: state.now } },
+      { state: { ...stopped, connected: 0 } },
+    ]) {
+      supervisor.observe = attendedReportReader(first, {
+        reservation: async () => first,
+        read: async (_, challenge) => ({ ...reply, challenge, ...change }),
+      })
+      await expect(gateway.close(target.job)).rejects.toThrow()
+      expect(await tx.get(lock)).toBe(owner)
+      expect(await tx.get(key)).toMatchObject({ closedAt: null })
+    }
+    for (const replacement of [
+      { ...first, revision: uid(9) },
+      { ...first, decisionSha256: 'b'.repeat(64) },
+    ]) {
+      const read = vi.fn(async () => null)
+      supervisor.observe = attendedReportReader(first, {
+        reservation: async () => replacement,
+        read,
+      })
+      await expect(gateway.close(target.job)).rejects.toThrow()
+      expect(read).not.toHaveBeenCalled()
+      expect(await tx.get(lock)).toBe(owner)
+    }
+    let current = first
+    const observe = attendedReportReader(first, {
+      reservation: async () => current,
+      read: async (_, challenge) => {
+        current = { ...first, revision: uid(8) }
+        return { ...reply, challenge }
+      },
+    })
+    expect(await observe(target)).toBeNull()
+    const observedAt = state.now
+    supervisor.observe = attendedReportReader(first, {
+      reservation: async () => first,
+      read: async (_, challenge) => {
+        state.now += 5
+        return { ...reply, challenge }
+      },
+    })
+    expect(await supervisor.observe(target)).toEqual({
+      ...target,
+      observedAt,
+      ...stopped,
+    })
+    expect(await gateway.close(target.job)).toBe('closed')
+    expect(await tx.get(lock)).toBeNull()
+  } finally {
+    now.mockRestore()
+  }
+})
+it('bounds report reads and refuses a stale, missing or replayed reply', async () => {
+  vi.useFakeTimers()
+  try {
+    const receipt = { target, revision: uid(7), decisionSha256: 'a'.repeat(64) }
+    const reservation = async () => receipt
+    let saved = ''
+    const reader = attendedReportReader(receipt, {
+      reservation,
+      read: async (_, challenge) => {
+        saved ||= challenge
+        return {
+          reservation: receipt,
+          challenge: saved,
+          scope: 'maintenance-00000000000040008000000000000004',
+          state: {
+            grantActive: true,
+            connected: false,
+            publishing: true,
+            sealed: false,
+            localState: 'running',
+          },
+        }
+      },
+    })
+    expect(await reader(target)).toMatchObject({
+      connected: false,
+      localState: 'running',
+    })
+    expect(await reader(target)).toBeNull()
+    const read = vi.fn(async () => null)
+    expect(
+      await attendedReportReader(receipt, {
+        reservation: async () => null,
+        read,
+      })(target)
+    ).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+    let aborted = false
+    const waiting = attendedReportReader(receipt, {
+      reservation,
+      read: async (_, __, signal) =>
+        new Promise<null>(() => {
+          signal.addEventListener('abort', () => {
+            aborted = true
+          })
+        }),
+    })(target)
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(await waiting).toBeNull()
+    expect(aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
 })
