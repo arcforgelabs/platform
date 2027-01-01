@@ -6,6 +6,7 @@
               sudo place-key --copy <plan|apply>/<from>.env <plan|apply>/<stack>.env <NAME>
     <value> | sudo place-key --openbao <plan|apply>/<stack>.env <NAME> [--replace]
               sudo place-key --migrate-openbao <plan|apply>/<stack>.env
+    <pem>   | sudo place-key clawhub-monitor.pem [--replace]
     <pem>   | sudo place-key github-app.pem [--replace]
     <json>  | sudo place-key github-app.json [--replace]
               sudo place-key billing/payg-test-stripe|billing/payg-test-meter|billing/payg-test-ingest|billing/payg-test-inference --private-terminal
@@ -684,7 +685,7 @@ def read_env_value(secrets: str, source: str, name: str, *, missing_mode=False) 
 
 
 def place_app_file(secrets: str, target: str, text: str, replace: bool) -> str:
-    if target == "github-app.pem":
+    if target in ("github-app.pem", "clawhub-monitor.pem"):
         if not PEM_RE.match(text):
             die("stdin did not hold one PEM private key")
     else:
@@ -1007,7 +1008,7 @@ def migrate_openbao(target, secrets, preflight=False):
 # Provider/trust/code authority versus ordinary product credentials. This is
 # destination policy, not a caller-set "privileged" bit. OpenBao keeps its
 # own staff gate. Product billing/model/mail tokens remain ordinary writes.
-INFRA_KEY_FILES = frozenset(("github-app.pem", "github-app.json", "boat-console/api-key", "clawrouter/admin-token",
+INFRA_KEY_FILES = frozenset(("github-app.pem", "clawhub-monitor.pem", "github-app.json", "boat-console/api-key", "clawrouter/admin-token",
                              "billing/cloudflare-reader", *PRIVATE_PROMPTS))
 INFRA_ENV_NAMES = frozenset(("TF_VAR_local_gateways", "TF_VAR_harbor_owner", SSH_SUPPORT_MEMBERS, "CLOUDFLARE_API_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_PERMISSIONS", "VULTR_API_KEY", "TF_VAR_vultr_api_key", "TF_VAR_linode_token", "TAILSCALE_OAUTH_CLIENT_SECRET", "TF_VAR_tailscale_oauth_client", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN", "TF_VAR_ci_runner_app_key", "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN", "GRAFANA_AUTH", "TF_VAR_google_access_token", "TF_VAR_operator_ssh_public_key", "TF_VAR_worker_secrets", "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_secret", "TF_VAR_google_client_secret", "TF_VAR_microsoft_client_secret", "TF_VAR_github_client_secret"))
 
@@ -1176,7 +1177,7 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     if len(data) > MAX_INPUT:
         die("stdin is too long")
     target = args[0]
-    if target in ("github-app.pem", "github-app.json") and len(args) == 1:
+    if target in ("github-app.pem", "github-app.json", "clawhub-monitor.pem") and len(args) == 1:
         action = place_app_file(secrets, target, data, replace)
         print(f"place-key: {target} {action}")
     elif (target in KEY_FILES or target == RUNNER_TOKEN) and len(args) == 1:

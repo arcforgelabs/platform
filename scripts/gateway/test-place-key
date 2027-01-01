@@ -1381,6 +1381,15 @@ class PlaceKeyTests(unittest.TestCase):
         code, _, _ = self.run_main(["apply/link.env", "TF_VAR_linode_token"], "a" * 64)
         self.assertEqual(code, 1)
 
+    def test_clawhub_slot_is_separate_and_requires_owner(self):
+        slot = "clawhub-monitor.pem"
+        self.assertTrue(pk.infrastructure_slot(slot))
+        self.assertEqual(self.run_main([slot], "bad")[0], 1)
+        self.assertEqual(self.run_main([slot], PEM)[0], 0)
+        self.assertEqual(self.run_main([slot], PEM)[0], 1)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "github-app.pem")))
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.dir, slot)).st_mode), 0o600)
+
     def test_github_app_files(self):
         code, _, _ = self.run_main(["github-app.pem"], PEM)
         self.assertEqual(code, 0)

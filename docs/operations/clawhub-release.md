@@ -16,27 +16,32 @@ Check ClawHub before retrying. Never resubmit a published version.
 
 ## Track publication outside GitHub Actions
 
-Run one copy of the checker on an operator machine with Python 3.11 or later,
-GitHub CLI and Octopool. Use the operator's own approved account. It needs
-Actions log read access, deployment read and write access, and issue creation
-access to Platform. The checker never receives the publish token.
+The private Arc Forge ClawHub Monitor App on Platform reads Actions and
+writes deployment statuses and issues. It cannot upload packages. The
+gateway checks GitHub every five minutes and contacts ClawHub for unresolved
+submissions. No public listener, personal token or waiting runner is needed.
 
-Schedule this command every five minutes with a persistent private directory.
-Set the first run ID to the oldest submission you want to track. Use a single
-writer for the directory and keep it when upgrading.
+Install the full gateway role on prod-forge-gateway through the attended
+route for #3219. Its platform-clawhub-monitor.timer skips runs until the
+dedicated key exists. With no submissions in flight, pause the old timer
+just before installing the key. Send the App PEM on private stdin through
+the hardware SSH launcher to `sudo -n /usr/local/sbin/place-key clawhub-monitor.pem`.
+Complete the existing staff approval. Keep the PEM out of command arguments,
+logs and Git. Record the rotation date in the secret register.
 
-```sh
-python3 -B extensions/release/watch.py /var/lib/arcforge-clawhub-watch --first-run 53051048568
-```
-
-Each invocation checks recent main-branch releases, connects the upload
-job to its GitHub deployment, and saves submission IDs locally. It also
-checks unresolved submissions from previous runs. Stop the timer before
-moving the records to another machine. Restart it after the move. Discovery
-requires retained Actions logs and covers the most recent 100 runs.
+The service runs as a dynamic user with one systemd credential. It revokes
+the short-lived installation token at exit. The first pass verifies Xero
+2026.12.11 again without resetting it to pending. Check deployment 8995049778
+for a success from arc-forge-clawhub-monitor[bot] ending in (gateway) before
+removing the workstation timer. Confirm subsequent passes leave it unchanged.
+Keep /var/lib/platform-clawhub-monitor across upgrades. Discovery covers the
+100 newest main release runs with retained Actions logs. Do not run two
+writers. To roll back, set platform_clawhub_monitor_enabled to false in a
+reviewed role cut or suspend the App installation, reconcile pending records
+and reported issues, then resume the previous timer if needed.
 
 - **Pending** means ClawHub is checking the exact attempt. The deployment
-  shows the latest result after the next local check. GitHub's initial job
+  shows the latest result after the next gateway check. GitHub's initial job
   result alone does not prove publication.
 - **Success** requires the public version, SHA-256, source commit, repository,
   path, workflow and run to match the approved package.

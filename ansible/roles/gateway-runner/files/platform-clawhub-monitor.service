@@ -1,0 +1,25 @@
+[Unit]
+Description=Verify Platform ClawHub submissions and update GitHub deployments
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/arcforge/secrets/platform/clawhub-monitor.pem
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=platform-clawhub-monitor
+StateDirectoryMode=0700
+LoadCredential=monitor.pem:/etc/arcforge/secrets/platform/clawhub-monitor.pem
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/platform-clawhub-monitor/hosted.py /var/lib/platform-clawhub-monitor --first-run 53051048568
+TimeoutStartSec=4min
+UMask=0077
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

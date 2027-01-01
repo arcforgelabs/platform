@@ -137,6 +137,7 @@ platform_copy_state_passphrases: true
 # Reporting timers are also off on an uncommissioned replacement.
 platform_batch_timers_enabled: true
 platform_console_pg_watch_enabled: true
+platform_clawhub_monitor_enabled: false
 
 # The missed payment lock (tasks/billing-watch.yml). Off: only
 # the go-live journal turns it on, with a reviewed pull request that
