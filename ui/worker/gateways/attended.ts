@@ -15,6 +15,12 @@ import type { gatewayRecords } from './storage'
 type Tx = ReturnType<typeof gatewayRecords>
 type Binding = AttendedTarget & { computerId: string }
 type Approval = { target: Binding; grant: Grant }
+type Intent = {
+  target: Binding
+  reason: string
+  until: string
+  createdAt: number
+}
 type Entry = Approval & {
   requestedAt: number
   dispatchedAt: number | null
@@ -411,17 +417,93 @@ export function persistentAttendedGateway<T>(
   system: Pool,
   services: Omit<Services<T>, 'transaction' | 'clock' | 'eligibility'> & {
     request: StaffRequest
+    pending(job: string): Promise<Intent | null>
   }
 ) {
-  return attendedGateway<T>({
-    account: services.account,
-    staff: services.staff,
-    async eligibility(job) {
-      if (!valid(services.staff)) return 0
-      return eligibleUntil(services.request, job, services.staff)
-    },
-    approved: services.approved,
-    host: services.host,
-    transaction: gatewayTransaction(system, services.account),
-  })
+  const { account, staff, host } = services
+  const transaction = gatewayTransaction(system, account)
+  // A fresh closure per attempt. No authorization state survives a request.
+  function attempt() {
+    let intent: Intent | null = null
+    return attendedGateway<T>({
+      account,
+      staff,
+      host,
+      transaction,
+      async eligibility(job) {
+        if (!valid(staff)) return 0
+        const pending = await services.pending(job)
+        if (!pending) return 0
+        const { target, reason, until, createdAt } = pending
+        const now = Date.now()
+        requireMatch(
+          typeof target.account === 'string' &&
+            /^c[0-9a-hjkmnp-tv-z]{5}$/.test(target.account) &&
+            typeof target.box === 'string' &&
+            /^[bc][0-9a-hjkmnp-tv-z]{5}$/.test(target.box) &&
+            target.account === account &&
+            target.staff === staff &&
+            target.job === job &&
+            [target.computerId, target.instance, target.boot].every(valid) &&
+            (target.level === 'box.root' || target.level === 'box.shell') &&
+            typeof reason === 'string' &&
+            reason.length > 0 &&
+            reason.length <= 500 &&
+            reason === reason.trim() &&
+            !/[\r\n]/.test(reason) &&
+            Number.isSafeInteger(createdAt) &&
+            createdAt <= now &&
+            createdAt >= now - 300000 &&
+            typeof until === 'string' &&
+            new Date(until).toISOString() === until &&
+            Date.parse(until) > now &&
+            Date.parse(until) <= createdAt + 7200000
+        )
+        intent = { target: { ...target }, reason, until, createdAt }
+        // Consume the attempt before any human interaction. A lost reply
+        // requires a new job. This marker grants nothing and holds no lock.
+        const selected = intent.target
+        await transaction(async (tx) => {
+          const marker = JSON.stringify(['attended-attempt', account, job])
+          if (
+            (await tx.get(marker)) !== undefined ||
+            (await tx.get(JSON.stringify(['attended', account, job]))) !==
+              undefined ||
+            (await tx.get(
+              JSON.stringify(['active', account, selected.computerId])
+            ))
+          )
+            throw new SessionError('conflict')
+          await tx.put(marker, createdAt)
+        })
+        const ready = Date.now()
+        requireMatch(ready < Date.parse(until) && ready < createdAt + 300000)
+        const eligible = await eligibleUntil(
+          services.request,
+          job,
+          staff,
+          createdAt
+        )
+        return Math.min(eligible, Date.parse(until), createdAt + 300000)
+      },
+      async approved(job) {
+        const expected = intent
+        intent = null
+        requireMatch(expected !== null && expected.target.job === job)
+        // This consumes the independent decision for the same ceremony. A
+        // successful sign-in cannot stand in for the owner's job evidence.
+        const decision = await services.approved(job)
+        requireMatch(
+          decision !== null &&
+            same(decision.target, expected.target) &&
+            decision.grant.reason === expected.reason &&
+            decision.grant.until === expected.until &&
+            Date.parse(decision.grant.at) >= expected.createdAt
+        )
+        return decision
+      },
+    })
+  }
+  const { close, reconcile } = attempt()
+  return { open: (job: string) => attempt().open(job), close, reconcile }
 }

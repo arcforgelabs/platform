@@ -581,9 +581,16 @@ it('persists a single approved session across service instances with the system 
       connected: state.connected,
       grantActive: state.grantActive,
     })
-    const { request } = await device()
+    const { request, startedAt } = await device()
+    const original = {
+      target,
+      reason: grant(target).reason,
+      until: new Date(at + hour).toISOString(),
+      createdAt: startedAt,
+    }
     const services = {
       request,
+      pending: async () => original,
       account: target.account,
       staff: target.staff,
       host: customerSessionManager(supervisor),
@@ -594,21 +601,84 @@ it('persists a single approved session across service instances with the system 
       ...services,
       request: { ...request, exchange: async () => null },
     })
-    await expect(unauthorized.open(target.job)).rejects.toThrow()
-    await expect(
-      persistentAttendedGateway(pools.system, {
+    let attempt = 20
+    async function refused(
+      change: Partial<Omit<typeof original, 'target'>> & {
+        target?: AttendedTarget & { computerId: string }
+      },
+      options: { deny?: boolean; missing?: boolean; malformed?: boolean } = {}
+    ) {
+      const job = uid(++attempt)
+      const pending = {
+        ...original,
+        ...change,
+        target: { ...(change.target ?? target), job },
+      }
+      const exchange = vi.fn(async () =>
+        options.deny ? null : request.exchange(target.job)
+      )
+      const decision = vi.fn(async () =>
+        options.missing
+          ? null
+          : {
+              target: { ...target, job },
+              grant: {
+                ...grant({ ...target, job }),
+                at: new Date(at).toISOString(),
+                until: original.until,
+              },
+            }
+      )
+      const client = persistentAttendedGateway(pools.system, {
         ...services,
-        approved: async () => null,
-      }).open(target.job)
-    ).rejects.toThrow()
-    expect(state.grantActive).toBe(false)
+        request: { ...request, exchange },
+        approved: decision,
+        pending: async () => pending,
+      })
+      await expect(client.open(job)).rejects.toThrow()
+      await expect(client.open(job)).rejects.toThrow()
+      expect(exchange).toHaveBeenCalledTimes(options.malformed ? 0 : 1)
+      expect(decision.mock.calls.length).toBeLessThanOrEqual(1)
+    }
+    await refused({}, { deny: true })
+    await refused({}, { missing: true })
+    await refused({ reason: '' }, { malformed: true })
+    await refused(
+      { target: { ...target, box: 'invalid' } },
+      { malformed: true }
+    )
+    await refused(
+      { target: { ...target, account: 'invalid' } },
+      { malformed: true }
+    )
+    await refused({ target: { ...target, staff: uid(7) } }, { malformed: true })
+    await refused({ reason: 'other' })
+    await refused({ until: new Date(at + hour + 1).toISOString() })
+    await refused({ createdAt: startedAt + 1 })
+    for (const k of ['instance', 'boot', 'computerId'] as const)
+      await refused({ target: { ...target, [k]: uid(9) } })
+    await refused({ target: { ...target, box: 'b00009' } })
+    await refused({ target: { ...target, level: 'box.root' } })
     await expect(
       persistentAttendedGateway(pools.app, services).open(target.job)
     ).rejects.toThrow()
+    expect(state.grantActive).toBe(false)
     expect(supervisor.attach).not.toHaveBeenCalled()
-    expect(await gateway().open(target.job)).toBe('terminal')
+    const exchange = vi.spyOn(request, 'exchange')
+    const decision = vi.spyOn(services, 'approved')
+    const results = await Promise.allSettled([
+      gateway().open(target.job),
+      gateway().open(target.job),
+    ])
+    expect(results.filter((r) => r.status === 'fulfilled')).toEqual([
+      { status: 'fulfilled', value: 'terminal' },
+    ])
+    expect(exchange).toHaveBeenCalledTimes(1)
+    expect(decision).toHaveBeenCalledTimes(1)
     expect(await unauthorized.close(target.job)).toBe('closed')
     await expect(gateway().open(target.job)).rejects.toThrow('conflict')
+    expect(exchange).toHaveBeenCalledTimes(1)
+    expect(decision).toHaveBeenCalledTimes(1)
     expect(supervisor.attach).toHaveBeenCalledTimes(1)
   } finally {
     await pools.pg.close()
