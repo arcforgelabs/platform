@@ -805,13 +805,20 @@ D1_HISTORY_MANIFEST = "e518c8588dc2c9c56128c867e268bbc3c142216ddbcca284f1aadc255
 D1_PLAN = "/etc/arcforge/secrets/platform/plan/console.env"
 
 
-def history_manifest(dest):
+# Only the two read-only reports may inspect the deferred legal migration.
+D1_REPORT_0056 = "99ce08f7782e28d3df4c2af0e920afe6813e9ba0bf8aba1032cfc7a2051eaf45"
+
+
+def history_manifest(dest, *, report=False):
     root = Path(dest)
     folder = root / "ui/worker/migrations"
     manifest = (folder / "SHA256SUMS").read_bytes()
     executor = (root / "scripts/console/migrate.py").read_bytes()
-    if (hashlib.sha256(manifest).hexdigest() != D1_HISTORY_MANIFEST
+    allowed = (D1_HISTORY_MANIFEST, D1_REPORT_0056) if report else (D1_HISTORY_MANIFEST,)
+    if (hashlib.sha256(manifest).hexdigest() not in allowed
             or hashlib.sha256(executor).hexdigest() != CONSOLE_0041_MIGRATOR_SHA256):
+        if report:
+            raise Refused("D1 report requires a reviewed manifest and executor")
         raise Refused("D1 history requires the reviewed 0055 manifest and executor")
     account = re.search(rb'^ACCOUNT = "([0-9a-f]{32})"$', executor, re.MULTILINE)[1].decode()
     entries = [line.split("  ") for line in manifest.decode().splitlines()]
@@ -875,8 +882,8 @@ def read_d1_history(account, database):
     return [row["name"] for row in rows]
 
 
-def checked_history(dest, env):
-    account, names = history_manifest(dest)
+def checked_history(dest, env, *, report=False):
+    account, names = history_manifest(dest, report=report)
     result = subprocess.run([PLATFORM_TOFU, "list-outputs", "tofu/console"], cwd=dest,
                             env=env, capture_output=True, check=True, text=True)
     targets = re.findall(r'^order_database_id = "([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"$',
@@ -890,7 +897,7 @@ def checked_history(dest, env):
 
 
 def d1_history(dest, env):
-    names, done = checked_history(dest, env)
+    names, done = checked_history(dest, env, report=True)
     print(json.dumps(dict(verified=len(done), through=names[len(done)-1][:4],
                           complete=done == names, pending=[n[:4] for n in names[len(done):]])))
     return 0
@@ -971,7 +978,7 @@ def binding_summary(version, result):
 
 
 def release_status(dest):
-    account, _ = history_manifest(dest)
+    account, _ = history_manifest(dest, report=True)
     with os.fdopen(os.open(APPLIED_CONSOLE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
