@@ -93,3 +93,20 @@ must not prompt again, infer approval from the role, or accept a deployment
 receipt as support approval. An absent decision prevents dispatch. Closing
 and reconciliation do not ask for an exchange. The tests simulate the
 private owner and count calls. They do not verify a hardware ceremony.
+
+## Saving a request
+
+The private application builds `attendedRequest` with the uncached system
+pool, current verified enrollment, authenticated operator and policy-selected
+level. Only the short reason comes from the request. Keep chat history out of
+the ledger. The server assigns the job ID and a two-hour limit. No approval,
+reservation or permission exists at this point.
+
+Rebuild the same service from fresh trusted records before calling `open`
+with the job ID. A changed machine, boot, operator or level stops the
+request before the Staff exchange. The original gateway handles closure
+and reconciliation even if the enrollment has changed. A failed exchange
+requires a new request. Never retry a dispatch.
+
+This library has no public route. The private application must still
+supply the authenticated Staff exchange, decision and host adapters.
