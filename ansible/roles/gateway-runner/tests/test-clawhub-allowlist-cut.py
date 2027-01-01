@@ -752,17 +752,22 @@ sha256sum() {
                        claim_value_type="String", claim_value=value, **claims)
             row["address"] = row["address"].replace("[0]", f'["{key}"]')
             rows.insert(4, row)
-        config = {}
+        lists = ("valid_redirect_uris", "valid_post_logout_redirect_uris", "web_origins")
+        base = "keycloak_openid_client.gateway_history"
+        config = {base: dict(address=base, expressions={k: dict(constant_value=[]) for k in lists})}
+        rows[0]["change"]["after_unknown"] = dict.fromkeys(lists, True)
         for row in rows[1:6]:
             addr = row["address"].split("[")[0]
             config[addr] = dict(address=addr, expressions=dict(client_id=dict(
-                references=["keycloak_openid_client.gateway_history", rows[0]["address"]])))
+                references=[base, base + "[0]", base + "[0].id"])))
             row["change"]["after_unknown"] = dict(client_id=True)
         plan = dict(resource_changes=rows, variables=dict(gateway_history_approval_enabled=dict(value=True)),
                     configuration=dict(root_module=dict(resources=list(config.values()))))
         done = copy.deepcopy(plan)
         for i, row in enumerate(done["resource_changes"][:6]):
             state = dict(row["change"]["after"], id=f"id{i}")
+            if not i:
+                state.update(dict.fromkeys(lists, []))
             if i:
                 state["client_id"] = "id0"
             row["change"] = dict(actions=["no-op"], before=state, after=state)
@@ -784,7 +789,8 @@ sha256sum() {
                 self.assertNotEqual(self.run_apply(before, *inputs, other).returncode, 0)
             failed = self.run_apply(before, *inputs, attended=True, replanned=after, floor_fail=True)
             self.assertIn("result uncertain", failed.stdout)
-        for source, inputs, index, field in [(plan, args, 0, "valid_redirect_uris"), (plan, args, 0, "web_origins"),
+        for source, inputs, index, field in [(done, args, 0, "valid_redirect_uris"), (done, args, 0, "web_origins"),
+                (done, args, 0, "valid_post_logout_redirect_uris"), (plan, args, 0, "service_accounts_enabled"),
                 (plan, args, 3, "included_client_audience"), (done, args, 2, "optional_scopes"),
                 (remove, off, 1, "client_id")]:
             changed = copy.deepcopy(source)
@@ -792,10 +798,22 @@ sha256sum() {
             result = self.run_apply(changed, *inputs, attended=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("Type yes", result.stdout)
+        for raw in ("true", "false", True, False, 1, 0, "True"):
+            changed = copy.deepcopy(plan)
+            changed["variables"]["gateway_history_approval_enabled"]["value"] = raw
+            result = self.run_apply(changed, *args, attended=True, replanned=done)
+            self.assertEqual(result.returncode == 0, raw is True or raw == "true")
+        for key in lists:
+            changed = copy.deepcopy(plan)
+            changed["configuration"]["root_module"]["resources"][0]["expressions"][key] = dict(constant_value=["*"])
+            self.assertNotEqual(self.run_apply(changed, *args, attended=True, replanned=done).returncode, 0)
+        changed = copy.deepcopy(plan)
+        changed["configuration"]["root_module"]["resources"][1]["expressions"]["client_id"]["references"].append("other")
+        self.assertNotEqual(self.run_apply(changed, *args, attended=True, replanned=done).returncode, 0)
         for before, inputs in [(plan, off), (remove, args), (dict(plan, resource_changes=rows[1:]), args),
                                 (dict(plan, resource_drift=[{}]), args)]:
             self.assertNotEqual(self.run_apply(before, *inputs, attended=True).returncode, 0)
-        for index, field, value in [(0, "standard_flow_enabled", True), (4, "claim_value", "other"),
+        for index, field, value in [(0, "valid_redirect_uris", ["*"]), (0, "standard_flow_enabled", True), (4, "claim_value", "other"),
                                     (2, "optional_scopes", ["offline_access"])]:
             changed = copy.deepcopy(plan)
             changed["resource_changes"][index]["change"]["after"][field] = value
