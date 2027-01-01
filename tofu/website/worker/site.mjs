@@ -468,7 +468,7 @@ async function earlyAccess(request, env) {
     await ensureSchema(env.DB);
     await checkRate(env.DB, { name: "early-access" }, request.headers.get("CF-Connecting-IP") || "", Math.floor(Date.now() / 1000));
     await env.EARLY_ACCESS.send({
-      from: "website@arcforge.au",
+      from: "website@forms.arcforge.au",
       to: "hello@arcforge.au",
       subject: "Arc Forge | Early access request",
       text: "Please review this request for early access to Arc Forge.\n\nEmail: " + email,

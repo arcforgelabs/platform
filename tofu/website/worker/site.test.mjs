@@ -537,6 +537,7 @@ test("early access sends one internal message and never subscribes or creates an
   assert.equal(r.status, 200);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, "hello@arcforge.au");
+  assert.equal(sent[0].from, "website@forms.arcforge.au");
   assert.ok(sent[0].text.includes("owner@example.org"));
   assert.equal(e.DB.raw.prepare("SELECT count(*) n FROM enquiries").get().n, 0);
   assert.equal(e.DB.raw.prepare("SELECT count(*) n FROM sqlite_master WHERE name='notify_requests'").get().n, 0);
