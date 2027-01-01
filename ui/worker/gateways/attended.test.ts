@@ -11,6 +11,7 @@ import {
   persistentAttendedGateway,
   type Supervisor,
 } from './attended'
+import { attendedRequest } from './attended-intent'
 import { eligibleUntil, type StaffRequest } from './staff-request'
 import { gatewayRecords } from './storage'
 
@@ -565,7 +566,7 @@ it('persists a single approved session across service instances with the system 
       grant: {
         ...grant(target),
         at: new Date(at).toISOString(),
-        until: new Date(at + hour).toISOString(),
+        until: original.until,
       },
     })
     supervisor.claim = async () => {
@@ -582,11 +583,12 @@ it('persists a single approved session across service instances with the system 
       grantActive: state.grantActive,
     })
     const { request, startedAt } = await device()
+    const createdAt = startedAt - 1000
     const original = {
       target,
       reason: grant(target).reason,
-      until: new Date(at + hour).toISOString(),
-      createdAt: startedAt,
+      until: new Date(createdAt + 2 * hour).toISOString(),
+      createdAt,
     }
     const services = {
       request,
@@ -596,11 +598,38 @@ it('persists a single approved session across service instances with the system 
       host: customerSessionManager(supervisor),
       approved,
     }
-    const gateway = () => persistentAttendedGateway(pools.system, services)
+    const gateway = () => attendedRequest(pools.system, target, services)
+    // Match the signed test device's known job and pre-exchange timestamp.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(createdAt)
+    const random = vi
+      .spyOn(crypto, 'randomUUID')
+      .mockReturnValue(target.job as ReturnType<typeof crypto.randomUUID>)
+    try {
+      expect(await gateway().create('Check storage')).toBe(target.job)
+      await expect(gateway().create('Changed reason')).rejects.toThrow()
+    } finally {
+      random.mockRestore()
+      now.mockRestore()
+    }
     const unauthorized = persistentAttendedGateway(pools.system, {
       ...services,
       request: { ...request, exchange: async () => null },
     })
+    // A request persists across instances. A changed boot must never
+    // reach the exchange. A rejected exchange cannot run a second time.
+    const rejected = vi.fn(async () => null)
+    const adapters = {
+      ...services,
+      request: { ...request, exchange: rejected },
+    }
+    const requestFor = (boot: string) =>
+      attendedRequest(pools.system, { ...target, boot }, adapters)
+    const savedJob = await requestFor(target.boot).create('Check storage')
+    await expect(requestFor(uid(99)).open(savedJob)).rejects.toThrow()
+    expect(rejected).not.toHaveBeenCalled()
+    await expect(requestFor(target.boot).open(savedJob)).rejects.toThrow()
+    await expect(requestFor(target.boot).open(savedJob)).rejects.toThrow()
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(savedJob)
     let attempt = 20
     async function refused(
       change: Partial<Omit<typeof original, 'target'>> & {
