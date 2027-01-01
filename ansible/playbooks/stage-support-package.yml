@@ -1,0 +1,83 @@
+---
+- name: Verify the enrolled machine and stage the inactive package only
+  hosts: support_package_pilot
+  gather_facts: false
+  any_errors_fatal: true
+  become: true
+  no_log: true
+  vars:
+    openclaw_gateway_profile: customer
+    openclaw_gateway_existing_config:
+      stat:
+        exists: true
+    openclaw_gateway_customer:
+      id: "{{ inventory_hostname.split('-')[2] }}"
+  tasks:
+    - name: Require one enrolled pilot and an unused destination
+      ansible.builtin.assert:
+        that:
+          - groups['all'] | length == 1
+          - inventory_hostname == stage_expected_host
+          - stage_machine_digest is match('^[a-f0-9]{64}$')
+          - stage_boot_digest is match('^[a-f0-9]{64}$')
+          - not ansible_check_mode
+        quiet: true
+
+    - name: Recheck the enrolled boot before touching the package
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -I
+          - -c
+          - |
+            import hashlib, json, os, pathlib, socket, subprocess, sys
+            host, instance, machine, current = sys.argv[1:]
+            boot = pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+            public = pathlib.Path('/etc/ssh/ssh_host_ed25519_key.pub').read_text().split()
+            observed = subprocess.check_output(['/usr/bin/cloud-init', 'query', 'instance_id'], text=True).strip()
+            key = ' '.join(public[:2])
+            digest = hashlib.sha256(json.dumps(['host-v1', host, instance, key], separators=(',', ':')).encode()).hexdigest()
+            if (socket.gethostname() != host or observed != instance or digest != machine
+                    or hashlib.sha256(('boot-v1:' + machine + ':' + boot).encode()).hexdigest() != current):
+                raise SystemExit(1)
+            for path in ('/usr', '/usr/libexec', '/usr/libexec/arc-support'):
+                if os.path.lexists(path):
+                    s = os.lstat(path)
+                    if os.path.islink(path) or not os.path.isdir(path) or s.st_uid or s.st_mode & 0o022:
+                        raise SystemExit(1)
+            if os.path.lexists('/usr/libexec/arc-support') and os.listdir('/usr/libexec/arc-support'):
+                raise SystemExit(1)
+            for unit in ('arc-staff-terminal@.service', 'arc-support-lease@.service'):
+                state = subprocess.check_output(['/usr/bin/systemctl', 'show', '--property=LoadState',
+                                                 '--value', unit.replace('@.', '@probe.')], text=True).strip()
+                if state != 'not-found':
+                    raise SystemExit(1)
+          - "{{ inventory_hostname }}"
+          - "{{ stage_expected_instance }}"
+          - "{{ stage_machine_digest }}"
+          - "{{ stage_boot_digest }}"
+      changed_when: false
+
+    - name: Reuse the inactive package without running customer setup
+      ansible.builtin.import_role:
+        name: openclaw-gateway
+        tasks_from: support-cutoff
+
+    - name: Verify each installed file against the reviewed source
+      ansible.builtin.stat:
+        path: "/usr/libexec/arc-support/{{ item }}"
+        checksum_algorithm: sha256
+        follow: false
+      loop:
+        - arc-support-lease.py
+        - arc-support-lease@.service
+        - arc-staff-terminal@.service
+        - staff_terminal.py
+        - host_manager.py
+        - supervisor.py
+      register: staged_file
+      failed_when: >-
+        not staged_file.stat.isreg or staged_file.stat.uid != 0 or
+        staged_file.stat.gid != 0 or staged_file.stat.mode != '0644' or
+        staged_file.stat.checksum != (lookup('ansible.builtin.file',
+        playbook_dir + '/../../components/support-session/' + item, rstrip=false) | hash('sha256'))

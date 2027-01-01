@@ -93,12 +93,15 @@ def flush(db, readers):
 def signals(wallet):
     """Internal only. Return both flags per current payer, or None when unknown."""
     now = clock(wallet.readers)
-    inv = wallet.readers.inventory(now)
+    return _signals(wallet.db, wallet.readers.inventory(now), now)
+
+
+def _signals(db, inv, now):
     span = mapping.Period(now // 1000, now // 1000 + 1)
     require(type(inv) is mapping.Inventory and inv.complete and inv.coverage.covers(span)
             and inv.coverage.end == span.end)
     result = {p.account: None for p in inv.payers if p.period.overlaps(span)}
-    for row in wallet.db.execute("""SELECT * FROM credit_snapshots JOIN balances USING(grant_id)
+    for row in db.execute("""SELECT * FROM credit_snapshots JOIN balances USING(grant_id)
             WHERE checked<=? AND expires>? AND usable>=0
             AND grant_id NOT IN (SELECT grant_id FROM credit_dirty)""", (now, now)):
         account = row["account"]

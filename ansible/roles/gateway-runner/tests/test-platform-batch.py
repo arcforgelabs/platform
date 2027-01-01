@@ -415,6 +415,20 @@ class Repo(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("role-run", batch.rule_for(path, RULES).get("jobs", []))
 
+    def test_only_staged_support_files_use_the_customer_role(self):
+        prefix = "components/support-session/"
+        staged = {"arc-support-lease.py", "arc-support-lease@.service",
+                  "arc-staff-terminal@.service", "staff_terminal.py", "host_manager.py", "supervisor.py"}
+        rule = batch.rule_for(prefix + "arc-support-lease.py", RULES)
+        self.assertIn("customer role", rule["outside"])
+        self.assertFalse(rule.get("jobs"))
+        self.assertEqual(set(rule["paths"]), {prefix + name for name in staged})
+        for name in staged:
+            self.assertIs(batch.rule_for(prefix + name, RULES), rule)
+        for name in ("arc-support-sshd@.service", "test_supervisor.py", "README.md"):
+            other = batch.rule_for(prefix + name, RULES)
+            self.assertFalse(other.get("outside") or other.get("jobs"))
+
     def test_the_security_manager_files_run_the_manager(self):
         read = ["ansible/roles/wazuh-manager/tasks/main.yml", "ansible/roles/security-agent/tasks/main.yml",
                 "ansible/playbooks/security-monitoring.yml"]

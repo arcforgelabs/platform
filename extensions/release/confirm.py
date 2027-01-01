@@ -37,6 +37,8 @@ def confirm(plugin, candidate, sha, commit, run_id, timeout=1800):
                     and proof["sourcePath"] == "extensions/" + plugin, "Unexpected source")
             print(f"Confirmed {name}@{candidate} SHA-256 {sha} from {commit}")
             return
+        if timeout <= 1:
+            break
         time.sleep(20)
     raise TimeoutError("Release unconfirmed. Check ClawHub before submitting again.")
 

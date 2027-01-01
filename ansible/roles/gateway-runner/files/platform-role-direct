@@ -267,13 +267,15 @@ STANDARD_ACCOUNT = "samuel-direct-standard"
 RESTORED_SOURCE = "c38838443fec05658adfcc1793c9dcd9c13a2451"
 HOST_PROOF = "stage-host-proof"
 HOST_ENROLL = "stage-host-enroll"
+HOST_PACKAGE = "stage-host-package"
+HOST_ENROLL_SOURCE = "82b0872c08fa14c99e611987128f698d8112cca3"
 HOST_PROOF_SOURCE = "3f63e40cab8f77767d9c8ac3683976596feaaf83"
 PROOF_ACCOUNT = "samuel-direct-host-proof"
 RUNTIME_CHECK = "stage-runtime-check"
 ENGINE_SOURCE = "6efbe9cfe455f92fd9d44acc238f00c0d875cccc"
 STAGE_ENGINE = "stage-engine"
 STANDARD_SOURCE = "3e26d86446247ac15c2fced4801f32cd7602b59a"
-PROFILE_JOBS = {HOST_ENROLL:"stage-2835-host-enroll",HOST_PROOF:"stage-2835-host-proof",RUNTIME_CHECK:"stage-2835-runtime-check",STAGE_ENGINE:"stage-2835-engine",STANDARD:"stage-2835-standard",INSPECT:"stage-2835-inspect",RELINK:"stage-2835-relink"}
+PROFILE_JOBS = {HOST_PACKAGE:"stage-2835-host-package",HOST_ENROLL:"stage-2835-host-enroll",HOST_PROOF:"stage-2835-host-proof",RUNTIME_CHECK:"stage-2835-runtime-check",STAGE_ENGINE:"stage-2835-engine",STANDARD:"stage-2835-standard",INSPECT:"stage-2835-inspect",RELINK:"stage-2835-relink"}
 STAGE_BROWSER_JOB = "stage-2835-browser-check"
 STAGE_PROFILE_JOB = "stage-2835-history"
 STAGE_WEB_JOB = "stage-2835-web"
@@ -326,6 +328,7 @@ MODES = {
     SURE_PERSONAL: ("Install personal Sure on the verified Vultr server", "2250 keycloak-sure-personal"),
     SURE_ACTIVATE: ("Activate Sure on the verified Vultr server", "1212 keycloak-sure-activate"),
     STAGE_RESTORE: ("Receive one sealed workstation file offline on prod-gw-brtnrg-01. No switch", STAGE_RESTORE),
+    HOST_PACKAGE: ("Stage six inactive support files on the enrolled pilot. No login or activation", HOST_PACKAGE),
     HOST_ENROLL: ("Register staged host fingerprints in the private gateway journal. No Staff login", HOST_ENROLL),
     HOST_PROOF: ("Compare staged machine identity and public host pin. Read only", HOST_PROOF),
     RUNTIME_CHECK: ("Check isolated runtime and prior writer on brtnrg. Read only", RUNTIME_CHECK),
@@ -1033,6 +1036,30 @@ def completed_host_proof(entries):
     return start["staff_subject"]
 
 
+def completed_host_enrollment(entries):
+    """Match both completed registrations before an inactive package job."""
+    if len(entries) != 4:
+        raise ValueError("expected proof and enrollment only")
+    subject = completed_host_proof(entries[:2])
+    start, end = entries[2:]
+    expected = dict(journal=PROFILE_JOBS[HOST_ENROLL],
+                    operation=HOST_ENROLL, source=HOST_ENROLL_SOURCE, target=TARGET,
+                    staff_subject=subject)
+    machine, boot = end.get("machine_sha256"), end.get("boot_sha256")
+    if (any(row.get(k) != v for row in entries[2:] for k, v in expected.items())
+            or start.get("event") != "start" or end.get("event") != "end"
+            or start.get("command") != HOST_ENROLL + " " + HOST_ENROLL_SOURCE
+            or any(k in start for k in ("exit", "result", "machine_sha256", "boot_sha256"))
+            or any(k in row for row in entries[2:] for k in ("retry_of", "recovery_of"))
+            or any(not isinstance(start.get(k), str) or not start[k] or start[k] != end.get(k)
+                   or start[k] == entries[0][k] for k in ("job", "proof_sha256"))
+            or any(not isinstance(d, str) or not PLAN_SHA.fullmatch(d)
+                   for d in (machine, boot, start["proof_sha256"])) or machine == boot
+            or end.get("result") != "done" or type(end.get("exit")) is not int or end["exit"] != 0):
+        raise ValueError("unverified enrollment")
+    return subject, (machine, boot)
+
+
 def interrupted_engine(entries, pending, restored):
     if len(entries) != 3 or pending is not entries[-1]:
         raise ValueError("expected interrupted runtime preparation")
@@ -1201,8 +1228,8 @@ class Approval(JournalOwner):
         if self.mode in (STANDARD, STAGE_ENGINE, RUNTIME_CHECK) or (
                 argv[0] == "status" and self.journal in (PROFILE_JOBS[STANDARD], PROFILE_JOBS[STAGE_ENGINE], PROFILE_JOBS[RUNTIME_CHECK])):
             self.account = STANDARD_ACCOUNT
-        if self.mode in (HOST_PROOF, HOST_ENROLL) or (
-                argv[0] == "status" and self.journal in (PROFILE_JOBS[HOST_PROOF], PROFILE_JOBS[HOST_ENROLL])):
+        if self.mode in (HOST_PROOF, HOST_ENROLL, HOST_PACKAGE) or (
+                argv[0] == "status" and self.journal in (PROFILE_JOBS[HOST_PROOF], PROFILE_JOBS[HOST_ENROLL], PROFILE_JOBS[HOST_PACKAGE])):
             self.account = PROOF_ACCOUNT
         if self.mode == LOCAL_HANDOFF or (argv[0] == "status" and self.journal == LOCAL_JOURNAL):
             self.account = "samuel-direct-first-reply"
@@ -1362,7 +1389,7 @@ class Approval(JournalOwner):
             comparison = github("GET", f"/repos/{repo}/compare/{baseline}...{self.sha}?per_page=1", token)
             if comparison.get("status") != "ahead":
                 raise ValueError("standard check requires reviewed descendant")
-        elif self.mode in (HOST_PROOF, HOST_ENROLL):
+        elif self.mode in (HOST_PROOF, HOST_ENROLL, HOST_PACKAGE):
             if (self.account != PROOF_ACCOUNT or self.recovery_of is not None
                     or self.journal != PROFILE_JOBS[self.mode] or (self.mode == HOST_PROOF and entries)):
                 raise ValueError("unexpected machine identity journal")
@@ -1370,6 +1397,9 @@ class Approval(JournalOwner):
             if self.mode == HOST_ENROLL:
                 completed_host_proof(entries)
                 baseline = HOST_PROOF_SOURCE
+            if self.mode == HOST_PACKAGE:
+                _, self.package_binding = completed_host_enrollment(entries)
+                baseline = HOST_ENROLL_SOURCE
             owner = JournalOwner(self.role, self.trusted, "samuel-direct-stage-2835")
             prior = owner.journal_owner().journal_entries(owner.account, strict=True)
             history_admission(prior, None, STANDARD, RESTORED_SOURCE)
@@ -1530,6 +1560,9 @@ class Approval(JournalOwner):
             })
         if self.admitted_session(native) != self.session:
             raise ValueError("direct request lost its original admission")
+        if self.mode == HOST_PACKAGE and completed_host_enrollment(entries) != (
+                receipt["staff_subject"], self.package_binding):
+            raise ValueError("different Staff operator or package binding")
         if self.mode == HOST_ENROLL and completed_host_proof(entries) != receipt["staff_subject"]:
             raise ValueError("different Staff operator for enrollment")
         if any(entry.get("job") == receipt["approval_id"] or entry.get("proof_sha256") == receipt["proof_sha256"]

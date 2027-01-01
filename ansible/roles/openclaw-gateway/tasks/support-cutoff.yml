@@ -1,5 +1,5 @@
 ---
-# Only the withdrawal guard. Never install a login, principal or SSH service.
+# Stage inactive files outside the systemd search path. No account or enrollment.
 - name: Stage the session cutoff without starting a service
   vars:
     cutoff_source: "{{ role_path }}/../../../components/support-session"
@@ -21,7 +21,7 @@
         mode: '0755'
         follow: false
 
-    - name: Stage only the lease guard and its inactive unit template
+    - name: Stage inactive lease and terminal files
       ansible.builtin.copy:
         src: "{{ cutoff_source }}/{{ item }}"
         dest: "{{ cutoff_dir }}/{{ item }}"
@@ -32,4 +32,8 @@
       loop:
         - arc-support-lease.py
         - arc-support-lease@.service
+        - arc-staff-terminal@.service
+        - staff_terminal.py
+        - host_manager.py
+        - supervisor.py
       when: not ansible_check_mode

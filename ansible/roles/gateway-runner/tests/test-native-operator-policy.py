@@ -55,6 +55,24 @@ class RehearsalPolicy(unittest.TestCase):
             self.assertIsNotNone(re.fullmatch(pattern, "runner-token " + SHA))
             self.assertNotIn("STAFF_PREVIEW_PLACE", rendered)
 
+    def test_only_fixed_inactive_package_journal(self):
+        template = environment().get_template("sudoers-operators.j2")
+        for name, enabled in (("samuel", True), ("other", True), ("samuel", False)):
+            rendered = template.render(ansible_managed="fixture",
+                platform_operators=[dict(self.hardware_operator(), name=name)],
+                platform_mint_scripts=[], inventory_hostname="prod-forge-gateway",
+                platform_direct_role_enabled=enabled)
+            lines = [line for line in rendered.splitlines() if "^stage-host-package " in line]
+            if name != "samuel" or not enabled:
+                self.assertFalse(lines)
+                continue
+            self.assertEqual(len(lines), 1)
+            pattern = lines[0].split("/sbin/platform-role-direct ", 1)[1]
+            job = "stage-host-package " + SHA + " stage-2835-host-package"
+            self.assertIsNotNone(re.fullmatch(pattern, job))
+            for other in (job+" extra", job.replace("2835", "9999"), job.replace(SHA, "main")):
+                self.assertIsNone(re.fullmatch(pattern, other))
+
     def test_attended_staff_preview_placement_only(self):
         import yaml
         scripts = yaml.safe_load((ROLE / "defaults/main.yml").read_text())["platform_mint_scripts"]
