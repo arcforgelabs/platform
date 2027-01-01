@@ -11,6 +11,14 @@ Give your AI agent access to your Xero organisation and choose how much it can d
 
 Choose between **Basic**, **Full read** and **Full access**. Review proposed changes before they are posted to Xero.
 
+## Correct a sign-in in 2026.12.12
+
+During first setup, choose **Edit Client ID and email** to cancel the pending
+sign-in and return to the form. Close the old Xero tab. An approval already received can still finish. If Xero reports
+`Invalid redirect_uri`, register the exact URL shown on the page in the
+PKCE app that owns the Client ID. Start a fresh sign-in. Changing an
+established connection still requires the operator reset below.
+
 ## Local desktop setup in 2026.12.11
 
 For local testing, open **Pages → Xero** on the same computer as your Gateway.

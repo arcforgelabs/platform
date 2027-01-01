@@ -397,12 +397,17 @@ test("administrator setup starts one fixed worker and resumes a pending sign-in 
   const pending = call(start);
   assert.equal(JSON.parse(child.stdin.read()).scope, undefined);
   const url = "https://login.xero.com/identity/connect/authorize?state=test";
-  child.stdout.write(JSON.stringify({ state: "waiting", url, private: "ignored" }) + "\n");
-  assert.deepEqual(await pending, { state: "waiting", url });
+  child.stdout.write(JSON.stringify({ state: "waiting", editable: true, url, private: "ignored" }) + "\n");
+  const waiting = await pending;
+  assert.ok(waiting.editId);
+  assert.deepEqual(waiting, { state: "waiting", url, editId: waiting.editId });
   assert.deepEqual(await call(start), { state: "waiting" });
-  assert.deepEqual(await call({ action: "check" }), { state: "waiting", url });
+  assert.deepEqual(await call({ action: "check" }), waiting);
   assert.deepEqual(await call({ action: "status" }), { state: "waiting" });
   assert.equal(launches, 1);
+  child.stdout.write(JSON.stringify({ state: "processing" }) + "\n");
+  assert.equal((await call({ action: "check" })).state, "busy");
+  assert.equal((await call({ action: "edit", editId: waiting.editId })).state, "error");
   child.stdout.write(JSON.stringify({ state: "confirm", organisation: "Example", confirmation: "fresh" }) + "\n");
   assert.equal((await call({ action: "confirm", confirmation: "old" })).state, "error");
   assert.equal((await call({ action: "confirm", confirmation: "fresh" })).state, "busy");
@@ -424,8 +429,8 @@ test("the Xero setup page shows the exact callback and submits only operator inp
     ui: { registerPage(value) { page = value; }, registerNavigation(value) { nav = value; } },
     async request(method, data) {
       calls.push({ method, ...data });
-      return data.action === "check" ? { state: "empty" } :
-        { state: "waiting", url: "https://login.xero.com/identity/connect/authorize?state=test" };
+      return data.action === "check" || data.action === "edit" ? { state: "empty" } :
+        { state: "waiting", editId: "this-attempt", url: "https://login.xero.com/identity/connect/authorize?state=test" };
     },
   };
   ui.activate(host);
@@ -451,7 +456,9 @@ test("the Xero setup page shows the exact callback and submits only operator inp
     await Promise.resolve();
     assert.deepEqual(calls[1], { method: "xero.setup", action: "start", client: client.value,
       email: email.value, redirect: callback, level: "basic", autoConnect: true });
-    assert.equal(nodes.at(-1).textContent, "Continue to Xero ↗");
+    assert.ok(nodes.some(n => n.textContent === "Continue to Xero ↗"));
+    await nodes.find(n => n.textContent === "Edit Client ID and email").onclick();
+    assert.deepEqual(calls.at(-1), { method: "xero.setup", action: "edit", editId: "this-attempt" });
     host.request = async (_, data) => {
       calls.push(data);
       return { state: "ready", organisation: "Example", level: "basic" };
@@ -590,4 +597,29 @@ test("local desktop setup uses the exact loopback Gateway callback", async (t) =
     }
     view.dispose();
   }
+});
+
+test("only the current pending first login can be edited", async () => {
+  const { setupHandler } = await import("../setup.js");
+  const { PassThrough } = await import("node:stream");
+  const { EventEmitter } = await import("node:events");
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+  const handle = setupHandler("/connector", {}, () => child);
+  const call = params => new Promise(resolve => handle({ params, respond: (_, value) => resolve(value) }));
+  const pending = call({ action: "start", client: "a".repeat(32), email: "owner@example.test",
+    redirect: "https://example.test/xero/oauth/callback", autoConnect: true });
+  child.stdin.read();
+  child.stdout.write(JSON.stringify({ state: "waiting", editable: true,
+    url: "https://login.xero.com/identity/connect/authorize?state=test" }) + "\n");
+  const { editId } = await pending;
+  assert.ok(editId);
+  assert.equal((await call({ action: "check" })).editId, editId);
+  assert.equal((await call({ action: "edit", editId: "old" })).state, "error");
+  assert.equal(child.stdin.read(), null);
+  assert.equal((await call({ action: "edit", editId })).state, "busy");
+  assert.equal(child.stdin.read().toString(), "edit\n");
+  child.stdout.write('{"state":"edited"}\n');
+  child.emit("close");
+  assert.deepEqual(await call({ action: "status" }), { state: "empty" });
+  assert.equal((await call({ action: "edit", editId })).state, "error");
 });

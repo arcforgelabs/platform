@@ -225,3 +225,35 @@ class OperatorSetup(unittest.TestCase):
                 self.connect()
         self.exchange.assert_not_called()
         self.assertEqual(list(core.oauth_pending_dir().iterdir()), [])
+
+
+class EditPendingLogin(unittest.TestCase):
+    def test_edit_consumes_only_the_active_callback_and_allows_a_new_id(self):
+        import os
+        import subprocess
+        import select
+        with tempfile.TemporaryDirectory() as home:
+            pending = Path(home) / "pending"
+            env = dict(HOME=home, PATH=os.defpath, XERO_TOKEN_STORE_MODE="encrypted",
+                       ARC_FORGE_XERO_OAUTH_PENDING_DIR=str(pending))
+            for letter in "AB":
+                with subprocess.Popen([sys.executable, "-E", "-B", setup.__file__], env=env,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+                    try:
+                        request = dict(action="start", client=letter*32, email=EMAIL,
+                                       redirect=CALLBACK, autoConnect=True)
+                        child.stdin.write(json.dumps(request) + "\n")
+                        child.stdin.flush()
+                        self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+                        message = json.loads(child.stdout.readline())
+                        self.assertEqual(message["state"], "waiting")
+                        self.assertTrue(message["editable"])
+                        params = parse_qs(urlsplit(message["url"]).query)
+                        self.assertEqual(params["client_id"], [letter*32])
+                        self.assertTrue((pending / (params["state"][0] + ".expect")).is_file())
+                        output, _ = child.communicate("edit\n", timeout=5)
+                        self.assertEqual(json.loads(output), {"state": "edited"})
+                        self.assertEqual(list(pending.iterdir()), [])
+                    finally:
+                        if child.poll() is None:
+                            child.kill()

@@ -209,6 +209,14 @@ function mount(container, { host }) {
             ? "Signing in again can replace your current login. Xero roles and agent tool permissions still apply."
             : "Offline access keeps you connected. Xero roles and agent tool permissions still apply.", "af-muted");
           link(pending, "Continue to Xero ↗", data.url).className = "af-primary";
+          if (data.editId) {
+            add(pending, "p", "If Xero says Invalid redirect_uri, add this exact redirect URI to the same Xero app.");
+            add(pending, "code", new URL(data.url).searchParams.get("redirect_uri") || callback);
+            const edit = add(pending, "button", "Edit Client ID and email");
+            edit.type = "button";
+            edit.onclick = () => request("edit", { editId: data.editId });
+            add(pending, "p", "Editing stops a pending sign-in. If Xero has already sent approval, sign-in may finish.", "af-muted");
+          }
         }
         timer = setTimeout(() => request("status"), 2500);
       } else {

@@ -1621,7 +1621,8 @@ def wait_for_callback(
     *,
     state: str | None = None,
     listen: bool = True,
-) -> dict[str, str]:
+    edit_requested=None,
+) -> dict[str, str] | None:
     server = None
     if listen:
         server = OAuthCallbackServer((CALLBACK_BIND_HOST, port))
@@ -1629,6 +1630,8 @@ def wait_for_callback(
     deadline = time.monotonic() + timeout_seconds
     try:
         while time.monotonic() < deadline:
+            if edit_requested is not None and edit_requested.is_set():
+                return None
             if state:
                 params = read_oauth_callback(state)
                 if params is not None:
