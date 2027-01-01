@@ -13,6 +13,11 @@ Choose between **Basic**, **Full read** and **Full access**. Review proposed cha
 
 ## Correct a sign-in in 2026.12.12
 
+**Ask my agent** opens a new Xero setup chat with the exact redirect URI.
+The agent can ask for missing details and use its available browser. You
+handle sign-in and consent. **Copy setup prompt** works without chat access.
+Neither button includes the contents of the Client ID or email fields.
+
 During first setup, choose **Edit Client ID and email** to cancel the pending
 sign-in and return to the form. Close the old Xero tab. An approval already received can still finish. If Xero reports
 `Invalid redirect_uri`, register the exact URL shown on the page in the

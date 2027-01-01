@@ -14,6 +14,76 @@ const errors = {
   failed: "Could not verify the connection. Check your sign-in, the redirect URL and the host’s network access.",
 };
 
+function setupPrompt(callback) {
+  return [
+    "Help me connect this OpenClaw Gateway to one Xero organisation. Use your available browser tools in a browser I can access. For localhost, finish sign-in on the Gateway computer. If you cannot control that browser, guide me through those steps.",
+    "Use your available Ask User tool for missing details. Ask in chat if the tool is unavailable. Check which organisation, Xero sign-in email, dedicated developer app, app name and company or application URL to use. The developer email may differ. Explain Basic, Full read and Full access and ask which I need. Recommend Basic unless I need more.",
+    "Open https://developer.xero.com/app/manage/ and check the chosen app. Never reuse an app linked to another Gateway. For a new app choose Multiple organisations, then Mobile or desktop apps, or AI assistants (PKCE).",
+    "Add this exact redirect URI, keeping existing entries: " + callback,
+    "Verify the saved redirect and copy the public Client ID from Configuration. Never ask for a client secret, password, MFA code, OAuth link or token. Let me handle login, terms and consent in Xero.",
+    "In Pages → Xero enter the Client ID, my sign-in email and chosen access. If you cannot operate the page, give me the public Client ID and steps to finish. Let me approve one organisation. Verify the name and access on the page. Do not read or change financial records."
+  ].join("\n\n");
+}
+
+function setupTools(parent, host, add, prompt, closed) {
+  const tools = add(parent, "div", "", "af-setup-tools");
+  const ask = add(tools, "button", "Ask my agent", "af-primary");
+  const copy = add(tools, "button", "Copy setup prompt");
+  const feedback = add(parent, "p", "", "af-muted");
+  feedback.setAttribute("role", "status");
+  const manual = add(parent, "textarea", "", "af-prompt");
+  manual.setAttribute("aria-label", "Xero setup prompt");
+  manual.readOnly = manual.hidden = true;
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt());
+      manual.hidden = true;
+      feedback.textContent = "Prompt copied. Paste it into your agent chat.";
+    } catch {
+      manual.value = prompt();
+      manual.hidden = false;
+      manual.select();
+      feedback.textContent = "Copy the selected prompt and paste it into your agent chat.";
+    }
+  };
+  const dock = typeof host.dock?.openSession === "function";
+  ask.hidden = typeof host.sessions?.create !== "function" || (!dock && typeof host.sessions?.open !== "function");
+  feedback.textContent = ask.hidden ? "Copy the instructions for your agent or follow the steps below."
+    : "Start a new chat with your agent or follow the steps below. You handle sign-in and approval.";
+  let conversation;
+  let sent = false;
+  ask.onclick = async () => {
+    if (ask.disabled || closed()) return;
+    ask.disabled = true;
+    try {
+      const label = "Xero setup";
+      if (!conversation) {
+        const agentId = host.agents?.selectedId || host.agents?.defaultId;
+        if (!agentId) throw Error("Missing agent");
+        const sessionKey = await host.sessions.create({ agentId, displayName: label,
+          ...(dock ? { surface: "plugin-dock" } : {}) });
+        if (!sessionKey || closed()) throw Error("Missing session");
+        conversation = { sessionKey, agentId };
+      }
+      if (!sent) {
+        await host.request("chat.send", { ...conversation, message: prompt(),
+          idempotencyKey: "xero-setup:" + conversation.sessionKey });
+        sent = true;
+      }
+      if (closed()) return;
+      ask.textContent = "Open setup chat";
+      if (dock) await host.dock.openSession({ ...conversation, label, context: { page: "xero" } });
+      else await host.sessions.open(conversation);
+      feedback.textContent = "Continue in the Xero setup chat.";
+    } catch {
+      feedback.textContent = sent ? "Open Xero setup in your chats to continue."
+        : "Could not start setup. Check your chats or copy the prompt for your agent.";
+    } finally {
+      ask.disabled = false;
+    }
+  };
+}
+
 function mount(container, { host }) {
   const root = document.createElement("section");
   root.className = "af-xero";
@@ -58,24 +128,25 @@ function mount(container, { host }) {
   const shared = add(root, "p", "Agents with Xero tools share this connection.", "af-muted");
   const setup = add(root, "div", "");
   setup.hidden = true;
-  const guide = add(setup, "details", "");
-  guide.open = true;
-  add(guide, "summary", "1. Register your Xero app once");
-  const steps = add(guide, "ol", "");
+  const guide = add(setup, "section", "");
+  add(guide, "h2", "1. Register your Xero app once");
+  const instructions = add(guide, "div", "", "af-card af-register");
+  setupTools(instructions, host, add, () => setupPrompt(callback), () => closed || setup.hidden || guide.hidden);
+  const steps = add(instructions, "ol", "");
   const first = add(steps, "li", "Open ");
   link(first, "Xero Developer → My Apps", "https://developer.xero.com/app/manage/");
   first.append(" and select New app. Use a dedicated PKCE app for this Gateway. Signing in again with the same app and login can disconnect another installation.");
   add(steps, "li", "Name the app. Choose Multiple organisations, then Mobile or desktop apps, or AI assistants (PKCE). You’ll connect just one organisation here.");
   add(steps, "li", "Enter your company or application URL. Paste this exact Redirect URL into Xero.");
-  const row = add(guide, "div", "", "af-copy");
+  const row = add(instructions, "div", "", "af-copy");
   const redirectText = add(row, "code", callback);
   const copy = add(row, "button", "Copy URL");
   copy.onclick = async () => {
     try { await navigator.clipboard.writeText(callback); copy.textContent = "Copied"; }
     catch { copy.textContent = "Select and copy the URL"; }
   };
-  const guidance = add(guide, "p", "Using a reverse proxy? Forward GET /xero/oauth/callback at the site root to the Gateway, including the query string, even if OpenClaw uses a path prefix.");
-  add(guide, "p", "Review Xero’s terms. If you agree, create the app and copy its Client ID from Configuration. You don’t need a client secret.");
+  const guidance = add(instructions, "p", "Using a reverse proxy? Forward GET /xero/oauth/callback at the site root to the Gateway, including the query string, even if OpenClaw uses a path prefix.");
+  add(instructions, "p", "Review Xero’s terms. If you agree, create the app and copy its Client ID from Configuration. You don’t need a client secret.");
   const heading = add(setup, "h2", "2. Sign in to Xero");
   const form = add(setup, "form", "");
   const identity = add(form, "div", "");
