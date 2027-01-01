@@ -20,8 +20,8 @@ ends it.
 ## January review
 
 On 1 January 2027 Samuel renewed the three legacy entries below through
-31 January. The operator workstation still sees both Haven tags. It sees
-no customer tag, but its view cannot confirm that all devices have left.
+31 January. The 1 January admin inventory showed both tags on Haven
+and four machines with the customer tag, including one connected machine.
 Before removing owners, check the full inventory including offline devices.
 Track Haven in #194 and the remaining customer exits in #986. This review
 changes no device tags or grants.
