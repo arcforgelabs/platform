@@ -6,6 +6,12 @@ Privacy is linked and its fingerprint records the notice offered.
 Only the Terms of Service and Acceptable Use Policy require agreement here.
 The record says the user clicked. It cannot establish that they read the pages.
 
+## Version numbers
+
+Platform labels each document with the first console legal release that included that wording. For example, 2027.1.2 is the second January 2027 release in Adelaide. The first recorded release was #3202 on 1 January 2027. Public PDF edition names are separate.
+
+After importing the reviewed manifest, run `node scripts/number-legal.mjs 2027.1` from ui with Node 24. Use the actual release year and month. Commit the new entry with the manifest. Never change previous entries. Rebuilding a release or restoring existing text keeps its original number. Look up each receipt by document and full hash in legal-versions.json.
+
 ## Release
 
 1. Keep `legal_release` empty for the first deploy. Review the website export and Platform release checks in #3093. Compare all six pages with the approved business export. Keep every previous body in the private legal history.

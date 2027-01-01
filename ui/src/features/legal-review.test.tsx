@@ -9,6 +9,8 @@ vi.mock('@/lib/api', () => ({
 }))
 it('requires an explicit choice, keeps cookies separate and lets the user leave on failure', async () => {
   const review = {
+    termsVersion: '2027.1.1',
+    useVersion: '2027.1.2',
     terms: 'e5148ac96a',
     use: '419f970141',
     privacy: 'dc283650ef',
@@ -19,6 +21,9 @@ it('requires an explicit choice, keeps cookies separate and lets the user leave 
   const s = await render(
     <LegalReview email='alex@example.org' review={review} />
   )
+  await expect.element(s.getByText('Version 2027.1.1')).toBeVisible()
+  await expect.element(s.getByText('Version 2027.1.2')).toBeVisible()
+  expect(s.container.textContent).not.toMatch(/e5148ac96a|419f970141/)
   const button = s.getByRole('button', { name: 'Agree and continue' })
   await expect.element(button).toBeDisabled()
   const consent = { APIReady: true, modal: false }

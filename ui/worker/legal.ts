@@ -1,5 +1,7 @@
 import release from '../legal-release.json'
+import history from '../legal-versions.json'
 import type { ConsoleDb } from './db'
+import { versionOf } from './legal-versions'
 import { json } from './routes/context'
 
 const { terms, 'legal/use': use, privacy } = release.documents
@@ -7,6 +9,8 @@ export const agreement = {
   terms,
   use,
   privacy,
+  termsVersion: versionOf('terms', terms, history),
+  useVersion: versionOf('legal/use', use, history),
   statement: 'I agree to the Terms of Service and the Acceptable Use Policy.',
 }
 

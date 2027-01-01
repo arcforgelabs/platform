@@ -6,6 +6,8 @@ export type Me = {
   legal?: {
     uid: string
     issuer: string
+    termsVersion: string
+    useVersion: string
     terms: string
     use: string
     privacy: string
