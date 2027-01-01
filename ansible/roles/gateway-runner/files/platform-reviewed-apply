@@ -3281,10 +3281,13 @@ def operator_check(plan, box, expected, *, readback):
     policy, app, dns = [clean(changes[a]['after']) for a in (POLICY,APP,DNS)]
     require(policy['account_id'] == app['account_id'] == expected['account'])
     require(policy['decision'] == 'allow' and policy['include'] == [{'email':{'email':expected['operator']}}])
-    require(policy['require'] == [
+    requirements = [
         {'login_method':{'id':expected['idp']}},
         {'device_posture':{'integration_uid':expected['posture']}},
-        {'auth_method':{'auth_method':'hwk'}}])
+        {'auth_method':{'auth_method':'hwk'}}]
+    # The provider serializes this set in a different order from the HCL.
+    require(isinstance(policy['require'], list) and len(policy['require']) == len(requirements)
+            and all(policy['require'].count(rule) == 1 for rule in requirements))
     require(policy['session_duration'] == app['session_duration'] == '15m')
     require(app['type'] == 'self_hosted' and app['domain'] == dns['name'] == HOST)
     require(app['allowed_idps'] == [expected['idp']] and app['allow_authenticate_via_warp'] is False)

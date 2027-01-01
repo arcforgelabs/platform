@@ -2540,6 +2540,15 @@ class OperatorInstall(unittest.TestCase):
         self.assertRaises(ra.Refused, self.install)
         self.assertNotIn("apply", self.calls)
 
+    def test_provider_set_order(self):
+        self.rows[2]["change"]["after"]["require"].reverse()
+        self.assertEqual(self.install(), 0)
+
+    def test_duplicate_requirement(self):
+        rules = self.rows[2]["change"]["after"]["require"]
+        rules[0] = rules[1]
+        self.assertRaises(ra.Refused, self.install)
+
     def test_no_hardware(self):
         self.rows[2]["change"]["after"]["require"].pop()
         self.assertRaises(ra.Refused, self.install)
