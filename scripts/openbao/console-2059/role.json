@@ -1,0 +1,32 @@
+{
+  "role_type": "jwt",
+  "bound_audiences": [
+    "openbao-console-2059"
+  ],
+  "bound_claims": {
+    "azp": "openbao-console-2059",
+    "console_2059_action": "console-production/artifacts-2059",
+    "console_2059_release": "cb9a7e723877c238e6d3acc125f623a875baffc5",
+    "console_2059_confirmation": "366fdc890dd13b07335d4af441449896d7999df1647fbb5df06ccd204be22e7e",
+    "console_2059_run": "53078342034"
+  },
+  "user_claim": "sub",
+  "claim_mappings": {
+    "sub": "private_subject",
+    "console_2059_holder": "configured_holder",
+    "console_2059_action": "action",
+    "console_2059_release": "release",
+    "console_2059_confirmation": "confirmation",
+    "console_2059_run": "run"
+  },
+  "token_policies": [
+    "console-2059-auth"
+  ],
+  "token_no_default_policy": true,
+  "token_ttl": "5m",
+  "token_max_ttl": "5m",
+  "token_explicit_max_ttl": "5m",
+  "token_type": "service",
+  "token_num_uses": 1,
+  "bound_subject": "UNRESOLVED-DO-NOT-INSTALL"
+}
