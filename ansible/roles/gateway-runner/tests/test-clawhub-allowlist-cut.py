@@ -683,6 +683,76 @@ sha256sum() {
         done[2]["change"]["after"]["client_id"] = "other"
         refuse(dict(data, resource_changes=done))
 
+    def test_staging_client_only(self):
+        args = ("tofu/staff-keycloak", SHA, "--staging-client-only")
+        name = "clawrouter-staging"
+
+        def item(kind, **fields):
+            return dict(mode="managed", address=f'keycloak_{kind}.clawrouter_staging[0]',
+                        change=dict(actions=["create"], before=None, after=dict(realm_id="staff", **fields)))
+
+        def existing(address, **fields):
+            state = dict(realm_id="staff", **fields)
+            return dict(mode="managed", address=address, change=dict(actions=["no-op"], before=state, after=state))
+
+        claims = dict(add_to_access_token=True, add_to_id_token=False)
+        url = "https://clawrouter-staging.arcforge.au"
+        rows = [
+            item("openid_client", client_id=name, access_type="PUBLIC", enabled=True,
+                 standard_flow_enabled=True, implicit_flow_enabled=False, direct_access_grants_enabled=False,
+                 service_accounts_enabled=False, full_scope_allowed=False, oauth2_device_authorization_grant_enabled=False,
+                 valid_redirect_uris=[url+"/dashboard"], web_origins=[url], pkce_code_challenge_method="S256",
+                 extra_config={"access.token.signed.response.alg": "ES256"}, access_token_lifespan="300",
+                 authentication_flow_binding_overrides=[dict(browser_id="browser")]),
+            item("openid_client_default_scopes", default_scopes=["basic"]),
+            item("openid_client_optional_scopes", optional_scopes=[]),
+            item("openid_audience_protocol_mapper", name=name, included_custom_audience=name, **claims),
+            item("openid_hardcoded_claim_protocol_mapper", name="stage_holder", claim_name="stage_holder",
+                 claim_value_type="String", claim_value="operator", **claims),
+            existing('keycloak_user.staff["samuel"]', id="operator", enabled=True, username="samuel"),
+            existing("keycloak_authentication_flow.openbao_browser", id="browser", alias="openbao-browser"),
+            existing("keycloak_authentication_execution.openbao_passkey",
+                     authenticator="webauthn-authenticator-passwordless", requirement="REQUIRED",
+                     parent_flow_alias="openbao-browser"),
+        ]
+        resources = []
+        for index, row in enumerate(rows[1:5], 1):
+            field = dict(references=["keycloak_openid_client.clawrouter_staging", "count.index"])
+            expr = dict(client_id=field)
+            if index == 2:
+                expr["optional_scopes"] = dict(constant_value=[])
+            row["change"]["after_unknown"] = dict(client_id=True)
+            resources.append(dict(address=row["address"].split("[")[0], expressions=expr))
+        plan = dict(resource_changes=rows, configuration=dict(root_module=dict(resources=resources)))
+        result = self.run_apply(plan, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("-target="), 5)
+        self.assertEqual(result.stdout.count("tofu apply -input=false"), 1)
+        self.assertNotIn("tofu apply", self.run_apply(plan, *args, answer="no\n").stdout)
+        done = copy.deepcopy(rows)
+        for index, row in enumerate(done[:5]):
+            value = row["change"]["after"]
+            value["client_id" if index else "id"] = "one"
+            row["change"] = dict(actions=["no-op"], before=value, after=value)
+        verified = self.run_apply(dict(plan, resource_changes=done), *args)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertNotIn("tofu apply", verified.stdout)
+        def refused(data):
+            result = self.run_apply(data, *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("tofu apply", result.stdout)
+        for bad in (rows[1:], done[:1]+rows[1:], rows+[item("extra")], rows+rows[:1]):
+            refused(dict(plan, resource_changes=bad))
+        for index, fields in [(0, dict(pkce_code_challenge_method="plain")), (0, dict(valid_redirect_uris=["*"])),
+                              (1, dict(default_scopes=["admin"])), (2, dict(optional_scopes=["roles"])),
+                              (3, dict(included_custom_audience="other")), (4, dict(claim_value="other")),
+                              (-1, dict(requirement="OPTIONAL"))]:
+            changed = copy.deepcopy(rows)
+            changed[index]["change"]["after"].update(fields)
+            refused(dict(plan, resource_changes=changed))
+        refused(dict(plan, resource_drift=[rows[0]]))
+        refused(dict(plan, configuration={}))
+
     def test_staff_request_only(self):
         args = ("tofu/staff-keycloak", SHA, "--support-request-only")
         name = "staff-support-deep-request"
