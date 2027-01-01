@@ -488,3 +488,16 @@ test("optional choices require the current revision, same origin and separate pe
   assert.equal(e.DB.raw.prepare("SELECT count(*) AS n FROM privacy_choices").get().n, 0);
   assert.equal(await form(headers), undefined);
 });
+
+test("daily cleanup removes expired choices without another signup or a mail copy", async () => {
+  const e = env();
+  const jobs = [];
+  const run = async () => {
+    await site.scheduled({ cron: "17 2 * * *" }, e, { waitUntil: (job) => jobs.push(job) });
+    await Promise.all(jobs);
+  };
+  await run();
+  e.DB.raw.prepare("INSERT INTO privacy_choices VALUES ('expired',1,1,0,'old'),('active',1,0,?,'current')").run(Date.now()+86400000);
+  await run();
+  assert.deepEqual(e.DB.raw.prepare("SELECT id FROM privacy_choices").all().map(row => row.id), ["active"]);
+});

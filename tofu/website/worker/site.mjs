@@ -55,6 +55,12 @@ const REDIRECTS_TTL_MS = 60 * 1000;
 export default {
   // Every 15 minutes while the SendGrid key is set (tofu/website main.tf).
   async scheduled(event, env, ctx) {
+    if (event.cron === "17 2 * * *") {
+      ctx.waitUntil(ensureSchema(env.DB).then(() =>
+        env.DB.prepare("DELETE FROM privacy_choices WHERE expires<=?").bind(Date.now()).run()
+      ));
+      return;
+    }
     ctx.waitUntil(syncSendGrid(env).then((r) => console.log(`SENDGRID_SYNC ${JSON.stringify(r)}`)));
   },
   async fetch(request, env) {
@@ -276,7 +282,6 @@ async function privacyRequest(request, env, path) {
       : "INSERT INTO privacy_choices(id,analytics,marketing,expires,revision) VALUES (?,?,?,?,?) RETURNING id";
     const row = await db.prepare(sql).bind(id, +analytics, +marketing, expires, REVISION, ...(data.id ? [data.id] : [])).first();
     if (!row) return json(409, { ok: false });
-    await db.prepare("DELETE FROM privacy_choices WHERE expires<=?").bind(now).run();
     return json(200, { id, analytics, marketing, expires, revision: REVISION });
   } catch (error) {
     return json(error instanceof FormError ? error.status : 503, { ok: false });

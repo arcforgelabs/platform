@@ -116,11 +116,11 @@ resource "cloudflare_workers_custom_domain" "apex" {
 # ---- Marketing mail: Twilio SendGrid ----------------------------------------
 
 # The copy job: new waiting-list rows to SendGrid lists, our stops to its
-# global unsubscribe list. Off until the key and the lists are both set.
+# global unsubscribe list. Only daily privacy cleanup runs without mail configuration.
 resource "cloudflare_workers_cron_trigger" "sendgrid_sync" {
   account_id  = var.account_id
   script_name = cloudflare_workers_script.site.script_name
-  schedules   = nonsensitive(var.sendgrid_api_key != "") && length(var.sendgrid_lists) > 0 ? [{ cron = "*/15 * * * *" }] : []
+  schedules   = concat(nonsensitive(var.sendgrid_api_key != "") && length(var.sendgrid_lists) > 0 ? [{ cron = "*/15 * * * *" }] : [], [{ cron = "17 2 * * *" }])
 }
 
 # news.arcforge.au: the marketing sending name, apart from the sign-in mail
