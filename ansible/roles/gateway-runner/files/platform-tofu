@@ -3339,9 +3339,9 @@ import json
 import sys
 
 
-def require(ok):
+def require(ok, label="scope"):
     if not ok:
-        sys.exit("History Staff plan refused")
+        sys.exit("History Staff plan refused (" + label + ")")
 
 
 def unknown(value):
@@ -3356,8 +3356,9 @@ def verify(plan):
     enable = sys.argv[1] == "true"
     supplied = plan["variables"]["gateway_history_approval_enabled"]["value"]
     require(sys.argv[1] in ("true", "false") and (supplied is enable or supplied == sys.argv[1]))
-    require(not any(plan.get(k) for k in ("errored", "resource_drift", "deferred_changes")))
-    require(all(o["actions"] == ["no-op"] for o in plan.get("output_changes", {}).values()))
+    require(not plan.get("resource_drift"), "drift")
+    require(not any(plan.get(k) for k in ("errored", "deferred_changes")), "plan status")
+    require(all(o["actions"] == ["no-op"] for o in plan.get("output_changes", {}).values()), "outputs")
     targets = {t.removeprefix("-target=") for t in sys.argv[2:]}
     require(len(targets) == 6)
     client_addr = "keycloak_openid_client.gateway_history[0]"
@@ -3385,59 +3386,59 @@ def verify(plan):
             else:
                 require(not any(unknown(flags.get(k, False)) for k in lists))
         else:
-            require(not unknown(flags))
+            require(not unknown(flags), "unknown after refresh")
         if addr not in targets:
-            require(c["actions"] == ["no-op"] and c["before"] == c["after"] and ".gateway_history" not in addr)
+            require(c["actions"] == ["no-op"] and c["before"] == c["after"] and ".gateway_history" not in addr, "dependency")
             values[addr] = c["after"]
             continue
         require(row["mode"] == "managed")
         if enable:
-            require(c["actions"] in (["create"], ["no-op"]))
-            require(c["before"] is None if c["actions"] == ["create"] else c["before"] == c["after"])
+            require(c["actions"] in (["create"], ["no-op"]), "target action")
+            require(c["before"] is None if c["actions"] == ["create"] else c["before"] == c["after"], "target state")
             value = c["after"]
         else:
             require(c["actions"] == ["delete"] and c["after"] is None)
             value = c["before"]
-        require(value["realm_id"] == "staff")
+        require(value["realm_id"] == "staff", "realm")
         actions.add(c["actions"][0])
         values[addr] = value
     if not enable and not actions:
         return "absent"
-    require(targets <= seen and len(actions) == 1)
+    require(targets <= seen and len(actions) == 1, "target set")
     action = actions.pop()
     client = values[client_addr]
     name = "openbao-gateway-history"
-    require(client["client_id"] == name and client["access_type"] == "PUBLIC" and client["enabled"] is True)
-    require(client["oauth2_device_authorization_grant_enabled"] is True and client["consent_required"] is True)
+    require(client["client_id"] == name and client["access_type"] == "PUBLIC" and client["enabled"] is True, "client")
+    require(client["oauth2_device_authorization_grant_enabled"] is True and client["consent_required"] is True, "device consent")
     require(all(client[k] is False for k in ("standard_flow_enabled", "implicit_flow_enabled",
-                "direct_access_grants_enabled", "service_accounts_enabled", "full_scope_allowed", "use_refresh_tokens")))
+                "direct_access_grants_enabled", "service_accounts_enabled", "full_scope_allowed", "use_refresh_tokens")), "disabled flows")
     if action != "create":
-        require(all(client[k] in (None, []) for k in lists))
-    require(str(client["access_token_lifespan"]) == str(client["oauth2_device_code_lifespan"]) == "300")
-    require(str(client["oauth2_device_polling_interval"]) == "5")
-    require(all(client["extra_config"][k + ".token.signed.response.alg"] == "ES256" for k in ("access", "id")))
+        require(all(client[k] in (None, []) for k in lists), "redirects and origins")
+    require(str(client["access_token_lifespan"]) == str(client["oauth2_device_code_lifespan"]) == "300", "lifetime")
+    require(str(client["oauth2_device_polling_interval"]) == "5", "polling")
+    require(all(client["extra_config"][k + ".token.signed.response.alg"] == "ES256" for k in ("access", "id")), "signing")
     flow = values["keycloak_authentication_flow.openbao_browser"]
     step = values["keycloak_authentication_execution.openbao_passkey"]
     holder = values['keycloak_user.staff["samuel"]']
     require(flow["realm_id"] == step["realm_id"] == holder["realm_id"] == "staff")
     binding, = client["authentication_flow_binding_overrides"]
-    require(flow["id"] and binding["browser_id"] == flow["id"])
+    require(flow["id"] and binding["browser_id"] == flow["id"], "browser flow")
     require(step["parent_flow_alias"] == flow["alias"] == "openbao-browser")
-    require(step["authenticator"] == "webauthn-authenticator-passwordless" and step["requirement"] == "REQUIRED")
-    require(holder["username"] == "samuel" and holder["enabled"] is True and holder["id"])
-    require(values["keycloak_openid_client_default_scopes.gateway_history[0]"]["default_scopes"] == ["basic"])
-    require(values["keycloak_openid_client_optional_scopes.gateway_history[0]"]["optional_scopes"] in (None, []))
+    require(step["authenticator"] == "webauthn-authenticator-passwordless" and step["requirement"] == "REQUIRED", "passkey")
+    require(holder["username"] == "samuel" and holder["enabled"] is True and holder["id"], "holder")
+    require(values["keycloak_openid_client_default_scopes.gateway_history[0]"]["default_scopes"] == ["basic"], "default scopes")
+    require(values["keycloak_openid_client_optional_scopes.gateway_history[0]"]["optional_scopes"] in (None, []), "optional scopes")
     audience = values["keycloak_openid_audience_protocol_mapper.gateway_history[0]"]
-    require(audience["name"] == "audience-" + name and audience["included_custom_audience"] == name)
-    require(not audience.get("included_client_audience"))
+    require(audience["name"] == "audience-" + name and audience["included_custom_audience"] == name, "audience name")
+    require(not audience.get("included_client_audience"), "audience")
     mappers = [audience]
     for field, expected in dict(holder=holder["id"], action="prod-forge-gateway/history-reset-once").items():
         key = "gateway_history_" + field
         mapper = values[f'keycloak_openid_hardcoded_claim_protocol_mapper.gateway_history["{key}"]']
-        require(mapper["claim_name"] == mapper["name"] == key and mapper["claim_value_type"] == "String")
-        require(mapper["claim_value"] == expected)
+        require(mapper["claim_name"] == mapper["name"] == key and mapper["claim_value_type"] == "String", "claim type")
+        require(mapper["claim_value"] == expected, "claim")
         mappers.append(mapper)
-    require(all(m["add_to_access_token"] is True and m["add_to_id_token"] is False for m in mappers))
+    require(all(m["add_to_access_token"] is True and m["add_to_id_token"] is False for m in mappers), "mapper defaults")
     for row in plan["resource_changes"]:
         addr = row["address"]
         if addr in targets and addr != client_addr:
@@ -3446,9 +3447,9 @@ def verify(plan):
                 resource, = [r for r in plan["configuration"]["root_module"]["resources"]
                              if r["address"] == addr.split("[")[0]]
                 refs = set(resource["expressions"]["client_id"]["references"])
-                require(refs == {"keycloak_openid_client.gateway_history", client_addr, client_addr + ".id"})
+                require(refs == {"keycloak_openid_client.gateway_history", client_addr, client_addr + ".id"}, "references")
             else:
-                require(client["id"] and values[addr]["client_id"] == client["id"])
+                require(client["id"] and values[addr]["client_id"] == client["id"], "client binding")
     return action
 
 
@@ -4381,7 +4382,7 @@ apply() {
                 '-target=keycloak_openid_audience_protocol_mapper.clawrouter_staging[0]'
                 '-target=keycloak_openid_hardcoded_claim_protocol_mapper.clawrouter_staging[0]')
         check=check_staging_client_plan ;;
-      tofu/staff-keycloak:--gateway-history-enable|tofu/staff-keycloak:--gateway-history-remove)
+      tofu/staff-keycloak:--gateway-history-enable|tofu/staff-keycloak:--gateway-history-remove|tofu/staff-keycloak:--gateway-history-check)
         [ -z "$workspace" ] || usage
         local staff_enabled=false field
         if [ "$3" = --gateway-history-enable ]; then staff_enabled=true; fi
@@ -4552,6 +4553,24 @@ PYTHON
     check_clawrouter_staging_source || die "staging source refused"
   fi
   tofu init -input=false -lockfile=readonly
+  if [ "${3:-}" = --gateway-history-check ]; then
+    # The Staff provider is available only to the attended owner. Stop before
+    # all write paths, including the applied floor, even on an empty plan.
+    [ "$check" = check_history_staff_plan ] || die "History selection required"
+    local rc=0
+    tofu plan -input=false -refresh=true -detailed-exitcode -var=gateway_history_approval_enabled=true \
+      "${target[@]}" -out="$tmp/history-readback" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      0) ;;
+      2) die "History Staff changes pending" ;;
+      *) die "History Staff refresh failed" ;;
+    esac
+    verified="$(tofu show -json "$tmp/history-readback" 2>/dev/null | check_history_staff_plan true "${target[@]}")" ||
+      die "History Staff verification failed"
+    [ "$verified" = no-op ] || die "History Staff not unchanged"
+    echo "History Staff readback verified. No apply."
+    return 0
+  fi
   box_state
   if [ "$archive_only" = 1 ]; then
     trusted "$LIBEXEC/platform-order-runner"
