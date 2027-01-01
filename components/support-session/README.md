@@ -64,3 +64,13 @@ job. It cannot create a listener.
 Run `python3 -B -m unittest test_staff_terminal test_host_manager test_supervisor`
 with the same isolated parser and fixture requirements as above. The tests
 supply a synthetic owner. No production owner, route or grant is installed.
+
+### Same-boot evidence
+
+The trusted private adapter can call `supervisor.host_readback` on its
+reserved permit. It returns five state fields only. Verify the machine and
+job independently, measure freshness from before the read and bind the
+result to the full authenticated reservation before reporting to the gateway.
+An exception means there is no usable evidence. Never substitute an empty
+report or infer a connection from an active listener. A changed boot needs
+the separate reboot reconciliation procedure. No network service is added.

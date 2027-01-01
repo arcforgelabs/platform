@@ -151,5 +151,62 @@ class Integration(unittest.TestCase):
         self.assertTrue(manager.observe(self.job).stopped)
 
 
+    def test_readback_never_infers_connection_or_withdrawal(self):
+        self.host.start()
+        read = lambda: supervisor.host_readback(self.owner, self.owner.permit)
+        self.assertEqual(read(), dict(grantActive=True, publishing=True, connected=False,
+                                      sealed=False, localState="running"))
+        manager.close(self.job)
+        self.assertEqual(read(), dict(grantActive=True, publishing=True, connected=False,
+                                      sealed=True, localState="stopped"))
+        self.assertFalse(self.owner.events)
+        self.owner.state = replace(self.owner.state, grant=False, publishing=False)
+        self.assertFalse(read()["publishing"])
+
+    def test_another_job_blocks_finish(self):
+        self.host.start()
+        manager.close(self.job)
+        other = fixtures.OTHER
+        intent = manager.STATE / (other + ".intent")
+        intent.write_bytes(other.encode("ascii") + b" " + fixtures.BOOT + b"\n")
+        intent.chmod(0o600)
+        for marker in ("active", "pending"):
+            with self.subTest(marker=marker):
+                path = manager.STATE / marker
+                def new_owner(permit):
+                    if not path.exists():
+                        os.link(intent, path)
+                    return self.owner.state
+                with patch.object(self.owner, "read", side_effect=new_owner):
+                    with self.assertRaisesRegex(RuntimeError, "local state unverified"):
+                        supervisor.reconcile(self.owner, self.owner.permit)
+                self.assertTrue(path.exists())
+                self.assertNotIn("finish", self.owner.events)
+                path.unlink()
+
+    def test_partial_service_state_is_not_evidence(self):
+        self.host.start()
+        self.host.active[self.host.guard] = False
+        with self.assertRaises(RuntimeError):
+            supervisor.host_readback(self.owner, self.owner.permit)
+
+    def test_report_rejects_another_claim(self):
+        self.host.start()
+        self.owner.permit = replace(self.owner.permit, hard_stop_ns=1499)
+        self.owner.state = replace(self.owner.state, permit=self.owner.permit)
+        with self.assertRaisesRegex(RuntimeError, "claim changed"):
+            supervisor.host_readback(self.owner, self.owner.permit)
+
+    def test_report_rejects_changed_machine_or_observation(self):
+        self.host.start()
+        old = self.owner.state
+        with patch.object(self.owner, "read", side_effect=[old, replace(old, connected=True)]):
+            with self.assertRaisesRegex(RuntimeError, "observation changed"):
+                supervisor.host_readback(self.owner, self.owner.permit)
+        manager.terminal.BOOT.write_bytes(b"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        with self.assertRaisesRegex(RuntimeError, "unverified machine"):
+            supervisor.host_readback(self.owner, self.owner.permit)
+
+
 if __name__ == "__main__":
     unittest.main()
