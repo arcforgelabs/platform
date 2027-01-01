@@ -413,7 +413,11 @@ def resolve(github, repo: str, token: str, ref: str, trains: bool = True) -> str
     return sha
 
 
-def host_lock(name: str, shared: bool = False, lock_dir: str = LOCK_DIR, wait: float | None = None) -> int:
+CONSOLE_HOLD = "/var/lib/platform-tofu-applied/console-2059.hold"
+
+
+def host_lock(name: str, shared: bool = False, lock_dir: str = LOCK_DIR, wait: float | None = None,
+              *, console_report: bool = False) -> int:
     """Take <lock_dir>/<name>.lock and hold it until this process ends. If
     another job holds it, wait in line (up to LOCK_WAIT seconds) and say so,
     then stop with nothing done if it is still held. The folder must be ours
@@ -451,6 +455,16 @@ def host_lock(name: str, shared: bool = False, lock_dir: str = LOCK_DIR, wait: f
                 intent = None
         wait_flock(fd, shared, path, "a gateway role run" if name == ROLE_LOCK and shared else "another job",
                    start, wait)
+        # A queued writer may have started waiting before the hold.
+        if name == "order-runner-console" or (name == "console" and not console_report):
+            try:
+                os.lstat(CONSOLE_HOLD)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                raise Refused("Console release hold unavailable") from None
+            else:
+                raise Refused("Console release pending verification")
     except BaseException:
         os.close(fd)
         raise

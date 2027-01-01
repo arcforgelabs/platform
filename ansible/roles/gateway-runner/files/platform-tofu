@@ -831,6 +831,20 @@ role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
   wait_lock 8 -s "$LOCK_DIR/gateway-role.lock" "a gateway role run"
 }
 
+console_hold_check() {
+  [ "$1" = console ] || return 0
+  # Unreadable or malformed markers also hold. Never rely on a process
+  # surviving an interrupted deployment or on the lifetime of /run.
+  /usr/bin/python3 -I -c 'import os, sys
+try:
+    os.lstat(sys.argv[1])
+except FileNotFoundError:
+    sys.exit(0)
+except OSError:
+    pass
+sys.exit(1)' "$APPLIED_DIR/console-2059.hold" || die "Console release pending verification"
+}
+
 lock() { # one OpenTofu run per state on this host: a stack, or one box's own state
   local key="$1${workspace:+@$workspace}"
   root_dir "$LOCK_DIR"
@@ -842,6 +856,7 @@ lock() { # one OpenTofu run per state on this host: a stack, or one box's own st
     [[ "$fd" =~ ^[0-9]+$ ]] || die "support state lock is missing"
     [ "$(readlink /proc/self/fd/$fd)" = "$LOCK_DIR/$key.lock" ] || die "wrong support state lock"
     flock -n -x "$fd" || die "support state lock is not held"
+    console_hold_check "$1"
     role_shared
     no_apply_running "$1"
     return
@@ -854,6 +869,7 @@ lock() { # one OpenTofu run per state on this host: a stack, or one box's own st
   marker_wait
   exec 9>"$LOCK_DIR/$key.lock"
   wait_lock 9 -x "$LOCK_DIR/$key.lock" "another run on this ${workspace:+box of the }stack"
+  console_hold_check "$1"
   role_shared
   # Checked with the stack lock held, so the run we waited for has ended.
   no_apply_running "$1"
