@@ -383,6 +383,95 @@ class ReviewedPlanTests(unittest.TestCase):
         stream.seek(0)
         return stream
 
+    def test_operator_preview_private_pin_and_no_apply_receipt(self):
+        builtin_open = open
+        def installed(path, *args, **kwargs):
+            mapping = {plan.TOFU: FILES / "platform-tofu",
+                       plan.TOOLS + "/libexec/platform-runner/platform-tofu-sandbox": FILES / "platform-tofu-sandbox"}
+            return builtin_open(mapping.get(str(path), path), *args, **kwargs)
+        payload = {"box": "b00001", "stage_browser": {"hostname": "b00001.arcforge.space",
+                   "oidc_id": "browser", "app_id": "app", "audience": "browser-audience"},
+                   "stage_operator": {"email": "fixture@example.invalid", "staff_idp": "staff", "posture": "device"}}
+        data = "1" * 40
+        receipt = self.locks / "must-not-exist"
+        def stage(stack, dest, **opts):
+            self.assertEqual(stack, "tofu/customers")
+            self.assertTrue(opts["planning"])
+            stack = Path(dest) / "tofu/customers"
+            stack.mkdir(parents=True)
+            (stack / "staff-stage.tf").write_text(
+                '  staff_stage     = terraform.workspace == "box-b00001" ? { b00001 = "prod-gw-b00001-01" } : {}')
+            folder = Path(dest) / "customers"
+            folder.mkdir()
+            (folder / "operator-route.json").write_text(json.dumps(payload))
+            return pin
+        self.role_patch = lambda module: setattr(module, "provider_customers", stage)
+        def run_plan(argv, cwd, env, **opts):
+            self.assertEqual(argv, [plan.TOFU, "plan", "tofu/customers@box-b00001", "--operator-route-preview"])
+            self.assertEqual(set(env), {"HOME", "PATH", "LANG"})
+            self.assertEqual(opts["stderr"], subprocess.DEVNULL)
+            self.assertEqual(opts["stdout"], subprocess.PIPE)
+            self.assertEqual(json.loads((Path(cwd) / "operator-preview.tfvars.json").read_text()),
+                             {k: v for k, v in payload.items() if k != "box"})
+            return subprocess.CompletedProcess(argv, 0, result)
+        ok = b"operator-route: 3 creates, 1 update, 0 deletes\n"
+        for pin, changed, result, invoked, code in (
+                ((receipt, data), None, ok, 1, 0), (None, None, ok, 0, 1),
+                ((receipt, "2"*40), None, ok, 0, 1),
+                ((receipt, data), "platform-tofu-sandbox", ok, 0, 1),
+                ((receipt, data), None, b"private-output", 1, 1)):
+            self.source = lambda: self.retirement_source(changed)
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(plan, "open", side_effect=installed, create=True), patch.object(
+                    plan.subprocess, "run", side_effect=run_plan) as run, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(plan.main(["operator-route-preview", SHA, data]), code)
+                self.assertEqual(run.call_count, invoked)
+            self.assertFalse(receipt.exists())
+            self.assertNotIn("private-output", out.getvalue()+err.getvalue())
+            self.assertNotIn("fixture@", out.getvalue()+err.getvalue())
+            self.assertFalse(list(self.locks.glob("reviewed-plan-*")))
+            if not code:
+                self.assertNotIn(data, out.getvalue())
+                self.assertIn("Counts only.", out.getvalue())
+
+    def test_preview_refuses_another_private_box_before_access(self):
+        with tempfile.TemporaryDirectory() as dest:
+            path = Path(dest)
+            (path / "customers").mkdir()
+            (path / "tofu/customers").mkdir(parents=True)
+            (path / "tofu/customers/staff-stage.tf").write_text(
+                '  staff_stage     = terraform.workspace == "box-b00001" ? { b00001 = "prod-gw-b00001-01" } : {}')
+            (path / "customers/operator-route.json").write_text(json.dumps({
+                "box":"b00002", "stage_browser":{"hostname":"b00002.arcforge.space",
+                "oidc_id":"browser", "app_id":"app", "audience":"aud"},
+                "stage_operator":{"email":"fixture@example.invalid", "staff_idp":"staff", "posture":"device"}}))
+            with self.assertRaisesRegex(ValueError, "wrong pilot workspace"):
+                plan.route_inputs(dest)
+            self.assertFalse((path / "operator-preview.tfvars.json").exists())
+
+    def test_operator_preview_rejects_extra_actions_and_wrong_workspace(self):
+        sandbox = (FILES / "platform-tofu-sandbox").read_text()
+        fragment = sandbox.split('tofu show -json -plan="$top/operator.plan"', 1)[1].split("python3 -I -c '", 1)[1].split("' \"$workspace\"", 1)[0]
+        rows = []
+        for name in ("cloudflare_dns_record", "cloudflare_zero_trust_access_application",
+                     "cloudflare_zero_trust_access_policy", "cloudflare_zero_trust_tunnel_cloudflared_config"):
+            update = name.endswith("_config")
+            rows.append({"mode": "managed", "address": name + (".staff_stage" if update else ".stage_operator") + '["b00001"]',
+                         "change": {"before": {"name":"old"} if update else None, "after":{"name":"new"}, "actions": ["update" if update else "create"]}})
+        bad = json.loads(json.dumps(rows))
+        del bad[0]["change"]["after"]
+        for box, changes, extra, ok in (
+                ("b00001", bad, {}, False),
+                ("b00001", rows, {}, True), ("b00002", rows, {}, False),
+                ("b00001", rows[:-1], {}, False), ("b00001", rows + rows[:1], {}, False),
+                ("b00001", rows, {"resource_drift": ["private-value"]}, False),
+                ("b00001", rows, {"complete": False}, False),
+                ("b00001", rows, {"output_changes": {"a": {"actions": ["update"]}}}, False)):
+            got = subprocess.run(["python3", "-I", "-c", fragment, "box-"+box],
+                                 input=json.dumps(dict(resource_changes=changes, **extra)), capture_output=True, text=True)
+            self.assertEqual(got.returncode == 0, ok)
+            self.assertNotIn("private-value", got.stdout + got.stderr)
+
     def test_profile_plan_binds_installed_bytes_before_the_read_only_owner(self):
         builtin_open = open
         def installed(path, *args, **kwargs):

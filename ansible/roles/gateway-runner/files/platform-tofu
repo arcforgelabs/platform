@@ -343,7 +343,13 @@ PY_PLAN
     verify_reef_plan "$3"
     return
   fi
-  if [ "$#" -eq 2 ] && [ "$2" = --reef-routing ]; then
+  if [ "$#" -eq 2 ] && [ "$2" = --operator-route-preview ]; then
+    [ "$stack" = tofu/customers ] && [[ "$workspace" =~ ^box-b[0-9a-hjkmnp-tv-z]{5}$ ]] || usage
+    root_tree
+    [ "$(dirname -- "$(pwd -P)")" = "$LOCK_DIR" ] && [[ "${PWD##*/}" == reviewed-plan-* ]] ||
+      die "operator preview needs an installed plan owner"
+    what=operator-route-preview
+  elif [ "$#" -eq 2 ] && [ "$2" = --reef-routing ]; then
     [ "$stack" = tofu/customers ] && [ "$workspace" = box-cw42km ] || usage
     what=reef-routing-plan
   elif [ $# -ne 1 ]; then
@@ -361,7 +367,9 @@ PY_PLAN
   fi
   name="$(stack_name "$stack")"
   checkout="$(pwd -P)"
-  if [ "$what" = reef-support-save ]; then
+  if [ "$what" = operator-route-preview ]; then
+    lock "$name"
+  elif [ "$what" = reef-support-save ]; then
     [ "${SUDO_USER:-}" = samuel ] || die "the Reef saved plan needs Samuel's gateway account"
     lock "$name"
   else

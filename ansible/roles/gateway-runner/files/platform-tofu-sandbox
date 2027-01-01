@@ -20,7 +20,7 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan|outputs|console-baseline|access-diagnose|retire-state|warp-profile-plan|reef-routing-plan|reef-support-plan|reef-support-save|reef-support-state|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
+case "$mode" in operator-route-preview|plan|outputs|console-baseline|access-diagnose|retire-state|warp-profile-plan|reef-routing-plan|reef-support-plan|reef-support-save|reef-support-state|keycloak-tunnel-plan|keycloak-peer-plan) ;; *)
   echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
@@ -55,6 +55,9 @@ if [ "$mode" = reef-routing-plan ] && { [ "$stack" != tofu/customers ] || [ "$wo
 fi
 if [ "$mode" = access-diagnose ] && { [ "$stack" != tofu/clawrouter-access ] || [ "$#" -ne 2 ]; }; then
   exit 2
+fi
+if [ "$mode" = operator-route-preview ]; then
+  [ "$#" -eq 3 ] && [ "$stack" = tofu/customers ] && [[ "$workspace" =~ ^box-b[0-9a-hjkmnp-tv-z]{5}$ ]] || exit 2
 fi
 unset TF_WORKSPACE
 top="$(mktemp -d /tmp/plan.XXXXXX)"
@@ -92,6 +95,60 @@ if [ "${PLAN_REFRESH:-}" = false ]; then
 fi
 
 cd "$work/$stack"
+if [ "$mode" = operator-route-preview ]; then
+  # No caller flags, targets, persistent plan, state writes or raw plan output.
+  [ "${PLAN_REFRESH:-true}" = true ] || exit 1
+  box="${workspace#box-}"
+  selector="  staff_stage     = terraform.workspace == \"$workspace\" ? { $box = \"prod-gw-$box-01\" } : {}"
+  [ "$(grep -E "^[[:space:]]*staff_stage[[:space:]]" staff-stage.tf)" = "$selector" ] || exit 1
+  input="$work/operator-preview.tfvars.json"
+  [ -f "$input" ] && [ ! -L "$input" ] && [ -f staff-operator.tf ] || exit 1
+  tofu init -input=false -lockfile=readonly -no-color >"$top/init.log" 2>&1 || exit 1
+  export TF_WORKSPACE="$workspace"
+  tofu plan -input=false -lock=false -no-color -refresh=true -var-file="$input" \
+    -out="$top/operator.plan" >"$top/operator.log" 2>&1 || exit 1
+  tofu show -json -plan="$top/operator.plan" 2>"$top/show.log" |
+    python3 -I -c '
+import json, sys
+try:
+    plan = json.load(sys.stdin)
+    box = sys.argv[1].removeprefix("box-")
+    key = "[" + json.dumps(box) + "]"
+    expected = {
+        "cloudflare_zero_trust_access_policy.stage_operator"+key: ["create"],
+        "cloudflare_zero_trust_access_application.stage_operator"+key: ["create"],
+        "cloudflare_dns_record.stage_operator"+key: ["create"],
+        "cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage"+key: ["update"],
+    }
+    if (plan.get("complete", True) is not True or plan.get("errored")
+            or plan.get("resource_drift") or plan.get("deferred_changes")
+            or plan.get("action_invocations")
+            or any(v["actions"] != ["no-op"] for v in plan.get("output_changes", {}).values())):
+        raise ValueError()
+    seen = set()
+    for row in plan["resource_changes"]:
+        address, change = row["address"], row["change"]
+        actions = change["actions"]
+        if (address in seen or "previous_address" in row or "deposed" in row
+                or "importing" in change or "generated_config" in change or change.get("replace_paths")):
+            raise ValueError()
+        seen.add(address)
+        if actions == ["no-op"] and change["before"] == change["after"]:
+            continue
+        if (row["mode"] != "managed" or expected.pop(address) != actions
+                or not isinstance(change.get("after"), dict) or not change["after"]
+                or (actions == ["update"] and (not isinstance(change["before"], dict)
+                    or not change["before"] or change["before"] == change["after"]))
+                or (actions == ["create"] and change["before"] is not None)):
+            raise ValueError()
+    if expected:
+        raise ValueError()
+except Exception:
+    sys.exit("operator route scope unverified")
+print("operator-route: 3 creates, 1 update, 0 deletes")
+' "$workspace"
+  exit 0
+fi
 if [ "$mode" = console-baseline ]; then
   # Historical hashes only. Never return the Worker, bindings or provider errors.
   tofu init -input=false -lockfile=readonly -no-color >"$top/init.log" 2>&1 || exit 1

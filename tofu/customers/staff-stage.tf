@@ -74,6 +74,17 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "staff_stage" {
           }
         }
       }],
+      [for app in cloudflare_zero_trust_access_application.stage_operator : {
+        hostname = app.domain
+        service  = "ssh://127.0.0.1:2223"
+        origin_request = {
+          access = {
+            required  = true
+            team_name = var.team_name
+            aud_tag   = [app.aud]
+          }
+        }
+      }],
       [{ service = "http_status:404" }]
     )
   }
