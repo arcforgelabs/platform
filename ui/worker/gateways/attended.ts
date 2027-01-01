@@ -98,6 +98,27 @@ function same(a: Binding, b: Binding) {
   )
 }
 
+type HostReport = AttendedObservation & {
+  computerId: string
+  publishing: boolean
+  sealed: boolean
+  localState: 'running' | 'stopped'
+}
+
+function verifiedHost(
+  target: Binding,
+  report: HostReport | null,
+  expectedState: 'running' | 'stopped'
+) {
+  return (
+    !!report &&
+    report.computerId === target.computerId &&
+    report.publishing === (expectedState === 'running') &&
+    report.sealed === (expectedState === 'stopped') &&
+    report.localState === expectedState
+  )
+}
+
 // The supervisor serializes each machine locally. claim checks the live
 // reservation and consumes the exact lease once. seal permanently fences
 // even a delayed start. attach must enforce the absolute deadline locally,
@@ -108,10 +129,10 @@ export type Supervisor<T> = {
     Pick<Binding, 'account' | 'box' | 'computerId' | 'instance' | 'boot'>
   >
   claim(job: string): Promise<Approval | null>
-  attach(target: Binding, deadline: number): Promise<T>
+  attach(target: Binding, hardStop: number, admitBefore: number): Promise<T>
   seal(target: Binding): Promise<void>
   terminate(target: Binding): Promise<void>
-  observe(target: Binding): Promise<AttendedObservation | null>
+  observe(target: Binding): Promise<HostReport | null>
 }
 
 export function customerSessionManager<T>(
@@ -161,10 +182,19 @@ export function customerSessionManager<T>(
           validate(request, clock())
           const attaching = clock()
           requireMatch(attaching < openUntil)
-          const terminal = await host.attach(target, deadline(grant))
+          const hardStop = deadline(grant)
+          const terminal = await host.attach(
+            target,
+            hardStop,
+            Math.min(openUntil, hardStop)
+          )
           requireMatch(terminal != null)
           const report = await host.observe(target)
-          requireMatch(report !== null && report.observedAt >= attaching)
+          requireMatch(
+            report !== null &&
+              verifiedHost(target, report, 'running') &&
+              report.observedAt >= attaching
+          )
           requireMatch(
             attendedStatus(
               grant,
@@ -173,7 +203,7 @@ export function customerSessionManager<T>(
               clock()
             ) === 'open'
           )
-          requireMatch(clock() < openUntil)
+          requireMatch(clock() < Math.min(openUntil, hardStop))
           return terminal
         } catch {
           await shutdown(target)
@@ -249,6 +279,7 @@ export function attendedGateway<T>(s: Services<T>) {
       requireMatch(
         same(latest.target, target) &&
           latest.closeRequestedAt === closeRequestedAt &&
+          verifiedHost(target, report, 'stopped') &&
           attendedStatus(grant, { ...target, closeRequestedAt }, report, at) ===
             'closed'
       )
@@ -329,7 +360,7 @@ export function attendedGateway<T>(s: Services<T>) {
         )
         await tx.put(key(job), { ...row, openedAt })
       })
-      requireMatch(now() < openUntil)
+      requireMatch(now() < Math.min(openUntil, deadline(grant)))
       return terminal
     } catch {
       // Never dispatch a second start. Unknown shutdown retains the lock.
@@ -347,7 +378,7 @@ export function attendedGateway<T>(s: Services<T>) {
       now() >= deadline(row.grant)
     )
       return close(job)
-    let observed: AttendedObservation | null
+    let observed: HostReport | null
     try {
       observed = await s.host.inspect(row.target)
     } catch {
@@ -363,7 +394,8 @@ export function attendedGateway<T>(s: Services<T>) {
       observed,
       now()
     )
-    if (status !== 'open') return close(job)
+    if (!verifiedHost(row.target, observed, 'running') || status !== 'open')
+      return close(job)
     return 'open'
   }
   return {

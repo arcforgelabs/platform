@@ -57,3 +57,18 @@ bind the host's local acceptance to that delivery without consuming the same
 database transition twice. Keep local duplicate suppression durable across
 restarts. A dispatch timestamp proves neither operator attachment nor an
 active grant. Keep the grant, host and operator checks independent.
+
+## Host evidence and time limits
+
+Pass both deadlines to the host in Unix milliseconds. Admission ends at
+the earlier of Staff eligibility and the hard stop. Enforce both locally
+without extending either during transport or a restart. Recheck admission
+before handing the terminal to the operator, including after ledger commit.
+
+Read the enrolled computer ID, publisher state, durable seal and local
+service state independently of the requested action. Report running only
+with the applied lease, active guard and active terminal. Report stopped
+only with the seal present, applied lease absent and both services inactive.
+Return no report for partial or unavailable state. Confirm the grant and
+operator connection separately. Keep the reservation until the same job
+has a fresh shutdown report with publishing off and the local seal intact.
