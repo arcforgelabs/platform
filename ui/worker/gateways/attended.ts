@@ -108,14 +108,14 @@ type HostReport = AttendedObservation & {
 function verifiedHost(
   target: Binding,
   report: HostReport | null,
-  running: boolean
+  expectedState: 'running' | 'stopped'
 ) {
   return (
     !!report &&
     report.computerId === target.computerId &&
-    report.publishing === running &&
-    report.sealed === !running &&
-    report.localState === (running ? 'running' : 'stopped')
+    report.publishing === (expectedState === 'running') &&
+    report.sealed === (expectedState === 'stopped') &&
+    report.localState === expectedState
   )
 }
 
@@ -192,7 +192,7 @@ export function customerSessionManager<T>(
           const report = await host.observe(target)
           requireMatch(
             report !== null &&
-              verifiedHost(target, report, true) &&
+              verifiedHost(target, report, 'running') &&
               report.observedAt >= attaching
           )
           requireMatch(
@@ -279,7 +279,7 @@ export function attendedGateway<T>(s: Services<T>) {
       requireMatch(
         same(latest.target, target) &&
           latest.closeRequestedAt === closeRequestedAt &&
-          verifiedHost(target, report, false) &&
+          verifiedHost(target, report, 'stopped') &&
           attendedStatus(grant, { ...target, closeRequestedAt }, report, at) ===
             'closed'
       )
@@ -394,7 +394,7 @@ export function attendedGateway<T>(s: Services<T>) {
       observed,
       now()
     )
-    if (!verifiedHost(row.target, observed, true) || status !== 'open')
+    if (!verifiedHost(row.target, observed, 'running') || status !== 'open')
       return close(job)
     return 'open'
   }
