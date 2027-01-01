@@ -62,7 +62,7 @@ jobs:
         env:
           PLUGINS: ${{ matrix.plugins }}
         run: |
-          python3 -B extensions/release/test_pack.py
+          (cd extensions/release && python3 -B -m unittest test_pack test_watch)
           npm ci --prefix extensions/release --ignore-scripts --no-audit --no-fund
           for plugin in $PLUGINS; do
             bash extensions/release/check.sh "$plugin" "$RUNNER_TEMP/$plugin"
