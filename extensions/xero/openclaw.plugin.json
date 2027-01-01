@@ -2,7 +2,7 @@
   "id": "arcforgelabs-xero",
   "name": "Xero",
   "description": "Check cash flow, bills and invoices in Xero. Review changes before your agent makes them.",
-  "version": "2026.12.11",
+  "version": "2026.12.12",
   "skills": [
     "./skills"
   ],

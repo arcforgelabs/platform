@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import path from "node:path";
@@ -7,10 +8,20 @@ import path from "node:path";
 export function setupHandler(root, env, launch = spawn, localCallback = null) {
   let active;
   let loginUrl;
+  let editId;
   let last = { state: "empty" };
   return async ({ params, respond }) => {
     const action = params?.action;
     if (action === "status") return respond(true, last);
+    if (action === "edit") {
+      if (!active || last.state !== "waiting" || !editId || params.editId !== editId) {
+        return respond(true, { state: "error", reason: "changed" });
+      }
+      editId = loginUrl = undefined;
+      last = { state: "busy" };
+      active.stdin.write("edit\n");
+      return respond(true, last);
+    }
     if (action === "confirm" || action === "cancel") {
       if (!active || last.state !== "confirm" || !last.confirmation || params.confirmation !== last.confirmation) {
         return respond(true, { state: "error", reason: "failed" });
@@ -22,7 +33,7 @@ export function setupHandler(root, env, launch = spawn, localCallback = null) {
     }
     if (active) {
       const resume = action === "check" && last.state === "waiting" && loginUrl;
-      return respond(true, resume ? { ...last, url: loginUrl } : last);
+      return respond(true, resume ? { ...last, url: loginUrl, ...(editId ? { editId } : {}) } : last);
     }
     const request = { action };
     const signing = action === "start" || action === "upgrade";
@@ -60,6 +71,7 @@ export function setupHandler(root, env, launch = spawn, localCallback = null) {
       return respond(true, failed);
     }
     active = child;
+    editId = undefined;
     last = { state: "busy" };
     let answered = false;
     const reply = (message) => {
@@ -70,14 +82,14 @@ export function setupHandler(root, env, launch = spawn, localCallback = null) {
     };
     const finish = () => {
       if (active !== child) return;
-      active = undefined;
+      active = editId = undefined;
       loginUrl = undefined;
       if (["waiting", "busy", "confirm"].includes(last.state)) last = failed;
       reply(last);
     };
     child.once("error", finish);
     child.once("close", finish);
-    child.stdin.on("error", () => child.kill());
+    child.stdin.on("error", () => { if (!answered) child.kill(); });
     const lines = createInterface({ input: child.stdout });
     lines.on("line", (line) => {
       if (active !== child) return;
@@ -88,7 +100,13 @@ export function setupHandler(root, env, launch = spawn, localCallback = null) {
             data.url.startsWith("https://login.xero.com/identity/connect/authorize?")) {
           last = { state: "waiting" };
           loginUrl = data.url;
-          reply({ ...last, url: loginUrl });
+          if (action === "start" && data.editable === true) editId = randomUUID();
+          reply({ ...last, url: loginUrl, ...(editId ? { editId } : {}) });
+        } else if (data.state === "processing" && action === "start") {
+          editId = loginUrl = undefined;
+          last = { state: "busy" };
+        } else if (data.state === "edited" && action === "start" && !loginUrl) {
+          last = { state: "empty" };
         } else if (data.state === "confirm" && typeof data.organisation === "string" &&
                    typeof data.confirmation === "string" && signing) {
           loginUrl = undefined;

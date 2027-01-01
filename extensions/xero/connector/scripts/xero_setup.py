@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import threading
 import urllib.parse
 
 if __name__ == "__main__":
@@ -112,7 +113,7 @@ def current_connection(store, redirect):
     return payload
 
 
-def connect(store, client, email, redirect, *, reports=False, attachments=False, level="basic", upgrade=False, auto_connect=False):
+def connect(store, client, email, redirect, *, reports=False, attachments=False, level="basic", upgrade=False, auto_connect=False, editable=False):
     if level not in LEVELS:
         raise SetupError("input")
     scopes = LEVELS[level]
@@ -141,12 +142,27 @@ def connect(store, client, email, redirect, *, reports=False, attachments=False,
                                       code_challenge=core.create_code_challenge(verifier)))
     core.write_oauth_expect(state)
     try:
-        emit(state="waiting", url=core.AUTHORIZE_URL + "?" + query)
-        result = core.wait_for_callback(0, 600, state=state, listen=False)
+        edit = None
+        if editable and not upgrade and auto_connect:
+            edit = threading.Event()
+
+            def listen_for_edit():
+                # The new form needs no confirmation message on this pipe.
+                if os.read(sys.stdin.fileno(), 1) == b"e":
+                    edit.set()
+
+            threading.Thread(target=listen_for_edit, daemon=True).start()
+        emit(state="waiting", url=core.AUTHORIZE_URL + "?" + query, editable=edit is not None)
+        result = core.wait_for_callback(0, 600, state=state, listen=False, edit_requested=edit)
     finally:
         core.consume_oauth_pending(state)
+    if edit is not None and result is None:
+        emit(state="edited")
+        return
     if result.get("state") != state or result.get("error") or not result.get("code"):
         raise SetupError("denied")
+    if edit is not None:
+        emit(state="processing")
     response = core.exchange_authorization_code(client_id=client, code=result["code"],
                                                 redirect_uri=redirect, code_verifier=verifier)
     claims = core.decode_xero_id_token_claims(response.get("id_token", ""), client_id=client)
@@ -248,7 +264,7 @@ def main():
                 auto_connect=request.get("autoConnect") is True)
     elif request["action"] == "start":
         connect(store, request["client"], request["email"].strip().casefold(), request["redirect"],
-                reports=request.get("reports"), attachments=request.get("attachments"), level=request.get("level", "basic"),
+                editable=True, reports=request.get("reports"), attachments=request.get("attachments"), level=request.get("level", "basic"),
                 auto_connect=request.get("autoConnect") is True)
 
 
