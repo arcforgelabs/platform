@@ -241,6 +241,8 @@ def request(command, config, data=None):
     apply = apply or re.fullmatch(r"1646 leak-guard-environment-apply [0-9a-f]{40} [0-9a-f]{64}", command_checked)
     apply = apply or re.fullmatch(r"1118 warp-profile-apply [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"keycloak-tunnel-rotate [0-9a-f]{40}", command_checked)
+    operator_route = r"operator-route-install b[0-9a-hjkmnp-tv-z]{5} [0-9a-f]{40} [0-9a-f]{40}"
+    apply = apply or re.fullmatch(operator_route, command_checked)
     apply = apply or re.fullmatch(r"console-list-b2ka0z [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     rebuild = re.fullmatch(r"(?:c0test-rebuild(?:-plan)?|c0test-reset-plan) [0-9a-f]{40}|c0test-reset(?:-reconcile)? [0-9a-f]{40} [0-9a-f]{64}", command_checked)
@@ -298,6 +300,10 @@ def request(command, config, data=None):
             match and match[2] in LOCAL_PILOT_SLOTS
             for match in (re.fullmatch(KEYED, wire) for wire in (command_checked, *wires))):
         raise Refused("Console Local pilot binding is Arc/Haven only")
+    if any(wire.startswith("operator-route-install ") for wire in (command_checked, *wires)) and (
+            identity != "prod-arc-haven" or (wires and (head != "sitting - -" or len(wires) != 1
+                                                       or not re.fullmatch(operator_route, wires[0])))):
+        raise Refused("operator route requires a separate Arc/Haven approval")
     if identity != "prod-arc-haven" and (command_checked.startswith("console-list-b2ka0z ")
             or any(wire.startswith("console-list-b2ka0z ") for wire in wires)):
         raise Refused("Console listing is Arc/Haven only")

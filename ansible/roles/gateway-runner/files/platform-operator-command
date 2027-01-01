@@ -117,7 +117,7 @@ def lane_key(rows):
     if name == "reviewed-plan":
         return "reviewed-plan.retire-state" if args[0] == "retire-state" else "reviewed-plan.plan"
     if name == "reviewed-apply":
-        if args[0] in ("grafana-key-dates", "grafana-key-dates-reconcile", "console-list-b2ka0z", "keycloak-tunnel-rotate"):
+        if args[0] in ("grafana-key-dates", "grafana-key-dates-reconcile", "console-list-b2ka0z", "operator-route-install", "keycloak-tunnel-rotate"):
             return "reviewed-apply." + args[0]
         if args[0] in ("leak-guard-environment-plan", "leak-guard-environment-apply", "leak-guard-environment-reconcile",
                        "c0test-retire-plan", "c0test-retire-apply", "c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset", "c0test-reset-reconcile"):
@@ -209,6 +209,8 @@ def sitting_rows(original):
             or len(set(wires)) != len(wires)):
         raise ValueError("a sitting takes different key entries and at most 16 different YubiKey wires")
     for wire in wires:
+        if wire.startswith("operator-route-install ") and (head != "sitting - -" or len(wires) != 1):
+            raise ValueError("operator install requires one separate approval")
         if wire.startswith(("sitting", "key-window", "admit", "job-")) or not needs_go(route(wire)):
             raise ValueError("a sitting lists only YubiKey wire commands")
     encoded = [base64.urlsafe_b64encode(wire.encode()).decode().rstrip("=") for wire in wires]
@@ -226,6 +228,9 @@ def route(original):
     pilot = re.fullmatch(r"2059 openbao-runner-enroll ([0-9a-f]{40})", original)
     if pilot:
         return [("/usr/local/sbin/platform-openbao", "runner-enroll", pilot[1])]
+    operator = re.fullmatch(r"operator-route-install (b[0-9a-hjkmnp-tv-z]{5}) ([0-9a-f]{40}) ([0-9a-f]{40})", original)
+    if operator:
+        return [("/usr/local/sbin/platform-reviewed-apply", "operator-route-install", "tofu/customers@box-" + operator[1], operator[2], operator[3])]
     listing = re.fullmatch(r"console-list-b2ka0z ([0-9a-f]{40})", original)
     if listing:
         return [("/usr/local/sbin/platform-reviewed-apply", "console-list-b2ka0z", listing[1])]
@@ -489,7 +494,7 @@ def route(original):
 def own_box(rows):
     """Unrelated Arc-only custody/environment/team targets, including nested sittings."""
     for row in rows:
-        if row[0] == "/usr/local/sbin/platform-reviewed-apply" and (row[1].startswith("grafana-key-dates") or row[1] == "console-list-b2ka0z"):
+        if row[0] == "/usr/local/sbin/platform-reviewed-apply" and (row[1].startswith("grafana-key-dates") or row[1] in ("operator-route-install", "console-list-b2ka0z")):
             return True
         if row[0] == "/usr/local/sbin/platform-customer-gateway" and row[1] == "bubblewrap-profile":
             return True  # Arc only, including nested sittings.
@@ -526,7 +531,7 @@ def admitted(rows, account):
         return account == "arc-operator"
     if rows[0][1] in KEYCLOAK_TUNNEL_STEPS:
         return account == "arc-operator"
-    if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and (rows[0][1].startswith("grafana-key-dates") or rows[0][1] == "console-list-b2ka0z"):
+    if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and (rows[0][1].startswith("grafana-key-dates") or rows[0][1] in ("operator-route-install", "console-list-b2ka0z")):
         return account == "arc-operator"
     if rows[0][0] == "/usr/local/sbin/platform-customer-gateway" and rows[0][1] == "bubblewrap-profile":
         return account == "arc-operator"
@@ -553,7 +558,7 @@ def admitted(rows, account):
                 return False
             if (nested[1] in KEYCLOAK_TUNNEL_STEPS or local_pilot_placement(nested)) and account != "arc-operator":
                 return False
-            if (wire.startswith(("1515 c0test-retire-apply ", "1118 warp-profile-apply ", "console-list-b2ka0z ", "c0test-reset ", "1585 roboforge-client-refresh ", "customer-bubblewrap-profile "))) and account != "arc-operator":
+            if (wire.startswith(("1515 c0test-retire-apply ", "1118 warp-profile-apply ", "console-list-b2ka0z ", "operator-route-install ", "c0test-reset ", "1585 roboforge-client-refresh ", "customer-bubblewrap-profile "))) and account != "arc-operator":
                 return False
     if rows[0][0] == "/usr/local/sbin/platform-reviewed-apply" and rows[0][1] in ("c0test-retire-plan", "c0test-retire-apply", "c0test-rebuild-plan", "c0test-rebuild", "c0test-reset-plan", "c0test-reset", "c0test-reset-reconcile"):
         return account == "arc-operator"
