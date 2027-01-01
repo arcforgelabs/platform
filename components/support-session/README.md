@@ -38,3 +38,29 @@ isolated OpenSSH parser. Service control and terminal connections are simulated.
 Use `systemd-analyze verify ./arc-staff-terminal@.service ./arc-support-lease@.service`
 to check the unit files. A real connection and cutoff still require separate
 verification on a disposable host before activation.
+
+## Supervision and recovery
+
+`supervisor.supervise` coordinates the local manager with the external owner.
+Its inputs are internal services. No operator-supplied object or network
+request may implement the owner, clock wait or connection callback.
+
+The owner must durably and atomically consume one dispatch against the exact
+reservation. Only a confirmed first claim can open or close the session in
+this loop. Duplicates and missing replies cannot claim cleanup. The owner
+must reconcile an interrupted claim independently without a second start.
+
+Readback must come from fresh, authenticated sources for the same decision.
+An active TCP listener, a request receipt or a stale connection flag cannot
+confirm operator attachment. Use a monotonic local wait and bounded reads.
+The lease guard remains responsible for independent cutoff on loss of contact.
+
+The owner must condition withdrawal, publisher shutdown and disconnect on
+the original job. Finish must atomically verify the reservation is unchanged,
+record closure and release it. Any uncertainty keeps the external reservation
+held. Recovery calls `reconcile` for an independently identified unfinished
+job. It cannot create a listener.
+
+Run `python3 -B -m unittest test_staff_terminal test_host_manager test_supervisor`
+with the same isolated parser and fixture requirements as above. The tests
+supply a synthetic owner. No production owner, route or grant is installed.
