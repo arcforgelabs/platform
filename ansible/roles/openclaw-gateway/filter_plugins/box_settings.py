@@ -43,6 +43,8 @@ def _seed(have, recommended, path, whole):
     out = copy.deepcopy(have)
     for key, value in recommended.items():
         sub = key if not path else path + '.' + key
+        if sub == 'tools.sandbox.tools.allow' and out.get('alsoAllow') is not None:
+            continue
         if sub == 'tools.alsoAllow' and out.get('allow'):
             # An explicit tool allowlist owns this scope. OpenClaw rejects
             # a nonempty allow and alsoAllow in the same tool policy.
@@ -86,6 +88,42 @@ def box_browser_defaults(merged, now, first_setup=False, existing_opt_in=False):
     return {'config': result, 'reset': merged['reset']}
 
 
+def _upgrade_tool_defaults(now):
+    """Replace only known Platform defaults. Explicit user policies survive reruns."""
+    result = copy.deepcopy(now)
+    base = ['group:web', 'group:memory', 'group:plugins', 'automations',
+            'group:messaging', 'skill_workshop']
+    policy = _get(result, 'tools.sandbox.tools')
+    if isinstance(policy, dict) and policy.get('allow') is None:
+        old = policy.get('alsoAllow')
+        # Doctor appends the split tool to the existing list.
+        if isinstance(old, list) and old[-1:] == ['skill_library']:
+            old = old[:-1]
+        if old in (base, base + ['browser'], base + ['local_browser'],
+                   base + ['browser', 'local_browser'], base + ['browser', 'gateway']):
+            # Removing browser from alsoAllow was the documented opt-out.
+            if 'browser' not in old and _get(result, 'agents.defaults.sandbox.browser') not in (MISSING, None):
+                policy['deny'] = list(dict.fromkeys([*(policy.get('deny') or []), 'browser']))
+            if 'local_browser' not in old and _get(result, 'tools.alsoAllow') == ['local_browser']:
+                policy['deny'] = list(dict.fromkeys([*(policy.get('deny') or []), 'local_browser']))
+            del policy['alsoAllow']
+            if (old == base + ['browser', 'gateway']
+                    and _get(result, 'tools.deny') == ['local_browser']
+                    and _get(result, 'plugins.entries.arcforgelabs-robo-local-browser') is MISSING
+                    and _get(result, 'agents.defaults.sandbox.workspaceAccess') == 'none'
+                    and _get(result, 'tools.exec.host') == 'sandbox'):
+                # The old isolated setup inserted this denial at both scopes.
+                entries = _get(result, 'agents.entries')
+                for scope in [result, *(entries.values() if isinstance(entries, dict) else [])]:
+                    if (_get(scope, 'tools.deny') == ['local_browser']
+                            and _get(scope, 'tools.exec.host') == 'sandbox'):
+                        _drop(scope, 'tools.deny')
+    tools = result.get('tools') or {}
+    if tools.get('alsoAllow') == ['local_browser'] and not tools.get('allow'):
+        tools['alsoAllow'] = ['group:plugins']
+    return result
+
+
 def box_settings_merge(now, recommended, enforced, switches=None, seed_whole=None, removed=None):
     """Return {'config': the config to write, 'reset': enforced paths put back}.
 
@@ -96,7 +134,10 @@ def box_settings_merge(now, recommended, enforced, switches=None, seed_whole=Non
     """
     switches = switches or {}
     now = now if isinstance(now, dict) else {}
-    want = _seed(now, recommended, '', set(seed_whole or []))
+    current = now
+    if _get(recommended, 'tools.sandbox.tools.allow') == ['*']:
+        current = _upgrade_tool_defaults(now)
+    want = _seed(current, recommended, '', set(seed_whole or []))
     reset = []
     for item in enforced or []:
         if not _on(item, switches):
@@ -108,6 +149,15 @@ def box_settings_merge(now, recommended, enforced, switches=None, seed_whole=Non
         if before is not MISSING and before != value:
             reset.append(item['path'])
         _set(want, item['path'], value)
+        if item['path'] == 'agents.defaults.sandbox.mode':
+            # Explicit agent modes take precedence over the Box default.
+            entries = _get(want, 'agents.entries')
+            if isinstance(entries, dict):
+                for agent_id, agent in entries.items():
+                    mode = _get(agent, 'sandbox.mode')
+                    if mode is not MISSING and mode != value:
+                        _set(agent, 'sandbox.mode', value)
+                        reset.append(f'agents.entries.{agent_id}.sandbox.mode')
     for item in removed or []:
         if not _on(item, switches):
             continue
@@ -121,7 +171,6 @@ def box_settings_merge(now, recommended, enforced, switches=None, seed_whole=Non
 def box_isolation(config):
     """Enforce the managed ceiling without granting extra application tools."""
     result = copy.deepcopy(config)
-    denied = ['local_browser']
     agents = result.setdefault('agents', {})
     defaults = agents.setdefault('defaults', {})
     entries = agents.get('entries', {})
@@ -144,7 +193,6 @@ def box_isolation(config):
         tools = scope.setdefault('tools', {})
         tools.setdefault('exec', {})['host'] = 'sandbox'
         tools.setdefault('elevated', {})['enabled'] = False
-        tools['deny'] = list(dict.fromkeys(tools.get('deny', []) + denied))
     for role in result['gateway']['roles']['definitions'].values():
         role['sandbox'] = 'required'
     # Attach only. Managed mode would run the desktop as the Gateway user.

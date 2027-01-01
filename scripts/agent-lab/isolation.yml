@@ -77,7 +77,7 @@
           - openclaw_gateway_config_want.gateway.roles.default == 'member'
           - openclaw_gateway_config_want.gateway.roles.definitions.administrator.sandbox == 'required'
           - openclaw_gateway_config_want.desktop.host.enabled
-          - "'local_browser' not in openclaw_gateway_config_want.tools.sandbox.tools.alsoAllow"
+          - "openclaw_gateway_config_want.tools.sandbox.tools.allow == ['*']"
     - ansible.builtin.getent:
         database: passwd
         key: openclaw

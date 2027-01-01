@@ -94,7 +94,6 @@
       {%- if not openclaw_gateway_limited_access | default(false) | bool -%}
       {%- set rec = rec | combine({'agents': {'defaults': {'sandbox': {'docker': {'network': 'none'}}}}}, recursive=true) -%}
       {%- endif -%}
-      {%- set rec = rec | combine({'tools': rec.tools | dict2items | rejectattr('key', 'equalto', 'profile') | items2dict}) -%}
       {%- set rec = rec | combine({'plugins': {'entries': {'skill-workshop': {'config': {'autonomous': {'mode': 'off'}}}}}}, recursive=true) -%}
       {%- elif pilot and docker.network | default('') == 'none' and docker.image | default('') == 'openclaw-sandbox:bookworm-slim' and now.agents.defaults.sandbox.backend | default('docker') == 'docker' -%}
       {%- set now = now | combine({'agents': {'defaults': {'sandbox': {'docker': {'network': 'arc-sandbox-web'}}}}}, recursive=true) -%}

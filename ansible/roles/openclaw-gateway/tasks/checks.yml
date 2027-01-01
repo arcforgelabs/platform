@@ -278,12 +278,34 @@
   check_mode: false
   tags: [checks]
 
-# The recommended sandbox (option B): even the main chat runs its
-# shell in a Docker sandbox, one per session, with the agent folder mounted,
-# no elevated escape, and the also-allow list's Gateway-side tools, but not
-# the gateway tool on legacy installs. Isolated installs use OpenClaw owner checks. On a
-# customer box these are safe defaults the owner may change (box settings,
-# defaults/main.yml), so a difference is a note; internal boxes refuse it.
+- name: Verify saved chats have no sandbox opt-outs without logging session data
+  ansible.builtin.command:
+    argv: "{{ ['python3', '-I', '-'] + openclaw_gateway_cli }}"
+    stdin: |
+      import json, subprocess, sys
+      offset = 0
+      while True:
+          params = {'limit': 1000, 'offset': offset, 'includeLastMessage': False}
+          command = sys.argv[1:] + ['gateway', 'call', 'sessions.list', '--params', json.dumps(params), '--json']
+          response = subprocess.run(command, capture_output=True, timeout=120)
+          if response.returncode:
+              sys.exit('Could not check saved session sandbox settings')
+          page = json.loads(response.stdout)
+          if any(row.get('sandboxMode') == 'off' for row in page['sessions']):
+              sys.exit('Restore sandboxing for chats with saved opt-outs before accepting this Box')
+          if not page.get('hasMore'):
+              break
+          if not isinstance(page.get('nextOffset'), int) or page['nextOffset'] <= offset:
+              sys.exit('Incomplete saved session sandbox check')
+          offset = page['nextOffset']
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: false
+  when: not ansible_check_mode
+  tags: [checks]
+
+# Tool visibility does not grant host access or elevated execution.
 - name: Compare the main chat's sandbox with the recommended setup
   vars:
     explain: "{{ openclaw_gateway_sandbox.stdout | from_json }}"
@@ -294,11 +316,8 @@
     openclaw_gateway_sandbox_differs: >-
       {{ not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session'
               and box.backend == 'docker' and box.workspaceAccess == ('none' if openclaw_gateway_isolated | default(false) | bool else 'rw')
-              and not explain.elevated.enabled and 'exec' in box.tools.allow
-              and ['web_search', 'memory_search', 'automations', 'message', 'skill_workshop'] | difference(box.tools.allow) | length == 0
-              and (openclaw_gateway_isolated | default(false) | bool or 'gateway' not in box.tools.allow)
-              and ('browser' not in box.tools.allow or
-                   (browser.enabled | default(false) | bool and not (browser.allowHostControl | default(false) | bool)))) }}
+              and not explain.elevated.enabled and '*' in box.tools.allow
+              and not (browser.allowHostControl | default(false) | bool)) }}
     openclaw_gateway_sandbox_summary: "Sandbox: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, elevated {{ explain.elevated.enabled }}, allow {{ box.tools.allow }}, deny {{ box.tools.deny }}"
   when:
     - not (openclaw_gateway_limited_access | bool)
@@ -323,20 +342,15 @@
     - openclaw_gateway_sandbox_differs | default(false) | bool
   tags: [checks]
 
-# A box whose person turned the sandbox off keeps that choice (Samuel, 25 Nov
-# 2026): the role keeps the mode (recommended-setup.yml) and notes it here.
-- name: Note the box's own sandbox choice (it does not stop the run)
+- name: Verify the main session is sandboxed on every Box
+  ansible.builtin.assert:
+    that:
+      - box.mode == 'all'
+      - box.sessionIsSandboxed
   vars:
     box: "{{ (openclaw_gateway_sandbox.stdout | from_json).sandbox }}"
-  ansible.builtin.debug:
-    msg: "Noted, not blocking: the main chat's sandbox mode is {{ box.mode }}, the box's own choice; the recommended setup is all."
-  when:
-    - not (openclaw_gateway_limited_access | bool)
-    - box.mode != 'all'
   tags: [checks]
 
-# Limited Access: an operator CLI session (an administrator) is on the host,
-# with no elevated escape; members and observers are sandboxed by role.
 - name: Read the role sandbox rules (Limited Access)
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['config', 'get', 'gateway.roles.definitions', '--json'] }}"
@@ -349,16 +363,15 @@
   when: openclaw_gateway_limited_access | bool
   tags: [checks]
 
-- name: Admins on the host, members and observers sandboxed (Limited Access)
+- name: All roles sandboxed (Limited Access)
   vars:
     explain: "{{ openclaw_gateway_sandbox.stdout | from_json }}"
     roles: "{{ openclaw_gateway_role_rules.stdout | from_json }}"
   ansible.builtin.assert:
     that:
-      - explain.sandbox.mode == 'off'
+      - explain.sandbox.mode == 'all'
       - roles.member.sandbox | default('') == 'required'
       - roles.observer.sandbox | default('') == 'required'
-      - roles.administrator.sandbox | default('inherit') != 'required'
     fail_msg: "Limited Access: mode {{ explain.sandbox.mode }}, member {{ roles.member.sandbox | default('inherit') }}, observer {{ roles.observer.sandbox | default('inherit') }}"
     quiet: true
   when: openclaw_gateway_limited_access | bool
@@ -412,7 +425,8 @@
       - policy.sandbox.scope == 'session' or (item.item is not defined and policy.sandbox.scope == 'agent')
       - policy.sandbox.workspaceAccess == 'none'
       - not policy.elevated.enabled
-      - "['local_browser'] | intersect(policy.sandbox.tools.allow) | length == 0"
+      - not (saved.agents.defaults.sandbox.browser.allowHostControl | default(false) | bool)
+      - saved.tools.exec.host == 'sandbox'
   vars:
     policy: "{{ item.stdout | from_json }}"
     saved: "{{ openclaw_gateway_memory_scope_raw.content | b64decode | from_json }}"
@@ -430,7 +444,6 @@
       - box.sessionIsSandboxed
       - box.mode == 'all'
       - box.scope == 'session'
-      - "'gateway' not in box.tools.allow"
     fail_msg: "{{ item.item }}: mode {{ box.mode }}, sandboxed {{ box.sessionIsSandboxed }}"
     quiet: true
   loop: "{{ openclaw_gateway_sandbox_sessions.results }}"
@@ -446,7 +459,7 @@
   vars:
     box: "{{ (item.stdout | from_json).sandbox }}"
   ansible.builtin.debug:
-    msg: "Noted, not blocking: {{ item.item }}: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, gateway tool {{ 'gateway' in box.tools.allow }} (the box's own choice)."
+    msg: "Noted, not blocking: {{ item.item }}: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }} (the box's own choice)."
   loop: "{{ openclaw_gateway_sandbox_sessions.results }}"
   loop_control:
     label: "{{ item.item }}"
@@ -454,7 +467,7 @@
     - openclaw_gateway_profile == 'customer'
     - not (openclaw_gateway_limited_access | bool)
     - (openclaw_gateway_sandbox.stdout | from_json).sandbox.mode == 'all'
-    - not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session' and (openclaw_gateway_isolated | default(false) | bool or 'gateway' not in box.tools.allow))
+    - not (box.sessionIsSandboxed and box.mode == 'all' and box.scope == 'session')
   tags: [checks]
 
 # A real chat turn through the signed-in model.

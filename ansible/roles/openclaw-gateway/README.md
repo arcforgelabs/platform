@@ -70,8 +70,7 @@ person sets up their agent.
   item with `when` applies only on Limited Access boxes, boxes whose file says
   `model_default: plan`, or the internal team and maintenance boxes.
 - Every other setting in the recommended setup is written once, when the box
-  does not have it. After that it is the box's own. Examples: the sandbox
-  mode and its tools, elevated tools, the default model, dictation and memory.
+  does not have it. After that it is the box's own. Examples include tool removals, elevated tools, the default model, dictation and memory.
 - `openclaw_gateway_removed_settings` is deleted on every run.
 - The run prints "Enforced settings put back" with each enforced setting it
   changed. Other settings are not touched and not listed.
@@ -94,13 +93,30 @@ Sandboxed chats can open public pages through the `browser` tool. The Gateway
 starts a separate headed Chromium container with noVNC. Browser calls cannot
 control the host browser. `sandbox-browser.yml` builds the image from checked
 upstream inputs before the config is applied. Box administrators can turn it
-off under `agents.defaults.sandbox.browser` or remove `browser` from
-`tools.sandbox.tools.alsoAllow`. Existing boxes keep their saved browser and
-search settings. The Arc pilot on Haven adds the tool once when the role
-first provisions its isolated browser.
+off under `agents.defaults.sandbox.browser` or add `browser` to `tools.deny`.
 
-New standard installs and the Arc pilot use the full tool profile with host
-elevation disabled. The config job builds the selected shell image before
+All Box chats run sandboxed, including Limited Access administrators.
+New Boxes use the full profile, `tools.alsoAllow: ["group:plugins"]` and
+`tools.sandbox.tools.allow: ["*"]`. Add individual tool IDs to `tools.deny`
+to remove them across sessions. For example, `["nodes", "ask_user"]`
+removes those two tools. The wildcard includes future tools and replaces
+OpenClaw's default sandbox denials. Plugin enablement, client support,
+credentials, approvals and execution permissions still apply.
+
+On the next settings apply, stock lists migrate to the wildcard. Custom
+allowlists and user denials remain in effect. The old isolated template's
+sole `local_browser` denial is removed with its stock tool list. Check the
+plan for that exact combination if an owner also wanted that removal.
+An omitted browser on a Box with saved browser settings becomes an explicit
+browser denial. Existing browser and search settings remain in place.
+
+Before rolling out to legacy Limited Access Boxes, check the installed
+Knowledge plugin's sandbox support. The 2026.12.17 plugin rejects sandboxed
+session callers. Administrator chat learning and HubSpot follow-ups that rely
+on host access can stop working. Verify those workflows on the first affected
+Box before expanding the rollout. Keep sandboxing and plugin checks enabled.
+
+The config job builds the selected shell image before
 publishing settings. The non-root tool image includes Python, Node, OCR,
 spreadsheet and document tools. Use workspace virtual environments for pip.
 The dedicated bridge permits public IPv4 HTTP and HTTPS and blocks host,

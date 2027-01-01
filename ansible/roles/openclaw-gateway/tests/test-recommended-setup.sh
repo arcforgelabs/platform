@@ -84,8 +84,8 @@ assert plugins['diagnostics-otel']['enabled'], plugins.get('diagnostics-otel')
 assert plugins['parallel']['enabled'], plugins.get('parallel')
 desktop_browser = plugins['arcforgelabs-robo-local-browser']
 assert desktop_browser['version'] == sys.argv[4] and desktop_browser['enabled'], desktop_browser
-assert 'local_browser' in config['tools']['alsoAllow']
-assert 'local_browser' in config['tools']['sandbox']['tools']['alsoAllow']
+assert 'group:plugins' in config['tools']['alsoAllow']
+assert config['tools']['sandbox']['tools'] == {'allow': ['*']}
 assert config['tools']['web']['search']['provider'] == 'parallel-free'
 browser = config['agents']['defaults']['sandbox']['browser']
 assert browser['enabled'] and not browser['allowHostControl'] and browser['binds'] == [], browser
@@ -134,11 +134,8 @@ for openai in false true; do
   if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>"$work/out" &&
     node -e '
       const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sandbox;
-      const need = ["browser", "memory_search", "web_search", "automations", "skill_workshop"];
-      const miss = need.filter((t) => !p.tools.allow.includes(t) || p.tools.deny.includes(t));
-      const gateway = p.tools.allow.includes("gateway");
-      if (!p.sessionIsSandboxed || p.workspaceAccess !== "rw" || miss.length || gateway) {
-        console.error("sandboxed=" + p.sessionIsSandboxed + " workspaceAccess=" + p.workspaceAccess + " missing=" + miss.join(",") + " gateway=" + gateway);
+      if (!p.sessionIsSandboxed || p.workspaceAccess !== "rw" || !p.tools.allow.includes("*") || p.tools.deny.length) {
+        console.error("sandboxed=" + p.sessionIsSandboxed + " workspaceAccess=" + p.workspaceAccess + " tools=" + JSON.stringify(p.tools));
         process.exit(1);
       }' "$work/explain" 2>>"$work/out"; then
     echo "PASS sandbox openai_key=$openai"
@@ -292,7 +289,7 @@ if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home
     const ok = h.enabled && h.config.accessToken.source === "store" && h.config.accessToken.id === "HUBSPOT_TOKEN" &&
       h.config.webhook.clientSecret.id === "HUBSPOT_WEBHOOK_SECRET" && h.config.webhook.publicUrl === "https://b4x9tz-hooks.arcforge.space" &&
       plugin.status === "loaded" && plugin.toolNames.includes("hs_call_transcript") &&
-      sandbox.mode === "off" && r.member.sandbox === "required" && r.observer.sandbox === "required" && r.administrator.sandbox === undefined;
+      sandbox.mode === "all" && r.member.sandbox === "required" && r.observer.sandbox === "required" && r.administrator.sandbox === undefined;
     if (!ok) { console.error("status=" + plugin.status + " mode=" + sandbox.mode); process.exit(1); }' \
     "$home/.openclaw/openclaw.json" "$work/inspect" "$work/explain" 2>>"$work/out"; then
   echo "PASS hubspot limited access box"
