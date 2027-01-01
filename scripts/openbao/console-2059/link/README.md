@@ -40,3 +40,26 @@ hold. Keep the original order for reconciliation on any uncertainty.
 From this directory run `python3 -B -m unittest test_channel test_loopback`
 and `node --test test_relay.mjs`. These tests use disposable certificates,
 loopback and a local substitute for the VPC binding. No Cloudflare calls.
+
+## Stage inputs for release 53078342034
+
+Use only the reviewed engine and the approved archive. Verify the current
+private snapshot through the installed reader and Cut.stage. Source checks
+the 283 public input hashes and the full staged tree. Pass its header digest
+and the two public certificates through the trusted control path. Never
+accept a pin from the stream it checks. Keep both endpoint keys in memory.
+
+Use a dedicated, empty, root-owned memory mount with mode 0700. Call receive
+only inside that isolated mount after checking the instance, channel and
+reservation. Remount the inputs read-only. Drop privileges and check
+confinement.current before starting any tool or giving it access. If a step
+fails, stop the container and verify removal. Never resume a partial transfer.
+These helpers do not install a listener, start a process on the gateway,
+change access or enable a deployment.
+
+Run the endpoint tests on Linux with OpenSSL 3 and core dumps disabled.
+From this directory run the following command.
+
+```sh
+(ulimit -c 0 && python3 -B -m unittest test_endpoint test_bootstrap test_confinement test_inputs)
+```
