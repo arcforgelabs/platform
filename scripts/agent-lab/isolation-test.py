@@ -81,8 +81,7 @@ def main():
         assert cfg['agents']['defaults']['sandbox']['scope'] == 'session'
         assert all(r['sandbox'] == 'required' for r in cfg['gateway']['roles']['definitions'].values())
         assert box['scope'] == 'session' or (session == 'main' and box['scope'] == 'agent')
-        assert 'local_browser' not in box['tools']['allow']
-        assert 'gateway' in box['tools']['allow'] and 'gateway' not in box['tools']['deny']
+        assert '*' in box['tools']['allow'] and not box['tools']['deny']
         print(session, 'sandboxed')
     with HTTPServer(('127.0.0.1', 18236), Model) as model:
         threading.Thread(target=model.serve_forever, daemon=True).start()

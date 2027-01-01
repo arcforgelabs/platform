@@ -34,7 +34,7 @@ class Isolation(unittest.TestCase):
     def test_agent_override(self):
         agent = box_isolation(self.cfg)['agents']['entries']['repair']
         self.assertEqual(agent['tools']['exec']['host'], 'sandbox')
-        self.assertIn('local_browser', agent['tools']['deny'])
+        self.assertNotIn('deny', agent['tools'])
         self.assertEqual(agent['sandbox']['mode'], 'all')
         self.assertEqual(agent['sandbox']['workspaceAccess'], 'none')
         self.assertEqual(agent['sandbox']['docker']['binds'], [])

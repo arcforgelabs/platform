@@ -147,7 +147,8 @@ class BoxSettings(unittest.TestCase):
         self.assertEqual(get(out['want'], 'agents.defaults.sandbox.sessionToolsVisibility'), 'all')
         self.assertEqual(get(out['want'], 'tools.web.search'), {'provider': 'parallel-free'})
         self.assertTrue(get(out['want'], 'plugins.entries.parallel.enabled'))
-        self.assertIn('browser', get(out['want'], 'tools.sandbox.tools.alsoAllow'))
+        self.assertEqual(get(out['want'], 'tools.sandbox.tools'), {'allow': ['*']})
+        self.assertEqual(get(out['want'], 'tools.alsoAllow'), ['group:plugins'])
         self.assertEqual(get(out['want'], 'agents.defaults.sandbox.browser'), {
             'enabled': True, 'image': SYNTHETIC['openclaw_gateway_sandbox_browser_image'],
             'allowHostControl': False, 'headless': False, 'noVncEnabled': True, 'binds': [],
@@ -158,13 +159,47 @@ class BoxSettings(unittest.TestCase):
         self.assertEqual(out['want'], out['recommended'])
         self.assertEqual(out['reset'], [])
 
+    def test_upgrade_stock_tools_then_keep_owner_removals(self):
+        stock = ['group:web', 'group:memory', 'group:plugins', 'automations',
+                 'group:messaging', 'skill_workshop', 'browser', 'gateway', 'skill_library']
+        tools = {'deny': ['local_browser'], 'exec': {'host': 'sandbox'}}
+        saved = {'tools': {**tools, 'sandbox': {'tools': {'alsoAllow': stock}}},
+                 'agents': {'defaults': {'sandbox': {'workspaceAccess': 'none'}},
+                            'entries': {'helper': {'sandbox': {'mode': 'off'}, 'tools': tools},
+                                        'custom': {'tools': {'deny': ['local_browser']}}}}}
+        upgraded = self.merge(saved)['want']
+        self.assertEqual(get(upgraded, 'tools.sandbox.tools'), {'allow': ['*']})
+        self.assertIsNone(get(upgraded, 'tools.deny'))
+        self.assertEqual(get(upgraded, 'agents.entries.helper.sandbox.mode'), 'all')
+        self.assertIsNone(get(upgraded, 'agents.entries.helper.tools.deny'))
+        self.assertEqual(get(upgraded, 'agents.entries.custom.tools.deny'), ['local_browser'])
+        put(upgraded, 'tools.deny', ['local_browser'])
+        put(upgraded, 'tools.sandbox.tools.deny', ['ask_user', 'nodes'])
+        again = self.merge(upgraded)['want']
+        self.assertEqual(get(again, 'tools.deny'), ['local_browser'])
+        self.assertEqual(get(again, 'tools.sandbox.tools.deny'), ['ask_user', 'nodes'])
+
+    def test_legacy_browser_removal_survives_upgrade(self):
+        old = ['group:web', 'group:memory', 'group:plugins', 'automations',
+               'group:messaging', 'skill_workshop']
+        saved = {'tools': {'sandbox': {'tools': {'alsoAllow': old, 'deny': ['nodes']}}}}
+        put(saved, 'agents.defaults.sandbox.browser.enabled', True)
+        put(saved, 'tools.alsoAllow', ['local_browser'])
+        self.assertEqual(get(self.merge(saved)['want'], 'tools.sandbox.tools'),
+                         {'allow': ['*'], 'deny': ['nodes', 'browser', 'local_browser']})
+
+    def test_explicit_sandbox_policy_is_not_extended(self):
+        for policy in ({'allow': ['read']}, {'alsoAllow': ['group:web']}, {'alsoAllow': []}):
+            saved = {'tools': {'sandbox': {'tools': policy}}}
+            self.assertEqual(get(self.merge(saved)['want'], 'tools.sandbox.tools'), policy)
+
     def test_shell_pilot_does_not_migrate_other_boxes(self):
         stock = {'image': 'openclaw-sandbox:bookworm-slim', 'network': 'none'}
         saved = {'gateway': {'auth': {'mode': 'trusted-proxy'}},
                  'agents': {'defaults': {'sandbox': {'backend': 'docker', 'docker': stock}}}}
         other = self.merge(saved, existing_browser=True)['want']
         self.assertEqual(get(other, 'agents.defaults.sandbox.docker'), stock)
-        self.assertIsNone(get(other, 'tools.profile'))
+        self.assertEqual(get(other, 'tools.profile'), 'full')
         pilot = self.merge(saved, existing_browser=True, existing_tools=True)['want']
         self.assertEqual(get(pilot, 'agents.defaults.sandbox.docker.network'), 'arc-sandbox-web')
         self.assertEqual(get(pilot, 'agents.defaults.sandbox.docker.image'), SYNTHETIC['openclaw_gateway_sandbox_image'])
@@ -179,7 +214,7 @@ class BoxSettings(unittest.TestCase):
         self.assertEqual(get(other, 'agents.defaults.sandbox.docker.network'), 'bridge')
         want = self.merge(saved, limited=True, existing_tools=True, existing_browser=True)['want']
         self.assertEqual(get(want, 'agents.defaults.sandbox.docker.network'), 'arc-sandbox-web')
-        self.assertEqual(get(want, 'agents.defaults.sandbox.mode'), 'off')
+        self.assertEqual(get(want, 'agents.defaults.sandbox.mode'), 'all')
         for role in ('member', 'observer'):
             self.assertEqual(get(want, f'gateway.roles.definitions.{role}.sandbox'), 'required')
         self.assertTrue(get(want, 'agents.defaults.sandbox.browser.noVncEnabled'))
@@ -227,7 +262,7 @@ class BoxSettings(unittest.TestCase):
                 merged = self.merge(saved, existing_browser=True)['want']
                 self.assertEqual(get(merged, path), 'ssh')
                 self.assertIsNone(get(merged, 'agents.defaults.sandbox.browser'))
-                self.assertNotIn('browser', get(merged, 'tools.sandbox.tools.alsoAllow'))
+                self.assertEqual(get(merged, 'tools.sandbox.tools.allow'), ['*'])
 
     def test_session_visibility_fills_missing_values_and_keeps_explicit_values(self):
         for saved, expected in (({}, 'agent'), ({'visibility': 'self'}, 'self')):
@@ -274,15 +309,15 @@ class BoxSettings(unittest.TestCase):
         self.assertIn('agents.defaults.sandbox.docker.image', out['reset'])
         self.assertIn('browser.executablePath', out['reset'])
         self.assertIn('diagnostics.otel', out['reset'])
-        # Safe defaults are the owner's: the sandbox, its tools, memory.
-        self.assertEqual(out['want']['agents']['defaults']['sandbox']['mode'], 'box-own')
-        self.assertEqual(out['want']['tools']['sandbox']['tools']['alsoAllow'], ['box-own'])
+        # Sandbox mode is enforced. Tool removals and memory remain user settings.
+        self.assertEqual(out['want']['agents']['defaults']['sandbox']['mode'], 'all')
+        self.assertEqual(out['want']['tools']['sandbox']['tools']['allow'], ['box-own'])
         self.assertEqual(out['want']['tools']['elevated']['enabled'], True)
         self.assertEqual(out['want']['memory']['search']['sources'], ['box-own'])
 
     def test_limited_access_enforces_the_role_sandbox(self):
         out = self.check_changed_box({'limited_access'}, limited=True)
-        self.assertEqual(out['want']['agents']['defaults']['sandbox']['mode'], 'off')
+        self.assertEqual(out['want']['agents']['defaults']['sandbox']['mode'], 'all')
         self.assertEqual(out['want']['gateway']['roles']['definitions']['member']['sandbox'], 'required')
 
     def test_model_default_plan_enforces_the_model(self):

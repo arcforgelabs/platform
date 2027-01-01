@@ -215,14 +215,7 @@ openclaw_gateway_chrome_path: /usr/bin/google-chrome-stable
 
 # Install the published HubSpot package only on opted-in boxes.
 # The box administrator supplies HUBSPOT_TOKEN through the protected store.
-# Limited Access (Samuel 18 Nov 2026, the product default for new boxes;
-# platform#1542 builds the console switch). A box whose customer file says
-# `access: limited`, on Arc Forge sign-in only: box administrators chat on the
-# host, and member and observer chats run in a Docker sandbox (with internet)
-# by their role (`sandbox: required`, OpenClaw 2026.11.5). Knowledge refuses
-# sandboxed chats (upstream extensions/knowledge/src/access.ts), so this is
-# what lets Knowledge learn from the admin's chats and the HubSpot follow-up.
-# No line: every chat stays sandboxed (option B, platform#569).
+# Legacy Limited Access retains its role and network settings.
 openclaw_gateway_limited_access: >-
   {{ not (openclaw_gateway_isolated | bool) and (openclaw_gateway_customer | default({})).access | default('') == 'limited'
      and (openclaw_gateway_customer | default({})).login | default('') == 'arcforge'
@@ -370,10 +363,9 @@ openclaw_gateway_enforced_settings:
     reason: The release channel the box's plan sets.
   - path: worktreeRoot
     reason: The team worktree disk this role mounts.
-  # Limited Access, where it is sold: member and observer chats stay sandboxed.
+  # All Box chats stay sandboxed. Tool denials belong to the user.
   - path: agents.defaults.sandbox.mode
-    reason: Limited Access sets the sandbox by role.
-    when: limited_access
+    reason: Keep all Box sessions sandboxed, including administrator chats.
   - path: agents.defaults.sandbox.docker.network
     reason: Sandboxed chats under Limited Access have internet.
     when: limited_access

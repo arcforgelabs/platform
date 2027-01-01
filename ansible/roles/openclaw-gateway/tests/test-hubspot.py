@@ -56,9 +56,9 @@ class HubSpot(unittest.TestCase):
 
 
 class LimitedAccess(unittest.TestCase):
-    def test_admins_on_host_members_sandboxed(self):
+    def test_all_roles_sandboxed(self):
         config = render({'id': 'c0test', 'login': 'arcforge', 'access': 'limited'})
-        self.assertEqual(config['agents']['defaults']['sandbox']['mode'], 'off')
+        self.assertEqual(config['agents']['defaults']['sandbox']['mode'], 'all')
         self.assertEqual(config['agents']['defaults']['sandbox']['docker']['network'], 'bridge')
         roles = config['gateway']['roles']['definitions']
         self.assertEqual(roles['member']['sandbox'], 'required')

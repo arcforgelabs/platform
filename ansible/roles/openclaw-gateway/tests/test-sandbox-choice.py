@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""The agent-wide sandbox mode is a first default (Samuel's user config rule, 25 Nov 2026).
-
-Runs the real first tasks of tasks/recommended-setup.yml up to the merge (box
-settings, defaults/main.yml) on synthetic saved configurations:
-1. a box with no sandbox mode gets the recommended mode (all);
-2. a box whose person turned the sandbox off keeps off, and the other
-   recommended sandbox settings still apply;
-3. a box's own sandbox tool list (example tool: skill_library) is its own and stays
-   exactly as saved; a box with none, or null, gets the recommended list;
-4. the sandbox tool list is not an enforced setting: an owner who adds the
-   gateway tool keeps it (stock OpenClaw denies it in a sandbox by default).
+"""Verify Box sandbox enforcement and user-owned tool policy through the real merge.
 No Gateway, network or credentials. Run: python3 -I tests/test-sandbox-choice.py (Ansible on PATH).
 """
 import json
@@ -65,21 +55,21 @@ class SandboxChoice(unittest.TestCase):
         want = self.want({'gateway': {'auth': {}}})
         self.assertEqual(want['agents']['defaults']['sandbox']['mode'], 'all')
 
-    def test_a_box_that_turned_the_sandbox_off_keeps_it_off(self):
+    def test_existing_box_returns_to_sandbox(self):
         saved = {'gateway': {'auth': {}}, 'agents': {'defaults': {'sandbox': {'mode': 'off'}}}}
         sandbox = self.want(saved)['agents']['defaults']['sandbox']
-        self.assertEqual(sandbox['mode'], 'off')
+        self.assertEqual(sandbox['mode'], 'all')
         self.assertEqual(sandbox['scope'], 'session')
         self.assertEqual(sandbox['backend'], 'docker')
 
     def test_a_box_keeps_its_own_sandbox_tool_list(self):
-        floor = self.want({'gateway': {'auth': {}}})['tools']['sandbox']['tools']['alsoAllow']
-        self.assertIn('skill_workshop', floor)
+        floor = self.want({'gateway': {'auth': {}}})['tools']['sandbox']['tools']['allow']
+        self.assertEqual(floor, ['*'])
         saved = {'gateway': {'auth': {}}, 'tools': {'sandbox': {'tools': {'alsoAllow': ['group:web', 'skill_library']}}}}
         allow = self.want(saved)['tools']['sandbox']['tools']['alsoAllow']
         self.assertEqual(allow, ['group:web', 'skill_library'])
         saved = {'gateway': {'auth': {}}, 'tools': {'sandbox': {'tools': {'alsoAllow': None}}}}
-        self.assertEqual(self.want(saved)['tools']['sandbox']['tools']['alsoAllow'], floor)
+        self.assertEqual(self.want(saved)['tools']['sandbox']['tools']['allow'], floor)
 
     def test_the_sandbox_tool_list_is_the_owners_choice(self):
         saved = {'gateway': {'auth': {}}, 'tools': {'sandbox': {'tools': {'alsoAllow': ['gateway', 'skill_library']}}}}
