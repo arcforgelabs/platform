@@ -164,3 +164,21 @@ and CA owners; prove every authoritative mutation path participates; verify the
 pinned instance and host-applied acknowledgment; and prove grant-to-host
 closure under loss, restart and load. Activation and the attended YubiKey step
 remain separate. Do not replay the original Console receipt.
+
+### Inactive Staff terminal package
+
+The customer role stages the supervisor, manager, guard and terminal scripts and their unit
+templates in the support package directory outside the systemd unit search
+path. First setup does not register an operator, open a listener, change a
+route or grant privileges. Existing hosts retain their original selection
+rules. The credential location matches the independent host identity play.
+Matching the file format does not authorize that play on a different host.
+
+The terminal compares the local cloud-init instance, kernel hostname,
+Ed25519 public key and boot against the gateway registration before listening
+and again before handoff. The provisioning owner must verify local hostname
+and instance sources agree with its own observations. A changed boot or host
+requires fresh evidence. Keep the machine and operator bindings under root
+custody with mode 0400 or 0600. Both must arrive independently of the user
+request. Missing enrollment, expired lease or withdrawn decision prevents
+handoff. A staged file is never evidence of a working session.

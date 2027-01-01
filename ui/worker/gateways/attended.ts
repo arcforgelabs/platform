@@ -17,6 +17,7 @@ type Binding = AttendedTarget & { computerId: string }
 type Approval = { target: Binding; grant: Grant }
 type Entry = Approval & {
   requestedAt: number
+  dispatchedAt: number | null
   openedAt: number | null
   closeRequestedAt: number | null
   closedAt: number | null
@@ -97,6 +98,27 @@ function same(a: Binding, b: Binding) {
   )
 }
 
+type HostReport = AttendedObservation & {
+  computerId: string
+  publishing: boolean
+  sealed: boolean
+  localState: 'running' | 'stopped'
+}
+
+function verifiedHost(
+  target: Binding,
+  report: HostReport | null,
+  expectedState: 'running' | 'stopped'
+) {
+  return (
+    !!report &&
+    report.computerId === target.computerId &&
+    report.publishing === (expectedState === 'running') &&
+    report.sealed === (expectedState === 'stopped') &&
+    report.localState === expectedState
+  )
+}
+
 // The supervisor serializes each machine locally. claim checks the live
 // reservation and consumes the exact lease once. seal permanently fences
 // even a delayed start. attach must enforce the absolute deadline locally,
@@ -107,10 +129,10 @@ export type Supervisor<T> = {
     Pick<Binding, 'account' | 'box' | 'computerId' | 'instance' | 'boot'>
   >
   claim(job: string): Promise<Approval | null>
-  attach(target: Binding, deadline: number): Promise<T>
+  attach(target: Binding, hardStop: number, admitBefore: number): Promise<T>
   seal(target: Binding): Promise<void>
   terminate(target: Binding): Promise<void>
-  observe(target: Binding): Promise<AttendedObservation | null>
+  observe(target: Binding): Promise<HostReport | null>
 }
 
 export function customerSessionManager<T>(
@@ -138,12 +160,14 @@ export function customerSessionManager<T>(
     }
   }
   return {
-    start(request: Approval, openUntil: number) {
+    start(request: Approval, openUntil: number, consume: () => Promise<void>) {
       return host.exclusive(async () => {
         const { target, grant } = request
         requireMatch(clock() < openUntil)
         validate(request, clock())
         await enrolled(target)
+        requireMatch(clock() < openUntil)
+        await consume()
         requireMatch(clock() < openUntil)
         const lease = await host.claim(target.job)
         requireMatch(lease !== null && same(lease.target, target))
@@ -158,10 +182,19 @@ export function customerSessionManager<T>(
           validate(request, clock())
           const attaching = clock()
           requireMatch(attaching < openUntil)
-          const terminal = await host.attach(target, deadline(grant))
+          const hardStop = deadline(grant)
+          const terminal = await host.attach(
+            target,
+            hardStop,
+            Math.min(openUntil, hardStop)
+          )
           requireMatch(terminal != null)
           const report = await host.observe(target)
-          requireMatch(report !== null && report.observedAt >= attaching)
+          requireMatch(
+            report !== null &&
+              verifiedHost(target, report, 'running') &&
+              report.observedAt >= attaching
+          )
           requireMatch(
             attendedStatus(
               grant,
@@ -170,7 +203,7 @@ export function customerSessionManager<T>(
               clock()
             ) === 'open'
           )
-          requireMatch(clock() < openUntil)
+          requireMatch(clock() < Math.min(openUntil, hardStop))
           return terminal
         } catch {
           await shutdown(target)
@@ -246,6 +279,7 @@ export function attendedGateway<T>(s: Services<T>) {
       requireMatch(
         same(latest.target, target) &&
           latest.closeRequestedAt === closeRequestedAt &&
+          verifiedHost(target, report, 'stopped') &&
           attendedStatus(grant, { ...target, closeRequestedAt }, report, at) ===
             'closed'
       )
@@ -281,13 +315,35 @@ export function attendedGateway<T>(s: Services<T>) {
       await tx.put<Entry>(key(job), {
         ...request,
         requestedAt,
+        dispatchedAt: null,
         openedAt: null,
         closeRequestedAt: null,
         closedAt: null,
       })
     })
     try {
-      const terminal = await s.host.start(request, openUntil)
+      // Consume only inside the original operator request, after the host
+      // checks its enrollment. Never issue a second dispatch on lost replies.
+      const consume = () =>
+        s.transaction(async (tx) => {
+          const row = await read(tx, job)
+          const dispatchedAt = now()
+          requireMatch(
+            row.dispatchedAt === null &&
+              row.openedAt === null &&
+              row.closeRequestedAt === null &&
+              row.closedAt === null &&
+              row.requestedAt <= dispatchedAt &&
+              dispatchedAt < openUntil &&
+              same(row.target, target) &&
+              row.grant.at === grant.at &&
+              row.grant.until === grant.until &&
+              row.grant.reason === grant.reason
+          )
+          validate(row, dispatchedAt)
+          await tx.put(key(job), { ...row, dispatchedAt })
+        })
+      const terminal = await s.host.start(request, openUntil, consume)
       await s.transaction(async (tx) => {
         const row = await read(tx, job)
         const openedAt = now()
@@ -295,12 +351,16 @@ export function attendedGateway<T>(s: Services<T>) {
         validate({ grant, target }, openedAt)
         requireMatch(
           row.closeRequestedAt === null &&
+            row.closedAt === null &&
+            row.dispatchedAt !== null &&
+            Number.isSafeInteger(row.dispatchedAt) &&
+            row.dispatchedAt <= openedAt &&
             row.openedAt === null &&
             same(row.target, target)
         )
         await tx.put(key(job), { ...row, openedAt })
       })
-      requireMatch(now() < openUntil)
+      requireMatch(now() < Math.min(openUntil, deadline(grant)))
       return terminal
     } catch {
       // Never dispatch a second start. Unknown shutdown retains the lock.
@@ -318,7 +378,7 @@ export function attendedGateway<T>(s: Services<T>) {
       now() >= deadline(row.grant)
     )
       return close(job)
-    let observed: AttendedObservation | null
+    let observed: HostReport | null
     try {
       observed = await s.host.inspect(row.target)
     } catch {
@@ -334,7 +394,8 @@ export function attendedGateway<T>(s: Services<T>) {
       observed,
       now()
     )
-    if (status !== 'open') return close(job)
+    if (!verifiedHost(row.target, observed, 'running') || status !== 'open')
+      return close(job)
     return 'open'
   }
   return {

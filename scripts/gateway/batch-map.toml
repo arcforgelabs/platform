@@ -117,9 +117,16 @@ outside = "an encrypted secret that its owner's job reads at its own commit"
 paths = ["scripts/**"]
 outside = "a script that a job fetches at its own commit, or that runs off the gateway"
 
-# The customer role stages the cutoff package without installing SSH.
+# The customer role copies these files without enabling any service.
 [[rule]]
-paths = ["components/support-session/arc-support-lease.py", "components/support-session/arc-support-lease@.service"]
+paths = [
+  "components/support-session/arc-support-lease.py",
+  "components/support-session/arc-support-lease@.service",
+  "components/support-session/arc-staff-terminal@.service",
+  "components/support-session/staff_terminal.py",
+  "components/support-session/host_manager.py",
+  "components/support-session/supervisor.py",
+]
 outside = "customer first setup and the attended support pilot through the customer role"
 
 # Remaining disabled support-session sources have no installer or batch job.

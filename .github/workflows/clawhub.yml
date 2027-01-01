@@ -70,11 +70,11 @@ jobs:
 
   publish:
     name: Approve ${{ inputs.plugin }} ${{ needs.pack.outputs.version }} · ${{ needs.pack.outputs.sha }}
-    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'arcforgelabs/platform'
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'arcforgelabs/platform' && github.run_attempt == '1'
     needs: pack
     environment: clawhub-release
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -118,9 +118,4 @@ jobs:
             --source-repo "$GITHUB_REPOSITORY" --source-commit "$GITHUB_SHA" \
             --source-ref "$GITHUB_REF" --source-path "extensions/$PLUGIN" --changelog "$NOTES" \
             --json
-      - name: Confirm the public ClawHub archive and source
-        env:
-          PLUGIN: ${{ inputs.plugin }}
-          VERSION: ${{ needs.pack.outputs.version }}
-          EXPECTED: ${{ needs.pack.outputs.sha }}
-        run: python3 extensions/release/confirm.py "$PLUGIN" "$VERSION" "$EXPECTED" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+          echo 'Submitted to ClawHub. Publication checks continue outside Actions. See the clawhub-release deployment for the verified result.' >> "$GITHUB_STEP_SUMMARY"

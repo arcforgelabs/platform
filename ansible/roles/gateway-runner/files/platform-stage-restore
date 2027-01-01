@@ -621,7 +621,8 @@ def execute(approval, launcher):
         allowed = [approval.argv]
         account = "samuel-direct-standard"
     if approval.argv in (["stage-host-proof", sha, "stage-2835-host-proof"],
-                         ["stage-host-enroll", sha, "stage-2835-host-enroll"]):
+                         ["stage-host-enroll", sha, "stage-2835-host-enroll"],
+                         ["stage-host-package", sha, "stage-2835-host-package"]):
         allowed = [approval.argv]
         account = "samuel-direct-host-proof"
     if (approval.argv not in allowed or approval.account != account
@@ -641,6 +642,10 @@ def execute(approval, launcher):
 
 
 def install_engine(customer, meta, env, dest, host_fds, guard):
+    run_stage_play(customer, meta, env, dest, host_fds, guard)
+
+
+def run_stage_play(customer, meta, env, dest, host_fds, guard, *, package=None):
     if not UUID.fullmatch(meta["server"]) or len(host_fds) != 2:
         raise ValueError("missing customer binding")
     inventory = {"all": {"hosts": {HOST: {
@@ -648,6 +653,16 @@ def install_engine(customer, meta, env, dest, host_fds, guard):
         "ansible_ssh_private_key_file": customer.DEPLOY_KEY,
         "stage_expected_instance": meta["server"],
     }}}}
+    play = "playbooks/stage-runtime.yml"
+    if package is not None:
+        if (type(package) is not tuple or len(package) != 2 or package[0] == package[1]
+                or any(not re.fullmatch("[0-9a-f]{64}", digest) for digest in package)):
+            raise ValueError("invalid package binding")
+        play = "playbooks/stage-support-package.yml"
+        hosts = inventory["all"]["hosts"]
+        hosts[HOST].update(stage_expected_host=HOST, stage_machine_digest=package[0],
+                           stage_boot_digest=package[1])
+        inventory = {"support_package_pilot": {"hosts": hosts}}
     env = {**env, "ANSIBLE_SSH_ARGS": customer.ROBOFORGE_SSH_ARGS,
            "ANSIBLE_HOST_KEY_CHECKING": "true", "ANSIBLE_INVENTORY_UNPARSED_FAILED": "true",
            "ANSIBLE_HOST_PATTERN_MISMATCH": "error", "ANSIBLE_RETRY_FILES_ENABLED": "false"}
@@ -655,12 +670,17 @@ def install_engine(customer, meta, env, dest, host_fds, guard):
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=dest) as stream:
         json.dump(inventory, stream)
         stream.flush()
-        result = subprocess.run(["ansible-playbook", "-i", stream.name, "playbooks/stage-runtime.yml"],
+        result = subprocess.run(["ansible-playbook", "-i", stream.name, play],
                                 env=env, cwd=Path(dest)/"ansible", pass_fds=host_fds,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if result.returncode:
+        if package is not None:
+            raise ValueError("reconcile inactive package")
         raise ValueError("reconcile engine installation")
     guard()
+    if package is not None:
+        print("Inactive package checked. No login or activation.", flush=True)
+        return
     print("Rootless engine, web bridge and desktop restrictions verified. No writer switch.", flush=True)
 
 
@@ -693,7 +713,10 @@ def run_pinned(approval, launcher, setup, host_fds):
     browser = standard or approval.argv[0] in ("stage-inspect","stage-relink")
     enroll = approval.argv[0] == "stage-host-enroll"
     proof = approval.argv[0] == "stage-host-proof"
-    if enroll:
+    package_job = approval.argv[0] == "stage-host-package"
+    if package_job:
+        print("Stage and verify only the inactive support package on the enrolled pilot.", flush=True)
+    elif enroll:
         print("Recheck staged identity and register private fingerprints only. No guest change.", flush=True)
     elif proof:
         print("Read staged machine identity and compare the existing host pin only.", flush=True)
@@ -725,7 +748,21 @@ def run_pinned(approval, launcher, setup, host_fds):
                     raise ValueError("binding failed")
             meta = json.loads(result.stdout)
             customer = approval.load("stage_customer",shelf/"sbin/platform-customer-gateway")
-            if proof or enroll:
+            if package_job:
+                native = approval.load("stage_native", shelf/"sbin/platform-ordinary-provider")
+                transport = customer.ssh_env(meta, env)
+                binding = approval.package_binding
+                if type(binding) is not tuple or len(binding) != 2:
+                    raise ValueError("missing enrollment")
+
+                def guard_package():
+                    if (approval.admitted_session(native) != approval.session or source.selected() != sha
+                            or compare_stage_host(customer, meta, transport, approval.trusted) != binding
+                            or approval.admitted_session(native) != approval.session or source.selected() != sha):
+                        raise ValueError("enrollment changed")
+
+                run_stage_play(customer, meta, transport, dest, host_fds, guard_package, package=binding)
+            elif proof or enroll:
                 native = approval.load("stage_native",shelf/"sbin/platform-ordinary-provider")
                 observe_stage_host(approval, source, sha, native, customer, meta, env)
             elif browser:

@@ -109,6 +109,9 @@ function setup() {
     observe: async (t) => ({
       ...t,
       observedAt: clock(),
+      publishing: state.grantActive,
+      sealed: state.sealed,
+      localState: state.sealed && !state.connected ? 'stopped' : 'running',
       grantActive: state.grantActive,
       connected: state.connected,
     }),
@@ -132,7 +135,11 @@ function setup() {
 it('records only job metadata, closes across a restart and refuses replay', async () => {
   const { gateway, services, tx, key, lock, state, supervisor } = setup()
   expect(await gateway.open(target.job)).toBe('terminal')
-  expect(supervisor.attach).toHaveBeenCalledWith(target, start + 2 * hour)
+  expect(supervisor.attach).toHaveBeenCalledWith(
+    target,
+    start + 2 * hour,
+    start + 300000
+  )
   expect(await gateway.reconcile(target.job)).toBe('open')
   const row = await tx.get(key)
   expect(row).toMatchObject({
@@ -252,6 +259,9 @@ it('only releases after a matching fresh report verifies shutdown', async () => 
   supervisor.observe = async (t) => ({
     ...t,
     observedAt: start,
+    publishing: false,
+    sealed: true,
+    localState: 'stopped',
     connected: false,
     grantActive: false,
   })
@@ -287,10 +297,10 @@ it('seals a delayed start if manual closure wins the race', async () => {
     ...services,
     host: {
       ...services.host,
-      async start(request, until) {
+      async start(request, until, consume) {
         notify()
         await delivery
-        return services.host.start(request, until)
+        return services.host.start(request, until, consume)
       },
     },
   })
@@ -315,7 +325,11 @@ it('keeps the shorter grant deadline and never extends it on restart', async () 
   }
   const handler = () => attendedGateway({ ...services, approved })
   await handler().open(target.job)
-  expect(supervisor.attach).toHaveBeenCalledWith(target, start + hour)
+  expect(supervisor.attach).toHaveBeenCalledWith(
+    target,
+    start + hour,
+    start + 300000
+  )
   state.now += hour
   expect(await handler().reconcile(target.job)).toBe('closed')
 })
@@ -389,7 +403,11 @@ it('cleans up on the host if attachment fails before the gateway receives a repl
     throw new Error('interrupted')
   }
   await expect(
-    services.host.start(await services.approved(target.job), start + 300000)
+    services.host.start(
+      await services.approved(target.job),
+      start + 300000,
+      async () => {}
+    )
   ).rejects.toThrow('did not open')
   expect(state).toMatchObject({
     sealed: true,
@@ -404,7 +422,15 @@ it('withholds the handle when the connection report predates attachment', async 
   const observe = supervisor.observe
   supervisor.observe = async (t) =>
     state.connected
-      ? { ...t, observedAt: start, grantActive: true, connected: true }
+      ? {
+          ...t,
+          observedAt: start,
+          publishing: true,
+          sealed: false,
+          localState: 'running',
+          grantActive: true,
+          connected: true,
+        }
       : observe(t)
   await expect(gateway.open(target.job)).rejects.toThrow('did not open')
   expect(state.connected).toBe(false)
@@ -437,7 +463,7 @@ it.each(['reservation', 'claim', 'attach', 'commit'])(
       commits++
       if (
         (phase === 'reservation' && commits === 1) ||
-        (phase === 'commit' && commits === 2)
+        (phase === 'commit' && commits === 3)
       )
         expire()
       return value
@@ -549,6 +575,9 @@ it('persists a single approved session across service instances with the system 
     supervisor.observe = async (t) => ({
       ...t,
       observedAt: Date.now(),
+      publishing: state.grantActive,
+      sealed: state.sealed,
+      localState: state.sealed && !state.connected ? 'stopped' : 'running',
       connected: state.connected,
       grantActive: state.grantActive,
     })
@@ -585,3 +614,144 @@ it('persists a single approved session across service instances with the system 
     await pools.pg.close()
   }
 }, 30000)
+
+it('only one dispatch can claim the same reserved job', async () => {
+  const { services, supervisor, tx, key } = setup()
+  const gateway = attendedGateway({
+    ...services,
+    host: {
+      ...services.host,
+      async start(request, until, consume) {
+        const terminal = await services.host.start(request, until, consume)
+        await expect(
+          services.host.start(request, until, consume)
+        ).rejects.toThrow()
+        return terminal
+      },
+    },
+  })
+  expect(await gateway.open(target.job)).toBe('terminal')
+  expect(supervisor.claim).toHaveBeenCalledTimes(1)
+  expect(supervisor.attach).toHaveBeenCalledTimes(1)
+  expect(supervisor.terminate).not.toHaveBeenCalled()
+  expect(await tx.get(key)).toMatchObject({
+    dispatchedAt: start,
+    openedAt: start,
+  })
+  expect(await gateway.close(target.job)).toBe('closed')
+})
+
+it('a lost dispatch reply closes without reopening', async () => {
+  const { services, supervisor, tx, key } = setup()
+  const gateway = attendedGateway({
+    ...services,
+    host: {
+      ...services.host,
+      async start(_request, _until, consume) {
+        await consume()
+        throw new Error('lost reply')
+      },
+    },
+  })
+  await expect(gateway.open(target.job)).rejects.toThrow()
+  await expect(gateway.open(target.job)).rejects.toThrow()
+  expect(supervisor.attach).not.toHaveBeenCalled()
+  expect(await tx.get(key)).toMatchObject({
+    dispatchedAt: start,
+    openedAt: null,
+    closedAt: start,
+  })
+})
+
+it('cannot report a terminal without consuming the reservation', async () => {
+  const { services, tx, key } = setup()
+  const gateway = attendedGateway({
+    ...services,
+    host: { ...services.host, start: async () => 'unverified' },
+  })
+  await expect(gateway.open(target.job)).rejects.toThrow()
+  expect(await tx.get(key)).toMatchObject({
+    dispatchedAt: null,
+    openedAt: null,
+    closedAt: start,
+  })
+})
+
+it.each([
+  { publishing: true },
+  { sealed: false },
+  { localState: 'running' },
+  { computerId: uid(9) },
+  { publishing: undefined },
+  { sealed: 1 },
+  { localState: 'unknown' },
+])(
+  'holds a stopped job until the host proves closure despite %j',
+  async (change) => {
+    const { gateway, supervisor, tx, lock, key } = setup()
+    await gateway.open(target.job)
+    const observe = supervisor.observe
+    supervisor.observe = async (t) =>
+      Object.assign({}, await observe(t), change) as Awaited<
+        ReturnType<typeof observe>
+      >
+    await expect(gateway.close(target.job)).rejects.toThrow()
+    expect(await tx.get(lock)).toBeTruthy()
+    expect(await tx.get(key)).toMatchObject({ closedAt: null })
+    supervisor.observe = observe
+    expect(await gateway.reconcile(target.job)).toBe('closed')
+    expect(await tx.get(lock)).toBeNull()
+    expect(supervisor.attach).toHaveBeenCalledTimes(1)
+  }
+)
+
+it('ends an attached job when publication stops', async () => {
+  const { gateway, supervisor, tx, lock } = setup()
+  await gateway.open(target.job)
+  const observe = supervisor.observe
+  supervisor.observe = async (t) => {
+    const report = await observe(t)
+    return report && { ...report, publishing: false }
+  }
+  expect(await gateway.reconcile(target.job)).toBe('closed')
+  expect(await tx.get(lock)).toBeNull()
+  expect(supervisor.terminate).toHaveBeenCalledTimes(1)
+})
+
+it('shuts down on an absent inspection response', async () => {
+  const { gateway, supervisor, tx, lock } = setup()
+  await gateway.open(target.job)
+  const observe = supervisor.observe
+  supervisor.observe = async () => undefined as unknown as null
+  await expect(gateway.reconcile(target.job)).rejects.toThrow()
+  expect(supervisor.terminate).toHaveBeenCalledTimes(1)
+  expect(await tx.get(lock)).toBeTruthy()
+  supervisor.observe = observe
+  expect(await gateway.reconcile(target.job)).toBe('closed')
+})
+
+it('withholds the terminal if the shorter grant expires during commit', async () => {
+  const { services, supervisor, state } = setup()
+  const current = await services.approved(target.job)
+  const until = start + 1000
+  current.grant.until = new Date(until).toISOString()
+  supervisor.claim = async () => {
+    state.grantActive = true
+    return current
+  }
+  const transaction = services.transaction
+  let commits = 0
+  services.transaction = async (run) => {
+    const value = await transaction(run)
+    if (++commits === 3) state.now = until
+    return value
+  }
+  const gateway = attendedGateway({
+    ...services,
+    approved: async () => current,
+  })
+  await expect(gateway.open(target.job)).rejects.toThrow()
+  expect(supervisor.attach).toHaveBeenCalledWith(target, until, until)
+  expect(state.connected).toBe(false)
+  expect(state.grantActive).toBe(false)
+})

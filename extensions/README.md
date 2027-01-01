@@ -47,8 +47,10 @@ Pull requests test the packages. A merge never publishes an update.
    Check the source commit, version and SHA-256 in the run summary before
    approving that artifact. Inspect the unpacked archive privately for customer
    data and secrets. Reject the release if that check is missing. The release job checks the same bytes, attests
-   them and waits for ClawHub's result. If interrupted, check the existing
-   version and attempt status before retrying.
+   them and submits the package once. A green Actions job means the upload
+   completed. Look for **Published and verified on ClawHub** on the matching
+   deployment before installing. If interrupted, check the existing version
+   and attempt status before retrying.
 
 A package manager must first configure [trusted publishing](https://docs.openclaw.ai/clawhub/publishing)
 for each existing listing with repository `arcforgelabs/platform`,

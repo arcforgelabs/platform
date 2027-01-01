@@ -231,3 +231,33 @@ FROM low_credit_events WHERE account=? AND grant_id=? AND seq>? ORDER BY seq;
 A first verified low observation records 1. Recovery above A$5 records 0.
 A later drop records another 1. An upgrade starts this history on the next
 fresh observation and does not reconstruct past crossings.
+
+### Read-only coverage for operators
+
+`credit_coverage.coverage(db, readers, authority)` reads an existing wallet
+in a single SQLite transaction. Use a private read-only connection with
+SQLite 3.39 or later and `sqlite3.Row`. Do not construct a wallet to run a
+report. Installation and schema migration belong to the writer.
+
+The trusted server adapter must provide the same clock and complete payer
+inventory as admission. Its `authority.eligible_accounts(now)` must supply
+an independently verified complete roster of eligible organisations at
+that instant, including those without a wallet. It returns a tuple of
+immutable account IDs in `accounts`, `complete=True`, and UTC millisecond
+`observed` and exclusive `expires` times. Never derive that roster by
+enumerating payer or wallet rows. Reject partial or untrusted upstream
+reads. An unavailable report proves no counts. Retry if the read crossed
+the inventory's one-second observation window.
+
+Only counts leave the reader. Low includes depleted. Unknown includes
+missing or stale wallet proof. Other payers are current registry entries
+outside the roster. The AI day counters cover the entire local dedicated
+OpenAI outbox and its matching key-day holds. Unmatched includes orphaned,
+inconsistent and out-of-roster entries. A claimed send may have succeeded.
+Accepted does not prove a reflected debit. No counter proves remote
+delivery or detects calls missing from the local ledger. Check supplier
+usage, exact provider readbacks and reflected deductions separately.
+
+This server function adds no operator permission, scheduler or credential.
+The installed gateway needs a verified wallet location and an authoritative
+roster adapter before an operator can use this report.
