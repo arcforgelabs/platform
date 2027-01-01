@@ -17,6 +17,7 @@
     platform-reviewed-apply warp tofu/customers@box-<box id> <full reviewed main SHA> (#1842)
     platform-reviewed-apply warp-session <full reviewed main SHA> (#1842)
     platform-reviewed-apply seat-expiry <full reviewed main SHA> (#822)
+    platform-reviewed-apply operator-route-install <box stack> <main SHA> <private SHA> (transport only)
     platform-reviewed-apply console-list-b2ka0z <full reviewed main SHA> (listing only)
 
 The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
@@ -3177,6 +3178,162 @@ def key_dates_dispatch(argv, *, direct=None):
             os.close(lock)
 
 
+
+def operator_inputs(dest, stack, data):
+    """Bind both reviewed snapshots before opening the customer workspace."""
+    reader = f"{TOOLS}/sbin/platform-reviewed-plan"
+    for installed in (__file__, reader, TOFU, f"{RS.LIBEXEC}/platform-job-context"):
+        name = os.path.basename(installed)
+        with open(installed, "rb") as current, open(
+                os.path.join(dest, "ansible/roles/gateway-runner/files", name), "rb") as source:
+            if current.read() != source.read():
+                raise Refused("operator tools differ from installed snapshot")
+    pin = RS.provider_customers(stack, dest, planning=True)
+    if not isinstance(pin, tuple) or pin[1] != data:
+        raise Refused("operator inventory mismatch")
+    reader = RS.load("operator_plan", reader)
+    box = reader.route_inputs(dest)
+    if stack != "tofu/customers@box-" + box:
+        raise Refused("unexpected operator workspace")
+    with open(os.path.join(dest, "customers/operator-baseline.json")) as stream:
+        baseline = json.load(stream, object_pairs_hook=reader.unique_keys, parse_constant=reader.reject_constant)
+    if (set(baseline) != {"account", "zone", "tunnel", "existing_config"}
+            or not all(isinstance(baseline[k], str) and baseline[k] for k in ("account", "zone", "tunnel"))):
+        raise Refused("missing reviewed tunnel baseline")
+    path = os.path.join(dest, "operator-preview.tfvars.json")
+    with open(path) as stream:
+        values = json.load(stream)
+    os.unlink(path)
+    operator = values["stage_operator"]
+    return values, dict(baseline, operator=operator["email"], idp=operator["staff_idp"],
+                posture=operator["posture"], browser_aud=values["stage_browser"]["audience"])
+
+
+def operator_check(plan, box, expected, *, readback):
+    """Compare a fresh plan or its zero-change successor. Never print plan fields."""
+    def require(ok):
+        if not ok:
+            raise Refused("operator route differs from review")
+
+    def clean(obj):
+        if isinstance(obj, dict):
+            return {k: clean(v) for k, v in obj.items() if v is not None}
+        if isinstance(obj, list):
+            return [clean(v) for v in obj]
+        return obj
+
+    key = "[" + json.dumps(box) + "]"
+    suffix = ".stage_operator" + key
+    CONFIG = "cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage" + key
+    APP = "cloudflare_zero_trust_access_application" + suffix
+    POLICY = "cloudflare_zero_trust_access_policy" + suffix
+    DNS = "cloudflare_dns_record" + suffix
+    HOST = box + "-01-support.arcforge.space"
+    addresses = {POLICY, APP, DNS, CONFIG}
+    require(plan.get('complete') is not False and not plan.get('errored'))
+    require(not any(plan.get(k) for k in ('resource_drift','deferred_changes','action_invocations')))
+    require(all(v['actions'] == ['no-op'] for v in plan.get('output_changes',{}).values()))
+    changes = {}
+    seen = set()
+    for r in plan['resource_changes']:
+        a = r['address']
+        require(a not in seen and not any(k in r for k in ('previous_address','deposed')))
+        seen.add(a)
+        c = r['change']
+        require('importing' not in c and 'generated_config' not in c)
+        if c['actions'] == ['no-op']:
+            require(c['before'] == c['after'])
+            if readback and a in addresses:
+                require(r['mode'] == 'managed')
+                changes[a] = c
+            continue
+        if r['mode'] == 'data' and c['actions'] == ['read']:
+            continue
+        require(not readback)
+        require(r['mode'] == 'managed' and not c.get('replace_paths'))
+        require(c['actions'] == (['update'] if a == CONFIG else ['create']))
+        if a != CONFIG:
+            require(c['before'] is None)
+        changes[a] = c
+    require(set(changes) == {POLICY, APP, DNS, CONFIG})
+    policy, app, dns = [clean(changes[a]['after']) for a in (POLICY,APP,DNS)]
+    require(policy['account_id'] == app['account_id'] == expected['account'])
+    require(policy['decision'] == 'allow' and policy['include'] == [{'email':{'email':expected['operator']}}])
+    require(policy['require'] == [
+        {'login_method':{'id':expected['idp']}},
+        {'device_posture':{'integration_uid':expected['posture']}},
+        {'auth_method':{'auth_method':'hwk'}}])
+    require(policy['session_duration'] == app['session_duration'] == '15m')
+    require(app['type'] == 'self_hosted' and app['domain'] == dns['name'] == HOST)
+    require(app['allowed_idps'] == [expected['idp']] and app['allow_authenticate_via_warp'] is False)
+    require(app['destinations'] == [{'type':'public','uri':HOST}])
+    require(len(app['policies']) == 1 and app['policies'][0]['precedence'] == 1)
+    require(dns['zone_id'] == expected['zone'] and dns['type'] == 'CNAME' and dns['proxied'] is True)
+    require(dns['content'] == expected['tunnel'] + '.cfargotunnel.com')
+    before, after = [clean(changes[CONFIG][k]) for k in ('before','after')]
+    if readback:
+        before = clean(expected['existing_config'])
+    require(before == clean(expected['existing_config']) and before['tunnel_id'] == expected['tunnel'])
+    require(before['account_id'] == expected['account'])
+    rules = after['config']['ingress']
+    require(len(rules) == 4 and rules[-1] == {'service':'http_status:404'})
+    new = rules[2]
+    after['config']['ingress'] = rules[:2] + rules[3:]
+    require(before == after and new['hostname'] == HOST and new['service'] == 'ssh://127.0.0.1:2223')
+    access = new['origin_request']['access']
+    require(access['required'] is True and access['team_name'] == 'arcforgelabs')
+
+    require(set(new) == {"hostname", "service", "origin_request"})
+    require(set(new["origin_request"]) == {"access"} and set(access) <= {"required", "team_name", "aud_tag"})
+    require(not policy.get("exclude") and app["app_launcher_visible"] is False and dns["ttl"] == 1)
+    require(set(app["policies"][0]) <= {"id", "precedence"})
+    build, browser, operator, _ = rules
+    require(build == dict(hostname=box + '-01-build.arcforge.space', service='ssh://localhost:2222'))
+    require(browser == dict(hostname=box + '.arcforge.space', service='unix:/run/stage-2835-web.sock',
+                            origin_request=dict(access=dict(required=True, team_name='arcforgelabs',
+                                                            aud_tag=[expected['browser_aud']]))))
+    require(browser['origin_request']['access']['required'] is True)
+
+    if not readback:
+        require(not app["policies"][0].get("id") and not any(access.get("aud_tag") or []))
+        return
+    require(all(isinstance(item.get('id'), str) and item['id'].strip()
+                for item in (app, policy, dns)))
+    require(len({app['id'], policy['id'], dns['id']}) == 3)
+    require(app['policies'] == [dict(id=policy['id'], precedence=1)])
+    require(app['app_launcher_visible'] is False)
+    require(not policy.get('exclude'))
+    require(dns['ttl'] == 1)
+    audience = app.get('aud')
+    require(isinstance(audience, str) and len(audience) == 64 and
+            all(c in '0123456789abcdef' for c in audience))
+    require(expected['browser_aud'] != audience)
+    require(operator['origin_request'] == dict(access=dict(required=True, team_name='arcforgelabs',
+                                                           aud_tag=[audience])))
+    require(set(operator) == {'hostname', 'service', 'origin_request'})
+
+
+def operator_install(dest, stack, expected):
+    def command(*args, capture=False):
+        return tofu(dest, stack, *args, quiet=True, out=subprocess.PIPE if capture else subprocess.DEVNULL)
+
+    def check(readback):
+        command("plan", "-input=false", "-no-color", "-out=" + PLAN)
+        plan = json.loads(command("show", "-json", PLAN, capture=True).stdout)
+        operator_check(plan, stack.split("@box-")[1], expected, readback=readback)
+
+    command("init", "-input=false", "-lockfile=readonly", "-no-color")
+    check(False)
+    RS.record(SOURCE_SHA, os.path.join(APPLIED_DIR, stack.removeprefix("tofu/")))
+    try:
+        command("apply", "-input=false", "-no-color", PLAN)
+        check(True)
+    except Exception:
+        raise Applied("operator route state uncertain, inspect before any further action") from None
+    print("operator route verified by refreshed plan only, terminal untested")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE, WARP_MODE, WARP_PROFILE_MODE, REBUILD_MODE, _JOB, CONSOLE_RELEASE_MODE, CONSOLE_LISTING_MODE
     if argv and argv[0].startswith("grafana-key-dates"):
@@ -3243,12 +3400,17 @@ def main(argv: list[str]) -> int:
     support_plan = len(argv) == 3 and argv[:2] == ["support-plan", SUPPORT_STACK]
     hooks = len(argv) == 3 and argv[0] == "hooks" and bool(HOOKS_STACK.fullmatch(argv[1])) and bool(re.fullmatch(r"[0-9a-f]{40}", argv[2]))
     warp = len(argv) == 3 and argv[0] == "warp" and bool(HOOKS_STACK.fullmatch(argv[1])) and bool(re.fullmatch(r"[0-9a-f]{40}", argv[2]))
+    operator = (len(argv) == 4 and argv[0] == "operator-route-install"
+                and re.fullmatch(r"tofu/customers@box-b[0-9a-hjkmnp-tv-z]{5}", argv[1])
+                and all(re.fullmatch(r"[0-9a-f]{40}", v) for v in argv[2:]))
     original_owner_args = list(argv)
     if support_plan:
         argv = ["count", *argv[1:]]
     counting = len(argv) == 3 and argv[0] == "count"
     rotation = len(argv) == 2 and argv[0] == "keycloak-tunnel-rotate" and re.fullmatch(r"[0-9a-f]{40}", argv[1])
-    if rotation:
+    if operator:
+        stack, sha, want = argv[1], argv[2], (3, 1)
+    elif rotation:
         stack, sha, want = "tofu/keycloak-host", argv[1], (1, 1)
     elif listing:
         stack, sha, want = "tofu/console", argv[1], None
@@ -3308,7 +3470,7 @@ def main(argv: list[str]) -> int:
             if os.path.exists("/var/lib/platform-keycloak/planetscale-source-floor"):
                 raise Refused("the PlanetScale cutover fenced single-host tunnel rotation")
         approved_profile = installed_provider_source(RS, sha, stack)
-        if listing or (retirement and argv[0] == "c0test-retire-apply") or RS.operation_requires_go("platform-reviewed-apply", owner_args):
+        if operator or listing or (retirement and argv[0] == "c0test-retire-apply") or RS.operation_requires_go("platform-reviewed-apply", owner_args):
             RS.require_owner_go("platform-reviewed-apply", owner_args)
         if rebuild or reset or retirement:
             target_lock = RS.host_lock("customer-c0test", lock_dir=RS.LOCK_DIR)
@@ -3321,7 +3483,7 @@ def main(argv: list[str]) -> int:
                 raise Refused("unexpected source repository")
         token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
-        RS.resolve(token_tool.github, REPO, token, sha, trains=not (retirement or listing))
+        RS.resolve(token_tool.github, REPO, token, sha, trains=not (operator or retirement or listing))
         if (own_state(stack) or profile or rebuild or reset or retirement) and not (reset and argv[0] == "c0test-reset-reconcile"):
             os.makedirs(APPLIED_DIR, mode=0o700, exist_ok=True)
             st = os.lstat(APPLIED_DIR)
@@ -3341,6 +3503,11 @@ def main(argv: list[str]) -> int:
             dest = os.path.join(job_dir, "tree")
             os.mkdir(dest, 0o700)
             approved_profile.checkout(sha, dest)
+            if operator:
+                values, expected = operator_inputs(dest, stack, argv[3])
+                _JOB = start_provider_job(RS, sha, dest)
+                _JOB.bind_operator_input(values)
+                return operator_install(dest, stack, expected)
             RS.provider_customers(stack, dest, artifact=CONSOLE_RELEASE_MODE, profile=profile)
             if reset and argv[0] == "c0test-reset-view":
                 c0test_reset_human()

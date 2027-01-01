@@ -106,6 +106,10 @@ def _owner_wire(tool, args):
     if tool == "platform-reviewed-apply":
         if len(args) == 2 and args[0] == "keycloak-tunnel-rotate" and re.fullmatch(sha, args[1]):
             return " ".join(args)
+        if (len(args) == 4 and args[0] == "operator-route-install"
+                and re.fullmatch(r"tofu/customers@box-b[0-9a-hjkmnp-tv-z]{5}", args[1])
+                and all(re.fullmatch(sha, part) for part in args[2:])):
+            return " ".join(args)
         if len(args) == 2 and args[0] == "console-list-b2ka0z" and re.fullmatch(sha, args[1]):
             return " ".join(args)
         if len(args) == 2 and args[0] in ("grafana-key-dates", "grafana-key-dates-reconcile") and re.fullmatch(sha, args[1]):

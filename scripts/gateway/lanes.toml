@@ -127,6 +127,12 @@ control = "one exact main commit, fixed OpenBao slot and Keycloak host; restarts
 lane = "yubikey"
 why = "sends Keycloak's stock set-up email (15-minute link) to one managed staff email from the session's input; the owner refuses an email not in the roster output and never resets a completed password or second step (tofu/keycloak README); mail to a person cannot be taken back"
 
+[job."reviewed-apply.operator-route-install"]
+lane = "yubikey"
+why = "one reviewed support transport only, bound to installed source and pinned private inventory"
+owner = "Samuel"
+control = "hardware approval, fixed pilot selector, full tunnel baseline, saved plan and refreshed readback"
+
 [job."reviewed-apply.console-list-b2ka0z"]
 lane = "yubikey"
 why = "adds only the fixed Console inventory entry to the observed list; no full Console apply"

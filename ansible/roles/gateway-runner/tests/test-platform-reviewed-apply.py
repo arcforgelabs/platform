@@ -2470,6 +2470,112 @@ class Console3045(unittest.TestCase):
                 check()
 
 
+class OperatorInstall(unittest.TestCase):
+    stack = "tofu/customers@box-b00001"
+
+    def setUp(self):
+        box = "b00001"
+        host = box + "-01-support.arcforge.space"
+        browser = dict(hostname=box + ".arcforge.space", service="unix:/run/stage-2835-web.sock",
+                       origin_request=dict(access=dict(required=True, team_name="arcforgelabs", aud_tag=["1"*64])))
+        build = dict(hostname=box + "-01-build.arcforge.space", service="ssh://localhost:2222")
+        before = dict(account_id="a", tunnel_id="t", config=dict(ingress=[build, browser, dict(service="http_status:404")]))
+        self.expected = dict(account="a", zone="z", tunnel="t", operator="fixture", idp="i", posture="p",
+                             browser_aud="1"*64, existing_config=before)
+        after = copy.deepcopy(before)
+        after["config"]["ingress"].insert(2, dict(hostname=host, service="ssh://127.0.0.1:2223",
+            origin_request=dict(access=dict(required=True, team_name="arcforgelabs"))))
+        self.rows = []
+        for name, value in [
+            ("cloudflare_zero_trust_tunnel_cloudflared_config.staff_stage", after),
+            ("cloudflare_zero_trust_access_application.stage_operator", dict(account_id="a", type="self_hosted",
+                domain=host, session_duration="15m", allowed_idps=["i"], allow_authenticate_via_warp=False,
+                app_launcher_visible=False, destinations=[dict(type="public", uri=host)], policies=[dict(precedence=1)])),
+            ("cloudflare_zero_trust_access_policy.stage_operator", dict(account_id="a", decision="allow",
+                session_duration="15m", include=[dict(email=dict(email="fixture"))],
+                require=[dict(login_method=dict(id="i")), dict(device_posture=dict(integration_uid="p")),
+                         dict(auth_method=dict(auth_method="hwk"))])),
+            ("cloudflare_dns_record.stage_operator", dict(name=host, zone_id="z", type="CNAME",
+                proxied=True, ttl=1, content="t.cfargotunnel.com"))]:
+            self.rows.append(dict(address=name+'["b00001"]', mode="managed", change=dict(
+                actions=["create" if self.rows else "update"], before=None if self.rows else before, after=value)))
+        self.after = copy.deepcopy(self.rows)
+        config, app, policy, dns = [item["change"]["after"] for item in self.after]
+        policy["id"], dns["id"] = "policy", "dns"
+        app.update(id="app", aud="2"*64, policies=[dict(id="policy", precedence=1)])
+        config["config"]["ingress"][2]["origin_request"]["access"]["aud_tag"] = [app["aud"]]
+        for item in self.after:
+            change = item["change"]
+            change.update(actions=["no-op"], before=change["after"])
+        self.calls = []
+
+    def install(self):
+        reports = iter([self.rows, self.after])
+        def fake(dest, stack, *args, out, quiet):
+            self.assertEqual(stack, self.stack)
+            self.assertTrue(quiet)
+            self.calls.append(args[0])
+            if args[0] == "show":
+                return types.SimpleNamespace(stdout=json.dumps(dict(resource_changes=next(reports))))
+            self.assertEqual(out, subprocess.DEVNULL)
+            if args[0] == "apply":
+                self.assertEqual(args, ("apply", "-input=false", "-no-color", ra.PLAN))
+        with patch.object(ra, "SOURCE_SHA", SHA, create=True), patch.object(ra, "tofu", fake), \
+                patch.object(ra, "RS", types.SimpleNamespace(record=lambda *a: None)):
+            return ra.operator_install("/fixture", self.stack, self.expected)
+
+    def test_saved_plan_and_refresh(self):
+        self.assertEqual(self.install(), 0)
+        self.assertEqual(self.calls, ["init", "plan", "show", "apply", "plan", "show"])
+
+    def test_wrong_person(self):
+        self.expected["operator"] = "other"
+        self.assertRaises(ra.Refused, self.install)
+        self.assertNotIn("apply", self.calls)
+
+    def test_no_hardware(self):
+        self.rows[2]["change"]["after"]["require"].pop()
+        self.assertRaises(ra.Refused, self.install)
+
+    def test_existing_routes(self):
+        for index in (0, 1):
+            with self.subTest(index=index):
+                self.rows[0]["change"]["after"]["config"]["ingress"][index]["service"] = "changed"
+                self.assertRaises(ra.Refused, self.install)
+                self.assertNotIn("apply", self.calls)
+                self.rows[0]["change"]["after"]["config"]["ingress"][index] = self.expected["existing_config"]["config"]["ingress"][index]
+
+    def test_extra_change(self):
+        self.rows.append(dict(address="other", mode="managed", change=dict(actions=["delete"])))
+        self.assertRaises(ra.Refused, self.install)
+
+    def test_bad_readback_no_retry(self):
+        self.after[1]["change"]["after"]["policies"][0]["id"] = "wrong"
+        self.assertRaises(ra.Applied, self.install)
+        self.assertEqual(self.calls.count("apply"), 1)
+
+    def test_missing_readback(self):
+        self.after.pop()
+        self.assertRaises(ra.Applied, self.install)
+        self.assertEqual(self.calls.count("apply"), 1)
+
+    def test_owner(self):
+        forced = load("operator_route", FILES / "platform-operator-command")
+        claim = load("operator_claim", FILES / "platform-go-claim")
+        args = ["operator-route-install", self.stack, SHA, "a"*40]
+        wire = " ".join(args)
+        rows = forced.route(wire)
+        self.assertTrue(forced.needs_go(rows))
+        self.assertTrue(forced.owner_go(rows))
+        self.assertTrue(forced.admitted(rows, "arc-operator"))
+        self.assertFalse(forced.admitted(rows, "haven-operator"))
+        self.assertRaises(ValueError, forced.route, "sitting - - | " + wire)
+        with patch.object(claim, "forced_routes", return_value=forced):
+            self.assertEqual(claim.owner_wire("platform-reviewed-apply", args), wire)
+            self.assertIsNone(claim.owner_wire("platform-reviewed-apply", args[:-1]))
+            self.assertIsNone(claim.owner_wire("platform-reviewed-apply", args + ["extra"]))
+
+
 if __name__ == "__main__":
     # Keep passing fixture output out of public logs. Show diagnostics on failure.
     unittest.main(buffer=True)

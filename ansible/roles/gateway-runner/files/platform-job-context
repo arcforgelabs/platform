@@ -393,6 +393,21 @@ class Job:
                 raise ValueError("saved plan changed while the owner read its JSON")
             self._plans[pending["key"]]["shown"] = current
 
+    def bind_operator_input(self, values):
+        """Bind private values after verifying the unmodified code snapshot."""
+        rel = "tofu/customers/operator.auto.tfvars.json"
+        if (os.path.basename(self.owner) != "platform-reviewed-apply"
+                or self.owner_args[:1] != ["operator-route-install"]
+                or self.authority.get("kind") != "installed" or rel in self._baseline
+                or self._plans or set(values) != {"stage_browser", "stage_operator"}):
+            raise ValueError("unexpected operator input")
+        self._reviewed_stack()
+        path = os.path.join(self.source, rel)
+        with open(path, "x", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
+            json.dump(values, stream)
+        self._baseline[rel] = ["file", False, self._fingerprint(path)]
+        self._verify_source()
+
     def accept_console_listing_input(self):
         """Bind only the fixed owner’s private file after the full plan was shown."""
         rel = "tofu/console/console-listing.tfvars.json"
@@ -409,6 +424,10 @@ class Job:
 
     def _reviewed_stack(self):
         args = self.owner_args
+        if (len(args) == 4 and args[0] == "operator-route-install" and args[2] == self.sha
+                and re.fullmatch(r"tofu/customers@box-b[0-9a-hjkmnp-tv-z]{5}", args[1])
+                and re.fullmatch(r"[0-9a-f]{40}", args[3])):
+            return args[1]
         if args and args[0].startswith("tofu/"):
             return args[0]
         if len(args) > 1 and args[0] in ("count", "support-plan", "hooks", "warp"):
@@ -542,7 +561,15 @@ class Job:
             if owner == "platform-reviewed-apply":
                 if args[1] != self._reviewed_stack():
                     raise ValueError("reviewed child state/workspace differs from its owner wire")
-                if self.owner_args[0] == "warp-profile":
+                if self.owner_args[0] == "operator-route-install":
+                    commands = (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                                ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"],
+                                ["show", "-json", "reviewed.tfplan"],
+                                ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
+                    if (env.get("PLATFORM_TOFU_PROFILE") or args[2:] not in commands
+                            or "tofu/customers/operator.auto.tfvars.json" not in self._baseline):
+                        raise ValueError("operator route requires its bound input and saved plan")
+                elif self.owner_args[0] == "warp-profile":
                     commands = (["init", "-input=false", "-lockfile=readonly", "-no-color"],
                                 ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"],
                                 ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan",
