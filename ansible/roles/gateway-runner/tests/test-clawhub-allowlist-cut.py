@@ -777,6 +777,18 @@ sha256sum() {
             row["change"].update(actions=["delete"], after=None)
         absent = dict(remove, resource_changes=remove["resource_changes"][6:])
         off = (*args[:2], "--gateway-history-remove")
+        check = (*args[:2], "--gateway-history-check")
+        self.assertNotEqual(self.run_apply(done, *check).returncode, 0)
+        drift = copy.deepcopy(done)
+        drift["resource_changes"][0]["change"]["after"]["web_origins"] = ["private.invalid"]
+        for data in (plan, done, remove, absent, drift):
+            result = self.run_apply(data, *check, attended=True, floor_fail=True)
+            self.assertEqual(result.returncode == 0, data is done, result.stdout)
+            self.assertNotIn("Type yes", result.stdout)
+            self.assertNotIn("private.invalid", result.stdout)
+            self.assertNotIn("operator", result.stdout)
+            if data is drift:
+                self.assertIn("redirects and origins", result.stdout)
         for inputs, before, after in [(args, plan, done), (off, remove, absent)]:
             result = self.run_apply(before, *inputs, attended=True, replanned=after)
             self.assertEqual(result.returncode, 0, result.stdout)

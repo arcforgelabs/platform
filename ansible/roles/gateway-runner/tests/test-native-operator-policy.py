@@ -514,12 +514,12 @@ class NativePolicy(unittest.TestCase):
                     self.admission(rows, floor, staff=(account, args))
 
     def test_history_forwards_only_rechecked_identity(self):
-        self.check_staff_pair("--gateway-history-enable", "--gateway-history-remove")
+        self.check_staff_pair("--gateway-history-enable", "--gateway-history-remove", "--gateway-history-check")
 
     def test_console_forwards_only_rechecked_identity(self):
         self.check_staff_pair("--console-2059-enable", "--console-2059-remove")
 
-    def check_staff_pair(self, enable, remove):
+    def check_staff_pair(self, *selectors):
         base = ["apply", "tofu/staff-keycloak", SHA]
         trusted = mock.MagicMock(LIBEXEC="/fixture", PATH="/usr/bin")
         child = trusted.start.return_value.__enter__.return_value
@@ -529,7 +529,7 @@ class NativePolicy(unittest.TestCase):
               mock.patch.object(owner.os, "geteuid", return_value=0),
               mock.patch.dict(os.environ, SUDO_USER="fixture"),
               mock.patch.object(owner, "native_admission") as check):
-            for flag in (enable, remove):
+            for flag in selectors:
                 args = base + [flag]
                 self.assertTrue(owner.attended_staff(args))
                 for invalid in (base, args + ["extra"], base + [flag + "-other"],
