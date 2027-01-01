@@ -287,10 +287,10 @@ it('seals a delayed start if manual closure wins the race', async () => {
     ...services,
     host: {
       ...services.host,
-      async start(request, until) {
+      async start(request, until, consume) {
         notify()
         await delivery
-        return services.host.start(request, until)
+        return services.host.start(request, until, consume)
       },
     },
   })
@@ -389,7 +389,11 @@ it('cleans up on the host if attachment fails before the gateway receives a repl
     throw new Error('interrupted')
   }
   await expect(
-    services.host.start(await services.approved(target.job), start + 300000)
+    services.host.start(
+      await services.approved(target.job),
+      start + 300000,
+      async () => {}
+    )
   ).rejects.toThrow('did not open')
   expect(state).toMatchObject({
     sealed: true,
@@ -437,7 +441,7 @@ it.each(['reservation', 'claim', 'attach', 'commit'])(
       commits++
       if (
         (phase === 'reservation' && commits === 1) ||
-        (phase === 'commit' && commits === 2)
+        (phase === 'commit' && commits === 3)
       )
         expire()
       return value
@@ -585,3 +589,65 @@ it('persists a single approved session across service instances with the system 
     await pools.pg.close()
   }
 }, 30000)
+
+it('only one dispatch can claim the same reserved job', async () => {
+  const { services, supervisor, tx, key } = setup()
+  const gateway = attendedGateway({
+    ...services,
+    host: {
+      ...services.host,
+      async start(request, until, consume) {
+        const terminal = await services.host.start(request, until, consume)
+        await expect(
+          services.host.start(request, until, consume)
+        ).rejects.toThrow()
+        return terminal
+      },
+    },
+  })
+  expect(await gateway.open(target.job)).toBe('terminal')
+  expect(supervisor.claim).toHaveBeenCalledTimes(1)
+  expect(supervisor.attach).toHaveBeenCalledTimes(1)
+  expect(supervisor.terminate).not.toHaveBeenCalled()
+  expect(await tx.get(key)).toMatchObject({
+    dispatchedAt: start,
+    openedAt: start,
+  })
+  expect(await gateway.close(target.job)).toBe('closed')
+})
+
+it('a lost dispatch reply closes without reopening', async () => {
+  const { services, supervisor, tx, key } = setup()
+  const gateway = attendedGateway({
+    ...services,
+    host: {
+      ...services.host,
+      async start(_request, _until, consume) {
+        await consume()
+        throw new Error('lost reply')
+      },
+    },
+  })
+  await expect(gateway.open(target.job)).rejects.toThrow()
+  await expect(gateway.open(target.job)).rejects.toThrow()
+  expect(supervisor.attach).not.toHaveBeenCalled()
+  expect(await tx.get(key)).toMatchObject({
+    dispatchedAt: start,
+    openedAt: null,
+    closedAt: start,
+  })
+})
+
+it('cannot report a terminal without consuming the reservation', async () => {
+  const { services, tx, key } = setup()
+  const gateway = attendedGateway({
+    ...services,
+    host: { ...services.host, start: async () => 'unverified' },
+  })
+  await expect(gateway.open(target.job)).rejects.toThrow()
+  expect(await tx.get(key)).toMatchObject({
+    dispatchedAt: null,
+    openedAt: null,
+    closedAt: start,
+  })
+})
