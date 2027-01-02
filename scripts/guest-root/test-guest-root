@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $EUID != 0 ]] || { echo 'Run as an unprivileged user.' >&2; exit 2; }
+source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+mode=${1:-}
+case "$mode" in
+  --build-image) [[ $# = 2 ]] || exit 2 ;;
+  --opt-in) [[ $# = 2 ]] || exit 2 ;;
+  *) echo 'Usage: test-guest-root --build-image NEW_ARCHIVE | --opt-in READABLE_KERNEL' >&2; exit 2 ;;
+esac
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+(
+  umask 022
+  mkdir -p "$work/root"; cd "$work/root"
+  mkdir bin proc sys dev etc private
+  chmod 700 private
+  install -m 755 /bin/busybox bin/busybox
+  ln -s busybox bin/sh
+  install -m 755 "$source_dir/init" init
+  touch guest-root-fixture
+  printf '%s\n' 'root:!:0:0::/:/bin/sh' 'owner:!:1000:1000::/:/bin/sh' > etc/passwd
+  printf '%s\n' 'root:x:0:' 'owner:x:1000:' > etc/group
+  find . -print0 | cpio --null --quiet -o -H newc --owner=0:0 > "$work/image"
+)
+if [[ $mode = --build-image ]]; then
+  (set -C; cat "$work/image" > "$2"); exit
+fi
+command -v qemu-system-x86_64 >/dev/null || { echo 'Missing qemu-system-x86_64; no guest booted.' >&2; exit 2; }
+[[ -f $2 && -r $2 ]] || { echo 'Provide a readable trusted x86_64 kernel.' >&2; exit 2; }
+kernel=$(realpath -- "$2")
+cd "$work"
+for phase in default enabled reset; do
+  flag='' uid=1000
+  if [[ $phase = enabled ]]; then flag=fixture_root=1; uid=0; fi
+  env -i PATH=/usr/bin:/bin HOME="$work" timeout -k 5s 120s qemu-system-x86_64 \
+    -machine pc,accel=tcg -cpu max -m 384 -smp 1 -nodefaults -no-user-config \
+    -display none -monitor none -serial stdio -nic none -no-reboot \
+    -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
+    -kernel "$kernel" -initrd image -append "console=ttyS0 rdinit=/init panic=1 $flag" \
+    </dev/null > serial || { tail -20 serial >&2; exit 1; }
+  tr -d '\r' < serial > transcript
+  if grep -Fq 'Kernel panic' transcript ||
+    ! grep -Eq '(^|] )reboot: Power down$' transcript ||
+    ! grep -Fx "fixture: clean start; loopback only; uid=$uid" transcript; then
+    tail -20 transcript >&2
+    exit 1
+  fi
+done
