@@ -673,7 +673,13 @@ class RealWorkflow(unittest.TestCase):
         canary = "scripts/runner-canary/test-enroll.py"
         billing = "scripts/billing/prepaid_wallet.py"
         role = "ansible/roles/gateway-runner/"
+        publisher = "scripts/console/publish.py"
         for paths, expected in [
+            ([publisher], []),
+            (["scripts/console/test-publish.py"], []),
+            ([publisher, "scripts/console/test-publish.py"], []),
+            ([publisher, "scripts/console/new.py"], ["gateway", "plans"]),
+            ([publisher, role + "tasks/main.yml"], base + shelf),
             ([billing, "docs/README.md"], ["plans", "deployment"]),
             ([canary], ["openbao-runner"]),
             ([canary, s.WORKFLOW], base + ["openbao-runner"]),
@@ -711,6 +717,9 @@ class RealWorkflow(unittest.TestCase):
                 self.assertCountEqual(json.loads(outputs["role_parts"]), expected)
                 jobs = json.loads(outputs["selected_jobs"])
                 self.assertEqual("checks-roles" in jobs, bool(expected))
+                if paths and set(paths) & {publisher, "scripts/console/test-publish.py"}:
+                    self.assertEqual(outputs["checks_console"], "true")
+                    self.assertEqual(outputs["checks_ui"], "true")
                 if paths == ["scripts/support-lab/lab"]:
                     self.assertIn("checks-extensions", jobs)
 

@@ -7,7 +7,7 @@ claw (OpenClaw gateway) they can use, as cards.
 This folder came from the `arcforgelabs/console` repo on 11 November 2026
 (its commit `a4cc7a2`). The older history and the releases v0.1.0 to v0.3.0
 stay in that repo. The root [AGENTS.md](../AGENTS.md) rules apply here, and
-`tofu/console` deploys this code.
+the [Console release guide](../docs/releasing.md#publish-console-code-before-v0) covers publishing.
 
 Address: `platform.arcforge.au`. Account pages live at `accounts.arcforge.au`
 (the self-hosted Keycloak sign-in service).
@@ -199,8 +199,8 @@ ten-second freshness boundary. This check is separate from release sign-in.
 
 ## Deploy contract
 
-The stack [`tofu/console`](../tofu/console/README.md) deploys a reviewed
-build of this folder. It owns the Access app, the KV namespace and all
+GitHub Actions publishes the approved bundle with Wrangler.
+The [Console stack](../tofu/console/README.md) owns the Access app, the KV namespace and all
 secrets. This folder holds no secrets and no customer data.
 
 | Item          | Value                                                                                                                                                                                                                                                                                                                      |
@@ -217,7 +217,7 @@ secrets. This folder holds no secrets and no customer data.
 
 Bundle: `scripts/console/check-bundle.sh --write` (from the repository root)
 writes the build into `tofu/console/bundle/`; commit it with the `ui/` change.
-CI rebuilds and compares it. The deploy host never runs pnpm. The Keycloak
+CI rebuilds and compares it. The publisher uses pnpm to install Wrangler. The Keycloak
 sign-in theme JAR still comes from release v0.3.0 of the old
 `arcforgelabs/console` repo until a new theme version is needed.
 

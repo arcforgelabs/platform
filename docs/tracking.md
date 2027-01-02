@@ -1,6 +1,6 @@
 # How work and deploys are tracked
 
-Track build work in GitHub issues. Pull requests carry changes to software and policy. Deployments and individual operations use the gateway journal and receipts below. Invoking an installed [server retirement](operations/server-retirement.md) operation will require no new issue, PR or deployment. Nothing about the state of the build lives only in a chat or a transcript.
+Track build work in GitHub issues. Pull requests carry changes to software and policy. Keep a private Deploy record and the receipts for the route used. Invoking an installed [server retirement](operations/server-retirement.md) operation will require no new issue, PR or deployment. Nothing about the state of the build lives only in a chat or a transcript.
 
 ## Work cards
 
@@ -67,6 +67,13 @@ If you cannot publish, say so in the step issue. The board catches up at the nex
 
 The permission for a live change is Samuel's order: his instruction that names the target covers code, deploy and verify. Nobody types a go line. The records are a **journal** and **receipts**, as upstream `update-team-server` keeps them. There is no separate journal per change.
 
+For [Console code releases](releasing.md#publish-console-code-before-v0), attach
+the confirmation and publish runs, source, versions, live checks and any
+rollback to the private record. Keep unresolved attempts open. The publisher
+does not create a gateway journal.
+
+### Gateway jobs
+
 - **Journal:** on the gateway, one per order (`job-journal-open <name> <order link>`), as upstream's updater keeps its own. There is no GitHub deploy issue. The job list is a TOML record in the operator's scratch (`docs/gateway-access.md`, "The order and the journal").
 - **Receipts:** the gateway writes each job's start, exit code and last output lines in the journal (`job-start in <name> ...`). Read them with `job-journal-read <name>`, and give Samuel the result in the chat. Close the journal when every job is verified.
 - **A stop or a failure:** the receipt also gives the cause: step, error, evidence, cause and next fix, found with read-only steps ([gateway-access.md](gateway-access.md), "The order and the journal", step 7).
@@ -76,8 +83,7 @@ Merge never deploys. Open the journal before each explicit operator cut. Use the
 The [one-box runner canary](../scripts/runner-canary/README.md#production-admission)
 uses a separate named writer for its admitted run. Keep its approved
 plan, hardware approval, writer receipt and reconciliation in the
-same private Deploy record. The existing gateway route owns every
-other job.
+same private Deploy record. Keep each writer within its approved target.
 
 A manual change outside a merged PR needs a `break-glass` issue first. Within 24 hours a PR writes the change into git, or the change is reverted.
 
@@ -87,4 +93,4 @@ When a step needs Samuel, he authenticates once (a Bitwarden unlock, a Google si
 
 ## Secrets
 
-Never put a secret value in an issue, a PR, a commit or a log. Names, ids and fingerprints only. Privileged provider writes run from prod-forge-gateway or the separately admitted canary writer, never from a workstation.
+Never put a secret value in an issue, a PR, a commit or a log. Names, ids and fingerprints only. Privileged provider writes run from prod-forge-gateway or an explicitly admitted writer for the canary or Console. Never publish from a workstation.

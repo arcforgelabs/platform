@@ -144,12 +144,13 @@ pull request that changes ui/
      tofu/console/bundle/ (dist/ + dist-worker/index.js and its map)
   -> CI lane checks-ui rebuilds ui/ at the same commit on a GitHub-hosted
      runner and requires the same files
-  -> merge, then a separate journal: the gateway applies the commit
-     (console_bundle_dir = "bundle" is the default)
+  -> merge, confirm the reviewed commit, then publish through GitHub Actions
 ```
 
-The bundle comes in by pull request, like any other change, so the gateway
-runner needs no download step and no package install runs beside our keys.
+Follow [Publish Console code before v0](../../docs/releasing.md#publish-console-code-before-v0).
+The directory holds the approved files. Publishing them does not update
+OpenTofu state. Check every later plan for changes to code and assets.
+
 Routing: every path runs the Worker first; `/api/*` answers JSON, and other
 paths serve assets with the single-page app fallback (`ui/README.md`, Deploy
 contract).
@@ -652,11 +653,11 @@ separate private pilot. Keep the public number on the human call flow.
 
 ## Apply
 
-After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`
-exists), by journal from the gateway: apply `tofu/bootstrap` for the
-`console` state bucket, `platform-tofu new-state-key tofu/console`, mint the
-two tokens, then
-`platform-tofu apply tofu/console <main commit>`.
+Reserve stack changes for separately reviewed infrastructure work. Verify
+sign-in, the state bucket, state key and scoped credentials first. Stop if
+the plan would overwrite the live Worker or assets. Keep the gateway
+approval and journal for infrastructure. Never use a stack apply to retry
+a failed code release.
 
 ### Fixed listing only
 

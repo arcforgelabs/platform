@@ -18,7 +18,7 @@ Start with the [README](README.md) for the repo map or the [contribution guide](
 Console sign-in, Gateway access and host support are separate grants. Getting help does not grant blanket access.
 
 - This repository holds the code that builds and runs Arc Forge Platform. Hardware inventory and records about specific machines belong in a separate system built for that purpose.
-- Merging updates `main`. An authorized operator starts each deployment manually through the gateway and names the reviewed `main` commit, the target, and the Deploy record. Independent review and required checks still apply. Each deployment leaves an immutable record keyed to its commit.
+- Merging updates `main`. An authorized operator starts each deployment manually through its approved route ([Console code releases](docs/releasing.md#publish-console-code-before-v0) use GitHub Actions) and names the reviewed `main` commit, the target, and the Deploy record. Independent review and required checks still apply. Each deployment leaves an immutable record keyed to its commit.
 - Agents work through pull requests and issues within the approved goal. Routine delivery does not need repeated approval.
 - We rehearse rebuilding Platform from code, backups and the sealed recovery kit. Production does not depend on any one environment.
 - No unencrypted secret value belongs in this repository.

@@ -19,7 +19,7 @@ A merge never deploys and never releases.
 
 | Who | Channel |
 | --- | --- |
-| Arc Forge's production Console, once release confirmation is enabled | **Stable**, the initial setting for the Console. See [Prepare a production Console cut](#prepare-a-production-console-cut-in-github). |
+| Console source selection | **Stable** by default. The pre-v0 publisher accepts only an explicit **Dev** confirmation. See [Prepare a production Console cut](#prepare-a-production-console-cut-in-github). |
 | Arc Forge's other infrastructure, including the gateway, sign-in and payments | **Dev**: a chosen `main` commit. |
 | Customers who sign in to Arc Forge services | The version Arc Forge has deployed to that service. |
 | New customer boxes, built by the order runner | **The promoted cut**: one `main` commit that a journal names. It may be the commit of a beta tag. See [Order builds](#order-builds). |
@@ -223,21 +223,83 @@ reviews the recorded cut in GitHub Actions. The workflow verifies the environmen
 exact source again after approval, then writes `platform-release-confirmation`.
 A changed cut or a new attempt needs a new confirmation.
 
-The Console owner checks the successful run, production review, matching SHA
-and bundle, and the tag for Beta or Stable before naming that cut in the
-existing deployment journal.
-The GitHub workflow holds no Console credentials. The admitted Console owner
-still checks live eligibility, migrations, the saved plan, its native approval
-and what actually serves. The [GitHub settings owner](../tofu/github/README.md#future-plan-apply-and-readback)
-needs a scoped plan and readback route for `production-release` before the
-confirmation job can run. Environment readback requires Actions read. The
-standard GitHub stack credential lacks that permission. Gatewayless target
-execution and automatic enforcement by the installed owner need their own
-acceptance.
+### Publish Console code before v0
+
+Use this route only for an authorized code and asset release of
+`arcforge-console`. The [confirmation workflow](../.github/workflows/platform-deploy.yml)
+records approval. A separate [publish workflow](../.github/workflows/console-direct.yml)
+changes traffic. Neither a merge nor a confirmation makes a release live.
+
+1. Record the target, reviewed commit and healthy version in the private
+   [Deploy record](tracking.md#deploys). Check that no other writer has a
+   pending change. The GitHub lock covers only this publish workflow.
+   Stop if a gateway apply, manual edit or earlier release is unresolved.
+2. Check the live version serves all traffic and matches the latest upload.
+   Confirm the existing database, settings and connections support both
+   versions. Handle migrations, access, listings and billing changes separately.
+3. Select `console-production`, **Dev** and the full reviewed commit in
+   **Platform Deploy** on protected `main`. Request confirmation. Keep the
+   production review. Verify the successful first run matches the exact
+   `production` branch commit. Stop on a mismatch. The publisher cannot
+   advance that branch or use a Beta or Stable confirmation.
+4. Run **Publish approved Console** on protected `main` with the confirmation
+   run ID and full previous version ID. Complete the production environment
+   review. The job checks the approved archive and branch again. It installs
+   the pinned uploader and publishes the checked-in bundle without rebuilding.
+   Only the publish step receives the Console editor token.
+5. Record both run links, approved commit, previous and new version IDs and
+   outcome. Verify the active version serves 100% and the public purchase page
+   references the approved script and the served bytes match.
+   Check the affected signed-in view separately.
+   A successful upload alone proves neither traffic nor customer behavior.
+
+**Stop on an unclear result.** Read version history, deployment history and
+the public page before any further write. A failed upload or binding check
+can leave an inactive version. A failed job can also leave new traffic live.
+Never rerun the job or switch to a gateway apply to finish it.
+
+The [publisher](../scripts/console/publish.py) compares connections before
+moving traffic. If the public script check fails after promotion, it tries
+to restore the previous version only while the deployment still matches.
+Verify traffic and the old script after rollback. Keep the record open on
+any mismatch. Resolve competing writes before a fresh authorized attempt.
+
+Do not use the #2059 delivery or executor workflows, a saved gateway plan,
+or a container rehearsal to publish this bundle. Preserve earlier receipts
+for recovery. Before a later infrastructure apply, compare the plan with
+live code and assets. Stop if it would restore a different bundle.
+
+#### Review a release on iPhone
+
+Open GitHub **Inbox** and tap the deployment review request for the correct
+run. Check the source and target. Select `production-release` and approve
+only the intended release. The confirmation and publish jobs each request
+review. A workflow link can show only **Cancel workflow**.
+
+If the request is missing, check **Profile → Settings → Notifications**.
+For a fallback, bookmark the [Actions list](https://github.com/arcforgelabs/platform/actions)
+in Safari. Open the waiting run there, choose **Review deployments**, select
+the environment and choose **Approve and deploy**. See
+[GitHub Mobile reviews](https://github.blog/changelog/2021-04-01-reviewing-deployments-on-github-mobile/)
+and [GitHub's instructions](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments).
+
+#### Why use GitHub for this release?
+
+CI checks the bundle. The publish job uses a standard GitHub-hosted Ubuntu
+runner to send those files to Cloudflare. For this public repository,
+[standard runner minutes are free](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+There is no monthly minute allowance to use up. The publish job has a
+12-minute timeout. [Concurrency and other limits](https://docs.github.com/en/actions/reference/limits)
+still apply. Recheck costs if repository visibility or runner size changes.
+
+This route uses no [Workers Builds minutes](https://developers.cloudflare.com/workers/ci-cd/builds/limits-and-pricing/).
+Cloudflare includes 3,000 minutes per month on Free and 6,000 on paid plans.
+Paid plans charge $0.005 per extra minute. Running Console on Cloudflare
+has separate usage limits and costs.
 
 ## Dev deploys
 
-For targets using the dev channel, an operator picks a reviewed `main` commit
+For gateway targets using the dev channel, an operator picks a reviewed `main` commit
 and runs the existing gateway command with a journal
 ([tracking](tracking.md), [gateway access](gateway-access.md#manual-deployment-cuts)).
 The gateway may take a beta or stable tag in its place

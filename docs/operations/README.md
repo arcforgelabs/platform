@@ -110,12 +110,10 @@ not directions to resume obsolete work. Track remaining gaps in Platform #872.
 
 ## Delivery effects
 
-Merge publishes source; it does not deploy. CI runs checks
-only; plans are hand steps on the gateway. Cut each deployment explicitly through the existing
-[manual gateway route](../gateway-access.md#manual-deployment-cuts), with selected
-reviewed main source, a named target and a journal. Preserve required
-checks, runtime admission and existing holds. Verify each actual deployment
-result; source publication alone proves no production activation.
+Merge publishes source. Use GitHub Actions for [Console code releases](../releasing.md#publish-console-code-before-v0).
+For gateway work, follow the [manual route](../gateway-access.md#manual-deployment-cuts).
+Keep the reviewed source, target, journal, required checks, approvals and holds.
+Verify the result of each deployment.
 
 Emergency stop #960
 paused the combined workflow before source separation. Reconcile old effects

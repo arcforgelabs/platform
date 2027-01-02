@@ -2,7 +2,7 @@
 
 This is a private comparison and operation module for gateway owner review.
 It has no installed entry point, permission to run, provider key or fallback.
-The normal Console artifact executor still requires unchanged bindings.
+The [Console publisher](../../docs/releasing.md#publish-console-code-before-v0) requires unchanged connections.
 First deploy the reviewed Worker with all pilots off. Verify the active code,
 assets, original listing, order database, rollback target and single version
 serving all traffic. Require an empty baseline plan.

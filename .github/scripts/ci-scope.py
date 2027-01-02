@@ -665,6 +665,8 @@ GATEWAY_INPUTS = {
 
 # Only isolated edits of these existing test owners qualify. Mixed diffs,
 # unknown paths and changes to shared fixtures keep their normal scope.
+# Only console-direct.yml calls this publisher. checks-console runs its tests.
+CONSOLE_PUBLISH = {"scripts/console/publish.py", "scripts/console/test-publish.py"}
 SNAPSHOT_TESTS = {"scripts/openbao/test-raft-check.py"}
 WORKSPACE_FILES = {"scripts/openbao/workspace/" + name for name in (
     "README.md", "workspace_owner.py", "test_workspace_owner.py",
@@ -909,7 +911,7 @@ def merged_lanes(scopes, text):
 # Each step in these jobs has its own lane condition. Recheck after any edit.
 INDEPENDENT = {
     "check-additional": "21acac22185006feb2d9d12b9fd283b6b275425eb19a7fb4b8a95cd4f39eed2c",
-    "checks-services": "4b3645a4b5f63f0481e270562efbf859412c464ac88595e4d1603c9ae5491d67",
+    "checks-services": "7b18cbd57da3d885651c1da56fbbd799da404b387bc2828b43e2ba51d532b257",
     "checks-edge": "ec7e1b0ed5cc60e6032370cd413f22859c64420da3dd0228d633ecbc77dff91c",
 }
 
@@ -1047,7 +1049,9 @@ def main():
         # Keep broad receipt keys. A Workspace edit still needs snapshots
         # (including the repository-wide leadership check) and live role proofs.
         if not every and diff:
-            if set(diff) <= SNAPSHOT_TESTS:
+            if set(diff) <= CONSOLE_PUBLISH and "checks-console" in shared:
+                selected -= ROLE_LANES
+            elif set(diff) <= SNAPSHOT_TESTS:
                 selected -= {"roles-openbao", "roles-tool-shelf"}
                 selected.add("checks-roles")
                 needed = {"snapshots"}
