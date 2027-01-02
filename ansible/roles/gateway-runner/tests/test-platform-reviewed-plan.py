@@ -434,6 +434,26 @@ class ReviewedPlanTests(unittest.TestCase):
                 self.assertNotIn(data, out.getvalue())
                 self.assertIn("Counts only.", out.getvalue())
 
+    def test_explicit_pilot_input_only(self):
+        for extra, valid in (({"approval": "staff-job-v0"}, True), ({}, False),
+                             ({"approval": "other"}, False), ({"posture": ""}, False),
+                             ({"approval": "staff-job-v0", "posture": "device"}, False)):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as dest:
+                path = Path(dest)
+                (path / "customers").mkdir()
+                (path / "tofu/customers").mkdir(parents=True)
+                (path / "tofu/customers/staff-stage.tf").write_text(
+                    '  staff_stage     = terraform.workspace == "box-b00001" ? { b00001 = "prod-gw-b00001-01" } : {}')
+                payload = dict(box="b00001", stage_browser=dict(hostname="b00001.arcforge.space",
+                               oidc_id="browser", app_id="app", audience="aud"),
+                               stage_operator=dict(email="fixture@example.invalid", staff_idp="staff", **extra))
+                (path / "customers/operator-route.json").write_text(json.dumps(payload))
+                if valid:
+                    self.assertEqual(plan.route_inputs(dest), "b00001")
+                else:
+                    self.assertRaises(ValueError, plan.route_inputs, dest)
+                    self.assertFalse((path / "operator-preview.tfvars.json").exists())
+
     def test_preview_refuses_another_private_box_before_access(self):
         with tempfile.TemporaryDirectory() as dest:
             path = Path(dest)
