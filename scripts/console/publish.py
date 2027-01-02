@@ -53,21 +53,35 @@ def bindings(version):
 
 
 def upload(root, old, connections):
+    # Wrangler retains secrets on version uploads. --keep-vars preserves
+    # ordinary variables. Do not also declare these as inherited resources.
+    latest = api("versions")["items"][0]
+    require(latest["id"] == old, "Latest upload differs from live. Check version history")
+    retained = {"secret_text", "secret_key", "plain_text", "json"}
+    resources = [name for name, row in connections.items() if row["type"] not in retained]
     config = {
         "name": WORKER, "main": "dist-worker/index.js", "no_bundle": True,
         "compatibility_date": "2026-10-01", "compatibility_flags": ["nodejs_compat"],
         "assets": {"directory": "./dist", "binding": "ASSETS",
                    "run_worker_first": ["/*"], "not_found_handling": "single-page-application"},
         "unsafe": {"bindings": [{"name": name, "type": "inherit", "version_id": old}
-                                for name in sorted(connections)]},
+                                for name in sorted(resources)]},
     }
     (root / "wrangler.json").write_text(json.dumps(config))
     report = root / "upload.jsonl"
     command = Path("ui/node_modules/.bin/wrangler").resolve()
-    run = subprocess.run([command, "versions", "upload", "--config", "wrangler.json",
+    run = subprocess.run([command, "versions", "upload", "--keep-vars", "--config", "wrangler.json",
                           "--message", os.environ["RELEASE_SHA"]], cwd=root,
                          env={**os.environ, "WRANGLER_OUTPUT_FILE_PATH": str(report)},
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+    if run.returncode:
+        # Report only known stages and numeric error codes in public logs.
+        for stage in ("/workers/services/", "/assets-upload-session", "/workers/assets/upload",
+                      "/versions", "/subdomain", "Building list of assets", "Uploading", "Uploaded", "Authentication error",
+                      "permission", "validation", "inherit", "not authorized", "not found"):
+            if stage.lower() in run.stdout.lower():
+                print("Wrangler diagnostic:", stage)
+        print("Wrangler exit", run.returncode, "codes", re.findall(r"code: (\d+)", run.stdout))
     require(run.returncode == 0, "Upload failed. Check version history before retrying")
     entries = [json.loads(line) for line in report.read_text().splitlines() if line.strip()]
     item, = [e for e in entries if e["type"] == "version-upload"]
