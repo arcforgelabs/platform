@@ -97,7 +97,7 @@ def _checkpoint(wallet, authority, owner, matched):
         return set(proof.reflected_ids)
 
 
-def run(wallet, authority, metric_id):
+def run(wallet, authority, metric_id, *, console=None):
     """Process closed days independently. Escalate any held or expired counts.
 
     authority.closed_inventory returns complete historical ownership.
@@ -133,4 +133,12 @@ def run(wallet, authority, metric_id):
             counts["awaiting_balance"] += len(matched.keys() - confirmed)
         except Exception:
             counts["held"] += len(matched)
+    if console is not None:
+        # Publish after settlement, including when another payer is unresolved.
+        # Publication failures cannot roll back settlement or enable spending.
+        import shared_wallet
+        try:
+            counts["console"] = shared_wallet.publish(wallet, authority, console)
+        except Exception:
+            counts["console"] = None
     return dict(counts)

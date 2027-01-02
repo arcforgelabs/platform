@@ -50,6 +50,16 @@ class History(unittest.TestCase):
         with self.assertRaisesRegex(m.Refused, "reviewed 0055"):
             m.history_manifest(ROOT)
 
+    def test_0057_report_only(self):
+        root = self.release_root()
+        folder = Path("ui/worker/migrations")
+        for file in ("SHA256SUMS", "0056_legal_acceptances.sql", "0057_wallet_views.sql"):
+            shutil.copyfile(ROOT / folder / file, root / folder / file)
+        historical_manifest(root / folder / "SHA256SUMS", b"0057_wallet_views.sql")
+        self.assertEqual(m.history_manifest(root, report=True)[1][-1], "0057_wallet_views.sql")
+        with self.assertRaisesRegex(m.Refused, "reviewed 0055"):
+            m.history_manifest(root)
+
     def test_report_0056_keeps_migration_authority_at_0055(self):
         root = self.release_root()
         folder = Path("ui/worker/migrations")

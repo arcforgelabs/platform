@@ -12,6 +12,7 @@ import { computerBillingRoute } from '../billing/computers'
 import { devCredit, devAccount } from '../billing/dev-credit'
 import { profileReader } from '../billing/profile'
 import { pilotFor, reconcile, type LegacyReader } from '../billing/reconcile'
+import { sharedView } from '../billing/shared-wallet'
 import { statement, type StatementReader } from '../billing/statement'
 import { keyMode, type CheckoutEnv } from '../checkout'
 import { json, type Route, type RouteContext } from './context'
@@ -189,6 +190,19 @@ export function shadowRoute(
       return pilot
         ? pilot.wallet.view(ctx.identity.uid, 'statement')
         : json({ error: 'Wallet unavailable' }, 503)
+    }
+    if (
+      match[2] === 'statement' &&
+      request.method === 'GET' &&
+      ctx.data &&
+      !pilotFor(match[1], env?.BILLING_SHADOW)
+    ) {
+      const shared = await sharedView(
+        await ctx.data.forAccount(match[1]),
+        match[1],
+        'statement'
+      )
+      if (shared) return shared
     }
     const pilot = pilotFor(match[1], env?.BILLING_SHADOW)
     if (!env || !pilot) throw new HttpError(404, 'not found')

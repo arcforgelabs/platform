@@ -807,6 +807,7 @@ D1_PLAN = "/etc/arcforge/secrets/platform/plan/console.env"
 
 # Only the two read-only reports may inspect the deferred legal migration.
 D1_REPORT_0056 = "99ce08f7782e28d3df4c2af0e920afe6813e9ba0bf8aba1032cfc7a2051eaf45"
+D1_REPORT_0057 = "965c789cd8652f3009a20c75168fd024afafbb3eb94a680d90c17722f313058c"
 
 
 def history_manifest(dest, *, report=False):
@@ -814,7 +815,7 @@ def history_manifest(dest, *, report=False):
     folder = root / "ui/worker/migrations"
     manifest = (folder / "SHA256SUMS").read_bytes()
     executor = (root / "scripts/console/migrate.py").read_bytes()
-    allowed = (D1_HISTORY_MANIFEST, D1_REPORT_0056) if report else (D1_HISTORY_MANIFEST,)
+    allowed = (D1_HISTORY_MANIFEST, D1_REPORT_0056, D1_REPORT_0057) if report else (D1_HISTORY_MANIFEST,)
     if (hashlib.sha256(manifest).hexdigest() not in allowed
             or hashlib.sha256(executor).hexdigest() != CONSOLE_0041_MIGRATOR_SHA256):
         if report:

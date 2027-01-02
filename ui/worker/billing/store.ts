@@ -68,6 +68,15 @@ export function sandboxTransaction(
 ) {
   const pilot = pilotFor(accountId, setting)
   if (!pilot || pilot.live) throw new Error('unavailable')
+  return billingTransaction(db, accountId)
+}
+
+// System billing records only. Authorize and validate the account before calling.
+export function billingTransaction(
+  db: ConsoleDb,
+  accountId: string,
+  display?: () => unknown
+) {
   const revision = () =>
     db.prepare(head).bind(accountId).first<string>('revision')
   const transaction: Services['transaction'] = async (fn) => {
@@ -99,6 +108,19 @@ export function sandboxTransaction(
         ...Array.from(pending, ([key, payload]) =>
           db.prepare(write).bind(key, payload, accountId, next)
         ),
+        // Clear or replace the account view atomically with the winning
+        // settings or snapshot revision. A losing batch writes neither.
+        ...(display
+          ? [
+              db
+                .prepare(
+                  `INSERT INTO wallet_views(account_id,payload)
+        SELECT account_id,? FROM billing_heads WHERE account_id=? AND revision=?
+        ON CONFLICT(account_id) DO UPDATE SET payload=excluded.payload`
+                )
+                .bind(JSON.stringify(display()), accountId, next),
+            ]
+          : []),
       ])
       if (result.meta.changes === 1) return value
     }

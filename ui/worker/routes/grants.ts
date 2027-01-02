@@ -9,6 +9,7 @@
 // audit row.
 import { audit } from '../audit'
 import { HttpError } from '../authz'
+import { walletSettings } from '../billing/shared-wallet'
 import { coupons } from '../checkout'
 import { authorizeStaff } from '../staff'
 import { json, type Route } from './context'
@@ -90,4 +91,26 @@ export const handleGrants: Route = async (request, ctx) => {
     .run()
   await audit(ctx, accountId, 'grant.set', sku + ' ' + promotion)
   return json({ ok: true })
+}
+
+export const handleWalletSettings: Route = async (request, ctx) => {
+  const match =
+    /^\/api\/staff\/(high\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/wallet$/.exec(
+      ctx.url.pathname
+    )
+  if (!match) return null
+  const [, high, id] = match
+  if (!ctx.dir || !ctx.data || !ctx.staffAccount)
+    throw new HttpError(404, 'not found')
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    high ? 'staff.grants' : 'staff.grants.read'
+  )
+  if (request.method !== (high ? 'PUT' : 'GET'))
+    return json({ error: 'method not allowed' }, 405)
+  if ((await ctx.dir.account(id))?.id !== id)
+    throw new HttpError(404, 'not found')
+  return walletSettings(request, ctx, ctx.data.system(), id, !!high)
 }

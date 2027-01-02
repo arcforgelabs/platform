@@ -77,6 +77,7 @@ Only usage aggregation columns have account-scoped read privileges. Event keys a
 | 0054 | 30       | Support         | Who closed a request                           |
 | 0055 | 31       | Support         | Details of files on replies                    |
 | 0056 | 32       | Account         | Individual website terms acceptance receipts   |
+| 0057 | 33       | Account         | Read-only wallet display after billing.manage  |
 
 Supply table definitions and denial cases to Access before integration.
 Access reconciles new main migrations and changes this list if order changes.
