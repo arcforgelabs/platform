@@ -57,6 +57,6 @@ Use the [guide to public and private data](docs/code-data-contract.md) and [repo
 ## How changes go live
 
 Merging a pull request does not deploy it. An operator chooses the reviewed version and target, checks the plan and records the deployment.
-See [deployment approvals](docs/gateway-access.md#manual-deployment-cuts) and [how we track changes](docs/tracking.md).
+See [Console code releases](docs/releasing.md#publish-console-code-before-v0), [gateway approvals](docs/gateway-access.md#manual-deployment-cuts) and [how we track changes](docs/tracking.md).
 
 For maintenance, start with the [operator handover](docs/handover/README.md), [OpenClaw recovery](docs/operations/openclaw-maintenance.md) or [server retirement](docs/operations/server-retirement.md).

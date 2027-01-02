@@ -315,15 +315,5 @@ class ReleaseCutTests(unittest.TestCase):
                 tool["reviewer_for_run"]("123", 42, lambda _: history)
 
 
-def load_tests(loader, tests, pattern):
-    route = runpy.run_path(str(Path(__file__).with_name("test-console-route.py")))
-    tests.addTests(loader.loadTestsFromTestCase(route["ConsoleTests"]))
-    proof = runpy.run_path(str(Path(__file__).with_name("test-console-proof.py")))
-    tests.addTests(loader.loadTestsFromTestCase(proof["ProofTests"]))
-    compute = runpy.run_path(str(Path(__file__).with_name("test-console-compute.py")))
-    tests.addTests(loader.loadTestsFromTestCase(compute["Compute"]))
-    return tests
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -341,8 +341,9 @@ jobs:
         tofu -chdir=tofu/stripe validate
         tofu -chdir=tofu/stripe test
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
-      name: The order database migrations apply in their pinned order, and only from main
+      name: Check Console traffic decisions and the order database migration rules
       run: |
+        python3 -I scripts/console/test-publish.py
         python3 -I scripts/console/test-migrations.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-console.py
     # checks-clawsweeper-worker (lane, scope in preflight)
@@ -806,6 +807,7 @@ jobs:
         }
         python3 scripts/release/test-next-tag
         bash scripts/ci-test-summary python3 -I scripts/release/test-resolve-platform-deploy.py
+        bash scripts/ci-test-summary python3 -I scripts/release/test-console-legacy.py
         bash scripts/gateway/test-place-copied
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Test the YubiKey PIN window

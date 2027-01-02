@@ -1,5 +1,8 @@
 # Console approval receiver for #2059
 
+**Historical #2059 design.** Do not activate this route or use it for recovery.
+Follow [the Console release guide](../../../docs/releasing.md#publish-console-code-before-v0) for code changes.
+
 These modules have no installed entry point. Never load them from a
 release archive or accept an approval, token, callback or path from a runner.
 The trusted owner must load the pinned receiver, release and runner-canary

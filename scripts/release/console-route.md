@@ -1,5 +1,8 @@
 # Console artifact delivery · #2059
 
+**Historical #2059 design.** Do not activate this route or use it for recovery.
+Follow [the Console release guide](../../docs/releasing.md#publish-console-code-before-v0) for code changes.
+
 This is an offline target policy. There is no installed adapter, credential,
 workflow dispatch, live grant or change to the current [release route](../../docs/releasing.md).
 A source merge cannot activate it. Do not use the compute canary's identity,
@@ -69,7 +72,7 @@ implements and independently verifies every port and these conditions.
    recovery service. It cannot grant a Console write.
 
 Run the offline checks with
-`python3 -I -B scripts/release/test-resolve-platform-deploy.py`.
+`python3 -I -B scripts/release/test-console-legacy.py`.
 The fixture engine tests the target policy only. Production qualification
 requires an installed authenticated engine, independent recovery, approval
 and journal receipts, and separate live authorization.

@@ -79,9 +79,10 @@ Keep the recovery journals for status only. Before each change check
 `sudo -n /usr/local/sbin/platform-role-direct status JOURNAL` and the active
 source. Stop on a prior entry or a competing policy change.
 
-* For `console-2059-connect`, independently check that only the #3177 tag,
-  OpenBao TCP 8200 grant and tests are added. Confirm no existing device or
-  credential can use the tag. Do not start on or after 31 January 2027 UTC.
+The direct Console publisher needs no #2059 connection. Do not create
+one for a code release. For separately authorized cleanup only, use the
+following steps.
+
 * For `console-2059-disconnect`, retire the device and client first after
   verification or cancellation. Use a reviewed reversal of #3177 with the
   same journal tools installed. Check that only that addition is removed.
@@ -402,6 +403,8 @@ read-only HubSpot status separately. No change to networking, groups or services
 
 ### Console release #2766
 
+Historical record only. Do not replay these commands.
+
 Use the full installed main commit containing the reviewed 958ead5e Console
 and the release tools. Verify the #2588 deployment and rollback assets,
 refresh the private D1 recovery bookmark and confirm exactly 42 migrations
@@ -420,40 +423,9 @@ history. Only a complete batch can be reconciled with
 `console-d1-0055-reconcile <release-SHA> console-2766-d1` on the same
 launcher. Never replay a partial write. Seek separate recovery approval.
 
-After owner review, production release confirmation, that install and its
-receipt check, use Samuel's existing hardware session on prod-forge-gateway.
-
-```
-sudo -n /usr/local/sbin/platform-role-direct console-plan-2766 <release-SHA> console-2766-release
-```
-
-Use the same arguments with `console-plan-2766-status` for readback. The
-plan refuses a commit without an install receipt or without the reviewed
-Worker. It also refuses while an earlier Console order is unfinished. It
-opens the order once in the private samuel-direct-console-release journal,
-binds it to that commit, runs the installed read-only sandbox and records
-exit and a filtered summary. Expect 0 to add, 1 to change, 0 to destroy, and
-only the Console Worker.
-
-Keep the order open. A missing end, unexpected change or missing counts needs
-reconciliation. No replay. The summary cannot prove the absence of hidden
-changes. This entry cannot apply, close the order, run migrations or grant
-additional access.
-
-Then the same hardware operator runs the following command at an attended
-terminal, with the same commit.
-
-```
-sudo -n /usr/local/sbin/platform-tofu apply tofu/console <release-SHA>
-```
-
-The apply owner checks a fresh protected saved plan under the stack lock
-before the normal approval prompt. Require independent confirmation of the
-exact Worker and 226-file asset manifest, unchanged 39 bindings and listing
-records, D1 retained and pilots, attachments and Staff preview off. Decline
-on drift. Preserve both journals and check production traffic, fresh assets,
-bindings and authenticated owner views. Stop on unexpected results. A Worker
-rollback requires separate review and leaves D1 data in place.
+The #2766 plan and apply belonged to that one release. Keep its receipts
+for recovery. Use [the Console publisher](releasing.md#publish-console-code-before-v0)
+for new code releases. Do not repeat the migration for a code change.
 
 ### Console D1 history
 
@@ -476,6 +448,8 @@ nor approves a write. Keep the existing migration, backup and restore
 holds. This reader does not add a certificate command or change sudo rules.
 
 ### Console release evidence
+
+These reads cover gateway history. For a direct publish use the [GitHub and live checks](releasing.md#publish-console-code-before-v0).
 
 Samuel can read the stored Worker and asset manifest hashes from a clean
 reviewed checkout with `sudo -n /usr/local/sbin/platform-tofu plan tofu/console --console-baseline`.
@@ -631,8 +605,10 @@ of waiting at a prompt.
 
 ## Manual deployment cuts
 
+For Console code only, follow [the direct release guide](releasing.md#publish-console-code-before-v0). The steps below cover gateway jobs.
+
 Merge is source publication, not a deployment trigger (Platform #960).
-CI (`.github/workflows/ci.yml`) runs checks only. No workflow plans, applies
+CI (`.github/workflows/ci.yml`) runs checks only. CI never plans, applies
 or writes a journal (see **No runner route** below).
 
 For each cut, the operator must name the reviewed main commit, target and
@@ -2791,6 +2767,8 @@ the unit with the host owner. For rollback the admitted host owner stops
 A role revert alone does not stop an already running service.
 
 ### Console #3045 comparison hold
+
+This hold remains in force. Never use this plan to recover a direct publish.
 
 The GitHub confirmation in the [release record](deploy-drafts/console-3045/record.md)
 covers the bundle. It does not grant a gateway write. The read-only plan

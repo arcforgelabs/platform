@@ -1,5 +1,8 @@
 # Private Console connection for #2059
 
+**Historical #2059 design.** Do not activate this route or use it for recovery.
+Follow [the Console release guide](../../../../docs/releasing.md#publish-console-code-before-v0) for code changes.
+
 These files do not start a service or grant access. The owner must verify the
 release and run the broker inside an isolated network namespace. Bind only
 its loopback address on port 18259. Limit the dedicated connector locally to
