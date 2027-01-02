@@ -102,6 +102,60 @@ class RefusalOutput(unittest.TestCase):
         self.assertIn("warp-profile/enable_device_credential_authentication/missing", result.stderr)
         self.assertNotIn(CANARY, result.stderr)
 
+    def test_refresh_labels_hide_values_and_preserve_refusal(self):
+        value = plan()
+        value['resource_drift'] = [dict(
+            address=CANARY, type='cloudflare_zero_trust_device_default_profile',
+            change=dict(actions=['update'], before={'policy_id': CANARY, CANARY: 1},
+                        after={'policy_id': 'changed', CANARY: 2}))] * 2
+        result = invoke(value)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('unexpected refresh drift', result.stderr)
+        self.assertIn('other-resource/warp-profile/update/policy_id', result.stderr)
+        self.assertIn('other-resource/warp-profile/update/other-field', result.stderr)
+        self.assertNotIn(CANARY, result.stderr)
+        # An unexpected single row also refuses; arbitrary types/actions stay private.
+        value['resource_drift'] = value['resource_drift'][:1]
+        value['resource_drift'][0]['type'] = CANARY
+        value['resource_drift'][0]['change']['actions'] = [CANARY]
+        result = invoke(value)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('unexpected refresh effect', result.stderr)
+        self.assertIn('other-resource/other-type/invalid-action', result.stderr)
+        self.assertNotIn(CANARY, result.stderr)
+        for drift, label in [([{}, {}], 'diagnostic-unavailable'),
+                             ({CANARY: 1, 'second': 2}, 'invalid-section')]:
+            value['resource_drift'] = drift
+            result = invoke(value)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, '')
+            self.assertIn(label, result.stderr)
+            self.assertNotIn(CANARY, result.stderr)
+        row = dict(address=CANARY, type='cloudflare_dns_record',
+                   change=dict(actions=['update'], before={},
+                               after={field: CANARY for field in OWNER['DRIFT_FIELDS']}))
+        summary = OWNER['drift_summary']({'resource_drift': [row]})
+        self.assertEqual(len(summary.split('; ')), 18)
+        self.assertTrue(summary.endswith('; more-categories'))
+        self.assertNotIn(CANARY, summary)
+        host = dict(address=OWNER['HOST'], type='linode_instance',
+                    change=dict(actions=['delete'], before={'id': 110786270}, after=None))
+        summary = OWNER['drift_summary']({'resource_drift': [host]})
+        self.assertIn('rows/one; allowed-host-match/host/delete/whole-object', summary)
+        host['change']['before']['id'] = CANARY
+        summary = OWNER['drift_summary']({'resource_drift': [host, host]})
+        self.assertIn('rows/multiple; allowed-host-mismatch', summary)
+        self.assertNotIn(CANARY, summary)
+        logging = dict(address=CANARY, type='cloudflare_zero_trust_gateway_logging',
+                       change=dict(actions=['update'], before={'redact_pii': CANARY},
+                                   after={'settings_by_rule_type': CANARY}))
+        summary = OWNER['drift_summary']({'resource_drift': [logging]})
+        self.assertIn('gateway-logging/update/redact_pii/removed', summary)
+        self.assertIn('gateway-logging/update/settings_by_rule_type/added', summary)
+        self.assertNotIn(CANARY, summary)
+
     def test_schema_failure_keeps_generic_message(self):
         result = invoke({CANARY: CANARY})
         self.assertEqual(result.returncode, 1)
