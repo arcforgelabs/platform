@@ -92,7 +92,18 @@ resource "vultr_instance" "gateway" {
   backups          = "disabled"
   activation_email = false
 
-  user_data = local.direct_boot == null ? local.first_boot : "${local.first_boot}  - ${jsonencode(local.direct_boot)}\n"
+  user_data = join("", [
+    templatefile("${path.module}/../team-server/cloud-init.yaml.tftpl", {
+      hostname               = local.host
+      gateway_ssh_public_key = trimspace(var.gateway_ssh_public_key)
+      cloudflare_apt_key_fpr = "CC94B39C77AE7342A68B89628A682D308D4E5E73" # gitleaks:allow (public key fingerprint)
+      tunnel_token           = module.edge.host_secrets.tunnel_token
+      # One source with the Linode host and the openclaw-gateway role.
+      metadata_guard      = trimspace(file("${path.module}/../gateway-host/metadata-guard.nft"))
+      metadata_guard_unit = trimspace(file("${path.module}/../gateway-host/arcforge-metadata-guard.service"))
+    }),
+    local.direct_boot == null ? "" : "  - ${jsonencode(local.direct_boot)}\n"
+  ])
 
   lifecycle {
     # The first-boot tunnel token is read once: a new value must never
@@ -128,16 +139,6 @@ resource "vultr_block_storage" "worktrees" {
 }
 
 locals {
-  first_boot = templatefile("${path.module}/../team-server/cloud-init.yaml.tftpl", {
-    hostname               = local.host
-    gateway_ssh_public_key = trimspace(var.gateway_ssh_public_key)
-    cloudflare_apt_key_fpr = "CC94B39C77AE7342A68B89628A682D308D4E5E73" # gitleaks:allow (public key fingerprint)
-    tunnel_token           = module.edge.host_secrets.tunnel_token
-    # One source with the Linode host and the openclaw-gateway role.
-    metadata_guard      = trimspace(file("${path.module}/../gateway-host/metadata-guard.nft"))
-    metadata_guard_unit = trimspace(file("${path.module}/../gateway-host/arcforge-metadata-guard.service"))
-  })
-
   # Append one argv array to the template's final runcmd list. No shell interpolation of inputs.
   direct_boot = var.direct_admin_boot == null ? null : [
     "bash", "-c", file("${path.module}/direct/install.sh"), "direct",
