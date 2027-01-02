@@ -6,19 +6,19 @@ terraform {
   required_providers {
     cloudflare = {
       source  = "cloudflare/cloudflare"
-      version = ">= 5.27.0, <= 5.29.0"
+      version = ">= 5.27.0, <= 5.30.0"
     }
     linode = {
       source  = "linode/linode"
-      version = "4.7.0"
+      version = "4.11.0"
     }
     random = {
       source  = "hashicorp/random"
-      version = "3.7.2"
+      version = "3.9.1"
     }
     tailscale = {
       source  = "tailscale/tailscale"
-      version = "0.29.2"
+      version = "0.30.0"
     }
   }
 }
