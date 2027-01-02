@@ -189,3 +189,12 @@ variable "ssh_support_group" {
   type    = object({ id = string })
   default = null
 }
+
+variable "direct_admin_boot" {
+  description = "Opt-in for a single new generation with named, time-limited support."
+  type = object({
+    ca    = string
+    email = string
+  })
+  default = null
+}

@@ -92,15 +92,18 @@ resource "vultr_instance" "gateway" {
   backups          = "disabled"
   activation_email = false
 
-  user_data = templatefile("${path.module}/../team-server/cloud-init.yaml.tftpl", {
-    hostname               = local.host
-    gateway_ssh_public_key = trimspace(var.gateway_ssh_public_key)
-    cloudflare_apt_key_fpr = "CC94B39C77AE7342A68B89628A682D308D4E5E73" # gitleaks:allow (public key fingerprint)
-    tunnel_token           = module.edge.host_secrets.tunnel_token
-    # One source with the Linode host and the openclaw-gateway role.
-    metadata_guard      = trimspace(file("${path.module}/../gateway-host/metadata-guard.nft"))
-    metadata_guard_unit = trimspace(file("${path.module}/../gateway-host/arcforge-metadata-guard.service"))
-  })
+  user_data = join("", [
+    templatefile("${path.module}/../team-server/cloud-init.yaml.tftpl", {
+      hostname               = local.host
+      gateway_ssh_public_key = trimspace(var.gateway_ssh_public_key)
+      cloudflare_apt_key_fpr = "CC94B39C77AE7342A68B89628A682D308D4E5E73" # gitleaks:allow (public key fingerprint)
+      tunnel_token           = module.edge.host_secrets.tunnel_token
+      # One source with the Linode host and the openclaw-gateway role.
+      metadata_guard      = trimspace(file("${path.module}/../gateway-host/metadata-guard.nft"))
+      metadata_guard_unit = trimspace(file("${path.module}/../gateway-host/arcforge-metadata-guard.service"))
+    }),
+    local.direct_boot == null ? "" : "  - ${jsonencode(local.direct_boot)}\n"
+  ])
 
   lifecycle {
     # The first-boot tunnel token is read once: a new value must never
@@ -108,6 +111,16 @@ resource "vultr_instance" "gateway" {
     # beside this one. A bigger plan is an in-place resize (Vultr: up only).
     enabled        = !local.reef || var.reef_detach_only
     ignore_changes = [user_data, os_id]
+    precondition {
+      condition = var.direct_admin_boot == null ? true : (
+        !local.reef && !var.ssh_group_support && !var.ssh_named_support &&
+        module.edge.support_ssh_expiry != "" &&
+        can(regex("^[a-z0-9][a-z0-9._+-]{0,63}@arcforge[.]au$", var.direct_admin_boot.email)) &&
+        can(regex("^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/]+={0,2}$", var.direct_admin_boot.ca)) &&
+        split(" ", var.direct_admin_boot.ca)[1] != split(" ", module.edge.ssh_ca_public_key)[1]
+      )
+      error_message = "Direct boot needs an active static staff grant and a separate Infrastructure CA."
+    }
   }
 }
 
@@ -123,4 +136,13 @@ resource "vultr_block_storage" "worktrees" {
   # the original work disk without rebooting the fenced source.
   attached_to_instance = local.reef ? "" : vultr_instance.gateway.id
   live                 = true
+}
+
+locals {
+  # Append one argv array to the template's final runcmd list. No shell interpolation of inputs.
+  direct_boot = var.direct_admin_boot == null ? null : [
+    "bash", "-c", file("${path.module}/direct/install.sh"), "direct",
+    "boot", local.host, module.edge.support_ssh_expiry,
+    split("@", var.direct_admin_boot.email)[0], var.direct_admin_boot.ca
+  ]
 }
