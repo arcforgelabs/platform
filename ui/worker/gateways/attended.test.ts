@@ -793,6 +793,7 @@ it('persists a single approved session across service instances with the system 
       approved: async () => ({
         ...(await approved()),
         target: interrupted,
+        decisionSha256: 'b'.repeat(64),
         grant: {
           ...grant(interrupted),
           at: new Date(at).toISOString(),
@@ -841,6 +842,78 @@ it('persists a single approved session across service instances with the system 
       closedAt: expect.any(Number),
     })
     expect(supervisor.attach).toHaveBeenCalledTimes(1)
+  } finally {
+    await pools.pg.close()
+  }
+}, 30000)
+
+it('requires a distinct decision after closing, even on the same enrolled host', async () => {
+  const pools = await testPools()
+  try {
+    async function attempt(job: string, digest: string | null) {
+      const { request, startedAt } = await device()
+      const { state, supervisor } = setup()
+      const selected = { ...target, job, level: 'box.root' as const }
+      const until = new Date(startedAt + hour).toISOString()
+      const approval = {
+        target: selected,
+        grant: {
+          ...grant(selected),
+          at: new Date().toISOString(),
+          until,
+        },
+      }
+      supervisor.claim = async () => {
+        state.grantActive = true
+        return approval
+      }
+      supervisor.observe = async (t) => ({
+        ...t,
+        observedAt: Date.now(),
+        publishing: state.grantActive,
+        sealed: state.sealed,
+        localState: state.sealed && !state.connected ? 'stopped' : 'running',
+        connected: state.connected,
+        grantActive: state.grantActive,
+      })
+      const gateway = persistentAttendedGateway(pools.system, {
+        account: target.account,
+        staff: target.staff,
+        host: customerSessionManager(supervisor),
+        request: {
+          ...request,
+          exchange: async (id) =>
+            id === job ? request.exchange(target.job) : null,
+        },
+        pending: async () => ({
+          target: selected,
+          reason: approval.grant.reason,
+          createdAt: startedAt - 1,
+          until,
+        }),
+        approved: async () =>
+          digest === null ? null : { ...approval, decisionSha256: digest },
+      })
+      return { gateway, supervisor, state }
+    }
+    const first = await attempt(uid(80), 'c'.repeat(64))
+    expect(await first.gateway.open(uid(80))).toBe('terminal')
+    expect(await first.gateway.close(uid(80))).toBe('closed')
+    expect(first.state.connected).toBe(false)
+    expect(first.state.grantActive).toBe(false)
+    for (const [job, digest] of [
+      [uid(81), null],
+      [uid(82), 'c'.repeat(64)],
+    ] as const) {
+      const next = await attempt(job, digest)
+      await expect(next.gateway.open(job)).rejects.toThrow()
+      expect(next.supervisor.attach).not.toHaveBeenCalled()
+    }
+    const second = await attempt(uid(83), 'd'.repeat(64))
+    expect(await second.gateway.open(uid(83))).toBe('terminal')
+    expect(await second.gateway.close(uid(83))).toBe('closed')
+    expect(second.state.connected).toBe(false)
+    expect(second.state.grantActive).toBe(false)
   } finally {
     await pools.pg.close()
   }

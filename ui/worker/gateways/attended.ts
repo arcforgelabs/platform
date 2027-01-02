@@ -525,6 +525,15 @@ export function persistentAttendedGateway<T>(
             valid(receipt.revision) &&
             (await tx.get(key)) === undefined
         )
+        // Keep the hardware decision spent across closure and process restart.
+        // A renewed eligibility check cannot authorize another job with it.
+        const spent = JSON.stringify([
+          'attended-decision',
+          target.account,
+          receipt.decisionSha256,
+        ])
+        requireMatch((await tx.get(spent)) === undefined)
+        await tx.put(spent, target.job)
         await tx.put(key, receipt)
       },
     })
