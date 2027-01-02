@@ -71,8 +71,12 @@ Keep identities, fingerprints, inputs, plans and addresses private.
 ## Acceptance and rollback
 
 Show the operator the exact host, action and rollback in private before approval.
-Verify a denied identity and a denied username in the policy tester. Start an
-attended session on port 2222 as arcforge. Check the trusted proxy host key
+Check a denied identity in the [policy tester](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/policy-management/).
+It checks email addresses. Require a separately approved negative
+test with the allowed identity and a disallowed test username. Confirm Access
+denied the request and no origin session opened. A failed connection alone
+does not prove policy denial. Stop if the test is unavailable or inconclusive.
+Start an attended session on port 2222 as arcforge. Check the trusted proxy host key
 separately from the origin fingerprint. Never accept an unverified key.
 Confirm identity in Access and the origin logs, the hostname and sudo rights.
 Create a unique root-owned temporary directory under /run, remove only that
