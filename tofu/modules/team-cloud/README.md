@@ -34,3 +34,7 @@ step with `../team-server`.
   this build.
 - The `customers` Vultr service user needs the `firewall` ACL for the firewall
   group (`tofu/vultr-identities`).
+
+[Attended administrator SSH](direct/README.md) is opt-in for one reviewed
+generation. Existing servers ignore changes to user data. Use the in-place
+installer for those servers.

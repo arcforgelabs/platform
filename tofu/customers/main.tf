@@ -311,6 +311,11 @@ module "team_cloud" {
   source   = "../modules/team-cloud"
   for_each = local.cloud_boxes
 
+  direct_admin_boot = try(var.direct_admin_boot.host, "") == "prod-gw-${each.key}-${try(each.value.instance, "01")}" ? {
+    ca    = var.direct_admin_boot.ca
+    email = each.value.support_email
+  } : null
+
   reef_service_tunnel = each.key == "cw42km" ? cloudflare_zero_trust_tunnel_cloudflared.reef_move[each.key].id : null
   reef_detach_only    = each.key == "cw42km" && var.reef_detach_only
 
