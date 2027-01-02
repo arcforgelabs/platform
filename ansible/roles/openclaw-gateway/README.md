@@ -161,8 +161,8 @@ prove its selected release. Reusable procedures now live in
 
 ## Recommended skills setup
 
-This is the skill layout that every Gateway, Haven included, should have. The role does not
-install skills yet. OpenClaw loads [skill roots in order](https://docs.openclaw.ai/tools/skills#loading-order),
+This is the skill layout that every Gateway, Haven included, should have. The role installs Auto Review on the team profile and team-server/team-cloud builds.
+It does not install other shared skills. OpenClaw loads [skill roots in order](https://docs.openclaw.ai/tools/skills#loading-order),
 and a higher root hides the same name in a lower one. Keep every skill in the root
 that its source updates.
 
@@ -174,11 +174,44 @@ that its source updates.
 | ClawHub skills | `<state-dir>/skills`, from `openclaw skills install` | `openclaw skills update` |
 | Learned skills | Skill Workshop | Review with `openclaw skills workshop list` |
 
-- Enable the bundled `autoreview` plugin with the `autoreview` skill. Enable the
-  `beam` plugin only on a Gateway that receives Beam sessions.
+- The team role verifies the archive of a fixed `openclaw/agent-skills` commit and
+  installs only Auto Review under `/opt/arcforge/autoreview`. It links the default
+  Gateway user's skill root to the protected package without replacing an unmanaged
+  installation. If the discovery path is occupied (even by a dangling link),
+  activation fails; inspect and move that entry aside before retrying. A fresh
+  check-mode run predicts installation but does not verify activation. For a
+  custom state directory, use OpenClaw's managed skill installation
+  or skill library; the default discovery link is not sufficient.
+- Enable the bundled `autoreview` plugin and grant only `autoreview` in the designated
+  agent's tool policy and sandbox allowlist, where used. Keep denies in force.
+  Use OpenClaw's native read-only installed-skill resource with Docker; do not
+  mount the source through a writable alias. Direct sessions do not get the bound tool.
+- Enable the `beam` plugin only on a Gateway that receives Beam sessions.
 - Do not copy a skill into `<workspace>/skills`. A copy there hides every update.
 - Do not point `skills.load.extraDirs` at a private or retired repository.
 - Do not record a host's live skill list here. The Gateway backup holds it.
+
+### Auto Review acceptance
+
+Run `bash ansible/roles/openclaw-gateway/tests/test-autoreview-docker.sh`
+with the deployed sandbox image already present. This checks the archive pin,
+Python and Git, and a disposable read-only mount. It does not test the plugin.
+
+For the initial helper rollout, the disposable Gateway end-to-end test is
+deferred, not passed. Revisit it when Octopool and Crabbox are ready. The
+Docker package smoke test does not establish native plugin readiness.
+
+For end-to-end acceptance, check a fresh installation in check mode, then apply twice on
+a disposable team Gateway with an approved test model; the second apply must
+leave the installer unchanged. Check that a regular unmanaged skill and a
+dangling unmanaged link block activation without replacement. Use a fresh Docker session for a designated agent and
+call the bound `autoreview` tool on a small synthetic repository change.
+Require a complete helper-validated report and terminal status for the
+sandbox diff, an admitted model, and an unchanged checkout. Check that a
+direct session and an explicitly denied agent cannot invoke the tool, and
+that a repository-local skill cannot replace the protected package. Record
+the Platform revision, Gateway version, helper fingerprint, and outcomes.
+Do not use production credentials or change the live Gateway for this test.
 
 ## Inputs
 

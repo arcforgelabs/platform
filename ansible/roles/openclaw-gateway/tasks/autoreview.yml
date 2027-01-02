@@ -1,0 +1,127 @@
+---
+- name: Create the protected Auto Review package directory
+  ansible.builtin.file:
+    path: "{{ autoreview_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Check for the pinned Auto Review package without following links
+  ansible.builtin.stat:
+    path: "{{ autoreview_root }}/{{ autoreview_revision }}"
+    follow: false
+  register: autoreview_installed
+  become: true
+
+- name: Inspect the Auto Review discovery path without following links
+  ansible.builtin.stat:
+    path: "{{ openclaw_gateway_home }}/.agents/skills/autoreview"
+    follow: false
+  register: autoreview_discovery
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+
+- name: Refuse to activate over an unmanaged Auto Review discovery path
+  ansible.builtin.assert:
+    that:
+      - not autoreview_discovery.stat.exists or autoreview_discovery.stat.lnk_target | default('') == autoreview_root ~ '/current'
+    fail_msg: >-
+      Auto Review activation is blocked by an unmanaged discovery path.
+      Inspect and move the existing entry aside before retrying. Nothing replaced it.
+
+- name: Report a fresh Auto Review installation prediction
+  ansible.builtin.debug:
+    msg: "Check mode only: would stage, verify and activate the pin; no activation was verified."
+  when: ansible_check_mode and not autoreview_installed.stat.exists
+
+- name: Stage and activate the pinned Auto Review package
+  when: not autoreview_installed.stat.exists and not ansible_check_mode
+  become: true
+  block:
+    - name: Create private staging on the package filesystem
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ autoreview_root }}"
+        prefix: .stage-
+      register: autoreview_stage
+
+    - name: Download the exact canonical archive
+      ansible.builtin.get_url:
+        url: "https://codeload.github.com/openclaw/agent-skills/tar.gz/{{ autoreview_revision }}"
+        dest: "{{ autoreview_stage.path }}/source.tar.gz"
+        checksum: "sha256:{{ autoreview_archive_sha256 }}"
+        mode: "0600"
+
+    - name: Extract only the canonical skill
+      ansible.builtin.command:
+        argv:
+          - tar
+          - --extract
+          - --gzip
+          - --file
+          - "{{ autoreview_stage.path }}/source.tar.gz"
+          - --directory
+          - "{{ autoreview_stage.path }}"
+          - --strip-components=2
+          - --no-same-owner
+          - --no-same-permissions
+          - "agent-skills-{{ autoreview_revision }}/skills/autoreview"
+
+    - name: Set package permissions without granting write access to the Gateway user
+      ansible.builtin.command:
+        argv: [chmod, -R, "u=rwX,go=rX", "{{ autoreview_stage.path }}/autoreview"]
+
+    - name: Verify staged files before publishing the pin
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, -c, "{{ lookup('ansible.builtin.file', 'autoreview-tree.py') }}",
+               "{{ autoreview_stage.path }}/autoreview", "0", "0"]
+      register: autoreview_staged_tree
+      changed_when: false
+      failed_when: autoreview_staged_tree.rc != 0 or autoreview_staged_tree.stdout != autoreview_tree_sha256
+
+    - name: Publish the complete pin without replacing another package
+      ansible.builtin.command:
+        argv: [mv, -nT, "--", "{{ autoreview_stage.path }}/autoreview", "{{ autoreview_root }}/{{ autoreview_revision }}"]
+  always:
+    - name: Remove the private staging directory
+      ansible.builtin.file:
+        path: "{{ autoreview_stage.path }}"
+        state: absent
+      when: autoreview_stage.path is defined
+
+- name: Verify every file in the installed pin before activation
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -I, -c, "{{ lookup('ansible.builtin.file', 'autoreview-tree.py') }}",
+           "{{ autoreview_root }}/{{ autoreview_revision }}", "0", "0"]
+  register: autoreview_installed_tree
+  changed_when: false
+  failed_when: autoreview_installed_tree.rc != 0 or autoreview_installed_tree.stdout != autoreview_tree_sha256
+  check_mode: false
+  become: true
+  when: autoreview_installed.stat.exists or not ansible_check_mode
+
+- name: Select the protected Auto Review pin
+  ansible.builtin.file:
+    path: "{{ autoreview_root }}/current"
+    src: "{{ autoreview_root }}/{{ autoreview_revision }}"
+    state: link
+    follow: false
+  become: true
+  when: autoreview_installed.stat.exists or not ansible_check_mode
+
+- name: Create the Gateway user's canonical skill root
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/.agents/skills"
+    state: directory
+  when: autoreview_installed.stat.exists or not ansible_check_mode
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+
+- name: Publish the discovery link without replacing an existing skill
+  ansible.builtin.command:
+    argv: [ln, -sT, "--", "{{ autoreview_root }}/current", "{{ openclaw_gateway_home }}/.agents/skills/autoreview"]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  when: not ansible_check_mode and not autoreview_discovery.stat.exists
