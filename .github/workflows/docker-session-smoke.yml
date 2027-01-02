@@ -1,0 +1,61 @@
+name: Docker session smoke
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - .github/workflows/docker-session-smoke.yml
+      - scripts/ci/docker-session-exec-smoke.mjs
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/docker-session-smoke.yml
+      - scripts/ci/docker-session-exec-smoke.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  docker-session-smoke:
+    # Keep this separate from platform/ci-gate: failures stay visible but do not gate merges.
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    # Match Platform CI's Blacksmith switch and keep forks and reruns on GitHub.
+    # Never run this Docker fixture on Platform's persistent self-hosted box.
+    runs-on: >-
+      ${{ vars.PLATFORM_CI_RUNNER == 'blacksmith' &&
+          vars.PLATFORM_CI_BOX != 'on' &&
+          github.run_attempt == '1' &&
+          (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+          && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the pinned OpenClaw source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openclaw/openclaw
+          ref: 87e11d6259e96f845f4665a9b7ad52c88ebed6fc
+          path: openclaw-source
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - name: Build OpenClaw from the pinned source
+        working-directory: openclaw-source
+        run: |
+          mkdir -p "$RUNNER_TEMP/openclaw-pnpm"
+          corepack enable --install-directory "$RUNNER_TEMP/openclaw-pnpm"
+          export PATH="$RUNNER_TEMP/openclaw-pnpm:$PATH"
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Build the sandbox image before starting the Gateway
+        working-directory: openclaw-source
+        run: bash scripts/sandbox-setup.sh
+      - name: Verify policy-required session exec against the Docker daemon
+        working-directory: openclaw-source
+        run: |
+          cp ../scripts/ci/docker-session-exec-smoke.mjs scripts/
+          node scripts/docker-session-exec-smoke.mjs --disposable-docker openclaw-sandbox:trixie-slim
