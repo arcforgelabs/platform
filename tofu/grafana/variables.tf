@@ -78,7 +78,6 @@ variable "public_pages" {
   description = "Public pages that Synthetic Monitoring loads every 5 minutes (synthetic.tf): name to HTTPS URL. A redirect is followed; the last page must answer 200."
   default = {
     arcforge-au = "https://arcforge.au"
-    team        = "https://team.arcforge.au/chat/arc"
     gandalf     = "https://gandalf.arcforge.au/"
     wit         = "https://gxzykqqpbg.arcforge.space/chat/wit"
   }
