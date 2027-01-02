@@ -10,18 +10,24 @@ from openai_reconciliation import IDS
 from router_runtime import canonical
 
 
+def roster(authority, now):
+    snapshot = authority.eligible_accounts(now)
+    accounts = snapshot["accounts"]
+    require(snapshot["complete"] is True and type(accounts) is tuple
+            and all(type(a) is str and ACCOUNT.fullmatch(a) for a in accounts)
+            and len(set(accounts)) == len(accounts)
+            and type(snapshot["observed"]) is int and type(snapshot["expires"]) is int
+            and 0 < snapshot["observed"] <= now < snapshot["expires"])
+    return snapshot
+
+
 def coverage(db, readers, authority):
     """Trusted callers only. Eligibility must come from outside the wallet."""
     require(not db.in_transaction)
     try:
         now = clock(readers)
-        snapshot = authority.eligible_accounts(now)
+        snapshot = roster(authority, now)
         accounts = snapshot["accounts"]
-        require(snapshot["complete"] is True and type(accounts) is tuple
-                and all(type(a) is str and ACCOUNT.fullmatch(a) for a in accounts)
-                and len(set(accounts)) == len(accounts)
-                and type(snapshot["observed"]) is int and type(snapshot["expires"]) is int
-                and 0 < snapshot["observed"] <= now < snapshot["expires"])
         inventory = readers.inventory(now)
         db.execute("BEGIN")
         try:

@@ -2,6 +2,7 @@ import { authorize, HttpError } from '../authz'
 import { contractUsage } from '../billing/contract-usage'
 import { devCredit, devAccount } from '../billing/dev-credit'
 import { pilotFor } from '../billing/reconcile'
+import { sharedView } from '../billing/shared-wallet'
 import { usagePage } from '../billing/usage'
 import type { ConsoleDb } from '../db'
 import { json, type Route } from './context'
@@ -71,9 +72,6 @@ export const handleSpend: Route = async (request, ctx) => {
     m[1] === devAccount &&
     env &&
     (env.DEV_CREDIT_DB !== undefined || env.DEV_CREDIT_SETTINGS !== undefined)
-  if (funding && !dev) throw new HttpError(404, 'not found')
-  if (usage && !dev && !pilotFor(m[1], ctx.checkout?.BILLING_SHADOW))
-    throw new HttpError(404, 'not found')
   if (request.method !== 'GET')
     return json({ error: 'method not allowed' }, 405)
   const range = ctx.url.searchParams.get('range') ?? '30'
@@ -104,6 +102,20 @@ export const handleSpend: Route = async (request, ctx) => {
         )
       : json({ error: 'Wallet unavailable' }, 503)
   }
+  if ((funding || usage) && !pilotFor(m[1], env?.BILLING_SHADOW)) {
+    const shared =
+      ctx.data &&
+      (await sharedView(
+        ctx.data.system(),
+        m[1],
+        funding ? 'funding' : 'usage',
+        range,
+        now
+      ))
+    if (shared) return shared
+    throw new HttpError(404, 'not found')
+  }
+  if (funding) throw new HttpError(404, 'not found')
   if (!ctx.data) return json({ error: 'Usage unavailable' }, 503)
   const account = await ctx.data.forAccount(m[1])
   if (usage && ctx.sharedUsage) {

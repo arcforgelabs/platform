@@ -366,3 +366,54 @@ class Admission(unittest.TestCase):
         self.f.restart()
         wallet = Wallet(self.f.runtime, self.r)
         self.assertRaises(Held, wallet.claim_ai, self.job, 1, self.quote())
+
+    def test_shared_console_publication(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+        import shared_wallet as shared
+
+        account = self.job["account"]
+        pin = shared.Assignment(account, "11111111-1111-4111-8111-111111111111", self.job["customer"],
+                                self.job["contract"], self.job["grantId"], self.job["purchase"])
+        self.r.eligible_accounts.return_value = dict(accounts=("c99999", account), observed=AT,
+                                                    expires=AT+900, complete=True)
+        self.r.wallet_assignment.return_value = pin
+        api = Mock(base="https://platform.arcforge.au")
+        self.g.update(observedAt=AT)
+        reply = dict(asOf=AT, revision=4)
+        api.call.side_effect = lambda method, url, headers, data: (
+            dict(revision=4) if url.endswith("/revision") else reply)
+        self.assertEqual(shared.publish(self.w, self.r, api)["unknown"], 2)
+        self.reserve(1, "storage", 25)
+        before = self.w.db.total_changes
+        self.assertEqual(shared.publish(self.w, self.r, api),
+                         dict(eligible=2, unknown=1, failed=0, published=1))
+        self.assertEqual(self.w.db.total_changes, before)
+        api.call.assert_called_with("POST", api.base + "/api/runner/wallet/snapshot", api.headers,
+            dict(accountId=account, walletId=pin.wallet_id, revision=4, currency="AUD", asOf=AT,
+                 expiresAt=AT+900, prepaidE8=100, heldE8=25, postedE8=0, settledNotPostedE8=0, usage=[]))
+        reply.update(revision=3)
+        self.assertEqual(shared.publish(self.w, self.r, api)["failed"], 1)
+        self.r.wallet_assignment.return_value = replace(pin, grant_id="wrong")
+        self.assertEqual(shared.publish(self.w, self.r, api)["unknown"], 2)
+        self.r.wallet_assignment.return_value = pin
+        self.r.now_ms.return_value = AT+1000
+        self.assertRaises(Held, shared.publish, self.w, self.r, api)
+        self.assertEqual(api.call.call_count, 6)
+
+    def test_projection_loop_requires_query_only_and_reports_missing_roster(self):
+        from unittest.mock import Mock
+        import shared_wallet as shared
+
+        stop, report = Mock(), Mock()
+        api = Mock(base="https://platform.arcforge.au")
+        self.assertRaises(Held, shared.serve, self.w, self.r, api, stop, report)
+        self.w.db.execute("PRAGMA query_only=ON")
+        stop.is_set.side_effect = [False, False, True]
+        self.r.eligible_accounts.side_effect = [Held(), dict(accounts=(self.job["account"],),
+            observed=AT, expires=AT+100, complete=True)]
+        shared.serve(self.w, self.r, api, stop, report)
+        self.assertEqual([c.args[0] for c in report.call_args_list],
+                         [None, dict(eligible=1, published=0, failed=0, unknown=1)])
+        api.call.assert_not_called()
+        self.assertEqual(stop.wait.call_count, 2)

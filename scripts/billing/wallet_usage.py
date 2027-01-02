@@ -7,7 +7,7 @@ from router_runtime import require
 DAY = 86_400_000
 
 
-def summarize(db, pin, observed):
+def summarize(db, pin, observed, *, allow_summary=False):
     """Return only AUD totals, grouped by UTC service day. Never estimate tokens."""
     require(db.in_transaction)
     held = pending = posted = 0
@@ -37,9 +37,11 @@ def summarize(db, pin, observed):
             require(at % DAY == 0 and at + DAY <= observed)
         else:
             require(receipt["reservationId"] == row["reservation"])
-            if row["reservation"] == "dev_" + pin.order_id:
-                require(service == "compute" and row["policy"] == "dev_credit"
-                        and row["request"] == pin.order_id and pin.backup_hourly_e8 is None)
+            if row["policy"] == "dev_credit" or (pin.order_id is not None
+                                                 and row["reservation"] == "dev_" + pin.order_id):
+                order = row["reservation"][4:] if pin.order_id is None else pin.order_id
+                require(service == "compute" and row["policy"] == "dev_credit" and row["reservation"] == "dev_" + order
+                        and row["request"] == order and pin.backup_hourly_e8 is None)
                 life = db.execute("SELECT absent FROM dev_lifetime WHERE reservation=?",
                                   (row["reservation"],)).fetchone()
                 require(life and life[0])
@@ -57,6 +59,12 @@ def summarize(db, pin, observed):
         else:
             pending += value
             line[0] += value
-    require(len(days) <= 512)
-    return dict(heldE8=amount(held), settledNotPostedE8=amount(pending), postedE8=amount(posted),
-                usage=[[day, service, *costs] for (day, service), costs in sorted(days.items())])
+    result = dict(heldE8=amount(held), settledNotPostedE8=amount(pending), postedE8=amount(posted))
+    if len(days) > 512:
+        require(allow_summary)
+        first = observed // DAY - 127
+        old = [costs for (day, _), costs in days.items() if day < first]
+        result["older"] = [first, sum(v[0] for v in old), sum(v[1] for v in old)]
+        days = {k: v for k, v in days.items() if k[0] >= first}
+    result["usage"] = [[day, service, *costs] for (day, service), costs in sorted(days.items())]
+    return result

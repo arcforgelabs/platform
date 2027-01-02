@@ -88,6 +88,16 @@ class Scheduled(unittest.TestCase):
         self.assertEqual(db.total_changes, changes)
         return result
 
+    def test_console_runs_after_reconciliation_only_when_configured(self):
+        api = Mock()
+        with patch("shared_wallet.publish", side_effect=RuntimeError) as publish:
+            self.assertNotIn("console", self.tick())
+            publish.assert_not_called()
+            result = job.run(self.wallet, self.authority, "metric", console=api)
+            publish.assert_called_once_with(self.wallet, self.authority, api)
+            self.assertIsNone(result["console"])
+            self.assertFalse(self.wallet.db.in_transaction)
+
     def test_coverage_includes_missing_accounts_and_no_identifiers(self):
         self.assertEqual(self.tick()["reconciled"], 1)
         self.assertEqual(self.coverage(), dict(eligible=2, unknown=1, low=1, depleted=0, other_payers=0,

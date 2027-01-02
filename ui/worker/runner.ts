@@ -55,6 +55,7 @@
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
 import { devCredit } from './billing/dev-credit'
+import { publishWallet, walletRevision } from './billing/shared-wallet'
 import { gatewayCheck, type BoxStatusEnv } from './box-status'
 import { trialFrom, type CheckoutEnv } from './checkout'
 import { consoleData, pgBackupData, pgSetupData, trialData } from './data'
@@ -293,6 +294,16 @@ export async function handleRunner(
     return await readStaffBoxBuild(db, preview[1], account)
   }
   try {
+    if (path === '/api/runner/wallet/revision') {
+      if (request.method !== 'POST' || url.search)
+        return json({ error: 'Invalid request' }, 400)
+      return await walletRevision(db, await body(request, 1024))
+    }
+    if (path === '/api/runner/wallet/snapshot') {
+      if (request.method !== 'POST' || url.search)
+        return json({ error: 'Invalid request' }, 400)
+      return await publishWallet(db, await body(request, MAX_LIST_BODY * 2))
+    }
     const dev = /^\/api\/runner\/dev-credit\/(quote|intent|claim|wallet)$/.exec(
       path
     )

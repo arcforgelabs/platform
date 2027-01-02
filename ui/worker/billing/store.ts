@@ -68,6 +68,11 @@ export function sandboxTransaction(
 ) {
   const pilot = pilotFor(accountId, setting)
   if (!pilot || pilot.live) throw new Error('unavailable')
+  return billingTransaction(db, accountId)
+}
+
+// System billing records only. Authorize and validate the account before calling.
+export function billingTransaction(db: ConsoleDb, accountId: string) {
   const revision = () =>
     db.prepare(head).bind(accountId).first<string>('revision')
   const transaction: Services['transaction'] = async (fn) => {
