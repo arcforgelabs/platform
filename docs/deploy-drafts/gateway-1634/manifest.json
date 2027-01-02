@@ -1,0 +1,572 @@
+{
+  "schema": 1,
+  "purpose": "offline candidate only",
+  "host": "prod-forge-gateway",
+  "commits": {
+    "pre": "aba85749b4943efe44e22c89d4331be5f578fefd",
+    "target": "d7a53f63c0195b6c3664eefe75a95d10f0317705"
+  },
+  "defaults_sha256": {
+    "pre": "5f2ac4d8bdba5e5f9bfa3ecdb55e2b548ca378225c73ba03fcaa2a1b8301c44b",
+    "target": "40e39821fca0f9b1fcb215579337e3b449f6bd69205ca95d81eba9fc3c8a72c5"
+  },
+  "ownership": "root:root (all modeled objects, including symlinks)",
+  "current": {
+    "/opt/platform-tools/current": {
+      "pre": "/opt/platform-tools/releases/16613ed291fabe040774b454d504f9cff45e87e3",
+      "target": "/opt/platform-tools/releases/fdebb969e2a6d644b42e3dcb16fe0b7fd7ff0e60"
+    }
+  },
+  "shelf_directory_mode": "0755",
+  "tools": {
+    "/usr/local/libexec/platform-runner/platform-backup-runner": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-backup-runner",
+        "shelf_path": "libexec/platform-runner/platform-backup-runner",
+        "mode": "0700",
+        "sha256": "a114bbd00884d96f59c89e286cad672d5464b807a7a61c11ff23a5393ec0a6e8",
+        "fixed": "/opt/platform-tools/current/libexec/platform-runner/platform-backup-runner"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-billing-watch": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-billing-watch",
+        "shelf_path": "libexec/platform-runner/platform-billing-watch",
+        "mode": "0700",
+        "sha256": "7889f63ec0ae14e45a272073bc5626fcc25b1eda6533819a68c6b0a10b4e21fe",
+        "fixed": "/opt/platform-tools/current/libexec/platform-runner/platform-billing-watch"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-box-users-sync": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-box-users-sync",
+        "shelf_path": "libexec/platform-runner/platform-box-users-sync",
+        "mode": "0700",
+        "sha256": "dbfce952e46fb726dc60f690052931e8b3e44cc56d888803274c853e9023b775",
+        "fixed": "/opt/platform-tools/current/libexec/platform-runner/platform-box-users-sync"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-clawrouter": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-clawrouter",
+        "shelf_path": "libexec/platform-runner/platform-clawrouter",
+        "mode": "0700",
+        "sha256": "3e21783c224cd28b596ec82e377426ac2ab77696c0507fafd940dcc4d9d5e0ee",
+        "fixed": "/opt/platform-tools/current/libexec/platform-runner/platform-clawrouter"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-github-token": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-github-token",
+        "shelf_path": "libexec/platform-runner/platform-github-token",
+        "mode": "0700",
+        "sha256": "b9d70ac2dad79668e29d670cdd8b1f6dcdf4da67d6038dca732c45fb4418520b",
+        "fixed": "regular"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-order-runner": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-order-runner",
+        "shelf_path": "libexec/platform-runner/platform-order-runner",
+        "mode": "0700",
+        "sha256": "19e4cb077dfda750795c3b0f9f6f5dcc41a8f98e0f38274a45770b7b59a10919",
+        "fixed": "/opt/platform-tools/current/libexec/platform-runner/platform-order-runner"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-plan-source": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-plan-source",
+        "shelf_path": "libexec/platform-runner/platform-plan-source",
+        "mode": "0700",
+        "sha256": "6a9cdadd5076b980f1e97fd2e01ce3ab694f5dd2179eb5e9228a25019dc2b852",
+        "fixed": "regular"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-stack-keys": {
+      "pre": null,
+      "target": {
+        "source": "ansible/roles/gateway-runner/files/platform-stack-keys",
+        "shelf_path": "libexec/platform-runner/platform-stack-keys",
+        "mode": "0700",
+        "sha256": "9131e9eaf97aa980427b935268d3e8507e82f7d0eaf58dda3e0e5558885cd31e",
+        "fixed": "/opt/platform-tools/current/libexec/platform-runner/platform-stack-keys"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-tofu-sandbox": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-tofu-sandbox",
+        "shelf_path": "libexec/platform-runner/platform-tofu-sandbox",
+        "mode": "0755",
+        "sha256": "882ce8a334ab35d3e78d777d7ab4db09cbb329cac7d4c7db60997055de774a67",
+        "fixed": "/opt/platform-tools/current/libexec/platform-runner/platform-tofu-sandbox"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-tofu-source": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-tofu-source",
+        "shelf_path": "libexec/platform-runner/platform-tofu-source",
+        "mode": "0700",
+        "sha256": "1777e5e2ef8b9bfbf757abbff8e739ef19fb2e0e1fdf2d71c29791e4b3c4cf1f",
+        "fixed": "/opt/platform-tools/current/libexec/platform-runner/platform-tofu-source"
+      }
+    },
+    "/usr/local/libexec/platform-runner/staff-jwt.json": {
+      "both": {
+        "source": "scripts/openbao/staff-jwt.json",
+        "shelf_path": "libexec/platform-runner/staff-jwt.json",
+        "mode": "0644",
+        "sha256": "d58a5ed2acd10051ac421515c03c1689bdd707ebfc324409f7e566a70e737b10",
+        "fixed": "/opt/platform-tools/current/libexec/platform-runner/staff-jwt.json"
+      }
+    },
+    "/usr/local/libexec/platform-runner/staff-login.py": {
+      "both": {
+        "source": "scripts/openbao/staff-login.py",
+        "shelf_path": "libexec/platform-runner/staff-login.py",
+        "mode": "0644",
+        "sha256": "57e027f3ab4e2aa9d9e0c8d8533547374b1389a1bad9df01940441216060e36b",
+        "fixed": "/opt/platform-tools/current/libexec/platform-runner/staff-login.py"
+      }
+    },
+    "/usr/local/sbin/linode-mint-token": {
+      "pre": {
+        "source": "scripts/linode/mint-token",
+        "shelf_path": "sbin/linode-mint-token",
+        "mode": "0755",
+        "sha256": "6311796095a35aee6d9d283ebf984ff289fe40f5757eba23423986821a10fcfa",
+        "fixed": "/opt/platform-tools/current/sbin/linode-mint-token"
+      },
+      "target": {
+        "source": "scripts/linode/mint-token",
+        "shelf_path": "sbin/linode-mint-token",
+        "mode": "0755",
+        "sha256": "82eb2fee72dd069cdf3af43e08927a2282c19fd59b3694271e46a209c7e34e6f",
+        "fixed": "/opt/platform-tools/current/sbin/linode-mint-token"
+      }
+    },
+    "/usr/local/sbin/mint-token": {
+      "pre": {
+        "source": "scripts/cloudflare/mint-token",
+        "shelf_path": "sbin/mint-token",
+        "mode": "0755",
+        "sha256": "426c323ea899e22ca3c962b2a7ce3fdcd521e29c9db06c7b20ddd5269739a0ff",
+        "fixed": "/opt/platform-tools/current/sbin/mint-token"
+      },
+      "target": {
+        "source": "scripts/cloudflare/mint-token",
+        "shelf_path": "sbin/mint-token",
+        "mode": "0755",
+        "sha256": "5a398091e085bbcfe50c3ecfe64ae0937417bc779aef3d614ce923959e4b846b",
+        "fixed": "/opt/platform-tools/current/sbin/mint-token"
+      }
+    },
+    "/usr/local/sbin/place-key": {
+      "pre": {
+        "source": "scripts/gateway/place-key",
+        "shelf_path": "sbin/place-key",
+        "mode": "0755",
+        "sha256": "5a94078bbd2eff96569da127020a78267d8ab296e8b309a272469b4f6a605117",
+        "fixed": "/opt/platform-tools/current/sbin/place-key"
+      },
+      "target": {
+        "source": "scripts/gateway/place-key",
+        "shelf_path": "sbin/place-key",
+        "mode": "0755",
+        "sha256": "cfbbc288718c9704284ce7476ef775352359ab6c27dd2c233076bd69d7a95492",
+        "fixed": "/opt/platform-tools/current/sbin/place-key"
+      }
+    },
+    "/usr/local/sbin/platform-batch": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-batch",
+        "shelf_path": "sbin/platform-batch",
+        "mode": "0755",
+        "sha256": "ab3ae9ee545c0cbe0e6c0f740c80f82c22fbc1462a76cf45adefc8b5b3fd1353",
+        "fixed": "/opt/platform-tools/current/sbin/platform-batch"
+      }
+    },
+    "/usr/local/sbin/platform-console": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-console",
+        "shelf_path": "sbin/platform-console",
+        "mode": "0755",
+        "sha256": "5911d1e547597e94457594e330da4182960433a6349efa4e64dae663f8182c0b",
+        "fixed": "/opt/platform-tools/current/sbin/platform-console"
+      }
+    },
+    "/usr/local/sbin/platform-customer-gateway": {
+      "pre": {
+        "source": "ansible/roles/gateway-runner/files/platform-customer-gateway",
+        "shelf_path": "sbin/platform-customer-gateway",
+        "mode": "0755",
+        "sha256": "874bd922c1abefb7e717d1ad93b4920491b5fea03a009456dd981ff072063b5d",
+        "fixed": "/opt/platform-tools/current/sbin/platform-customer-gateway"
+      },
+      "target": {
+        "source": "ansible/roles/gateway-runner/files/platform-customer-gateway",
+        "shelf_path": "sbin/platform-customer-gateway",
+        "mode": "0755",
+        "sha256": "9c076001607d5812b112289dc9e8f89f5adb037b3c12774caca0df5be535dffa",
+        "fixed": "/opt/platform-tools/current/sbin/platform-customer-gateway"
+      }
+    },
+    "/usr/local/sbin/platform-gateway-widgets": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-gateway-widgets",
+        "shelf_path": "sbin/platform-gateway-widgets",
+        "mode": "0755",
+        "sha256": "9023c7b2478cbef94c7f81f68f832e8c8f16819339785e14c6ec0e831e1fd0cd",
+        "fixed": "/opt/platform-tools/current/sbin/platform-gateway-widgets"
+      }
+    },
+    "/usr/local/sbin/platform-go-claim": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-go-claim",
+        "shelf_path": "sbin/platform-go-claim",
+        "mode": "0755",
+        "sha256": "f5bca955a85dbe4e047338591ee221e99327e248519313df66a04b735689dad8",
+        "fixed": "/opt/platform-tools/current/sbin/platform-go-claim"
+      }
+    },
+    "/usr/local/sbin/platform-key-window": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-key-window",
+        "shelf_path": "sbin/platform-key-window",
+        "mode": "0755",
+        "sha256": "c35e5c949e19b2d578463db41ecfe8fc0deef8bb8e5bbee5f634e5e56a6a81c3",
+        "fixed": "/opt/platform-tools/current/sbin/platform-key-window"
+      }
+    },
+    "/usr/local/sbin/platform-keycloak": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-keycloak",
+        "shelf_path": "sbin/platform-keycloak",
+        "mode": "0755",
+        "sha256": "09be0ed3496e3e1516f07cfc54b931404737ca06b866aaaad1e020c4cd6b675e",
+        "fixed": "/opt/platform-tools/current/sbin/platform-keycloak"
+      }
+    },
+    "/usr/local/sbin/platform-maintenance-gateway": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-maintenance-gateway",
+        "shelf_path": "sbin/platform-maintenance-gateway",
+        "mode": "0755",
+        "sha256": "92f6bdbfb8c30dfb6916ded4960c9ca5fdcfe98494e601de048c1a4ae66c6f51",
+        "fixed": "/opt/platform-tools/current/sbin/platform-maintenance-gateway"
+      }
+    },
+    "/usr/local/sbin/platform-octopool": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-octopool",
+        "shelf_path": "sbin/platform-octopool",
+        "mode": "0755",
+        "sha256": "b74cef18ffa7a25a0cf5d9e1ef0f9e0213fce49352c2b8341f56e52dd1a37b71",
+        "fixed": "/opt/platform-tools/current/sbin/platform-octopool"
+      }
+    },
+    "/usr/local/sbin/platform-openbao": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-openbao",
+        "shelf_path": "sbin/platform-openbao",
+        "mode": "0755",
+        "sha256": "e6f9ffb25329c3724d832f7d7fc0f55d15af7b95598862e813a54379569f1758",
+        "fixed": "/opt/platform-tools/current/sbin/platform-openbao"
+      }
+    },
+    "/usr/local/sbin/platform-order-setup": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-order-setup",
+        "shelf_path": "sbin/platform-order-setup",
+        "mode": "0755",
+        "sha256": "9cb80b33c97d5c6aeb2b37d09732d62181bdc087e4dbb377a88f8b8bfc757b9c",
+        "fixed": "/opt/platform-tools/current/sbin/platform-order-setup"
+      }
+    },
+    "/usr/local/sbin/platform-retire-worker": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-retire-worker",
+        "shelf_path": "sbin/platform-retire-worker",
+        "mode": "0755",
+        "sha256": "9bb645f9fc7ca580760365852d329112409f10ed4f6099867efde3f617b78998",
+        "fixed": "/opt/platform-tools/current/sbin/platform-retire-worker"
+      }
+    },
+    "/usr/local/sbin/platform-reviewed-apply": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-reviewed-apply",
+        "shelf_path": "sbin/platform-reviewed-apply",
+        "mode": "0755",
+        "sha256": "8df1b4ca0ff515f32bfe9bedce28fab38f5bf4355f0f076d2d7c9f1bb5f6fc96",
+        "fixed": "/opt/platform-tools/current/sbin/platform-reviewed-apply"
+      }
+    },
+    "/usr/local/sbin/platform-reviewed-plan": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-reviewed-plan",
+        "shelf_path": "sbin/platform-reviewed-plan",
+        "mode": "0755",
+        "sha256": "60d84e625b33daa47d35ed3feb3e8596f1f6ea4b65d3e279df34225ce28293ca",
+        "fixed": "/opt/platform-tools/current/sbin/platform-reviewed-plan"
+      }
+    },
+    "/usr/local/sbin/platform-role-self": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-role-self",
+        "shelf_path": "sbin/platform-role-self",
+        "mode": "0755",
+        "sha256": "fce2d85421496118457f7ab680ea8d6e582f0d0ecac81fbbcffc90271687409b",
+        "fixed": "regular"
+      }
+    },
+    "/usr/local/sbin/platform-stack-setup": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-stack-setup",
+        "shelf_path": "sbin/platform-stack-setup",
+        "mode": "0755",
+        "sha256": "63341e3633605bd6422968a44e0fe9969b23e497cf3727a31f760eaa39275ace",
+        "fixed": "/opt/platform-tools/current/sbin/platform-stack-setup"
+      }
+    },
+    "/usr/local/sbin/platform-staff-keycloak": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-staff-keycloak",
+        "shelf_path": "sbin/platform-staff-keycloak",
+        "mode": "0755",
+        "sha256": "fe07cb7b72009e325a2586ac5fca7723d5fd1d8f3bf308c9676fe96cf2ab6dff",
+        "fixed": "/opt/platform-tools/current/sbin/platform-staff-keycloak"
+      }
+    },
+    "/usr/local/sbin/platform-stripe-cleanup": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-stripe-cleanup",
+        "shelf_path": "sbin/platform-stripe-cleanup",
+        "mode": "0755",
+        "sha256": "d7fed05852b82de05185450066cb36b4a7f78ca97a0d0ed370a2d7b6d4bc5f44",
+        "fixed": "/opt/platform-tools/current/sbin/platform-stripe-cleanup"
+      }
+    },
+    "/usr/local/sbin/platform-team-gateway": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-team-gateway",
+        "shelf_path": "sbin/platform-team-gateway",
+        "mode": "0755",
+        "sha256": "32273571b0f806fdf4c1cf60eb6cc86205610cf4a2d6556352f4305abcc284a6",
+        "fixed": "/opt/platform-tools/current/sbin/platform-team-gateway"
+      }
+    },
+    "/usr/local/sbin/platform-testbox": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-testbox",
+        "shelf_path": "sbin/platform-testbox",
+        "mode": "0755",
+        "sha256": "f42e92d650fe89eadd1f22aac823906b55ad44e4b84668abceecd0e06bdfac26",
+        "fixed": "/opt/platform-tools/current/sbin/platform-testbox"
+      }
+    },
+    "/usr/local/sbin/platform-tofu": {
+      "pre": {
+        "source": "ansible/roles/gateway-runner/files/platform-tofu",
+        "shelf_path": "sbin/platform-tofu",
+        "mode": "0755",
+        "sha256": "785ce9309b8e126bcb2b5470214bd81130c449c8124fa40d1250a541c48d6701",
+        "fixed": "/opt/platform-tools/current/sbin/platform-tofu"
+      },
+      "target": {
+        "source": "ansible/roles/gateway-runner/files/platform-tofu",
+        "shelf_path": "sbin/platform-tofu",
+        "mode": "0755",
+        "sha256": "8cdf9428300747283cb35be25bc28b9b72ad29f776adae14166671b8c99782a6",
+        "fixed": "/opt/platform-tools/current/sbin/platform-tofu"
+      }
+    },
+    "/usr/local/sbin/platform-wazuh": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-wazuh",
+        "shelf_path": "sbin/platform-wazuh",
+        "mode": "0755",
+        "sha256": "eddbcc6f9455e73acf6651e86fdca6693a6a446bbcf3bd572434b067380bffd9",
+        "fixed": "/opt/platform-tools/current/sbin/platform-wazuh"
+      }
+    },
+    "/usr/local/sbin/platform-workstation": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-workstation",
+        "shelf_path": "sbin/platform-workstation",
+        "mode": "0755",
+        "sha256": "6b789fd9671ae71632d2ac421dc8b65a62cfaa40876284ff49b6475ecae3860c",
+        "fixed": "/opt/platform-tools/current/sbin/platform-workstation"
+      }
+    },
+    "/usr/local/sbin/staff-keycloak-admin": {
+      "both": {
+        "source": "scripts/staff-keycloak/kc_admin.py",
+        "shelf_path": "sbin/staff-keycloak-admin",
+        "mode": "0755",
+        "sha256": "d4de6f0a1de67e749ecf6c42da4b38cd7a9b2ff91d7bc6e1c952445939207ab0",
+        "fixed": "/opt/platform-tools/current/sbin/staff-keycloak-admin"
+      }
+    },
+    "/usr/local/sbin/staff-keycloak-admin-token": {
+      "both": {
+        "source": "scripts/staff-keycloak/admin-token.py",
+        "shelf_path": "sbin/staff-keycloak-admin-token",
+        "mode": "0755",
+        "sha256": "3c46bc2df3d52bd69c563531dd945c9bcf9f07079804b4f4b19ab8a1906d90db",
+        "fixed": "/opt/platform-tools/current/sbin/staff-keycloak-admin-token"
+      }
+    },
+    "/usr/local/sbin/staff-keycloak-fetch-client": {
+      "both": {
+        "source": "scripts/staff-keycloak/fetch-admin-client.sh",
+        "shelf_path": "sbin/staff-keycloak-fetch-client",
+        "mode": "0755",
+        "sha256": "575c21e85986d9905f35f5901800a0d59df8fdf4a279e24e83adac6900d4ff43",
+        "fixed": "/opt/platform-tools/current/sbin/staff-keycloak-fetch-client"
+      }
+    },
+    "/usr/local/sbin/staff-keycloak-linode-sso": {
+      "both": {
+        "source": "scripts/staff-keycloak/linode_sso.py",
+        "shelf_path": "sbin/staff-keycloak-linode-sso",
+        "mode": "0755",
+        "sha256": "70dbbf41dd48ba826b8599bf021b8a9482fcf3d336f653bd5ddef7e93e27455c",
+        "fixed": "/opt/platform-tools/current/sbin/staff-keycloak-linode-sso"
+      }
+    },
+    "/usr/local/sbin/staff-keycloak-lock-down": {
+      "both": {
+        "source": "scripts/staff-keycloak/lock-down.sh",
+        "shelf_path": "sbin/staff-keycloak-lock-down",
+        "mode": "0755",
+        "sha256": "dbc6dad2205cc7dcd834063404d5ec7c15455179413d660129fedabf5e59f516",
+        "fixed": "/opt/platform-tools/current/sbin/staff-keycloak-lock-down"
+      }
+    },
+    "/usr/local/sbin/staff-keycloak-status": {
+      "both": {
+        "source": "scripts/staff-keycloak/status.sh",
+        "shelf_path": "sbin/staff-keycloak-status",
+        "mode": "0755",
+        "sha256": "86a8d3491bbfc51f296f0b0ca5291699cee9c2744569858044cdd711531f2a3a",
+        "fixed": "/opt/platform-tools/current/sbin/staff-keycloak-status"
+      }
+    },
+    "/usr/local/sbin/twilio-box": {
+      "both": {
+        "source": "scripts/twilio/twilio-box",
+        "shelf_path": "sbin/twilio-box",
+        "mode": "0755",
+        "sha256": "2abb7072517446bc1e55dcaefd2a31a2addbbe66b2b8834aa2838fb9de7b1852",
+        "fixed": "/opt/platform-tools/current/sbin/twilio-box"
+      }
+    },
+    "/usr/local/sbin/vultr-place-keys": {
+      "pre": {
+        "source": "scripts/vultr/place-keys",
+        "shelf_path": "sbin/vultr-place-keys",
+        "mode": "0755",
+        "sha256": "f2f0b94a2f121cd9ccef202896881937b9164c9a0ed67b9e671243ed566937fc",
+        "fixed": "/opt/platform-tools/current/sbin/vultr-place-keys"
+      },
+      "target": {
+        "source": "scripts/vultr/place-keys",
+        "shelf_path": "sbin/vultr-place-keys",
+        "mode": "0755",
+        "sha256": "7cc3667cd6ee193c2e36b7c82b5f6f849f1b1697ab6bc341f9924d67a76597ca",
+        "fixed": "/opt/platform-tools/current/sbin/vultr-place-keys"
+      }
+    }
+  },
+  "fixed_regular": {
+    "/etc/arcforge/platform/box-users-sync.ref": {
+      "both": {
+        "content": "aba85749b4943efe44e22c89d4331be5f578fefd\n",
+        "mode": "0644",
+        "sha256": "a8fe3e9d4c979b26341684a879433b93040f333e659c39ac1d14c0f668e36549"
+      }
+    },
+    "/etc/arcforge/platform/secret-register.toml": {
+      "pre": {
+        "source": "docs/secrets/register.toml",
+        "mode": "0644",
+        "sha256": "56abd4dc3d321cf524d2a6ad15dce95d9562021ca2fc65123bb412bc8dc026be"
+      },
+      "target": {
+        "source": "docs/secrets/register.toml",
+        "mode": "0644",
+        "sha256": "e4dafb4c454670f8c05091d930540600b4bdaa0445d081890a6af7776a807539"
+      }
+    },
+    "/etc/sudoers.d/platform-openclaw-operator": {
+      "pre": {
+        "source": "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2",
+        "mode": "0440",
+        "template_sha256": "a2339e6933f085d3329dca505a8393457b4af2350f2ec1715e7c13a9002535ed",
+        "sha256": "a5df3d5423dcbd010dc500a825765fca615323d4938bd64d449b79d44a817a7d"
+      },
+      "target": {
+        "source": "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2",
+        "mode": "0440",
+        "template_sha256": "d4913d32d1c3e0e57cc3e8ee74090b68ecb9c3e581fde583054a42324ef7ccb1",
+        "sha256": "52e38e9557871e6d85f43470db5f71ef6f6ebf57bcffdc2f32170aa76c3c5585"
+      }
+    },
+    "/etc/systemd/system/platform-box-users-sync.service": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-box-users-sync.service",
+        "mode": "0644",
+        "sha256": "dab7f90b961652bac868a2af7abe010f6dde572ed61ba6d94ef715011cbc721d"
+      }
+    },
+    "/etc/systemd/system/platform-box-users-sync.timer": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-box-users-sync.timer",
+        "mode": "0644",
+        "sha256": "d071d79820a7341bab9d39f73ec40fefbfce22969b829d49951b0337f7236fde"
+      }
+    },
+    "/etc/systemd/system/platform-secret-register.service": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-secret-register.service",
+        "mode": "0644",
+        "sha256": "65d14e742c12c1ad0cd3783baffb94d231264f8d3c4dfd753c5574132f96f447"
+      }
+    },
+    "/etc/systemd/system/platform-secret-register.timer": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-secret-register.timer",
+        "mode": "0644",
+        "sha256": "e653d015f63cd43cd043b7ce09a4a1dc7f86cb9502ed264dee6fdab6a8049305"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-operator-command": {
+      "pre": {
+        "source": "ansible/roles/gateway-runner/files/platform-operator-command",
+        "mode": "0755",
+        "sha256": "679d16de413f2a6ed9dc65f7a9b537740ce88c3eb416f8d88202698695001861"
+      },
+      "target": {
+        "source": "ansible/roles/gateway-runner/files/platform-operator-command",
+        "mode": "0755",
+        "sha256": "0f9c2f8cc78280929608dcab14724df9ae70573eb1be14173af3724eaa195b4b"
+      }
+    },
+    "/usr/local/libexec/platform-runner/platform-secret-register": {
+      "both": {
+        "source": "scripts/secrets/expiry-watch",
+        "mode": "0755",
+        "sha256": "d6a5ee67d7d464e6258dd1830a712af7781a6e819e5cad4b9f28d00dd6040882"
+      }
+    },
+    "/usr/local/sbin/platform-device-pickup": {
+      "both": {
+        "source": "ansible/roles/gateway-runner/files/platform-device-pickup",
+        "mode": "0755",
+        "sha256": "0c85b105f1353b152d2d013e19b99dac0bb68740256f763bfd576268cc0528bf"
+      }
+    }
+  },
+  "required_absent": [
+    "/etc/arcforge/platform/stack-key-sources.json"
+  ]
+}
