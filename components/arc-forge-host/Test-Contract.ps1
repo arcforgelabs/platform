@@ -53,3 +53,61 @@ Assert-Refused @{} $enrollment @{Processors=8;FreeMemory=64GB;FreeDisk=64GB}
 $enrollment.enabled=$false
 Assert-Refused @{} $enrollment $capacity
 "PASS $($names.Count) Team sizes and nine refusal cases. No VM created."
+
+$budget = & (Get-Module ArcForgeHost) {
+    Get-ArcForgeStartupReserve @(
+        @{Name='off'; State='Off'; AutomaticStartDelay=0; OperationalStatus=@('Ok'); AutomaticStartAction='StartIfRunning'; MemoryAssigned=0L; MemoryStartup=1GB}
+        @{Name='prod-gw-b00001-01'; State='Off'; AutomaticStartAction='StartIfRunning'; MemoryAssigned=0L; MemoryStartup=2GB}
+        @{Name='always'; State='Off'; AutomaticStartAction='Start'; MemoryAssigned=0L; MemoryStartup=4GB}
+        @{Name='saved'; State='Saved'; AutomaticStartAction='StartIfRunning'; MemoryAssigned=0L; MemoryStartup=8GB}
+        @{Name='live'; State='Running'; AutomaticStartAction='Start'; MemoryAssigned=0L; MemoryStartup=16GB}
+        @{Name='manual'; State='Off'; AutomaticStartAction='Nothing'; MemoryAssigned=0L; MemoryStartup=32GB}
+    ) 3600
+}
+if ($budget -ne 14GB) { throw "Unexpected startup reserve $budget" }
+'PASS startup reserve for six VM states and policies.'
+$balance = & (Get-Module ArcForgeHost) { Get-ArcForgeMemoryBalance 6GB 10GB }
+if (12GB - $balance -ne 16GB) { throw 'Startup memory deficit was lost.' }
+& (Get-Module ArcForgeHost) {
+    $vm = @{Name='delayed'; State='Off'; AutomaticStartAction='StartIfRunning'; MemoryAssigned=0L; MemoryStartup=8GB;
+            AutomaticStartDelay=600; OperationalStatus=@('Ok')}
+    foreach ($age in $null, 0, 600, 900) {
+        if ((Get-ArcForgeStartupReserve @($vm) $age) -ne 8GB) { throw 'Lost delayed startup reserve.' }
+    }
+    $vm.OperationalStatus = @('Starting')
+    if ((Get-ArcForgeStartupReserve @($vm) 3600) -ne 8GB) { throw 'Lost transitioning VM reserve.' }
+}
+$elapsed = & (Get-Module ArcForgeHost) {
+    Get-ArcForgeServiceAge '2026-10-04T01:59:00+09:30' '2026-10-04T03:01:00+10:30'
+}
+if ($elapsed -ne 120) { throw 'Local clock change affected the startup reserve.' }
+& (Get-Module ArcForgeHost) {
+    $starting = @{Name='manual'; State='Starting'; AutomaticStartAction='Nothing'; MemoryAssigned=0L; MemoryStartup=8GB}
+    $reserve = Get-ArcForgeStartupReserve @($starting) 3600
+    if ((Get-ArcForgeMemoryBalance 20GB $reserve) -ne 12GB) { throw 'Missing startup allocation.' }
+    foreach ($assigned in 4GB,8GB) {
+        $starting.MemoryAssigned = $assigned
+        $reserve = Get-ArcForgeStartupReserve @($starting) 3600
+        if ((Get-ArcForgeMemoryBalance (20GB - $assigned) $reserve) -ne 12GB) { throw 'Double-counted boot memory.' }
+    }
+    $starting.State = 'Paused'
+    foreach ($action in 'Nothing','StartIfRunning') {
+        $starting.AutomaticStartAction = $action
+        if ((Get-ArcForgeStartupReserve @($starting) 3600) -ne 0L) { throw 'Double-counted paused VM.' }
+    }
+    $starting.State = 'Running'
+    $reserve = Get-ArcForgeStartupReserve @($starting) 3600
+    if ((Get-ArcForgeMemoryBalance 12GB $reserve) -ne 12GB) { throw 'Double-counted running VM.' }
+}
+
+& (Get-Module ArcForgeHost) {
+    $reads = [Collections.Generic.Queue[long]]::new()
+    foreach ($value in 0L,4GB,8GB,8GB) { $reads.Enqueue($value) }
+    function Get-VM {
+        [pscustomobject]@{ Name='transition'; Id='1'; OperationalStatus=@('Ok'); AutomaticStartAction='Nothing'; AutomaticStartDelay=0;
+            State='Starting'; MemoryStartup=8GB; MemoryAssigned=$reads.Dequeue() }
+    }
+    function Get-CimInstance { @{ FreePhysicalMemory = 12GB / 1KB } }
+    $sample = Get-ArcForgeMemorySnapshot 3600
+    if ($sample.Reserve -ne 0 -or $reads.Count) { throw 'Did not retry the changing VM measurement.' }
+}

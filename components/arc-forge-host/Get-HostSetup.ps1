@@ -27,16 +27,26 @@ catch { $reason = 'Could not read Hyper-V capacity. Check that Hyper-V is runnin
 $sizes = foreach ($key in $plans.Keys) {
     $size = $plans[$key]
     $disk = $size.systemGB + 40
-    $fits = $null -ne $capacity -and $capacity.Processors -ge $size.cpu -and
-        $capacity.FreeMemory -ge ($size.memoryGiB + $KeepMemoryGiB) * 1GB -and
-        $capacity.FreeDisk -ge ($disk + $KeepDiskGB) * 1000000000L
-    [pscustomobject]@{ Offer = $key; CPUs = $size.cpu; MemoryGiB = $size.memoryGiB; DiskGB = $disk; Fits = $fits }
+    $limits = @()
+    if (!$capacity) { $limits += $reason }
+    else {
+        if ($capacity.Processors -lt $size.cpu) { $limits += "Needs $($size.cpu) logical processors." }
+        $ramGap = ($size.memoryGiB + $KeepMemoryGiB) * 1GB - $capacity.MemoryBalance
+        $diskGap = ($disk + $KeepDiskGB) * 1000000000L - $capacity.FreeDisk
+        if ($ramGap -gt 0) { $limits += "Free another $([Math]::Ceiling($ramGap / 1MB)) MiB of memory." }
+        if ($diskGap -gt 0) { $limits += "Free another $([Math]::Ceiling($diskGap / 1000000000)) GB on $($volume.Name)." }
+    }
+    [pscustomobject]@{
+        Offer = $key; CPUs = $size.cpu; MemoryGiB = $size.memoryGiB; DiskGB = $disk
+        Fits = $limits.Count -eq 0; Problems = $limits
+    }
 }
 [pscustomobject]@{
     Preview = $true
     Storage = $path
     KeepMemoryGiB = $KeepMemoryGiB
     KeepDiskGB = $KeepDiskGB
+    Capacity = $capacity
     Plans = @($sizes)
     CapacityWarning = $reason
     Effects = @(

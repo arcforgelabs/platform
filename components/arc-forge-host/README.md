@@ -14,7 +14,7 @@ The first build supports the default OpenClaw agent in a new Hyper-V generation 
 | Team Plus | 4 | 16 GiB | 240 GB | 40 GB |
 | Team Max | 4 | 32 GiB | 240 GB | 40 GB |
 
-Minimum available resources per guest are in the table. Allow additional space for Windows, the image, VM files, updates and backups. For two Team guests we recommend at least 32 GiB installed RAM, 8 logical processors and 400 GB free before setup. Check actual capacity at order and allocation time. Hyper-V schedules vCPUs on shared cores. Stopped auto-start guests count against available memory.
+Minimum available resources per guest are in the table. Allow additional space for Windows, the image, VM files, updates and backups. For two Team guests we recommend at least 32 GiB installed RAM, 8 logical processors and 400 GB free before setup. Check actual capacity at order and allocation time. Hyper-V schedules vCPUs on shared cores. Reserve startup memory for VMs that always start, saved VMs that may resume and stopped managed Gateways with automatic startup. An unrelated powered-off VM set to start only if previously running stays off.
 
 ## Source and packaging
 
@@ -26,12 +26,12 @@ The internal packaging step `Install-HostDriver.ps1` copies the module and size 
 
 On x64 Windows, run `Test-HostPackage.ps1 -BuildDirectory <new-folder>` from PowerShell 7.4 or later with the .NET 10 SDK and Windows SDK 10.0.26100.0 available. This builds a preview MSIX, checks its extracted payload against the manifest and runs the intake on synthetic files. No setup runs. `New-HostPackage.ps1 -OutputDirectory <new-folder>` builds just the package. The preview uses a placeholder publisher and has no signature. File hashes check the copy only. Do not install or trust this package.
 
-`Get-HostSetup.ps1 -Storage <folder>` reads current capacity and shows which sizes fit after keeping 4 GiB RAM and 20 GB of disk available by default. Change the preview using `-KeepMemoryGiB` and `-KeepDiskGB`. This does not save owner consent or reserve resources. Disk checks assume the selected drive holds the guest files. The release must check the final storage path and capacity again before allocation.
+`Get-HostSetup.ps1 -Storage <folder>` reads current capacity and shows which sizes fit after keeping 4 GiB RAM and 20 GB of disk available by default. Each unavailable size lists its memory, disk or CPU shortfall. Change the preview using `-KeepMemoryGiB` and `-KeepDiskGB`. This does not save owner consent or reserve resources. Disk checks assume the selected drive holds the guest files. The release must check the final storage path and capacity again before allocation.
 
 The preview manifest describes one automatic LocalService process and requires the .NET 10 x64 runtime. The process checks for orders every ten seconds. It does not listen on a port, issue credentials, execute order content or start guests. It needs a protected exchange directory under ProgramData named `Arc Forge Host`. Provisioning permissions and signing are separate release steps.
 
 1. [connectHost](../../ui/worker/gateways/host-delivery.ts) composes the existing Console orders, Billing and provisioning jobs with one serializable store. Bind only `orders` to Console. Supply `current` from the authoritative server records in the same transaction. Check membership, grant revision, enrollment, entitlement and the exact reservation each time. A test callback cannot be used in production.
-2. An authenticated relay must call `device.poll` with its verified account, computer and generation. The same six-field OpenTofu order stays available until the relay acknowledges it. Publish it atomically as `inbox/<operation_id>.json`. Never trust a device ID from a request body. The relay and its sign-in flow are not shipped here.
+2. An authenticated relay must call `device.poll` with its verified account, computer and generation. The same six-field OpenTofu order stays available until the relay acknowledges it. Publish it atomically as `inbox/<account>-<computer>-<generation>/<operation_id>.json`. Never trust a device ID from a request body. The scanner also supports the original flat inbox. New orders use a separate folder for each enrollment so old files cannot block a new session.
 3. The service reads the protected enrollment and publishes a matching receipt in `staged`. Replays preserve that file. The relay must compare it against the outstanding order before calling `device.staged`. A file is never authority to run a build. Retire the matching inbox file after confirmation and retain the receipt for recovery.
 4. The trusted allocator must call `allocator.authorize` again for the exact order before applying. On a lost reply inspect the original operation and its receipt. Only the allocator may call `allocator.complete` with a verified result. Staging alone leaves the job in provisioning.
 
@@ -59,8 +59,7 @@ The Windows broker adapter in `service/HostRelay.cs` requires a pre-enrolled
 computer and an authenticated HTTPS client with redirects disabled, the approved
 Host origin and a bounded cancellation deadline. Run one exchange at a time.
 Display a pending code only to the local user. Retry transient failures with
-backoff. A poll never consumes an order. After a restart, an exact matching
-flushed receipt can be acknowledged again. Staging grants no right to execute.
+backoff. A poll never consumes an order. The adapter writes to the inbox and returns without acknowledging until the service has staged the exact order. Poll again after the service scan. After a restart, an exact matching flushed receipt can be acknowledged again. Staging grants no right to execute.
 
 Run the `relay-tests/RelayTests.csproj` executable with the existing .NET 10 SDK
 for offline protocol tests. No service startup hook, credential bootstrap,
