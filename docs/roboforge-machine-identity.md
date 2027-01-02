@@ -423,6 +423,49 @@ box. Since 26 Nov 2026 that credential carries Arc's deploy menu (no shell,
 no job on the team server). YubiKey jobs still need Samuel's touch in a sitting. Leave the allow
 off until registration exclusivity and independent cutoff are demonstrated.
 
+### Private route design (source only)
+
+Use an infrastructure-side connector in a dedicated virtual network. Select
+its host through the infrastructure deployment owner, not from the fact that
+Haven can see the peers. The c235hc client advertises no routes. Route only
+the verified host addresses (/32 or /128); privately resolve the original
+TLS names to those routes. Do not change zone ingress, the customer baseline,
+or the operator host pin. An address family with no verified mapping stays
+unrouted and denied.
+
+Order the Gateway network rules ahead of any broader permit: two TCP allows
+in that virtual network for the exclusive registration (voters:8200 and
+operator:2222), then block all remaining traffic in that virtual network.
+Deny other private paths for that registration without changing sibling
+policies. Check route overlap, policy precedence, DNS and both address
+families; split-tunnel includes do not enforce access.
+
+A device ID in a redirect or log is not a network-policy matcher. Gateway's
+[Source IP selector](https://developers.cloudflare.com/cloudflare-one/traffic-controls/network-policies/#source-ip)
+alone does not say the value is an exclusive per-registration address. Do
+not render either permit until the selector is documented for that traffic
+plane and the address or identity cannot be shared or reused while allowed.
+
+The [pinned v5.27.0 provider schema](https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.27.0/docs/resources/zero_trust_gateway_policy.md)
+accepts expression strings for traffic, identity and posture. It has no
+typed registration-ID matcher; an arbitrary field name in a string is not
+evidence that Gateway supports it. The [network selector catalog](https://developers.cloudflare.com/cloudflare-one/traffic-controls/network-policies/)
+does not document a registration UUID field. Source Internal IP identifies a
+local-network address, not a registration. [Device IPs](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/device-ips/)
+are assigned to registrations: revocation retains the addresses; deletion
+releases them. That allocation contract does not establish what Source IP
+sees on this path. Remove any old permit before releasing the address.
+No production permit follows from the synthetic registration predicate in
+[scripts/gateway/test-roboforge-network-contract.py](../scripts/gateway/test-roboforge-network-contract.py).
+
+Offline acceptance cases: allowed voter and operator pairs; swapped ports,
+UDP, unknown destinations, another registration on the same device, missing
+binding, and reassigned identifiers must be denied. Withdrawal removes the
+allows before the identifier is released. Verify fresh denial and separately
+account for established SSH and TLS flows: policy removal alone is not proof
+of session termination. Preserve sibling access and retain no private mapping
+in the repository.
+
 ## Withdrawal
 
 Reconcile retained jobs first; denial does not cancel running jobs. For the
