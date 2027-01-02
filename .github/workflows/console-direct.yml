@@ -1,0 +1,73 @@
+name: Publish approved Console
+on:
+  workflow_dispatch:
+    inputs:
+      previous:
+        description: Full active Console version ID before this release
+        required: true
+        type: string
+      confirmation:
+        description: Successful Platform Deploy confirmation run for production
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: console-direct-production
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'arcforgelabs/platform' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    environment: production-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Match the approved release to the production branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[1-9][0-9]{0,15}$ ]]
+          repo="repos/arcforgelabs/platform"
+          run="$(gh api "$repo/actions/runs/$RUN")"
+          jq -e '.path == ".github/workflows/platform-deploy.yml" and .head_branch == "main" and .event == "workflow_dispatch" and .run_attempt == 1 and .conclusion == "success"' <<< "$run" >/dev/null
+          gh run download "$RUN" -n platform-release-confirmation -D "$RUNNER_TEMP/cut"
+          cut="$RUNNER_TEMP/cut/platform-release-confirmation.json"
+          sha="$(gh api "$repo/git/ref/heads/production" --jq .object.sha)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          jq -e --arg sha "$sha" --arg id "$RUN" --arg workflow "$(jq -r .head_sha <<< "$run")" '
+            .target == "console-production" and .channel == "dev" and .source_sha == $sha and
+            .workflow_sha == $workflow and (.run_id|tostring) == $id' "$cut" >/dev/null
+          gh api "$repo/compare/$sha...$GITHUB_SHA" --jq .status | grep -Ex 'ahead|identical'
+          gh api "$repo/git/commits/$sha" --jq .tree.sha > "$RUNNER_TEMP/tree"
+          git fetch --no-tags --no-recurse-submodules --depth=1 "https://github.com/arcforgelabs/platform.git" "$sha"
+          test "$(git rev-parse "$sha^{tree}")" = "$(cat "$RUNNER_TEMP/tree")"
+          git -c tar.umask=0000 archive --format=tar "$sha" tofu/console/bundle > "$RUNNER_TEMP/bundle.tar"
+          test "$(sha256sum "$RUNNER_TEMP/bundle.tar" | cut -d ' ' -f1)" = "$(jq -r .bundle_sha256 "$cut")"
+          tar xf "$RUNNER_TEMP/bundle.tar" -C "$RUNNER_TEMP"
+          echo "RELEASE_SHA=$sha" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install pinned uploader
+        working-directory: ui
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check source again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api repos/arcforgelabs/platform/git/ref/heads/production --jq .object.sha)" = "$RELEASE_SHA"
+      - name: Publish Console and verify live traffic
+        env:
+          PREVIOUS_VERSION: ${{ inputs.previous }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CONSOLE_CF_ACCOUNT }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CONSOLE_WORKER_EDITOR }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: python3 -I scripts/console/publish.py
