@@ -4887,62 +4887,6 @@ async function auditIn(db, actor, accountId, action3, target) {
 }
 __name(auditIn, "auditIn");
 
-// worker/staff.ts
-var SUPPORT_GROUP = "staff/support";
-var STEP_UP_PREFIX = "/api/staff/high/";
-var STEP_UP_SECONDS = 15 * 60;
-var SKEW_SECONDS = 60;
-function stepUpFresh(identity3, now = Date.now()) {
-  const t = identity3.authTime;
-  if (!t || !identity3.amr?.includes("hwk")) return false;
-  const age = now / 1e3 - t;
-  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
-}
-__name(stepUpFresh, "stepUpFresh");
-var MATRIX2 = {
-  "staff.read": { roles: ["admin", "support"], stepUp: false },
-  "staff.invite": { roles: ["admin", "support"], stepUp: false },
-  "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
-  "staff.roles": { roles: ["admin"], stepUp: true },
-  "staff.grants.read": { roles: ["admin"], stepUp: false },
-  "staff.support.manage": { roles: ["admin"], stepUp: true },
-  "staff.remove": { roles: ["admin"], stepUp: true },
-  "staff.accounts.create": { roles: ["admin"], stepUp: true },
-  "staff.accounts.rename": { roles: ["admin"], stepUp: false },
-  "staff.boxes.requests.read": { roles: ["admin"], stepUp: false },
-  "staff.boxes.requests.create": { roles: ["admin"], stepUp: false },
-  "staff.boxes.build": { roles: ["admin"], stepUp: true },
-  "staff.grants": { roles: ["admin"], stepUp: true },
-  // Read and answer every account's support tickets (routes/tickets.ts).
-  "staff.tickets": { roles: ["admin", "support"], stepUp: false }
-};
-function staffAllowed(role, action3) {
-  return MATRIX2[action3].roles.includes(role);
-}
-__name(staffAllowed, "staffAllowed");
-function needsStepUp(action3) {
-  return MATRIX2[action3].stepUp;
-}
-__name(needsStepUp, "needsStepUp");
-async function staffRoleOf(dir, staffAccount, uid2) {
-  if (!uid2) return null;
-  const role = await dir.roleOf(staffAccount, uid2);
-  if (role === "owner") return "admin";
-  if (!role) return null;
-  return await dir.inGroup(staffAccount, uid2, SUPPORT_GROUP) ? "support" : null;
-}
-__name(staffRoleOf, "staffRoleOf");
-async function authorizeStaff(dir, staffAccount, identity3, action3) {
-  if (!dir || !staffAccount) throw new HttpError(404, "not found");
-  const role = await staffRoleOf(dir, staffAccount, identity3.uid);
-  if (!role) throw new HttpError(404, "not found");
-  if (!staffAllowed(role, action3)) throw new HttpError(403, "forbidden");
-  if (needsStepUp(action3) && !identity3.stepUp)
-    throw new HttpError(403, "step-up needed");
-  return role;
-}
-__name(authorizeStaff, "authorizeStaff");
-
 // worker/billing/reconcile.ts
 function pilotFor(accountId, setting) {
   const match = /^(test|live):(c[0-9a-hjkmnp-tv-z]{5}):(cus_[A-Za-z0-9]+)$/.exec(
@@ -24880,7 +24824,7 @@ WHERE billing_heads.revision=?`;
 var write = `INSERT INTO billing_records(account_id,record_key,payload)
 SELECT account_id,?,? FROM billing_heads WHERE account_id=? AND revision=?
 ON CONFLICT(account_id,record_key) DO UPDATE SET payload=excluded.payload`;
-function billingTransaction(db, accountId) {
+function billingTransaction(db, accountId, display2) {
   const revision = /* @__PURE__ */ __name(() => db.prepare(head).bind(accountId).first("revision"), "revision");
   const transaction = /* @__PURE__ */ __name(async (fn) => {
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -24906,7 +24850,16 @@ function billingTransaction(db, accountId) {
         ...Array.from(
           pending2,
           ([key3, payload]) => db.prepare(write).bind(key3, payload, accountId, next)
-        )
+        ),
+        // Clear or replace the account view atomically with the winning
+        // settings or snapshot revision. A losing batch writes neither.
+        ...display2 ? [
+          db.prepare(
+            `INSERT INTO wallet_views(account_id,payload)
+        SELECT account_id,? FROM billing_heads WHERE account_id=? AND revision=?
+        ON CONFLICT(account_id) DO UPDATE SET payload=excluded.payload`
+          ).bind(JSON.stringify(display2()), accountId, next)
+        ] : []
       ]);
       if (result.meta.changes === 1) return value;
     }
@@ -24932,10 +24885,10 @@ async function configureWallet(db, s, actor) {
   const id5 = s.accountId;
   if (!configured(s, id5) || !actor.trim() || Object.keys(s).length !== 5)
     throw new Error("Invalid configuration");
-  return billingTransaction(
-    db,
-    id5
-  )(async (tx) => {
+  return billingTransaction(db, id5, () => ({
+    enabled: s.enabled,
+    accountId: id5
+  }))(async (tx) => {
     const prior = await tx.get(key("settings", id5));
     if (prior && (!configured(prior, id5) || prior.enabled && prior.walletId !== s.walletId))
       throw new Error("Wallet conflict");
@@ -24961,10 +24914,11 @@ async function publishWallet(db, input2) {
   if (!scope(s) || Object.keys(s).length !== (s.older === void 0 ? 11 : 12) || !validTotals(s, Date.now(), true))
     return json({ error: "Invalid snapshot" }, 400);
   const id5 = s.accountId;
-  return billingTransaction(
-    db,
-    id5
-  )(async (tx) => {
+  return billingTransaction(db, id5, () => ({
+    enabled: true,
+    accountId: id5,
+    snapshot: s
+  }))(async (tx) => {
     const p = await tx.get(key("settings", id5));
     if (!p || !configured(p, id5) || !p.enabled || !matches(s, p) || await tx.get(key("owner", p.walletId)) !== id5)
       return json({ error: "Wallet unavailable" }, 409);
@@ -24982,20 +24936,17 @@ async function sharedView(db, id5, kind, range2 = "30", through = Date.now()) {
   if (!account.test(id5)) return null;
   const unavailable6 = /* @__PURE__ */ __name(() => json({ error: "Wallet unavailable" }, 503), "unavailable");
   try {
-    return await billingTransaction(
-      db,
-      id5
-    )(async (tx) => {
-      const p = await tx.get(key("settings", id5));
-      if (!p) return null;
-      if (!configured(p, id5) || await tx.get(key("owner", p.walletId)) !== id5)
-        return unavailable6();
-      if (!p.enabled) return null;
-      if (kind === "statement") return json({ state: "wallet", accountId: id5 });
-      const s = await tx.get(key("snapshot", id5));
-      if (!s || !matches(s, p)) return unavailable6();
-      return walletView(s, id5, kind, range2, through);
-    });
+    const row = await db.prepare("SELECT payload FROM wallet_views WHERE account_id=?").bind(id5).first();
+    if (!row) return null;
+    const view4 = JSON.parse(row.payload);
+    if (view4.accountId !== id5 || typeof view4.enabled !== "boolean")
+      return unavailable6();
+    if (!view4.enabled) return null;
+    if (kind === "statement") return json({ state: "wallet", accountId: id5 });
+    const s = view4.snapshot;
+    if (!s || s.accountId !== id5 || !scope(s) || !validTotals(s, Date.now(), true))
+      return unavailable6();
+    return walletView(s, id5, kind, range2, through);
   } catch {
     return unavailable6();
   }
@@ -25017,25 +24968,7 @@ async function walletRevision(db, input2) {
   });
 }
 __name(walletRevision, "walletRevision");
-var walletSettings = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = /^\/api\/staff\/(high\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/wallet$/.exec(
-    ctx.url.pathname
-  );
-  if (!match) return null;
-  const [, high, id5] = match;
-  if (!ctx.dir || !ctx.data || !ctx.staffAccount)
-    throw new HttpError(404, "not found");
-  await authorizeStaff(
-    ctx.dir,
-    ctx.staffAccount,
-    ctx.identity,
-    high ? "staff.grants" : "staff.grants.read"
-  );
-  if (request.method !== (high ? "PUT" : "GET"))
-    return json({ error: "method not allowed" }, 405);
-  if ((await ctx.dir.account(id5))?.id !== id5)
-    throw new HttpError(404, "not found");
-  const db = ctx.data.system();
+async function walletSettings(request, ctx, db, id5, high) {
   if (!high) {
     const current5 = await billingTransaction(
       db,
@@ -25055,7 +24988,8 @@ var walletSettings = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   await audit(ctx, id5, "wallet.settings", String(input2.revision));
   return json({ revision: input2.revision, enforced: false });
-}, "walletSettings");
+}
+__name(walletSettings, "walletSettings");
 
 // worker/box-status.ts
 var NOW = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))';
@@ -28595,6 +28529,23 @@ ALTER TABLE legal_acceptances FORCE ROW LEVEL SECURITY;
 CREATE POLICY system_all ON legal_acceptances TO console_system USING (app_system()) WITH CHECK (app_system());
 GRANT SELECT, INSERT ON legal_acceptances TO console_system;
 `
+  },
+  {
+    version: 33,
+    d1: ["0057"],
+    sql: `
+-- Owner display only. Settings history and ownership remain system-only.
+CREATE TABLE wallet_views (
+  account_id TEXT PRIMARY KEY NOT NULL REFERENCES billing_heads(account_id),
+  payload TEXT NOT NULL
+);
+ALTER TABLE wallet_views ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wallet_views FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON wallet_views TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON wallet_views TO console_system;
+CREATE POLICY account_read ON wallet_views FOR SELECT TO console_app USING (account_id = app_account());
+GRANT SELECT ON wallet_views TO console_app;
+`
   }
 ];
 
@@ -29774,6 +29725,62 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     throw e;
   }
 }, "handleBackups");
+
+// worker/staff.ts
+var SUPPORT_GROUP = "staff/support";
+var STEP_UP_PREFIX = "/api/staff/high/";
+var STEP_UP_SECONDS = 15 * 60;
+var SKEW_SECONDS = 60;
+function stepUpFresh(identity3, now = Date.now()) {
+  const t = identity3.authTime;
+  if (!t || !identity3.amr?.includes("hwk")) return false;
+  const age = now / 1e3 - t;
+  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
+}
+__name(stepUpFresh, "stepUpFresh");
+var MATRIX2 = {
+  "staff.read": { roles: ["admin", "support"], stepUp: false },
+  "staff.invite": { roles: ["admin", "support"], stepUp: false },
+  "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
+  "staff.roles": { roles: ["admin"], stepUp: true },
+  "staff.grants.read": { roles: ["admin"], stepUp: false },
+  "staff.support.manage": { roles: ["admin"], stepUp: true },
+  "staff.remove": { roles: ["admin"], stepUp: true },
+  "staff.accounts.create": { roles: ["admin"], stepUp: true },
+  "staff.accounts.rename": { roles: ["admin"], stepUp: false },
+  "staff.boxes.requests.read": { roles: ["admin"], stepUp: false },
+  "staff.boxes.requests.create": { roles: ["admin"], stepUp: false },
+  "staff.boxes.build": { roles: ["admin"], stepUp: true },
+  "staff.grants": { roles: ["admin"], stepUp: true },
+  // Read and answer every account's support tickets (routes/tickets.ts).
+  "staff.tickets": { roles: ["admin", "support"], stepUp: false }
+};
+function staffAllowed(role, action3) {
+  return MATRIX2[action3].roles.includes(role);
+}
+__name(staffAllowed, "staffAllowed");
+function needsStepUp(action3) {
+  return MATRIX2[action3].stepUp;
+}
+__name(needsStepUp, "needsStepUp");
+async function staffRoleOf(dir, staffAccount, uid2) {
+  if (!uid2) return null;
+  const role = await dir.roleOf(staffAccount, uid2);
+  if (role === "owner") return "admin";
+  if (!role) return null;
+  return await dir.inGroup(staffAccount, uid2, SUPPORT_GROUP) ? "support" : null;
+}
+__name(staffRoleOf, "staffRoleOf");
+async function authorizeStaff(dir, staffAccount, identity3, action3) {
+  if (!dir || !staffAccount) throw new HttpError(404, "not found");
+  const role = await staffRoleOf(dir, staffAccount, identity3.uid);
+  if (!role) throw new HttpError(404, "not found");
+  if (!staffAllowed(role, action3)) throw new HttpError(403, "forbidden");
+  if (needsStepUp(action3) && !identity3.stepUp)
+    throw new HttpError(403, "step-up needed");
+  return role;
+}
+__name(authorizeStaff, "authorizeStaff");
 
 // worker/routes/box-build-requests.ts
 var PATH = "/api/staff/box-build-requests";
@@ -40385,7 +40392,11 @@ function shadowRoute(reader = legacyReader) {
       return pilot2 ? pilot2.wallet.view(ctx.identity.uid, "statement") : json({ error: "Wallet unavailable" }, 503);
     }
     if (match[2] === "statement" && request.method === "GET" && ctx.data && !pilotFor(match[1], env?.BILLING_SHADOW)) {
-      const shared = await sharedView(ctx.data.system(), match[1], "statement");
+      const shared = await sharedView(
+        await ctx.data.forAccount(match[1]),
+        match[1],
+        "statement"
+      );
       if (shared) return shared;
     }
     const pilot = pilotFor(match[1], env?.BILLING_SHADOW);
@@ -40446,7 +40457,7 @@ var computers = computerBillingRoute(
   void 0,
   (env) => keyMode(env.STRIPE_SECRET_KEY) === true && !!portalFrom(env)
 );
-var handleBilling = /* @__PURE__ */ __name(async (request, ctx) => await walletSettings(request, ctx) ?? await shadow(request, ctx) ?? await computers(request, ctx) ?? billingRoute((c) => portalFrom(c.checkout ?? {}))(
+var handleBilling = /* @__PURE__ */ __name(async (request, ctx) => await shadow(request, ctx) ?? await computers(request, ctx) ?? billingRoute((c) => portalFrom(c.checkout ?? {}))(
   request,
   ctx
 ), "handleBilling");
@@ -41001,6 +41012,26 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   await audit(ctx, accountId, "grant.set", sku2 + " " + promotion);
   return json({ ok: true });
 }, "handleGrants");
+var handleWalletSettings = /* @__PURE__ */ __name(async (request, ctx) => {
+  const match = /^\/api\/staff\/(high\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/wallet$/.exec(
+    ctx.url.pathname
+  );
+  if (!match) return null;
+  const [, high, id5] = match;
+  if (!ctx.dir || !ctx.data || !ctx.staffAccount)
+    throw new HttpError(404, "not found");
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    high ? "staff.grants" : "staff.grants.read"
+  );
+  if (request.method !== (high ? "PUT" : "GET"))
+    return json({ error: "method not allowed" }, 405);
+  if ((await ctx.dir.account(id5))?.id !== id5)
+    throw new HttpError(404, "not found");
+  return walletSettings(request, ctx, ctx.data.system(), id5, !!high);
+}, "handleWalletSettings");
 
 // worker/routes/host-orders.ts
 var handleHostOrders = /* @__PURE__ */ __name(async (request, ctx) => {
@@ -44262,7 +44293,7 @@ var handleSpend = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   if ((funding || usage2) && !pilotFor(m[1], env?.BILLING_SHADOW)) {
     const shared = ctx.data && await sharedView(
-      ctx.data.system(),
+      await ctx.data.forAccount(m[1]),
       m[1],
       funding ? "funding" : "usage",
       range2,
@@ -45405,6 +45436,7 @@ var routes = [
   handleSpend,
   handleBilling,
   handleGrants,
+  handleWalletSettings,
   handleAdoptions,
   handleBoxBuildRequests,
   handleStaffAccounts,

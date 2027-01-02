@@ -106,7 +106,7 @@ export const handleSpend: Route = async (request, ctx) => {
     const shared =
       ctx.data &&
       (await sharedView(
-        ctx.data.system(),
+        await ctx.data.forAccount(m[1]),
         m[1],
         funding ? 'funding' : 'usage',
         range,

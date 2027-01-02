@@ -95,7 +95,7 @@ import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
 import { handleDesktopDownloads, desktopPath } from './routes/desktop-downloads'
 import { handleDevices } from './routes/devices'
-import { handleGrants } from './routes/grants'
+import { handleGrants, handleWalletSettings } from './routes/grants'
 import { handleHostOrders, type HostOrders } from './routes/host-orders'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
@@ -237,6 +237,7 @@ const routes: Route[] = [
   handleSpend,
   handleBilling,
   handleGrants,
+  handleWalletSettings,
   handleAdoptions,
   handleBoxBuildRequests,
   handleStaffAccounts,

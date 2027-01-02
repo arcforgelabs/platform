@@ -768,4 +768,21 @@ CREATE POLICY system_all ON legal_acceptances TO console_system USING (app_syste
 GRANT SELECT, INSERT ON legal_acceptances TO console_system;
 `,
   },
+  {
+    version: 33,
+    d1: ['0057'],
+    sql: `
+-- Owner display only. Settings history and ownership remain system-only.
+CREATE TABLE wallet_views (
+  account_id TEXT PRIMARY KEY NOT NULL REFERENCES billing_heads(account_id),
+  payload TEXT NOT NULL
+);
+ALTER TABLE wallet_views ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wallet_views FORCE ROW LEVEL SECURITY;
+CREATE POLICY system_all ON wallet_views TO console_system USING (app_system()) WITH CHECK (app_system());
+GRANT SELECT, INSERT, UPDATE ON wallet_views TO console_system;
+CREATE POLICY account_read ON wallet_views FOR SELECT TO console_app USING (account_id = app_account());
+GRANT SELECT ON wallet_views TO console_app;
+`,
+  },
 ]

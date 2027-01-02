@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { consoleData } from '../data'
 import { handleBilling } from '../routes/billing'
 import type { RouteContext } from '../routes/context'
+import { handleWalletSettings } from '../routes/grants'
 import { handleSpend } from '../routes/spend'
 import { handleRunner } from '../runner'
 import { configureWallet } from './shared-wallet'
@@ -26,7 +27,11 @@ it('changes assignments without bindings, fences stale writers and isolates owne
       'DB',
       'proof'
     )) as unknown as D1Database & { alterTestSchema?: unknown }
-    for (const file of ['0003_account_audit', '0048_billing'])
+    for (const file of [
+      '0003_account_audit',
+      '0048_billing',
+      '0057_wallet_views',
+    ])
       if (!raw.alterTestSchema)
         await raw.batch(
           readFileSync(
@@ -105,7 +110,7 @@ it('changes assignments without bindings, fences stale writers and isolates owne
           a.accountId +
           '/wallet'
       )
-      return handleBilling(
+      return handleWalletSettings(
         new Request(
           url,
           high ? { method: 'PUT', body: JSON.stringify(config) } : {}

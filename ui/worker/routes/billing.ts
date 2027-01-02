@@ -12,7 +12,7 @@ import { computerBillingRoute } from '../billing/computers'
 import { devCredit, devAccount } from '../billing/dev-credit'
 import { profileReader } from '../billing/profile'
 import { pilotFor, reconcile, type LegacyReader } from '../billing/reconcile'
-import { sharedView, walletSettings } from '../billing/shared-wallet'
+import { sharedView } from '../billing/shared-wallet'
 import { statement, type StatementReader } from '../billing/statement'
 import { keyMode, type CheckoutEnv } from '../checkout'
 import { json, type Route, type RouteContext } from './context'
@@ -197,7 +197,11 @@ export function shadowRoute(
       ctx.data &&
       !pilotFor(match[1], env?.BILLING_SHADOW)
     ) {
-      const shared = await sharedView(ctx.data.system(), match[1], 'statement')
+      const shared = await sharedView(
+        await ctx.data.forAccount(match[1]),
+        match[1],
+        'statement'
+      )
       if (shared) return shared
     }
     const pilot = pilotFor(match[1], env?.BILLING_SHADOW)
@@ -265,7 +269,6 @@ const computers = computerBillingRoute(
 )
 
 export const handleBilling: Route = async (request, ctx) =>
-  (await walletSettings(request, ctx)) ??
   (await shadow(request, ctx)) ??
   (await computers(request, ctx)) ??
   billingRoute((c) => portalFrom((c.checkout ?? {}) as CheckoutEnv))(

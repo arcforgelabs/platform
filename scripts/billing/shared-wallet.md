@@ -1,7 +1,9 @@
 # Shared Console wallet
 
 Publish the existing ledger through the authenticated runner and the existing
-Console billing records (D1 0048 or PG 24). No per-customer binding, database,
+Console billing records (D1 0048 or PG 24). Apply the one-time account display
+table (D1 0057 or PG 33) before releasing the Worker. Only the read-only D1
+manifest check is extended. The installed migration authority stays at 0055. No per-customer binding, database,
 box, order, purchase or payment is needed. The single-order pilot remains separate.
 Do not overlap either pilot with a shared wallet.
 

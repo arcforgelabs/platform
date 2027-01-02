@@ -43,6 +43,15 @@ it('isolates the private operation stores and rolls back a mixed-account reserva
       .prepare('INSERT INTO billing_heads VALUES (?,?)')
       .bind('c00002', 'r2')
       .run()
+    const view = system.prepare('INSERT INTO wallet_views VALUES (?,?)')
+    await view.bind(accountId, 'own').run()
+    await view.bind('c00002', 'other').run()
+    expect(
+      (await app.prepare('SELECT payload FROM wallet_views').all()).results
+    ).toEqual([{ payload: 'own' }])
+    await expect(
+      app.prepare("UPDATE wallet_views SET payload='wrong'").run()
+    ).rejects.toThrow(/permission denied/)
     const event = system.prepare('INSERT INTO billing_records VALUES (?,?,?)')
     await event.bind(accountId, 'one-event', '{}').run()
     await expect(event.bind('c00002', 'one-event', '{}').run()).rejects.toThrow(

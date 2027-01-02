@@ -1,8 +1,6 @@
 import { audit } from '../audit'
-import { HttpError } from '../authz'
 import type { ConsoleDb } from '../db'
-import { json, type Route } from '../routes/context'
-import { authorizeStaff } from '../staff'
+import { json, type RouteContext } from '../routes/context'
 import { devAccount } from './dev-credit'
 import { pilotFor } from './reconcile'
 import { billingTransaction } from './store'
@@ -51,10 +49,10 @@ export async function configureWallet(
   const id = s.accountId
   if (!configured(s, id) || !actor.trim() || Object.keys(s).length !== 5)
     throw new Error('Invalid configuration')
-  return billingTransaction(
-    db,
-    id
-  )(async (tx) => {
+  return billingTransaction(db, id, () => ({
+    enabled: s.enabled,
+    accountId: id,
+  }))(async (tx) => {
     const prior = await tx.get<Settings>(key('settings', id))
     if (
       prior &&
@@ -101,10 +99,11 @@ export async function publishWallet(
   )
     return json({ error: 'Invalid snapshot' }, 400)
   const id = s.accountId
-  return billingTransaction(
-    db,
-    id
-  )(async (tx) => {
+  return billingTransaction(db, id, () => ({
+    enabled: true,
+    accountId: id,
+    snapshot: s,
+  }))(async (tx) => {
     const p = await tx.get<Settings>(key('settings', id))
     if (
       !p ||
@@ -135,20 +134,25 @@ export async function sharedView(
   if (!account.test(id)) return null
   const unavailable = () => json({ error: 'Wallet unavailable' }, 503)
   try {
-    return await billingTransaction(
-      db,
-      id
-    )(async (tx) => {
-      const p = await tx.get<Settings>(key('settings', id))
-      if (!p) return null
-      if (!configured(p, id) || (await tx.get(key('owner', p.walletId))) !== id)
-        return unavailable()
-      if (!p.enabled) return null
-      if (kind === 'statement') return json({ state: 'wallet', accountId: id })
-      const s = await tx.get<Snapshot>(key('snapshot', id))
-      if (!s || !matches(s, p)) return unavailable()
-      return walletView(s, id, kind, range, through)
-    })
+    const row = await db
+      .prepare('SELECT payload FROM wallet_views WHERE account_id=?')
+      .bind(id)
+      .first<{ payload: string }>()
+    if (!row) return null
+    const view = JSON.parse(row.payload)
+    if (view.accountId !== id || typeof view.enabled !== 'boolean')
+      return unavailable()
+    if (!view.enabled) return null
+    if (kind === 'statement') return json({ state: 'wallet', accountId: id })
+    const s = view.snapshot as Snapshot
+    if (
+      !s ||
+      s.accountId !== id ||
+      !scope(s) ||
+      !validTotals(s, Date.now(), true)
+    )
+      return unavailable()
+    return walletView(s, id, kind, range, through)
   } catch {
     return unavailable()
   }
@@ -187,26 +191,13 @@ export async function walletRevision(
   })
 }
 
-export const walletSettings: Route = async (request, ctx) => {
-  const match =
-    /^\/api\/staff\/(high\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/wallet$/.exec(
-      ctx.url.pathname
-    )
-  if (!match) return null
-  const [, high, id] = match
-  if (!ctx.dir || !ctx.data || !ctx.staffAccount)
-    throw new HttpError(404, 'not found')
-  await authorizeStaff(
-    ctx.dir,
-    ctx.staffAccount,
-    ctx.identity,
-    high ? 'staff.grants' : 'staff.grants.read'
-  )
-  if (request.method !== (high ? 'PUT' : 'GET'))
-    return json({ error: 'method not allowed' }, 405)
-  if ((await ctx.dir.account(id))?.id !== id)
-    throw new HttpError(404, 'not found')
-  const db = ctx.data.system()
+export async function walletSettings(
+  request: Request,
+  ctx: RouteContext,
+  db: ConsoleDb,
+  id: string,
+  high: boolean
+) {
   if (!high) {
     const current = await billingTransaction(
       db,
