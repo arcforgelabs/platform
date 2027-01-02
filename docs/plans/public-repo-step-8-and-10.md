@@ -91,12 +91,12 @@ private fork"):
 - The advisory merge "won't enforce any of the protection rules" of the
   target branch. The ruleset of public main does not guard this merge.
 
-Design, from those facts:
+Proposed external advisory workflow only. The SecOps handle is unstaffed; this lane is not operational until authorized people fill the roles below. It is not a prerequisite for ordinary Platform PRs or deployments.
 
 ```
-security team member            gateway                          public main
+authorized submitter            gateway                          public main
   reads fork commit C  ──bundle──▶ verify C, parent P on main
-                                   review = security team, not the author
+                                   review = authorized external reviewer, not the author
   go advisory <GHSA> <fork> <C> <stack>  (YubiKey, own kind)
                                    apply stack at C, floor stays P
                                    hold: no main apply of that stack ──▶ advisory merge
@@ -105,13 +105,13 @@ security team member            gateway                          public main
                                    must show no change, then the hold ends
 ```
 
-1. **Fetch: bytes by hand, bound by commit id.** A security team member makes
+1. **Fetch: bytes by hand, bound by commit id.** An authorized submitter makes
    a `git bundle` of commit C from the fork on the workstation and hands it to
    the gateway. The gateway does not trust the bundle: it checks that the
    bundle holds C, that C's first parent P is on public main (read with the
    public App), and that C changes only files under the named stack and its
    tests.
-2. **Review.** A security team member who is not the author approves C by
+2. **Review.** An authorized external reviewer who is not the author approves C by
    commit id. An agent never approves.
 3. **Go of its own kind.** `go advisory <GHSA id> <fork name> <commit C>
    <stack>`, YubiKey-signed. The ordinary main-only go does not accept it, and

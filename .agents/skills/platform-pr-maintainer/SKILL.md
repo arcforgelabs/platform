@@ -52,7 +52,7 @@ description: "Review, triage, repair, or land Platform issues and pull requests 
 
 ## CODEOWNERS review
 
-- `CODEOWNERS` routes review; inspect live enforcement. Restricted/security paths + material product/behavior/security/ownership changes need listed-owner involvement.
+- `CODEOWNERS` routes review; inspect live enforcement. Restricted/security paths + material product/behavior/security/ownership changes need listed-owner involvement where that owner is staffed. Platform SecOps is an unstaffed routing label for security concerns and future external reviews, not an approval queue. For a concrete concern, obtain focused independent security assessment and address the findings; do not wait for a team response. Keep enforced CI, non-maintainer gates and explicit holds.
 - ownership/review governance: verified active organization-admin direction also qualifies; repository admin/bypass alone does not. Neither route waives enforced reviews.
 
 ## Review and publish
