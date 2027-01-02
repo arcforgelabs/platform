@@ -64,7 +64,7 @@ def upload(root, old, connections):
         "compatibility_date": "2026-10-01", "compatibility_flags": ["nodejs_compat"],
         "assets": {"directory": "./dist", "binding": "ASSETS",
                    "run_worker_first": ["/*"], "not_found_handling": "single-page-application"},
-        "unsafe": {"bindings": [{"name": name, "type": "inherit", "version_id": old}
+        "unsafe": {"bindings": [{"name": name, "type": "inherit", "version_id": "latest"}
                                 for name in sorted(resources)]},
     }
     (root / "wrangler.json").write_text(json.dumps(config))
