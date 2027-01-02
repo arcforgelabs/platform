@@ -2540,6 +2540,40 @@ class OperatorInstall(unittest.TestCase):
         self.assertRaises(ra.Refused, self.install)
         self.assertNotIn("apply", self.calls)
 
+    def job_only(self):
+        self.expected.update(approval="staff-job-v0", posture=None)
+        for rows in (self.rows, self.after):
+            rows[2]["change"]["after"]["require"].pop(1)
+
+    def test_job_only_both_orders(self):
+        self.job_only()
+        self.after[2]["change"]["after"]["require"].reverse()
+        self.assertEqual(self.install(), 0)
+
+    def test_job_only_needs_hardware(self):
+        self.job_only()
+        self.rows[2]["change"]["after"]["require"].pop()
+        self.assertRaises(ra.Refused, self.install)
+        self.assertNotIn("apply", self.calls)
+
+    def test_job_only_needs_staff_on_refresh(self):
+        self.job_only()
+        self.after[2]["change"]["after"]["require"].pop(0)
+        self.assertRaises(ra.Applied, self.install)
+        self.assertEqual(self.calls.count("apply"), 1)
+
+    def test_job_only_must_be_explicit(self):
+        self.job_only()
+        for mode in ("device-v1", None, "other"):
+            self.expected["approval"] = mode
+            self.assertRaises(ra.Refused, self.install)
+        self.assertNotIn("apply", self.calls)
+
+    def test_job_only_cannot_mix_device_rule(self):
+        self.expected.update(approval="staff-job-v0")
+        self.assertRaises(ra.Refused, self.install)
+        self.assertNotIn("apply", self.calls)
+
     def test_provider_set_order(self):
         self.rows[2]["change"]["after"]["require"].reverse()
         self.assertEqual(self.install(), 0)

@@ -253,7 +253,9 @@ def route_inputs(dest):
     if (set(item) != {"box", "stage_browser", "stage_operator"}
             or not re.fullmatch(r"b[0-9a-hjkmnp-tv-z]{5}", box)
             or set(browser) != {"hostname", "oidc_id", "app_id", "audience"}
-            or set(operator) != {"email", "staff_idp", "posture"}
+            or not (set(operator) == {"email", "staff_idp", "posture"}
+                    or (set(operator) == {"email", "staff_idp", "approval"}
+                        and operator["approval"] == "staff-job-v0"))
             or not all(isinstance(v, str) and v and v.isascii() and v.isprintable()
                        for v in (*browser.values(), *operator.values()))
             or browser["hostname"] != box + ".arcforge.space"

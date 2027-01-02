@@ -3214,7 +3214,8 @@ def operator_inputs(dest, stack, data):
     os.unlink(path)
     operator = values["stage_operator"]
     return values, dict(baseline, operator=operator["email"], idp=operator["staff_idp"],
-                posture=operator["posture"], browser_aud=values["stage_browser"]["audience"])
+                approval=operator.get("approval", "device-v1"), posture=operator.get("posture"),
+                        browser_aud=values["stage_browser"]["audience"])
 
 
 def operator_check(plan, box, expected, *, readback):
@@ -3283,8 +3284,12 @@ def operator_check(plan, box, expected, *, readback):
     require(policy['decision'] == 'allow' and policy['include'] == [{'email':{'email':expected['operator']}}])
     requirements = [
         {'login_method':{'id':expected['idp']}},
-        {'device_posture':{'integration_uid':expected['posture']}},
         {'auth_method':{'auth_method':'hwk'}}]
+    if expected.get("approval", "device-v1") == "device-v1":
+        require(isinstance(expected["posture"], str) and bool(expected["posture"]))
+        requirements.append({"device_posture": {"integration_uid": expected["posture"]}})
+    else:
+        require(expected["approval"] == "staff-job-v0" and expected["posture"] is None)
     # The provider serializes this set in a different order from the HCL.
     require(isinstance(policy['require'], list) and len(policy['require']) == len(requirements)
             and all(policy['require'].count(rule) == 1 for rule in requirements))
