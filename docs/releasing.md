@@ -33,6 +33,14 @@ channel is never the moving head: each deploy names one commit.
 The OpenClaw update channel on a customer box is a separate thing. A new
 customer box installs OpenClaw stable by default. The customer may change it.
 
+The [OpenClaw stable workflow](../.github/workflows/openclaw-stable.yml)
+checks every 10 minutes on GitHub Actions, subject to scheduler delay.
+It opens a ready-for-review pin PR when npm latest and the official GitHub
+stable release agree on a newer version. Normal PR CI installs the pinned
+package in a test environment and checks the customer configuration.
+The workflow does not merge, promote the order cut, or update existing boxes.
+An existing PR for the version is left as-is, including older draft PRs.
+
 ## Order builds
 
 The order runner builds a paid box with no person (`platform-order-runner`).
