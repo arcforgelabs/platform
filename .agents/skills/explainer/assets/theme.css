@@ -1,0 +1,55 @@
+/* Optional color tokens only. Native host tokens stay authoritative in inherit.
+   Keep the outer surface transparent; standalone fallbacks use system colors. */
+[data-explainer-root] {
+  --ex-text: var(--text, CanvasText);
+  --ex-muted: var(--muted, CanvasText);
+  --ex-surface: var(--surface, Canvas);
+  --ex-card: var(--card, Canvas);
+  --ex-border: var(--border-strong, var(--border, ButtonText));
+  --ex-accent: var(--accent, LinkText);
+  color: var(--ex-text);
+}
+
+[data-explainer-root][data-explainer-theme="paper"] {
+  color-scheme: light;
+  --ex-text: #17212b;
+  --ex-muted: #495463;
+  --ex-surface: #ffffff;
+  --ex-card: #f5f6f8;
+  --ex-border: #697586;
+  --ex-accent: #1455ad;
+  background-color: var(--ex-surface);
+}
+
+[data-explainer-root][data-explainer-theme="night"] {
+  color-scheme: dark;
+  --ex-text: #f1f5f9;
+  --ex-muted: #b5c0d0;
+  --ex-surface: #101722;
+  --ex-card: #1c2635;
+  --ex-border: #8293ab;
+  --ex-accent: #8cc4ff;
+  background-color: var(--ex-surface);
+}
+
+[data-explainer-root][data-explainer-theme="sepia"] {
+  color-scheme: light;
+  --ex-text: #362b20;
+  --ex-muted: #65513d;
+  --ex-surface: #fcf4e6;
+  --ex-card: #f3e7d2;
+  --ex-border: #857055;
+  --ex-accent: #714000;
+  background-color: var(--ex-surface);
+}
+
+[data-explainer-root] select[data-explainer-theme-picker] {
+  color: var(--ex-text);
+  background-color: var(--ex-card);
+  border-color: var(--ex-border);
+  accent-color: var(--ex-accent);
+}
+
+[data-explainer-root] select[data-explainer-theme-picker]:focus-visible {
+  outline-color: var(--ex-accent);
+}

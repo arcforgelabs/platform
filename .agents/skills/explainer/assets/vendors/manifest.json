@@ -1,0 +1,26 @@
+{
+  "github": {
+    "url": "https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/github.svg",
+    "sha256": "3bf8cceead820aec50d4ee825a3fd02c5a1cd6665cc9cf4cbf3d9c8861a204bb"
+  },
+  "cloudflare": {
+    "url": "https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/cloudflare.svg",
+    "sha256": "408096d99907fd99e0863cb5d73f77a72537c6a85fd8d5e2704178a83a891f08"
+  },
+  "docker": {
+    "url": "https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/docker.svg",
+    "sha256": "65571291c261ef869c31540a38f3ca0f0ee3bb73f179c172211c8860f19a6359"
+  },
+  "google": {
+    "url": "https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/google.svg",
+    "sha256": "d8cf9fb2d5e234e03254f1d6400d8cc8160c309b010d031a64f37084b5a21d01"
+  },
+  "anthropic": {
+    "url": "https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/anthropic.svg",
+    "sha256": "1cc599f6ebce2016dc388cf84e54a52c6b13487655c7e243554d654c7bce1882"
+  },
+  "openai": {
+    "url": "https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/openai.svg",
+    "sha256": "2b4a04ddc2395b20d168694d3850ce2050a702c4a0cdeb4d8b31b9a970481a8c"
+  }
+}

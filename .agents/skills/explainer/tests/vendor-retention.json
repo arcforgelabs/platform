@@ -1,0 +1,781 @@
+{
+  "keycloak": {
+    "sha256": "7cbf5d1e2aa0349d95b44a9feb587c2881f1aa912e18da1da7d9e4b0895e6278",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Keycloak",
+      "src": "https://www.keycloak.org",
+      "file": "logos/si-keycloak.svg",
+      "guide": "https://www.linuxfoundation.org/legal/trademark-usage"
+    }
+  },
+  "sqlite": {
+    "sha256": "5d6914ac86d88c380d485b219171c18cb7eff2c738851f40f3c83d4d933c7cb1",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "SQLite",
+      "src": "https://www.sqlite.org",
+      "file": "logos/si-sqlite.svg",
+      "guide": ""
+    }
+  },
+  "vultr": {
+    "sha256": "745a4ede10c9f21a20e7fb3695573a457eab1883c3fd39e971a0cb058ec357ae",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Vultr",
+      "src": "https://www.vultr.com/company/brand-assets/",
+      "file": "logos/si-vultr.svg",
+      "guide": ""
+    }
+  },
+  "linode": {
+    "sha256": "cd3c2ac92820d642539775145c4de41fec025baa77439820278bc7a041d8c0be",
+    "source": {
+      "via": "Vendor site icon (current Akamai-era Linode mark)",
+      "src": "https://assets.linode.com/icons/favicon-194x194.png",
+      "file": "logos/site-linode-akamai.png"
+    }
+  },
+  "cloudflare": {
+    "sha256": "32876bda81542203316d67b9623818ac60986897cac79f70e03e8f31f7b7f160",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Cloudflare",
+      "src": "https://www.cloudflare.com/logo/",
+      "file": "logos/si-cloudflare.svg",
+      "guide": "https://www.cloudflare.com/trademark/"
+    }
+  },
+  "tailscale": {
+    "sha256": "f61910f5e210bef108365284512a6aa04d5753dbacd1ee8be98a59d37c26bc1e",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Tailscale",
+      "src": "https://tailscale.com/press",
+      "file": "logos/si-tailscale.svg",
+      "guide": ""
+    }
+  },
+  "wireguard": {
+    "sha256": "2d834510d17264fe90e3c0c117f874be0c8163f7d06254a0e4c1dda37600c89f",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "WireGuard",
+      "src": "https://www.wireguard.com",
+      "file": "logos/si-wireguard.svg",
+      "guide": "https://www.wireguard.com/trademark-policy"
+    }
+  },
+  "azure": {
+    "sha256": "06f239c19f944fae96862ad371f66a039a4f634640225e512887d625b3a61f75",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/Azure",
+      "file": "logos/gh-Azure.png"
+    }
+  },
+  "backblaze": {
+    "sha256": "bce35b0c953723161f6365dc44760feed7d2b55ce32c5c6c12a01deb871b6049",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Backblaze",
+      "src": "https://www.backblaze.com/company/news.html",
+      "file": "logos/si-backblaze.svg",
+      "guide": "https://www.backblaze.com/company/news.html"
+    }
+  },
+  "docker": {
+    "sha256": "ba1fb157870b2ec02e054aed42154ac7418e25af91ec321fd328d17cad4023cd",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Docker",
+      "src": "https://www.docker.com/company/newsroom/media-resources",
+      "file": "logos/si-docker.svg",
+      "guide": ""
+    }
+  },
+  "ubuntu": {
+    "sha256": "05908333dce000b0775603cdc3d14b4a7d315d3625c9fa0b374804d6753643c3",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Ubuntu",
+      "src": "https://design.ubuntu.com/resources",
+      "file": "logos/si-ubuntu.svg",
+      "guide": "https://design.ubuntu.com/brand"
+    }
+  },
+  "caddy": {
+    "sha256": "7d617204fa9f0e40362a20b900976f0d034078314a47b001ced09a6eecc6a21d",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Caddy",
+      "src": "https://caddyserver.com",
+      "file": "logos/si-caddy.svg",
+      "guide": ""
+    }
+  },
+  "litellm": {
+    "sha256": "dbae562bb8c1eecd4a921e2ea0714164c60c221679166519fc73bb2071d005a5",
+    "source": {
+      "via": "LiteLLM documentation brand file (blue mark; dark-mode style rule removed)",
+      "src": "https://docs.litellm.ai/img/brand/litellm-favicon.svg",
+      "file": "logos/site-litellm.svg"
+    }
+  },
+  "openclaw": {
+    "sha256": "522d9f9066a6f7b71157e9861ba0454c8287bf7e5420b0f1c9860c85da94148f",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/openclaw",
+      "file": "logos/gh-openclaw.png"
+    }
+  },
+  "postgresql": {
+    "sha256": "bc45b1c56d0b1501dea387dbec4fda450d2ebc35244a620791815509d8c41dba",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "PostgreSQL",
+      "src": "https://wiki.postgresql.org/wiki/Logo",
+      "file": "logos/si-postgresql.svg",
+      "guide": "https://www.postgresql.org/about/policies/trademarks/"
+    }
+  },
+  "supabase": {
+    "sha256": "75f9566421d97d4f1d8d7f34526189fd6e727ca83987432fc2477c2fc8388086",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Supabase",
+      "src": "https://github.com/supabase/supabase/blob/4031a7549f5d46da7bc79c01d56be4177dc7c114/packages/common/assets/images/supabase-logo-wordmark--light.svg",
+      "file": "logos/si-supabase.svg",
+      "guide": ""
+    }
+  },
+  "replit": {
+    "sha256": "382e4f87e2b471ffd10164b576ad34cf360bf77bd8caa706522861e2191417f7",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Replit",
+      "src": "https://repl.it",
+      "file": "logos/si-replit.svg",
+      "guide": ""
+    }
+  },
+  "xai": {
+    "sha256": "a2bf46db5d858f405f2505dd1d97470a4332fe46cdeb74989718856efdd1cc5d",
+    "source": {
+      "via": "GitHub organisation avatar (matches the current mark at https://x.ai/icon.png, checked 25 October 2026)",
+      "src": "https://github.com/xai-org",
+      "file": "logos/gh-xai-org.png"
+    }
+  },
+  "anthropic": {
+    "sha256": "1c10881e4729127e1a86e569613d786240acae13eacfa01860be065b66260e36",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Anthropic",
+      "src": "https://www.anthropic.com",
+      "file": "logos/si-anthropic.svg",
+      "guide": ""
+    }
+  },
+  "openai": {
+    "sha256": "0de2dc9d435b83b8bd7c1b94ecf9a01681591acbad7280b10baa967ef38105a9",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/openai",
+      "file": "logos/gh-openai.png"
+    }
+  },
+  "gemini": {
+    "sha256": "404eba6940a54e63d40edcce2d2e7cb2b3dbfec765e7a1d523662b6f4e0d6747",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Google Gemini",
+      "src": "https://gemini.google.com",
+      "file": "logos/si-googlegemini.svg",
+      "guide": ""
+    }
+  },
+  "ollama": {
+    "sha256": "8d113044ac7b6a4bea46c335f8410a04976c2e6ae5beaf9fc6b823d90f8b05a0",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Ollama",
+      "src": "https://github.com/ollama/ollama/issues/2152#issuecomment-1905286922",
+      "file": "logos/si-ollama.svg",
+      "guide": ""
+    }
+  },
+  "prometheus": {
+    "sha256": "aae7efa90a77c233d051d1d5a8b1ed9e78f39d357364be8c2f1d9383a476d027",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Prometheus",
+      "src": "https://prometheus.io",
+      "file": "logos/si-prometheus.svg",
+      "guide": ""
+    }
+  },
+  "grafana": {
+    "sha256": "fd70ea7298d67665cae32bdf1721fa7bd0b6b79b6f7cd8da1e3f77c97bbcdcc9",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Grafana",
+      "src": "https://grafana.com",
+      "file": "logos/si-grafana.svg",
+      "guide": ""
+    }
+  },
+  "grafanacloud": {
+    "sha256": "fd70ea7298d67665cae32bdf1721fa7bd0b6b79b6f7cd8da1e3f77c97bbcdcc9",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Grafana",
+      "src": "https://grafana.com",
+      "file": "logos/si-grafana.svg",
+      "guide": ""
+    }
+  },
+  "wazuh": {
+    "sha256": "e0d18ec574358803bdee63eee6a3e64b9476c217c1ce2aba05ecdfe423aa50ba",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/wazuh",
+      "file": "logos/gh-wazuh.png"
+    }
+  },
+  "sentry": {
+    "sha256": "24ac56868a3b5dd440c4de2a3cf8f6864591ba81067eedd8d6be0b0690b136eb",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Sentry",
+      "src": "https://sentry.io/branding/",
+      "file": "logos/si-sentry.svg",
+      "guide": ""
+    }
+  },
+  "rustdesk": {
+    "sha256": "42cb0b550912526bfea5a3cd9b94004d1a7425ffc07bf0f1fde3cfd0bf8128cf",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "RustDesk",
+      "src": "https://github.com/rustdesk/rustdesk/blob/80857c22c9ee1578b4329aec3250c3e6f285a7d2/res/logo.svg",
+      "file": "logos/si-rustdesk.svg",
+      "guide": ""
+    }
+  },
+  "restic": {
+    "sha256": "b910dabc313dd02cfa40de1385d579a92ab5d6abe7200787265b33099766a215",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/restic",
+      "file": "logos/gh-restic.png"
+    }
+  },
+  "litestream": {
+    "sha256": "e986abe02d66b6c6a8300b8f438d021392cc07470bf88c81c7327bec9e78a1c6",
+    "source": {
+      "via": "Vendor site icon",
+      "src": "https://litestream.io/apple-touch-icon.png",
+      "file": "logos/site-litestream.png"
+    }
+  },
+  "bitwarden": {
+    "sha256": "d73cb5396a741e758eff06a28c57ded6ce154d6a5e8a5cdfb8f66abd05027d2c",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Bitwarden",
+      "src": "https://bitwarden.com/brand",
+      "file": "logos/si-bitwarden.svg",
+      "guide": "https://bitwarden.com/brand"
+    }
+  },
+  "yubico": {
+    "sha256": "8f6a140c41e04d1bf35b81142c8096ddfb18d15eec28d03525c71176ccf29f9e",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Yubico",
+      "src": "https://www.yubico.com/wp-content/themes/coronado/img/icon.svg",
+      "file": "logos/si-yubico.svg",
+      "guide": ""
+    }
+  },
+  "github": {
+    "sha256": "476ba7aa67b86da7d6e7567b08a4bf0eb1a2fd28da5fc243f8ee39a2f1ea6773",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "GitHub",
+      "src": "https://github.com/logos",
+      "file": "logos/si-github.svg",
+      "guide": "https://github.com/logos"
+    }
+  },
+  "workspace": {
+    "sha256": "328f8ee9328db50f2eceb4e39e1c906a8d87b6468097affc7bfee007bfa7c09b",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/googleworkspace",
+      "file": "logos/gh-googleworkspace.png"
+    }
+  },
+  "zitadel": {
+    "sha256": "b9fa71931b31f958600f8bb09ebd1ea68efe248ff2fa3e71f5c60fa76dbcb9c5",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/zitadel",
+      "file": "logos/gh-zitadel.png"
+    }
+  },
+  "ory": {
+    "sha256": "c83e01aebd61d6d1bde540784a640f713663476fcacb6ac716e863cdd3e447fb",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Ory",
+      "src": "https://www.ory.com/brand",
+      "file": "logos/si-ory.svg",
+      "guide": "https://www.ory.com/brand"
+    }
+  },
+  "auth0": {
+    "sha256": "64170e087b3bd4c7803cf73ab840955dd2c5ce00777eb686c39dda26915c2a01",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Auth0",
+      "src": "https://auth0.com",
+      "file": "logos/si-auth0.svg",
+      "guide": ""
+    }
+  },
+  "clerk": {
+    "sha256": "d1bef1e80423479a53822f77a8ca1d0ac7c9c40d11147f888e77bc16e112f0fb",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Clerk",
+      "src": "https://clerk.com",
+      "file": "logos/si-clerk.svg",
+      "guide": ""
+    }
+  },
+  "stytch": {
+    "sha256": "94d0c871091ba08bf278fb5babc80eb6bd3c8d60561ba01b443eb7a62b1f6405",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/stytchauth",
+      "file": "logos/gh-stytchauth.png"
+    }
+  },
+  "openbao": {
+    "sha256": "81f589b446ca55d4fd23e6f3679751a01b86c283ce7add11ca27a8a5e9b8c6cb",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "OpenBao",
+      "src": "https://github.com/openbao/artwork/blob/8f75904040f9ca4fcba2b7a46581ecee536315b5/black/openbao-single-black.svg",
+      "file": "logos/si-openbao.svg",
+      "guide": "https://openbao.org/docs/policies/brand/"
+    }
+  },
+  "sops": {
+    "sha256": "c66ce7dd7b0c311213090978cdfaafe1041dd7805a5b73bf5b3aca228594d68c",
+    "source": {
+      "via": "Cloud Native Computing Foundation artwork repository (the official SOPS mark is a wordmark)",
+      "src": "https://github.com/cncf/artwork/tree/main/projects/sops",
+      "file": "logos/cncf-sops.svg"
+    }
+  },
+  "opentofu": {
+    "sha256": "fb3e366300db3bacd34a7c3554cc581bbac99f69e9b1f754b659ccacabe80951",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "OpenTofu",
+      "src": "https://github.com/opentofu/brand-artifacts/blob/0d4d0d6050ca0ff06471400bc3249a64c145f659/symbol-only/transparent/SVG/on-light-mono.svg",
+      "file": "logos/si-opentofu.svg",
+      "guide": ""
+    }
+  },
+  "ansible": {
+    "sha256": "4ae33a1aa52698c026a98411b0f18cfc981a18981cbc51715d9bed4eb8123f64",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Ansible",
+      "src": "https://www.ansible.com/logos",
+      "file": "logos/si-ansible.svg",
+      "guide": ""
+    }
+  },
+  "flux": {
+    "sha256": "da432070b38b0d6bbaaea5183be520b447f446115738cf9559197a9b5a5721b9",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Flux",
+      "src": "https://github.com/cncf/artwork/blob/c2e619cdf85e8bac090ceca7c0834c5cfedf9426/projects/flux/icon/black/flux-icon-black.svg",
+      "file": "logos/si-flux.svg",
+      "guide": "https://www.cncf.io/brand-guidelines/"
+    }
+  },
+  "helm": {
+    "sha256": "d20ba770d3767e58b86891829aca215aed8a7b98135fbcef3148aff8ffbeb761",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Helm",
+      "src": "https://helm.sh",
+      "file": "logos/si-helm.svg",
+      "guide": ""
+    }
+  },
+  "kubernetes": {
+    "sha256": "76037c7167ffdf86e7e014871ba0f42faa38e016c4e5a40aa3b3b011ce789587",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Kubernetes",
+      "src": "https://github.com/kubernetes/kubernetes/tree/cac53883f4714452f3084a22e4be20d042a9df33/logo",
+      "file": "logos/si-kubernetes.svg",
+      "guide": ""
+    }
+  },
+  "renovate": {
+    "sha256": "28ccffeab54135a1b32fa4dc587d62a43007f3781a3302fc594b0b6d9ba000b5",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Renovate",
+      "src": "https://docs.renovatebot.com/logo-brand-guidelines/",
+      "file": "logos/si-renovate.svg",
+      "guide": "https://docs.renovatebot.com/logo-brand-guidelines"
+    }
+  },
+  "trivy": {
+    "sha256": "a3109e8c203b4b4c24081ed06579893be722c7ef92a9a3deea511d5a73be42e4",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Trivy",
+      "src": "https://www.aquasec.com/brand",
+      "file": "logos/si-trivy.svg",
+      "guide": "https://www.aquasec.com/brand"
+    }
+  },
+  "cosign": {
+    "sha256": "3ba37d18507363804ace7fcb60c63eb12dcc27ef25a5fe9852838156dbd8af26",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/sigstore",
+      "file": "logos/gh-sigstore.png"
+    }
+  },
+  "certmanager": {
+    "sha256": "9b724abfd8b731867f3c2e74cf969b63599d552c7e5272eef825a593c27df549",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/cert-manager",
+      "file": "logos/gh-cert-manager.png"
+    }
+  },
+  "cilium": {
+    "sha256": "8577958b282dcffa5b134d8e546c11046a6fb319df26277c44cf2d2c7dd43cdf",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Cilium",
+      "src": "https://github.com/cilium/cilium/blob/774a91f0e7497d9c9085234005ec81f1065c3783/Documentation/images/logo-solo.svg",
+      "file": "logos/si-cilium.svg",
+      "guide": ""
+    }
+  },
+  "envoy": {
+    "sha256": "30fad8a4bda5fde5191b8d7c8cf9377ff63dda09669f9fead1f9a6d9aac607e8",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Envoy Proxy",
+      "src": "https://d33wubrfki0l68.cloudfront.net/6f16455dae972425b77c7e31642269b375ec250e/3bd11/img/envoy-logo.svg",
+      "file": "logos/si-envoyproxy.svg",
+      "guide": ""
+    }
+  },
+  "cursor": {
+    "sha256": "68c88e317a03fefb7d8ed68b9fe86ef33c0a002765fa6bfc84cdc43d7bb9f4fe",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Cursor",
+      "src": "https://cursor.com/brand",
+      "file": "logos/si-cursor.svg",
+      "guide": ""
+    }
+  },
+  "telegram": {
+    "sha256": "4435c9a57e165a1c3b7f27e0b5b11b82b10d674ea4fff7f6748cb67b7fcb994e",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Telegram",
+      "src": "https://telegram.org/tour/screenshots",
+      "file": "logos/si-telegram.svg",
+      "guide": ""
+    }
+  },
+  "chatwoot": {
+    "sha256": "0e88960da23f26160cd940e51922777f79d71f282e4de31e8ddc03c684b18e8f",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Chatwoot",
+      "src": "https://www.chatwoot.com",
+      "file": "logos/si-chatwoot.svg",
+      "guide": ""
+    }
+  },
+  "meta": {
+    "sha256": "18e15e0cd6ef858aa8b054db472f83870e5e2ef15f9b19554480c89c93c264e1",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Meta",
+      "src": "https://www.meta.com",
+      "file": "logos/si-meta.svg",
+      "guide": "https://www.facebook.com/brand/resources/meta/company-brand"
+    }
+  },
+  "stripe": {
+    "sha256": "7576775bf9915b696bbb9162268f5c56147d2b4221a76ac6a9ca92835239b7e9",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Stripe",
+      "src": "https://stripe.com/newsroom/information",
+      "file": "logos/si-stripe.svg",
+      "guide": ""
+    }
+  },
+  "xero": {
+    "sha256": "ff689d32b888a8604db797d8ff4a313a34e010fbd9ec970916bcb8a88ec8222f",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Xero",
+      "src": "https://www.xero.com/uk/about/media/downloads",
+      "file": "logos/si-xero.svg",
+      "guide": ""
+    }
+  },
+  "clickup": {
+    "sha256": "35c7c2c13ece5c57f823929aeb6924da276500be0e5aa1897574952b7831b5f1",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "ClickUp",
+      "src": "https://clickup.com/brand",
+      "file": "logos/si-clickup.svg",
+      "guide": ""
+    }
+  },
+  "hubspot": {
+    "sha256": "5e3d32c06f065e541829e34c2d2429b1fee686a49020b1974b3fec228916f55e",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "HubSpot",
+      "src": "https://www.hubspot.com/style-guide",
+      "file": "logos/si-hubspot.svg",
+      "guide": "https://www.hubspot.com/style-guide"
+    }
+  },
+  "ventraip": {
+    "sha256": "32eb2fa543ed3962d81f96d7e6082e9e72b67e98e632b3041f01a8500a741c89",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/ventraip",
+      "file": "logos/gh-ventraip.png"
+    }
+  },
+  "telstra": {
+    "sha256": "7e4c3ef852d187dc718f8026961a27102d451c688f6c8b8b7510a85c51549f5e",
+    "source": {
+      "via": "GitHub organisation avatar",
+      "src": "https://github.com/telstra",
+      "file": "logos/gh-telstra.png"
+    }
+  },
+  "bizcover": {
+    "sha256": "ee711d543581306ac164b5503c96dea8e034b9b7abff9abe391c5f24ee8eb465",
+    "source": {
+      "via": "Vendor site icon",
+      "src": "https://www.bizcover.com.au/wp-content/uploads/cropped-bizcover-favicon-192x192.png",
+      "file": "logos/site-bizcover.png"
+    }
+  },
+  "digitalocean": {
+    "sha256": "a381454d22f05a4e7034c3e869c99bcac9a6f915ccc00577ed131b604baed489",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "DigitalOcean",
+      "src": "https://www.digitalocean.com/press/",
+      "file": "logos/si-digitalocean.svg",
+      "guide": "https://www.digitalocean.com/press/"
+    }
+  },
+  "hostinger": {
+    "sha256": "1df018b59333f30ef547197362bae3cf05c8086d181cdb88f440cfee496057b0",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Hostinger",
+      "src": "https://www.hostinger.com/newsroom",
+      "file": "logos/si-hostinger.svg",
+      "guide": "https://www.hostinger.com/newsroom"
+    }
+  },
+  "onepassword": {
+    "sha256": "51716da44105a100e654dcc6b577436b2e48a4f922df19e4ca30a7db814100f9",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "1Password",
+      "src": "https://1password.com/press",
+      "file": "logos/si-1password.svg",
+      "guide": "https://1password.com/press"
+    }
+  },
+  "vaultwarden": {
+    "sha256": "a8bb40e50299035b4d043bb4fbaccb86c888ce4a27dccafd37334e23a6b8c369",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Vaultwarden",
+      "src": "https://github.com/dani-garcia/vaultwarden/blob/44e9e1a58ed37bf4b352bb499fd3e97adcd3b26b/resources/vaultwarden-icon.svg",
+      "file": "logos/si-vaultwarden.svg",
+      "guide": ""
+    }
+  },
+  "alloy": {
+    "sha256": "f40a55cf8f11476ec56062c78a1ec03214ddaddb797f77adbbaf2533244f876c",
+    "source": {
+      "via": "Grafana Alloy repository documentation asset",
+      "src": "https://github.com/grafana/alloy/blob/main/docs/sources/assets/alloy_icon_orange.svg",
+      "file": "logos/gh-grafana-alloy.svg"
+    }
+  },
+  "loki": {
+    "sha256": "7e25b3c91c00b8888c1f7dff4e528437b060811000b427f18c55bf77608c29e5",
+    "source": {
+      "via": "Grafana Loki repository documentation asset",
+      "src": "https://github.com/grafana/loki/blob/main/docs/sources/logo.png",
+      "file": "logos/gh-grafana-loki.png"
+    }
+  },
+  "claudeapp": {
+    "sha256": "5119ef950a0d648b3fd62865791e73f07f32e18ddab84e4f21160f8c641c0f5f",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Claude",
+      "src": "https://claude.ai",
+      "file": "logos/si-claude.svg",
+      "guide": ""
+    }
+  },
+  "linux": {
+    "sha256": "5c3b1603cef1303295aa3f96b738cc5df018ce76642e3f0183b519aed9a18d39",
+    "source": {
+      "via": "Simple Icons 16.35.0 (simple-icons npm package)",
+      "title": "Linux",
+      "src": "https://www.linuxfoundation.org/the-linux-mark/",
+      "file": "logos/si-linux.svg",
+      "guide": ""
+    }
+  },
+  "macos": {
+    "sha256": "2a1509dccd25e6d2bc7a11a8e52941077e1a48555e192ce638699b9f083c2a7c",
+    "source": {
+      "via": "Simple Icons 16.35.0 Apple mark (parent organisation). The macOS wordmark does not read at tile size.",
+      "title": "Apple",
+      "src": "https://simpleicons.org/?q=apple",
+      "file": "logos/si-apple.svg",
+      "guide": "https://www.apple.com/legal/intellectual-property/guidelinesfor3rdparties.html"
+    }
+  },
+  "grokbot": {
+    "sha256": "2dd0e5924569a33750f18d1e4f53cc7078f3ad3ce682f2b7f380883eb1f86686",
+    "source": {
+      "via": "Grok site icon (grok.com)",
+      "src": "https://grok.com/images/android-chrome-192x192.png",
+      "file": "logos/site-grok.png"
+    }
+  },
+  "chatgpt": {
+    "sha256": "be4b2838cad053631c9f7c7b19a4b30b424c8e229cee9b27fa0d2cc8440b7935",
+    "source": {
+      "via": "ChatGPT site icon (chatgpt.com)",
+      "src": "https://chatgpt.com/cdn/assets/favicon-180x180.9e0103ce69.png",
+      "file": "logos/site-chatgpt.png"
+    }
+  },
+  "syft": {
+    "sha256": "eae55c669e4493537152f993856814de39e77da3970ff2aa232f00c4fcedd293",
+    "source": {
+      "via": "Syft project read-me logo (anchore/syft)",
+      "src": "https://github.com/anchore/syft#readme",
+      "file": "logos/gh-anchore-syft.png"
+    }
+  },
+  "dtrack": {
+    "sha256": "d9e46bae793f682e007f40138360ffd592b46b6f79648e74af88623489ce7071",
+    "source": {
+      "via": "GitHub organisation avatar (DependencyTrack)",
+      "src": "https://github.com/DependencyTrack",
+      "file": "logos/gh-DependencyTrack.png"
+    }
+  },
+  "windows": {
+    "sha256": "0f6b74d8d8ede1ec0e454b3c6fcdfba65fbe989af9a49ad4ff0c498f4dc3afbb",
+    "source": {
+      "via": "Wikimedia Commons, Windows logo (2021). The general Windows mark, used for Windows 11.",
+      "title": "Windows",
+      "src": "https://commons.wikimedia.org/wiki/File:Windows_logo_-_2021.svg",
+      "file": "logos/windows.svg"
+    }
+  },
+  "age": {
+    "sha256": "4ddd008cfb1f8122bf7ee4c81241856cff6ac864dd3cee51a54741d332f5fa85",
+    "source": {
+      "via": "Official age logo, unaltered (FiloSottile/age logo/logo.svg). Copyright 2021 Filippo Valsorda. Used only to identify age.",
+      "title": "age",
+      "src": "https://github.com/FiloSottile/age/blob/main/logo/logo.svg",
+      "file": "logos/age.svg",
+      "guide": "https://github.com/FiloSottile/age/blob/main/logo/README.md"
+    }
+  },
+  "headscale": {
+    "sha256": "793a323283977e788cebee7d9b4ea339b37f2be61cf49c468b2e2dbf586676c8",
+    "source": {
+      "via": "Headscale documentation logo (headscale3-dots.svg)",
+      "title": "Headscale",
+      "src": "https://github.com/juanfont/headscale/blob/main/docs/assets/logo/headscale3-dots.svg",
+      "file": "logos/headscale.svg"
+    }
+  },
+  "limacharlie": {
+    "sha256": "0041776c88195e1792fe54740739c1c69c6255d6fa8d2eecdd0831ee6976131b",
+    "source": {
+      "via": "LimaCharlie site icon (limacharlie.io/favicon.ico). Rejected vendor; not a landscape tile.",
+      "title": "LimaCharlie",
+      "src": "https://limacharlie.io/favicon.ico",
+      "file": "logos/site-limacharlie.png"
+    }
+  },
+  "tflint": {
+    "sha256": "fb3e366300db3bacd34a7c3554cc581bbac99f69e9b1f754b659ccacabe80951",
+    "source": {
+      "via": "OpenTofu mark, used because tflint publishes no mark of its own",
+      "title": "OpenTofu",
+      "src": "https://github.com/opentofu/brand-artifacts/blob/0d4d0d6050ca0ff06471400bc3249a64c145f659/symbol-only/transparent/SVG/on-light-mono.svg",
+      "file": "logos/si-opentofu.svg",
+      "guide": ""
+    }
+  },
+  "kubeconform": {
+    "sha256": "76037c7167ffdf86e7e014871ba0f42faa38e016c4e5a40aa3b3b011ce789587",
+    "source": {
+      "via": "Kubernetes mark, used because kubeconform publishes no square mark of its own",
+      "title": "Kubernetes",
+      "src": "https://github.com/kubernetes/kubernetes/tree/cac53883f4714452f3084a22e4be20d042a9df33/logo",
+      "file": "logos/si-kubernetes.svg",
+      "guide": ""
+    }
+  },
+  "fluxlocal": {
+    "sha256": "da432070b38b0d6bbaaea5183be520b447f446115738cf9559197a9b5a5721b9",
+    "source": {
+      "via": "Flux mark, used because flux-local publishes no mark of its own",
+      "title": "Flux",
+      "src": "https://github.com/cncf/artwork/blob/c2e619cdf85e8bac090ceca7c0834c5cfedf9426/projects/flux/icon/black/flux-icon-black.svg",
+      "file": "logos/si-flux.svg",
+      "guide": "https://www.cncf.io/brand-guidelines/"
+    }
+  }
+}

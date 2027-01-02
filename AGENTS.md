@@ -46,6 +46,11 @@ Use the matching skill in `.agents/skills`. Platform owns the following:
 - [platform-secret-scanning-maintainer](.agents/skills/platform-secret-scanning-maintainer/SKILL.md) — secret scanning.
 - [platform-gateway-recovery](.agents/skills/platform-gateway-recovery/SKILL.md) — gateway recovery.
 
+Repository-owned utility skills are bundled here too:
+
+- [coordinator](.agents/skills/coordinator/SKILL.md) — portfolio status briefs with verified session links.
+- [explainer](.agents/skills/explainer/SKILL.md) — visual HTML explanations with portable assets and tests.
+
 Other skills keep their upstream names and link into `vendor/openclaw`. Use them only where their subject applies to Platform. If a needed skill link is missing after clone, initialize `vendor/openclaw` with `git submodule update --init vendor/openclaw`. Claude Code uses `.claude/skills` and initializes an empty submodule at session start.
 
 ## Read when relevant
