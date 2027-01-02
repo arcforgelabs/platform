@@ -14,6 +14,36 @@
     openclaw_gateway_memory_scope_config: "{{ openclaw_gateway_memory_scope_raw.content | b64decode | from_json }}"
   tags: [checks, memory-scope]
 
+# A memory report for the run log. Reading only, and it never fails a run.
+# Process names (no arguments), the memory of each, the kernel's own count
+# (so a reader can tell file cache from use) and the memory of each sandbox
+# container, with no container name. No customer content.
+- name: Read the memory use on the host
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [grep, -E, '^(MemTotal|MemFree|MemAvailable|Buffers|Cached|Shmem|SReclaimable|SwapTotal|SwapFree):', /proc/meminfo]
+    - [ps, -eo, 'user=,rss=,comm=', --sort=-rss]
+    - [docker, stats, --no-stream, --format, "{{ '{{.MemUsage}}' }}"]
+  loop_control:
+    label: "{{ item[0] }}"
+  become: true
+  register: openclaw_gateway_memory_report
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [checks]
+
+- name: Show the memory use on the host
+  vars:
+    sandboxes: "{{ openclaw_gateway_memory_report.results[2].stdout_lines | default([]) }}"
+  ansible.builtin.debug:
+    msg:
+      - "meminfo: {{ openclaw_gateway_memory_report.results[0].stdout_lines | default([]) | join('; ') }}"
+      - "top 15 by memory (user, KiB, process): {{ (openclaw_gateway_memory_report.results[1].stdout_lines | default([]))[:15] | map('trim') | join('; ') }}"
+      - "sandbox containers: {{ sandboxes | length }}: {{ sandboxes | join('; ') }}"
+  tags: [checks]
+
 # The acceptance checks that run on the host. Reading only. The others
 # (302 to Access, the tunnel health, a restore) run from the gateway in
 # playbooks/openclaw-gateway.yml.
