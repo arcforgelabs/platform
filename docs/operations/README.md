@@ -13,6 +13,7 @@ access, resume held tests or delete backup data.
 - OpenClaw setup: [recommended Gateway role](../../ansible/roles/openclaw-gateway/README.md),
   [team plan](../plans/team-gateway.md), maintenance #848.
 - Support, backup and recovery: [maintenance runbook](openclaw-maintenance.md).
+- [Attended Vultr repair](../../scripts/attended-repair/README.md) prepares one verified installer. Production use remains on hold.
 - Monitoring: [Grafana stack](../../tofu/grafana/), Alloy in
   [security-agent](../../ansible/roles/security-agent/README.md),
   [monitoring plan](../plans/monitoring-plan.md), issue #155.
